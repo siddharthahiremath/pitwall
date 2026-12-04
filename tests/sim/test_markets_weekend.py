@@ -53,8 +53,9 @@ def test_markets_follow_the_race_day(monkeypatch):
             if d.phase == "quali" and "pole" not in traded and sim_t > 60:
                 m = mk.markets[rid + "-pole"]
                 fav = max(m["outcomes"].values(), key=lambda o: o["p"])["car"]
+                before = m["outcomes"][fav]["p"]
                 rec = S.mk_trade("sid", {"market": rid + "-pole", "car": fav, "side": "buy", "coins": 100})
-                assert rec["price"] == pytest.approx(min(1.0, rec["p"] + 0.01))
+                assert before < rec["price"] < rec["p"]          # trader-priced: the buy pushed the price up
                 traded.add("pole")
             if d.phase == "race" and "race" not in traded and sim_t > 5:
                 m = mk.markets[rid + "-win"]
@@ -77,7 +78,7 @@ def test_markets_follow_the_race_day(monkeypatch):
     for snaps in prices.values():
         for ps in snaps:
             assert sum(ps.values()) == pytest.approx(1.0, abs=1e-4)
-    assert len({tuple(sorted(p.items())) for p in prices[(rid + "-win", "race")]}) > 1     # prices move in the race
+    assert len({tuple(sorted(p.items())) for p in prices[(rid + "-win", "race")]}) > 1     # trades move the price in the race
     assert traded == {"pole", "race"}
     # pole settled from the grid, the race from the results
     q = d.store.load_race(rid, "quali")

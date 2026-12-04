@@ -229,12 +229,19 @@ def test_markets_api(server):
     with urllib.request.urlopen(req, timeout=5) as resp:
         port = json.loads(resp.read())
     assert port["cash"] == 1000 and port["open"] == [] and not port["can_reset"]
+    code, r = post(base, "/api/signup", {"user": "friend", "password": "correct horse 43"})
+    code, r = post(base, "/api/wallet/transfer", {"to": "friend", "coins": 100}, tok)
+    assert code == 200 and r["wallet"]["cash"] == 900, r          # player-to-player coins
+    code, r = post(base, "/api/wallet/transfer", {"to": "nobody_here", "coins": 5}, tok)
+    assert code == 404, r
+    code, r = post(base, "/api/wallet/transfer", {"to": "friend", "coins": 5})
+    assert code == 401, r
     live = [m for m in lst["markets"] if m["status"] == "open"]
     if live:                                                    # a market is open right now: trade on it
         m = live[0]
         car = m["outcomes"][0]["car"]
         code, r = post(base, "/api/markets/trade", {"market": m["id"], "car": car, "side": "buy", "coins": 25, "limit": 1.0}, tok)
-        assert code == 200 and r["wallet"]["cash"] == 975, r
+        assert code == 200 and r["wallet"]["cash"] == 875, r
         assert get(base, "/api/markets/" + m["id"])["hist"]["t"]
     with pytest.raises(urllib.error.HTTPError):
         get(base, "/api/bets")                                  # the v1 pool is gone

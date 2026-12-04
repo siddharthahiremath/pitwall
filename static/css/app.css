@@ -418,3 +418,8 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
 .snd__sw input:checked + i { background: var(--brand); }
 .snd__sw input:checked + i::after { transform: translateX(16px); }
 .snd__sw input:focus-visible + i { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* /markets: the embedded trader-priced markets page */
+.mk-frame { display: flex; flex-direction: column; gap: var(--s-2); }
+.mk-frame iframe { width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 0; border-radius: 16px; background: #131314; }
+.mk-frame__note { font-size: 12px; margin: 0; }

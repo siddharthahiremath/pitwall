@@ -2208,7 +2208,7 @@ def mk_rename(store):
             if name and name != "Classic" and info.get("track") != name:
                 info["track"] = name
                 m["info"] = info
-                m["title"] = ("Who wins %s?" if m["kind"] == "race" else "Who takes pole at %s?") % name
+                m["title"] = ("Who wins %s?" if m["kind"] == "race" else "Who's fastest in qualifying at %s?") % name
                 changed = True
     if changed:
         MARKETS.save()
@@ -2226,7 +2226,7 @@ def mk_tick():
         meta = d.next_meta if d.next_meta and d.next_meta.get("race_id") == rid else (d.store.load_race(rid, "meta") or {})
         name = meta.get("name") or "the next race"
         ratings = None
-        for kind, title in (("race", "Who wins %s?" % name), ("pole", "Who takes pole at %s?" % name)):
+        for kind, title in (("race", "Who wins %s?" % name), ("pole", "Who's fastest in qualifying at %s?" % name)):
             mid = "%s-%s" % (rid, "win" if kind == "race" else "pole")
             if (mid not in MARKETS.markets and phase in live[kind] and not (kind == "race" and d.flag_t is not None)
                     and d.store.load_race(rid, "results" if kind == "race" else "quali") is None):   # not already decided
@@ -2282,7 +2282,7 @@ def mk_announce(m, win):
     pnl = m.get("pnl") or {}
     winners = sorted(((u, v) for u, v in pnl.items() if v > 0), key=lambda x: -x[1])
     if winners:
-        event("info", "MARKETS: %s %s. %s" % (win, "wins" if m["kind"] == "race" else "takes pole",
+        event("info", "MARKETS: %s %s. %s" % (win, "wins" if m["kind"] == "race" else "is fastest in qualifying",
                                                ", ".join("%s +%d" % (u, v) for u, v in winners[:5])))
 
 
@@ -2312,7 +2312,7 @@ def mk_list(user):
             "next": {"race_id": nxt["race_id"], "quali_at": nxt["quali_at"], "reveal_at": nxt.get("reveal_at"),
                      "type": nxt.get("type"), "name": (meta or {}).get("name")} if nxt else None,
             "phase": d.phase if d is not None else None, "now": SIM.clock(),
-            "start": MKE.START, "reset_to": MKE.RESET_TO, "spread": MKE.SPREAD}
+            "start": MKE.START, "reset_to": MKE.RESET_TO, "spread": MKE.SPREAD, "liquidity": MKE.LIQUIDITY}
 
 
 def mk_trade(user, data):
@@ -2328,12 +2328,9 @@ def mk_trade(user, data):
         m = MARKETS.markets.get(mid)
         if not m:
             raise MKE.TradeError("no such market", 404)
-        p = 0.0
         if m["status"] == "open":
-            probs = mk_probs(m)
-            MARKETS.update(mid, probs)
-            p = probs.get(car, 0.0)
-        rec = MARKETS.trade(user, mid, car, side, p, coins=coins, shares=shares, limit=limit)
+            MARKETS.update(mid, mk_probs(m))      # only flags cars that are out; trading sets the prices
+        rec = MARKETS.trade(user, mid, car, side, coins=coins, shares=shares, limit=limit)
     return rec
 
 
@@ -3186,6 +3183,13 @@ class Handler(BaseHTTPRequestHandler):
             except MKE.TradeError as e:
                 return self._send(e.status, {"error": str(e)})
             return self._send(200, {"ok": True, "trade": rec, "wallet": MARKETS.portfolio(user)})
+        if path == "/api/wallet/transfer":   # {to, coins}: send market coins to another player
+            try:
+                with MARKETS.lock:
+                    rec = MARKETS.transfer(user, data.get("to"), data.get("coins"), users=set(ACCOUNTS))
+            except MKE.TradeError as e:
+                return self._send(e.status, {"error": str(e)})
+            return self._send(200, {"ok": True, "transfer": rec, "wallet": MARKETS.portfolio(user)})
         if path == "/api/wallet/reset":    # back to 100 coins when you're under 100
             try:
                 MARKETS.reset(user)

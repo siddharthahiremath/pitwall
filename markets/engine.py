@@ -1,21 +1,29 @@
-"""PITWALL Markets: model-priced prediction markets on fake coins.
+"""PITWALL Markets: trader-priced prediction markets on fake coins.
 
-Every market is a question with one outcome per car ("Who wins Glacier Raceway?", "Who takes pole?"). A
-share of an outcome pays 1 coin if that car wins and 0 otherwise. Prices come only from the win-probability
-model (markets/winprob.py): you buy at the model's chance + 1¢ and sell at the chance - 1¢; trading never
-moves the price. The server works out the chance afresh at the moment of every trade.
+Every market is a question with one outcome per car ("Who wins Glacier Raceway?", "Who's fastest in qualifying?").
+A share of an outcome pays 1 coin if that car wins and 0 otherwise. Players can't open markets: the server opens one
+"who wins" and one "fastest in qualifying" market per race.
 
-Pure bookkeeping: no sim or HTTP here. server.py decides when markets open, close and settle and passes in
-the probabilities; everything is persisted under DATA_DIR/markets/.
+Prices are set by trading. Each market is an LMSR automated market maker: the price of a car is softmax(q / b) over
+the shares traders hold, so every buy pushes that car's price up and every sell pushes it down. A market opens at the
+win-probability model's odds (markets/winprob.py: q_i = b ln p_i); after that the model only flags cars that are out
+of the race (they can't be bought). The house funds the market maker (worst case b ln n coins per market).
+
+Players can also send each other coins (transfer). Pure bookkeeping: no sim or HTTP here. server.py decides when
+markets open, close and settle; everything is persisted under DATA_DIR/markets/.
 """
 import json
+import math
 import os
 import threading
 import time
 
 START = 1000.0          # coins everyone starts with (and gets on the v1 -> markets switch)
 RESET_TO = 100.0        # a player whose net worth is under this can reset to it, any time
-SPREAD = 0.01           # buy at p + 1¢, sell at p - 1¢
+SPREAD = 0.0            # no fixed spread: an LMSR market maker charges through price impact instead
+LIQUIDITY = 400.0       # LMSR b: bigger = prices move less per coin traded
+FLOOR = 0.003           # lowest opening price a car gets
+MIN_TRANSFER = 1.0
 MIN_TRADE = 1.0         # coins
 HIST_EVERY = 10.0       # seconds between price-history points
 KEEP = 40               # markets kept in markets.json (older ones are archived to their own file)
@@ -27,6 +35,36 @@ def ask_price(p):
 
 def bid_price(p):
     return max(0.0, p - SPREAD)
+
+
+# ---------------------------------------------------------------- LMSR maths
+def _lse(qs, b):
+    m = max(qs)
+    return m + b * math.log(sum(math.exp((x - m) / b) for x in qs))
+
+
+def lmsr_probs(q, b):
+    """q: {car: shares outstanding} -> {car: price}."""
+    if not q:
+        return {}
+    m = max(q.values())
+    e = {c: math.exp((v - m) / b) for c, v in q.items()}
+    tot = sum(e.values())
+    return {c: v / tot for c, v in e.items()}
+
+
+def lmsr_shares_for(q, b, car, coins):
+    """Shares of `car` that `coins` buys: solve C(q + s e_car) - C(q) = coins (closed form)."""
+    m = max(q.values())
+    e = {c: math.exp((v - m) / b) for c, v in q.items()}
+    tot = sum(e.values())
+    return b * math.log((math.exp(coins / b) * tot - (tot - e[car])) / e[car])
+
+
+def lmsr_coins_for_sell(q, b, car, shares):
+    q2 = dict(q)
+    q2[car] -= shares
+    return _lse(list(q.values()), b) - _lse(list(q2.values()), b)
 
 
 def _save_json(path, obj):
@@ -42,6 +80,11 @@ def _load_json(path, default):
             return json.load(f)
     except (OSError, ValueError):
         return default
+
+
+def _cents(p):
+    c = p * 100
+    return ("%.1f" % c) if c < 10 else str(round(c))
 
 
 class TradeError(Exception):
@@ -85,6 +128,10 @@ class Markets:
             m = _load_json(self.markets_path, {})
             self.markets = m.get("markets", {})
             self.recent = m.get("recent", [])
+            for mk in self.markets.values():          # markets from before trader pricing: start them at their last price
+                if "q" not in mk:
+                    mk["b"] = LIQUIDITY
+                    mk["q"] = {c: LIQUIDITY * math.log(max(FLOOR, o.get("p") or 0.0)) for c, o in mk["outcomes"].items()}
 
     def save(self):
         with self.lock:
@@ -121,9 +168,18 @@ class Markets:
         """Cash plus every open position valued at what it would sell for now."""
         with self.lock:
             w = self.wallet(user)
-            val = sum(pos["sh"] * bid_price(m["outcomes"][car]["p"]) for m, car, pos in self.positions(user)
+            val = sum(self.sell_value(m, car, pos["sh"]) for m, car, pos in self.positions(user)
                       if car in m["outcomes"])
             return w["cash"] + val
+
+    def sell_value(self, m, car, sh):
+        """What `sh` shares would sell for right now (so buying can't pump your own net worth); 0 if the car is out."""
+        o = m["outcomes"].get(car) or {}
+        if o.get("out") or sh <= 1e-9 or car not in m.get("q", {}):
+            return 0.0
+        if m["status"] != "open":
+            return sh * o.get("p", 0.0)
+        return lmsr_coins_for_sell(m["q"], m["b"], car, sh)
 
     def reset(self, user):
         """Back to RESET_TO coins, allowed whenever net worth is under it. Open positions are given up."""
@@ -149,8 +205,11 @@ class Markets:
             m = {"id": mid, "kind": kind, "race_id": race_id, "title": title, "status": "open",
                  "opened_at": now, "closed_at": None, "settled_at": None, "winner": None,
                  "outcomes": {}, "hist": {"t": [], "p": {}}, "pos": {}, "volume": 0.0, "trades": 0,
-                 "info": info or {}}
+                 "info": info or {}, "b": LIQUIDITY, "q": {}}
             self.markets[mid] = m
+            probs = probs or {}
+            for o in outcomes:                        # open at the model's odds: q_i = b ln p_i
+                m["q"][o["car"]] = LIQUIDITY * math.log(max(FLOOR, float(probs.get(o["car"], 0.0))))
             self.set_outcomes(mid, outcomes)
             self.update(mid, probs, force_hist=True)
             for o in m["outcomes"].values():
@@ -167,19 +226,30 @@ class Markets:
                 if car not in m["outcomes"]:
                     m["outcomes"][car] = {"car": car, "owner": o.get("owner"), "color": o.get("color"),
                                           "api": o.get("api"), "p": 0.0, "p0": None, "out": False}
+                    if car not in m["q"]:             # a late entry starts at the floor price
+                        m["q"][car] = min([LIQUIDITY * math.log(FLOOR)] + list(m["q"].values()))
                 else:
                     for k in ("color", "api"):
                         if o.get(k) is not None:
                             m["outcomes"][car][k] = o[k]
+            self._reprice(m)
 
-    def update(self, mid, probs, force_hist=False):
-        """New model probabilities for an open market (cars missing from probs = 0, i.e. retired)."""
+    def _reprice(self, m):
+        for car, pr in lmsr_probs(m["q"], m["b"]).items():
+            if car in m["outcomes"]:
+                m["outcomes"][car]["p"] = round(pr, 6)
+
+    def update(self, mid, probs=None, force_hist=False):
+        """Record the price history. Prices come only from trading; the model just says which cars are out of the
+        race (a car missing from probs, or at 0, can't be bought any more)."""
         with self.lock:
             m = self.markets.get(mid)
             if not m or m["status"] != "open":
                 return
-            for car, o in m["outcomes"].items():
-                o["p"] = round(float(probs.get(car, 0.0)), 6)
+            if probs is not None:
+                for car, o in m["outcomes"].items():
+                    o["out"] = float(probs.get(car, 0.0)) <= 0.0
+            self._reprice(m)
             now = self.clock()
             h = m["hist"]
             if force_hist or not h["t"] or now - h["t"][-1] >= HIST_EVERY:
@@ -244,10 +314,9 @@ class Markets:
             return refunds
 
     # ------------------------------------------------------------ trading
-    def trade(self, user, mid, car, side, p, coins=None, shares=None, limit=None):
-        """Buy with `coins` (or a number of `shares`) at ask(p), or sell `shares` ("all") at bid(p).
-        p is the model's probability for that car right now. limit: the worst price per share you accept.
-        -> the trade record."""
+    def trade(self, user, mid, car, side, coins=None, shares=None, limit=None):
+        """Buy `coins` worth (or a number of `shares`) of a car, or sell `shares` ("all"), against the market maker.
+        The price moves with every trade. limit: the worst average price per share you accept. -> the trade record."""
         with self.lock:
             m = self.markets.get(mid)
             if not m:
@@ -259,29 +328,27 @@ class Markets:
                 raise TradeError("that car isn't in this market", 400)
             w = self.wallet(user)
             pos = m["pos"].setdefault(user, {}).setdefault(car, {"sh": 0.0, "cost": 0.0, "rz": 0.0})
-            p = max(0.0, min(1.0, float(p)))
-            o["p"] = round(p, 6)
+            q, b = m["q"], m["b"]
             if side == "buy":
-                if p <= 0.0:
+                if o.get("out"):
                     raise TradeError("that car can't win any more", 409)
-                price = ask_price(p)
-                if limit is not None and price > float(limit) + 1e-9:
-                    raise TradeError("the price moved to %d¢; try again" % round(price * 100), 409)
                 if coins is None and shares is not None:
-                    coins = float(shares) * price
+                    sh = float(shares)
+                    coins = lmsr_coins_for_sell(dict(q, **{car: q[car] + sh}), b, car, sh)
                 coins = round(float(coins or 0), 2)
                 if coins < MIN_TRADE:
                     raise TradeError("spend at least %d coin" % MIN_TRADE)
                 if coins > w["cash"] + 1e-9:
                     raise TradeError("you only have %d coins" % int(w["cash"]))
-                sh = coins / price
+                sh = lmsr_shares_for(q, b, car, coins)
+                price = coins / sh
+                if limit is not None and price > float(limit) + 1e-9:
+                    raise TradeError("the price moved to %s¢; try again" % _cents(price), 409)
+                q[car] += sh
                 w["cash"] = round(w["cash"] - coins, 6)
                 pos["sh"] += sh
                 pos["cost"] += coins
             elif side == "sell":
-                price = bid_price(p)
-                if limit is not None and price < float(limit) - 1e-9:
-                    raise TradeError("the price moved to %d¢; try again" % round(price * 100), 409)
                 held = pos["sh"]
                 sh = held if shares in ("all", None) else float(shares)
                 if held <= 1e-9:
@@ -289,21 +356,51 @@ class Markets:
                 if sh <= 0 or sh > held + 1e-6:
                     raise TradeError("you hold %.1f shares" % held)
                 sh = min(sh, held)
-                coins = round(sh * price, 2)
+                coins = round(lmsr_coins_for_sell(q, b, car, sh), 2)
+                price = coins / sh if sh else 0.0
+                if limit is not None and price < float(limit) - 1e-9:
+                    raise TradeError("the price moved to %s¢; try again" % _cents(price), 409)
                 basis = pos["cost"] if sh >= held - 1e-9 else pos["cost"] * sh / held
                 pos["rz"] = pos.get("rz", 0.0) + coins - basis          # realised profit on what was sold
                 pos["cost"] -= basis
                 pos["sh"] = 0.0 if sh >= held - 1e-9 else held - sh
+                q[car] -= sh
                 w["cash"] = round(w["cash"] + coins, 6)
             else:
                 raise TradeError("side must be buy or sell")
+            self._reprice(m)
             m["volume"] = round(m["volume"] + coins, 2)
             m["trades"] += 1
             rec = {"t": round(self.clock(), 2), "user": user, "market": mid, "car": car, "side": side,
-                   "shares": round(sh, 4), "price": round(price, 4), "coins": coins, "p": round(p, 4)}
+                   "shares": round(sh, 4), "price": round(price, 4), "coins": coins, "p": round(o["p"], 4)}
             self._log(rec)
             self.recent.append(rec)
             del self.recent[:-60]
+            self.save()
+            return rec
+
+    def transfer(self, src, dst, coins, users=None):
+        """Send coins from one player's wallet to another's. users: the accounts that exist (dst must be one)."""
+        with self.lock:
+            try:
+                coins = round(float(coins), 2)
+            except (TypeError, ValueError):
+                raise TradeError("amount must be a number")
+            if not coins >= MIN_TRANSFER:
+                raise TradeError("send at least %d coin" % MIN_TRANSFER)
+            dst = str(dst or "").strip().lower()
+            if users is not None and dst not in users:
+                raise TradeError("no such player", 404)
+            if dst == src:
+                raise TradeError("that's you")
+            w = self.wallet(src)
+            if coins > w["cash"] + 1e-9:
+                raise TradeError("you only have %d coins" % int(w["cash"]))
+            w["cash"] = round(w["cash"] - coins, 6)
+            d = self.wallet(dst)
+            d["cash"] = round(d["cash"] + coins, 6)
+            rec = {"t": round(self.clock(), 2), "user": src, "to": dst, "coins": coins}
+            self._log(dict(rec, transfer=True))
             self.save()
             return rec
 
@@ -311,7 +408,8 @@ class Markets:
     def public(self, m, user=None, hist=False):
         out = {k: m[k] for k in ("id", "kind", "race_id", "title", "status", "opened_at", "closed_at", "settled_at",
                                  "winner", "volume", "trades", "info")}
-        out["outcomes"] = [dict(o, ask=round(ask_price(o["p"]), 4), bid=round(bid_price(o["p"]), 4),
+        out["b"] = m.get("b", LIQUIDITY)
+        out["outcomes"] = [dict(o, ask=round(ask_price(o["p"]), 4), bid=round(bid_price(o["p"]), 4), q=round(m["q"].get(o["car"], 0.0), 4),
                                 holders=sum(1 for u in m["pos"].values() if (u.get(o["car"]) or {}).get("sh", 0) > 1e-9))
                            for o in sorted(m["outcomes"].values(), key=lambda o: -o["p"])]
         if user:
@@ -341,7 +439,7 @@ class Markets:
                     if m["status"] in ("open", "closed"):
                         if p["sh"] <= 1e-9:
                             continue
-                        row.update(p=o.get("p", 0.0), value=round(p["sh"] * bid_price(o.get("p", 0.0)), 2),
+                        row.update(p=o.get("p", 0.0), value=round(self.sell_value(m, car, p["sh"]), 2),
                                    if_wins=round(p["sh"], 2))
                         open_pos.append(row)
                     elif p.get("result") is not None:

@@ -3,7 +3,6 @@
 // and on phones the top-3 strip plus a bottom sheet.
 import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { want, api } from "../net.js";
-import { loadModels, marketProbs } from "../winprob.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
@@ -354,13 +353,12 @@ export async function mount(el) {
     paintSoundBtn(mtop.querySelector("[data-snd]"));
   }
 
-  // ---------------------------------------------------------------- win chance (the markets' model, run here)
+  // ---------------------------------------------------------------- win chance (the markets' trader-set prices)
   const oddsEl = $("odds");
-  let mkts = [], models = null, tOdds = 0, lastPh = null;
+  let mkts = [], tOdds = 0, lastPh = null;
   const loadMk = () => api("/api/markets").then((r) => { mkts = r.markets || []; }).catch(() => {});
-  loadModels().then((m) => { models = m; });
   loadMk();
-  const mkIv = setInterval(() => { if (!document.hidden) loadMk(); }, 60000);
+  const mkIv = setInterval(() => { if (!document.hidden) loadMk(); }, 15000);
   function paintOdds() {
     const s = S.latest, ph = phase(s), now = performance.now();
     if (now - tOdds < 900) return; tOdds = now;
@@ -368,12 +366,11 @@ export async function mount(el) {
     const open = mkts.filter((m) => m.status === "open");
     const m = (ph === "quali" && open.find((x) => x.kind === "pole")) || open.find((x) => x.kind === "race");   // pole during quali
     let html = "";
-    if (m && s && models) {
-      const entries = m.outcomes.map((o) => ({ name: o.car, owner: o.owner, api: o.api }));
-      const p = marketProbs(models, m.kind, ph, s, entries, m.info.ratings, m.info.L);
+    if (m && s) {
+      const p = Object.fromEntries(m.outcomes.map((o) => [o.car, o.p]));
       const color = Object.fromEntries(m.outcomes.map((o) => [o.car, o.color]));
       const top = Object.entries(p).sort((a, b) => b[1] - a[1]).slice(0, 3);
-      if (top.length) html = `<div class="od__h"><span class="label">${m.kind === "pole" ? "Pole chance" : "Win chance"}</span><span class="chip chip--live">LIVE</span></div>`
+      if (top.length) html = `<div class="od__h"><span class="label">${m.kind === "pole" ? "Fastest in qualifying" : "Win chance"}</span><span class="chip chip--live">LIVE</span></div>`
         + top.map(([car, v]) => { const [o, n] = carParts(car); const pc = v > 0 && v < 0.005 ? "<1" : Math.round(v * 100);
           return `<div style="${C.teamStyle(color[car])}"><div class="od__r"><i class="tick"></i><span>${esc(o)}${multiCar() && n ? ` <span class="muted">${esc(n)}</span>` : ""}</span><b>${pc}%</b></div><div class="od__bar"><i style="width:${(v * 100).toFixed(1)}%"></i></div></div>`; }).join("")
         + `<div class="od__f">Trade it on Markets →</div>`;
