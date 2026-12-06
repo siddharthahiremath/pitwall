@@ -2,8 +2,10 @@
 // Only what the browser receives and renders changes; the simulation runs on the server and is the same for everyone.
 //
 // Auto watches the feed itself:
-//   delay   how far frames arrive behind the pace the race clock says they were sent at (a queue building up on a
-//           slow link), estimated per frame as D = max(0, D + arrival gap - sim-time gap / speed)
+//   delay   a queue building up on a slow link: each state carries the server's wall clock when it was made
+//           ("now"), so arrival - now is the one-way latency plus a constant clock offset. The delay is that minus its
+//           minimum over the last 20 s. It uses no sim time, so a server that falls behind its speed (s.rate < s.speed)
+//           or a physics stall can't look like a slow link, and a one-off step leaves the window after 20 s.
 //   late    position frames that arrive much later than their interval (dropped or stalled)
 //   poll    round-trip time of /api/snapshot when the socket isn't available
 //   hint    navigator.connection (Data Saver, 2G, a tiny downlink) where the browser has it
@@ -29,7 +31,9 @@ export function hintBad() {
 }
 
 // ---------------------------------------------------------------- measurements
-let D = 0, lastA = 0, lastT = 0, rtt = 0, lastFrameAt = 0;
+const WINDOW = 20;   // s of state latencies the delay is measured against
+let D = 0, lastA = 0, rtt = 0, lastFrameAt = 0;
+let lags = [];       // [arrival s, arrival - server now] for the states of the last WINDOW s
 let sec = { frames: 0, late: 0, bytes: 0 };
 const hist = [];   // the last 10 seconds of {frames, late, bytes}
 
@@ -37,15 +41,21 @@ const hist = [];   // the last 10 seconds of {frames, late, bytes}
 export function noteFrame(bytes, t, interval) {
   sec.bytes += bytes;
   if (t == null) return;
-  const a = performance.now() / 1000, rate = S.clock.rate;
+  const a = performance.now() / 1000;
   lastFrameAt = a;
   sec.frames++;
-  if (lastA && t > lastT && rate > 0) {
-    const gap = a - lastA;
-    D = Math.min(30, Math.max(0, D + gap - (t - lastT) / rate));
-    if (gap > Math.max(2.2 * interval, interval + 0.5)) sec.late++;
-  }
-  lastA = a; lastT = t;
+  if (lastA && a - lastA > Math.max(2.2 * interval, interval + 0.5)) sec.late++;
+  lastA = a;
+}
+/** A decoded state: when its message arrived (performance.now() s) and the server's wall clock in it (s.now, epoch s). */
+export function noteState(at, serverNow) {
+  if (!(serverNow > 0)) return;   // an older server without "now": no delay estimate, the other signals still work
+  const o = at - serverNow;
+  lags.push([at, o]);
+  while (lags.length > 1 && lags[0][0] < at - WINDOW) lags.shift();
+  let m = o;
+  for (const l of lags) if (l[1] < m) m = l[1];
+  D = Math.min(30, o - m);
 }
 /** A polled /api/snapshot: its round-trip time (s) and size. */
 export function notePoll(secs, bytes) {
@@ -54,7 +64,7 @@ export function notePoll(secs, bytes) {
   sec.frames++;
 }
 /** A new connection: the old one's backlog says nothing about this one. */
-export function resetQuality() { D = 0; lastA = 0; lastT = 0; rtt = 0; lastFrameAt = 0; }
+export function resetQuality() { D = 0; lastA = 0; rtt = 0; lastFrameAt = 0; lags = []; }
 
 // ---------------------------------------------------------------- decision
 let badRun = 0, goodRun = 0, changedAt = 0;
@@ -78,7 +88,7 @@ function judge() {
   function set(q) { detected = q; changedAt = now; badRun = goodRun = 0; S.net.detected = q; apply(); }
 }
 setInterval(() => { if (!document.hidden) judge(); }, 1000);
-document.addEventListener("visibilitychange", () => { lastA = 0; lastFrameAt = 0; });   // background tabs throttle timers
+document.addEventListener("visibilitychange", () => { lastA = 0; lastFrameAt = 0; lags = []; D = 0; });   // background tabs throttle timers
 if (conn && conn.addEventListener) conn.addEventListener("change", () => { if (hintBad() && detected === "high") { detected = "low"; S.net.detected = "low"; apply(); } });
 
 function apply() {

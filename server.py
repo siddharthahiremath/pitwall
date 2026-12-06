@@ -69,6 +69,7 @@ SLOW_DT = 1.0       # ...and the full compressed state once a second
 FAST_HZ_LOW = 2     # opted-in viewers on a bad connection (q=low): positions 2x/s, the state every SLOW_DT_LOW
 SLOW_DT_LOW = 2.0
 FAST_HZ_IDLE = 1    # opted-in pages that show no cars moving (view=none): standings, schedule, markets
+PROFILE_GAP = 0.5   # s: a v4 socket that switches views gets the new view's state this soon, never more often
 
 # ---------------- car physics parameters (also handed to bots) ----------------
 P = {
@@ -3346,24 +3347,34 @@ class Handler(BaseHTTPRequestHandler):
             # one deflate stream per socket, so each state compresses against the previous ones (~7x smaller)
             z = zlib.compressobj(6, zlib.DEFLATED, -15) if ver >= 4 else None
             hz = FAST_HZ_V4 if ver >= 4 else FAST_HZ
-            seq, next_slow, prof = SPARK_SEQ[0], 0.0, who["prof"]
+            seq, prof = SPARK_SEQ[0], who["prof"]
+            next_slow = next_fast = 0.0
+            last_slow, pending = -PROFILE_GAP, False
             while not closed.is_set():
-                if who["prof"] is not prof:   # the viewer switched views or quality: a state for it right away
-                    prof, next_slow = who["prof"], 0.0
+                if who["prof"] != prof:   # the viewer switched views or quality: a state for it soon, but at most one
+                    pending = True        # per PROFILE_GAP however often it switches (each costs a full state)
+                    next_slow = min(next_slow, last_slow + PROFILE_GAP)
+                prof = who["prof"]
                 plan = feed_plan(prof) if prof else None
                 now = time.monotonic()
-                if now >= next_slow:
+                fast_due = now >= next_fast
+                if now + 0.005 >= next_slow and (fast_due or pending):   # (5 ms: float sums of 1/hz never skip a tick)
                     body, last_ev = slow_frame(last_ev, z, plan)
                     send(body, 0x2)
+                    last_slow, pending = now, False
                     next_slow = now + (plan["slow"] if plan else SLOW_DT)
-                if plan:
-                    tail, seq = fast_tail(seq, who["sel"] if plan["lidar"] else None, plan["sparks"])
-                    send(fast_frame(ver, plan["lean"]) + tail, 0x2)
-                else:
-                    tail, seq = fast_tail(seq, who["sel"])
-                    send(fast_frame(ver) + tail, 0x2)
-                who["wake"].wait(1.0 / (plan["hz"] if plan else hz))
-                who["wake"].clear()
+                if fast_due:   # positions keep their own pace: a wake never adds a frame inside the 1/hz interval
+                    if plan:
+                        tail, seq = fast_tail(seq, who["sel"] if plan["lidar"] else None, plan["sparks"])
+                        send(fast_frame(ver, plan["lean"]) + tail, 0x2)
+                    else:
+                        tail, seq = fast_tail(seq, who["sel"])
+                        send(fast_frame(ver) + tail, 0x2)
+                    next_fast = now + 1.0 / (plan["hz"] if plan else hz)
+                wait = (min(next_fast, next_slow) if pending else next_fast) - time.monotonic()
+                if wait > 0:
+                    who["wake"].wait(wait)
+                    who["wake"].clear()
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         closed.set()
@@ -3448,7 +3459,7 @@ def feed_plan(prof):
     return {"hz": FAST_HZ_IDLE if prof["view"] == "none" else FAST_HZ_LOW if low else FAST_HZ_V4,
             "slow": SLOW_DT_LOW if low else SLOW_DT,
             "lean": not scene,                                   # type 5 position records instead of type 3
-            "sparks": (12 if low else 40) if scene else 0,       # per frame; only the 3D effects and the sound use them
+            "sparks": 0 if prof["view"] == "none" and not prof["snd"] else 12 if low else 40,   # per frame; the map, the 3D effects and the sound all use them
             "lidar": prof["view"] == "map" and not low,          # only the map draws it
             "drop": NO_READER_KEYS + (() if scene else SCENE_KEYS)}
 

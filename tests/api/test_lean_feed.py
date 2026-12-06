@@ -149,13 +149,14 @@ def test_feed_plans():
     assert full["hz"] == S.FAST_HZ_V4 and full["slow"] == S.SLOW_DT and not full["lean"] and full["sparks"] == 40
     assert not full["lidar"] and not SCENE & set(full["drop"])
     m = plan(view="map")
-    assert m["lean"] and m["sparks"] == 0 and m["lidar"] and SCENE <= set(m["drop"])
+    assert m["lean"] and m["sparks"] == 40 and m["lidar"] and SCENE <= set(m["drop"])   # the map draws sparks too
     ms = plan(view="map", snd=True)                     # the sound plays on the map too: it needs the scene detail
     assert not ms["lean"] and ms["sparks"] and not SCENE & set(ms["drop"])
     lo = plan(view="map", q="low")
     assert lo["hz"] == S.FAST_HZ_LOW < S.FAST_HZ_V4 and lo["slow"] > S.SLOW_DT and not lo["lidar"]
-    assert plan(q="low")["sparks"] == 12
-    assert plan(view="none")["hz"] == S.FAST_HZ_IDLE
+    assert plan(q="low")["sparks"] == 12 and lo["sparks"] == 12
+    assert plan(view="none")["hz"] == S.FAST_HZ_IDLE and plan(view="none")["sparks"] == 0   # no cars on screen
+    assert plan(view="none", snd=True)["sparks"] == 40                                        # but the sound hears them
     for p in (full, m, ms, lo):
         assert NO_READER <= set(p["drop"]) and not MAP_NEEDS & set(p["drop"])
 
@@ -302,3 +303,124 @@ def test_snapshot_default_unchanged_and_opt_in_lean(http):
     kc = set(lean["cars"][0])
     assert {"x", "y", "h", "v", "thr", "brk"} <= kc and not SCENE & kc and not NO_READER & kc and "sparks" not in lean
     assert b'": ' not in raw2 and len(raw2) < 0.65 * len(raw)
+
+
+def test_ws_map_viewer_gets_sparks(http, field):
+    """The 2D map draws collision sparks (map2d.js drawSparks): a lean map feed must still carry them."""
+    s, f = ws_open(http, "v=4&view=map&q=high&snd=0")
+    try:
+        ws_read(f, 0.3)
+        with S.SIM.lock:
+            S.SIM.sparks.extend({"x": 10.0 + i, "y": 2.0, "p": 0.8} for i in range(5))
+        S._FAST[0] = 0.0
+        got = [decode_fast(p) for op, p, _ in ws_read(f, 0.6) if op == 2 and p[0] in (1, 3, 5)]
+        assert {t for t, *_ in got} == {5} and sum(len(sp) for _, _, _, sp, _ in got) == 5
+    finally:
+        s.close()
+
+
+def test_ws_view_toggle_spam_is_rate_limited(http):
+    """A socket that flips its view as fast as it can gets at most one extra state per PROFILE_GAP and positions at
+    their normal rate, not a state + position frame per message."""
+    s, f = ws_open(http, "v=4&view=map&q=high&snd=0")
+    try:
+        ws_read(f, 0.3)
+        stop = threading.Event()
+
+        def spam():
+            k = 0
+            while not stop.is_set() and k < 100:
+                ws_send(s, {"view": "3d" if k % 2 == 0 else "map", "q": "low" if k % 3 == 0 else "high"})
+                k += 1
+                time.sleep(0.01)
+        th = threading.Thread(target=spam)
+        th.start()
+        fr = ws_read(f, 1.2)
+        stop.set()
+        th.join()
+        n_state = sum(1 for op, p, _ in fr if op == 2 and p[0] in (2, 4))
+        n_fast = len(fast_types(fr))
+        assert n_state <= 1.2 / S.PROFILE_GAP + 1, n_state
+        assert n_fast <= 1.2 * S.FAST_HZ_V4 + 2, n_fast
+        assert sum(b for *_, b in fr) < 40000
+    finally:
+        s.close()
+
+
+def test_ws_v4_states_carry_the_server_clock(http):
+    """js/quality.js measures the feed's queueing delay from the wall clock each state was made at (s.now)."""
+    fr = frames(http, "v=4&view=map&q=high&snd=0", 1.2)
+    st = states(fr)
+    assert st and all(abs(x["now"] - time.time()) < 5 for x in st)
+
+
+# ---------------------------------------------------------------- client: js/quality.js in node
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+QUALITY_JS = r"""
+let nowMs = 0; const timers = [];
+globalThis.performance = { now: () => nowMs };
+globalThis.document = { hidden: false, addEventListener() {} };
+globalThis.window = globalThis; globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.setInterval = (f, ms) => { timers.push({ f, ms, next: ms }); return timers.length; };
+const root = process.argv[1];
+const { S } = await import(root + "/static/js/store.js");
+S.conn = "live";
+let q, fresh = 0;
+// One scenario: positions at HZ, a state every second, for `secs` of wall time. ratio(t): sim seconds per wall
+// second the server achieves; queue(w): extra one-way delay (s) of whatever the server sends at wall time w;
+// stall(w): true while the server's loop is stuck (nothing sent).
+async function run({ secs, nominal = 1, ratio = () => 1, queue = () => 0, stall = () => false }) {
+  timers.length = 0; nowMs = 0; S.clock.rate = nominal;
+  q = await import(root + "/static/js/quality.js?" + ++fresh);   // a fresh module: nothing carried over
+  q.setQualityPref("auto");
+  const HZ = 5, epoch = 1.8e9, base = 0.05; let simT = 100, firstLow = null, maxD = 0;
+  const msgs = [];   // [arrival s, kind, payload]
+  for (let w = 0; w < secs; w += 1 / HZ) {
+    simT += ratio(w) * nominal / HZ;
+    if (stall(w)) continue;
+    msgs.push([w + base + queue(w), "fast", simT]);
+    if (Math.abs(w - Math.round(w)) < 1e-6) msgs.push([w + base + queue(w) + 0.001, "state", epoch + w]);
+  }
+  for (let w = 0; w < secs; w += 0.1) msgs.push([w, "tick", 0]);   // the clock runs on with nothing arriving
+  msgs.sort((a, b) => a[0] - b[0]);
+  for (const [at, kind, v] of msgs) {
+    nowMs = at * 1000;
+    for (const t of timers) while (nowMs >= t.next) { t.f(); t.next += t.ms; }
+    if (kind === "fast") q.noteFrame(900, v, 1 / HZ); else if (kind === "state") q.noteState(at, v);
+    maxD = Math.max(maxD, S.net.delay);
+    if (S.quality === "low" && firstLow == null) firstLow = at;
+  }
+  return { quality: S.quality, firstLow, maxD };
+}
+// a 350 ms server stall (the physics loop holding the GIL): what it would have sent goes out late, all at once
+const hiccup = (w) => { for (let s = 20; s < 600; s += 20) if (w >= s && w < s + 0.35) return s + 0.35 - w; return 0; };
+const out = {
+  slow_sim: await run({ secs: 120, ratio: () => 0.9 }),
+  slow_sim_97: await run({ secs: 120, ratio: () => 0.97 }),
+  sped_up_lagging: await run({ secs: 60, nominal: 8, ratio: () => 3.7 / 8 }),
+  periodic_lag: await run({ secs: 600, ratio: (w) => (w % 60 < 1 ? 0.6 : 1) }),
+  hiccups: await run({ secs: 600, queue: hiccup, ratio: (w) => (hiccup(w) ? 0 : 1) }),
+  slow_link: await run({ secs: 30, queue: (w) => (w > 5 ? (w - 5) * 0.4 : 0) }),
+  dead_link: await run({ secs: 30, stall: (w) => w > 5 }),
+};
+console.log(JSON.stringify(out));
+"""
+
+
+def test_quality_auto_ignores_server_lag_but_catches_slow_links():
+    """Auto must judge the LINK: a server whose sim falls behind its speed (rate < speed), periodic lag or
+    physics stalls on a perfect network keep High; a growing queue or a dead feed go Low within seconds."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, "--input-type=module", "-e", QUALITY_JS, ROOT], capture_output=True, text=True,
+                       timeout=120, cwd=ROOT)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    for k in ("slow_sim", "slow_sim_97", "sped_up_lagging", "periodic_lag", "hiccups"):
+        assert out[k]["quality"] == "high" and out[k]["firstLow"] is None and out[k]["maxD"] < 0.5, (k, out[k])
+    assert out["hiccups"]["maxD"] > 0.2                # the stalls were seen, and forgotten
+    assert out["slow_link"]["quality"] == "low" and 7 < out["slow_link"]["firstLow"] < 15, out["slow_link"]
+    assert out["dead_link"]["quality"] == "low" and 8 < out["dead_link"]["firstLow"] < 15, out["dead_link"]

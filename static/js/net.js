@@ -12,11 +12,12 @@
 //           brk, v3 flags). Only sent to a viewer that said it shows the map with the sound off (below).
 // A server that doesn't know the asked version answers with plain JSON text; we then step down a version.
 // What this viewer shows, on the URL (&view=3d|map|none&q=high|low&snd=0|1) and then as {"view","q","snd"} socket
-// messages when it changes: the server then sends only what that view draws (no 3D-only fields, no sparks, no lidar
-// outside the map, lean records for the map; fewer frames on a bad connection: js/quality.js). Older servers ignore it.
+// messages when it changes: the server then sends only what that view draws (no 3D-only fields, no sparks on pages
+// without moving cars, no lidar outside the map, lean records for the map; fewer frames on a bad connection:
+// js/quality.js). Older servers ignore it.
 // Bandwidth is what the host bills: hidden tabs stop streaming after 15 s, idle visible tabs after 30 min.
 import { S, emit, on, ingest, setTrack, local } from "./store.js";
-import { noteFrame, notePoll, resetQuality } from "./quality.js";
+import { noteFrame, noteState, notePoll, resetQuality } from "./quality.js";
 
 // ---------------------------------------------------------------- REST
 export async function resolveApi() {
@@ -174,14 +175,15 @@ function onFull(s) {   // a complete state (polling, JSON socket, or a type-2 fr
 
 function onBinary(buf, sock) {
   const dv = new DataView(buf), type = dv.getUint8(0);
+  const at = performance.now() / 1000;   // when the state arrived, before any decoding: the feed's latency (quality.js)
   if (type === 2) {
-    slowQ = slowQ.then(() => inflateJSON(buf.slice(1))).then((s) => onState(s, sock)).catch(() => {});
+    slowQ = slowQ.then(() => inflateJSON(buf.slice(1))).then((s) => { noteState(at, s.now); onState(s, sock); }).catch(() => {});
     return;
   }
   if (type === 4) {
     if (!sock.pwInflate) sock.pwInflate = streamInflater();
     const inflate = sock.pwInflate;
-    slowQ = slowQ.then(() => inflate(buf.slice(1))).then((s) => { if (ws === sock) onState(s, sock); }).catch(() => {});
+    slowQ = slowQ.then(() => inflate(buf.slice(1))).then((s) => { if (ws === sock) { noteState(at, s.now); onState(s, sock); } }).catch(() => {});
     return;
   }
   if ((type !== 1 && type !== 3 && type !== 5) || !slow) return;
