@@ -9,7 +9,8 @@
 //   type 4: v4 state: ONE deflate-raw stream per socket, each state newline-terminated JSON without the fast-frame
 //           keys (x,y,h,v,thr,brk,str); v4 sends type 3 positions 5x/s instead of 10x/s.
 //   type 5: lean positions for the 2D map: type 1 header, then n x <HhhHhbBB> (13 B: id, x/y in dm, h, v, thr,
-//           brk, v3 flags). Only sent to a viewer that said it shows the map with the sound off (below).
+//           brk, v3 flags). Only sent to a viewer that said it shows the map or no cars (below); battery and ERS
+//           power then come with the state.
 // A server that doesn't know the asked version answers with plain JSON text; we then step down a version.
 // What this viewer shows, on the URL (&view=3d|map|none&q=high|low&snd=0|1) and then as {"view","q","snd"} socket
 // messages when it changes: the server then sends only what that view draws (no 3D-only fields, no sparks on pages

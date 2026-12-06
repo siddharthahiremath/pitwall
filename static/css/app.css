@@ -237,6 +237,10 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
   .bc__center { top: 34%; width: calc(100vw - 24px); }
   .bc__next { min-width: 0; }
   .bc__mtop { display: flex; position: absolute; right: max(12px, env(safe-area-inset-right, 0px)); top: calc(max(12px, env(safe-area-inset-top, 0px)) + 48px); height: 36px; align-items: center; gap: 10px; padding: 0 10px; font-size: var(--fs-13); font-weight: var(--fw-semi); }
+  /* the view and quality buttons: wrap onto a second row rather than run under the top-3 strip (210px, left) */
+  .bc__mtop { flex-wrap: wrap; justify-content: flex-end; height: auto; min-height: 36px; gap: 0 6px; max-width: calc(100vw - 246px); }
+  .bc__mtop > * { line-height: 36px; }
+  .bc__mtop > button { line-height: normal; }
   .bc__mtop:empty { display: none; }
   .bc__sheet { display: flex; height: 70dvh; transform: translateY(calc(70dvh - 172px - env(safe-area-inset-bottom, 0px))); }
   .bc__sheet.is-open { transform: none; }

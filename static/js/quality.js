@@ -8,14 +8,18 @@
 //           or a physics stall can't look like a slow link, and a one-off step leaves the window after 20 s.
 //   late    position frames that arrive much later than their interval (dropped or stalled)
 //   poll    round-trip time of /api/snapshot when the socket isn't available
-//   hint    navigator.connection (Data Saver, 2G, a tiny downlink) where the browser has it
+//   hint    navigator.connection (Data Saver, a 2G-class effectiveType, rtt > 1.5 s) where the browser has it
 // It drops to Low after a few bad seconds and only climbs back after half a minute of good ones (hysteresis).
+// A link that carries Low but not High would otherwise flip back and forth once a minute: each time High fails again
+// within BOUNCE_MS of being tried, the wait before the next try doubles (1, 2, 4, 8 min, up to 16); ten steady
+// minutes on High forget it.
 // The viewer can pin High or Low instead (the button next to the cameras); the choice is kept in localStorage.
 import { S, emit, local } from "./store.js";
 
 export const PREFS = ["auto", "high", "low"];
 const KEY = "pw_quality";
 const BAD_SECS = 4, GOOD_SECS = 30, MIN_HOLD_MS = 60000;
+const BOUNCE_MS = 45000, MAX_HOLD_MS = 16 * 60000, STEADY_MS = 10 * 60000;
 const conn = typeof navigator !== "undefined" ? navigator.connection || null : null;
 
 const stored = local.get(KEY);
@@ -24,10 +28,11 @@ let detected = hintBad() ? "low" : "high";
 S.quality = S.qualityPref === "auto" ? detected : S.qualityPref;
 S.net = { delay: 0, late: 0, kbps: 0, rtt: 0, detected };
 
-/** The browser's own guess: Data Saver on, a 2G-class link, or next to no downlink. */
+/** The browser's own guess: Data Saver on, or a 2G-class link (effectiveType already folds in a tiny downlink).
+ *  downlink alone isn't used: some browsers report a token value (0.05 Mbit/s next to "4g"), and High needs ~0.03. */
 export function hintBad() {
   if (!conn) return false;
-  return !!conn.saveData || /2g$/.test(conn.effectiveType || "") || (conn.downlink > 0 && conn.downlink < 0.25) || conn.rtt > 1500;
+  return !!conn.saveData || /2g$/.test(conn.effectiveType || "") || conn.rtt > 1500;
 }
 
 // ---------------------------------------------------------------- measurements
@@ -67,7 +72,7 @@ export function notePoll(secs, bytes) {
 export function resetQuality() { D = 0; lastA = 0; rtt = 0; lastFrameAt = 0; lags = []; }
 
 // ---------------------------------------------------------------- decision
-let badRun = 0, goodRun = 0, changedAt = 0;
+let badRun = 0, goodRun = 0, changedAt = 0, hold = MIN_HOLD_MS;
 function judge() {
   hist.push(sec); if (hist.length > 10) hist.shift();
   sec = { frames: 0, late: 0, bytes: 0 };
@@ -83,13 +88,17 @@ function judge() {
   badRun = bad ? badRun + 1 : 0;
   goodRun = good ? goodRun + 1 : 0;
   const now = performance.now();
-  if (detected === "high" && badRun >= BAD_SECS) set("low");
-  else if (detected === "low" && goodRun >= GOOD_SECS && now - changedAt > MIN_HOLD_MS) set("high");
+  if (detected === "high" && changedAt && now - changedAt > STEADY_MS) hold = MIN_HOLD_MS;   // High has held: forget the bounces
+  if (detected === "high" && badRun >= BAD_SECS) {
+    if (changedAt && now - changedAt < BOUNCE_MS) hold = Math.min(MAX_HOLD_MS, hold * 2);   // High didn't last: wait longer next time
+    set("low");
+  } else if (detected === "low" && goodRun >= GOOD_SECS && now - changedAt > hold) set("high");
+  S.net.hold = hold;
   function set(q) { detected = q; changedAt = now; badRun = goodRun = 0; S.net.detected = q; apply(); }
 }
 setInterval(() => { if (!document.hidden) judge(); }, 1000);
 document.addEventListener("visibilitychange", () => { lastA = 0; lastFrameAt = 0; lags = []; D = 0; });   // background tabs throttle timers
-if (conn && conn.addEventListener) conn.addEventListener("change", () => { if (hintBad() && detected === "high") { detected = "low"; S.net.detected = "low"; apply(); } });
+if (conn && conn.addEventListener) conn.addEventListener("change", () => { if (hintBad() && detected === "high") { detected = "low"; changedAt = performance.now(); badRun = goodRun = 0; S.net.detected = "low"; apply(); } });
 
 function apply() {
   const q = S.qualityPref === "auto" ? detected : S.qualityPref;

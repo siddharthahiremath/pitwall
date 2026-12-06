@@ -20,27 +20,37 @@ const ROW_H = 24;
 export async function mount(el) {
   const release = want();
   const subs = [];
-  // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only if asked for
+  // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only when the
+  // viewer asks for it (a camera, or the Map/3D button on phones) or the connection recovers to High
   const lazy3d = S.quality === "low";
-  let v3 = lazy3d ? null : await v3ready(), no3d = !lazy3d && !v3, gone = false;
+  let v3 = lazy3d ? null : await v3ready(), no3d = !lazy3d && !v3, gone = false, loading3d = false;
   document.getElementById("stage").hidden = false;
-  let cam = "auto";
-  // the server sends only what this view draws; the engines need the scene detail too, but only while they're audible
+  let cam = "auto", last3d = "auto", userMap = false, topReady = false;   // userMap: the viewer picked the map (vs. a Low start)
+  // the server sends only what this view draws (the sound adds just what the engines read: server.py feed_plan)
   const tellFeed = () => setView(cam === "map" ? "map" : "3d", soundState().playing);
-  const setCamMode = async (k) => {
+  const setCamMode = async (k, byUser = false) => {
+    if (byUser) userMap = k === "map";
     if (k !== "map" && !v3 && !no3d) {
+      loading3d = true; repaintTop();
       v3 = await v3ready();
+      loading3d = false;
       if (gone) return;
       if (v3) setSoundView(v3); else no3d = true;
+      if (byUser ? userMap : userMap || S.quality === "low") { repaintTop(); return; }   // changed its mind meanwhile
     }
     if (k !== "map" && !v3) k = "map";
+    if (k !== "map") last3d = k;
     if (k !== cam) act("cam", { mode: k });
     cam = k;
     if (k === "map") { v3 && v3.set3d(false); setMap(true); }
     else { setMap(false); if (v3) { v3.set3d(true); v3.setCam(k); } }
     camBar.querySelectorAll("[data-cam]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cam === k)));
     tellFeed();
+    repaintTop();
   };
+  const repaintTop = () => { if (topReady) paintMobileTop(); };   // the phone top bar is built further down
+  // a Low start put this viewer on the map; once the connection is good enough for High, give it the broadcast back
+  const upgrade3d = () => { if (S.quality === "high" && cam === "map" && !userMap && !no3d && !loading3d) setCamMode(last3d); };
 
   el.innerHTML = `<div class="bc">
     <div class="bc__scrim"></div>
@@ -63,7 +73,7 @@ export async function mount(el) {
     if (e.target.closest("[data-lock]")) return toggleLock();
     if (e.target.closest("[data-snd]")) return toggleSoundPanel(sndBtn, el);
     if (e.target.closest("[data-q]")) return cycleQuality();
-    const b = e.target.closest("[data-cam]"); if (b) setCamMode(b.dataset.cam);
+    const b = e.target.closest("[data-cam]"); if (b) setCamMode(b.dataset.cam, true);
   });
   // stream quality: Auto (measured, js/quality.js) / High / Low. Low = fewer, leaner frames and a lighter 3D picture
   const qBtn = camBar.querySelector("[data-q]");
@@ -78,7 +88,7 @@ export async function mount(el) {
       + ` Low sends fewer, smaller updates and draws a lighter 3D picture; the race itself is the same.`
       + (n.kbps ? ` Now ${n.kbps.toFixed(0)} kbit/s, ${(n.delay * 1000).toFixed(0)} ms behind.` : "");
   }
-  subs.push(on("quality", () => { paintQuality(qBtn); paintMobileTop(); }));
+  subs.push(on("quality", () => { paintQuality(qBtn); paintMobileTop(); upgrade3d(); }));
   // sound (js/sound): engines, battery, effects and music while this page is open; the button opens its mixer
   const sndBtn = camBar.querySelector("[data-snd]");
   const detachSound = attachSound(v3);
@@ -367,9 +377,11 @@ export async function mount(el) {
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
+  topReady = true;
   mtop.addEventListener("click", (e) => {
     if (e.target.closest("[data-lock]")) { toggleLock(); paintMobileTop(); }
     if (e.target.closest("[data-q]")) cycleQuality();
+    if (e.target.closest("[data-view]") && !loading3d) setCamMode(cam === "map" ? last3d : "map", true);
     const sb = e.target.closest("[data-snd]"); if (sb) toggleSoundPanel(sb, el);
   });
   function paintMobileTop() {
@@ -379,7 +391,9 @@ export async function mount(el) {
     const lk = S.locked != null ? `<button class="bc__mlock" data-lock aria-label="Unlock the camera">${lockHTML(true)}</button>` : "";
     const snd = `<button class="bc__msnd" data-snd aria-haspopup="dialog"></button>`;   // painted in place: re-rendering it mid-tap would eat the tap
     const q = `<button class="bc__mq" data-q></button>`;
-    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${q}${snd}`;
+    // phones have no camera bar: this flips between the 2D map (the lightest feed) and the 3D broadcast
+    const vw = no3d ? "" : `<button class="bc__mq" data-view aria-label="${cam === "map" ? "Show the 3D broadcast" : "Show the 2D map"}">${loading3d ? "3D…" : cam === "map" ? "3D" : "Map"}</button>`;
+    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${q}${snd}`;
     if (mtop._h !== html) { mtop.innerHTML = html; mtop._h = html; }
     paintSoundBtn(mtop.querySelector("[data-snd]"));
     paintQuality(mtop.querySelector("[data-q]"));
@@ -426,7 +440,7 @@ export async function mount(el) {
   const onKey = (e) => {
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
     const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
-    if (k) setCamMode(k);
+    if (k) setCamMode(k, true);
     if (e.key === "t") { collapsed = !collapsed; paint(); }
     if (e.key === "l") toggleLock();
     if (e.key === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleSound(); act("sound", { on: soundState().on, key: true }); }

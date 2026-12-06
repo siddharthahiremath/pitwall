@@ -19,6 +19,7 @@ from tests.sim.race_tools import grid, run_until
 
 N_CARS = 22
 SCENE = {"liv", "next", "surf", "dist", "str"}
+SOUND_NEEDS = {"id", "st", "slide", "surf", "ers", "bat"}   # state keys js/sound reads (x/y/h/v/thr/brk/flags: the fast frames)
 NO_READER = {"glat", "glong", "grip", "slip", "mass", "pen", "pitreq", "stops", "gap"}
 MAP_NEEDS = {"id", "name", "owner", "color", "slot", "pos", "tyre", "drs", "slide", "ghost", "st", "bat", "ers", "laps",
              "best", "last", "int", "lead", "wear", "age", "setup", "dmg", "err", "ms", "alive", "api", "s"}
@@ -150,8 +151,10 @@ def test_feed_plans():
     assert not full["lidar"] and not SCENE & set(full["drop"])
     m = plan(view="map")
     assert m["lean"] and m["sparks"] == 40 and m["lidar"] and SCENE <= set(m["drop"])   # the map draws sparks too
-    ms = plan(view="map", snd=True)                     # the sound plays on the map too: it needs the scene detail
-    assert not ms["lean"] and ms["sparks"] and not SCENE & set(ms["drop"])
+    ms = plan(view="map", snd=True)   # the sound plays on the map too: still the lean records, plus only the surface
+    assert ms["lean"] and ms["sparks"] == 40 and ms["lidar"]
+    assert set(ms["drop"]) == set(m["drop"]) - {"surf"} and "surf" not in ms["drop"]
+    assert plan(view="map", q="low", snd=True)["lean"] and plan(snd=True) == full   # 3D: the sound changes nothing
     lo = plan(view="map", q="low")
     assert lo["hz"] == S.FAST_HZ_LOW < S.FAST_HZ_V4 and lo["slow"] > S.SLOW_DT and not lo["lidar"]
     assert plan(q="low")["sparks"] == 12 and lo["sparks"] == 12
@@ -219,6 +222,8 @@ def test_state_contents_per_view(field):
     mp = one(plan(view="map"))
     km = set(mp["cars"][0])
     assert km == keys - NO_READER - SCENE and MAP_NEEDS <= km
+    ks = set(one(plan(view="map", snd=True))["cars"][0])
+    assert ks == km | {"surf"} and SOUND_NEEDS <= ks   # map with the engines on: what they read, nothing more
     same = lambda d: {k: v for k, v in d.items() if k not in ("cars", "now")}
     assert same(mp) == same(d3)                       # race, sc, weather, events: every view gets them
     assert len(json.dumps(mp)) < 0.75 * len(json.dumps(default))
@@ -424,3 +429,115 @@ def test_quality_auto_ignores_server_lag_but_catches_slow_links():
     assert out["hiccups"]["maxD"] > 0.2                # the stalls were seen, and forgotten
     assert out["slow_link"]["quality"] == "low" and 7 < out["slow_link"]["firstLow"] < 15, out["slow_link"]
     assert out["dead_link"]["quality"] == "low" and 8 < out["dead_link"]["firstLow"] < 15, out["dead_link"]
+
+
+def node_js(script, timeout=120):
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, "--input-type=module", "-e", script, ROOT], capture_output=True, text=True,
+                       timeout=timeout, cwd=ROOT)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+# A link of CAP B/s (one FIFO queue, 40 ms base latency) in front of the server, which sends what the client's quality
+# asks for: High = 505 B positions 5x/s + a 660 B state every 1 s, Low = 507 B 2x/s + 700 B every 2 s (the measured
+# 3D averages). Between ~1.4 KB/s (Low fits) and ~3.1 KB/s (High fits), Auto used to flip once a minute.
+OSC_JS = r"""
+let nowMs = 0; const timers = [];
+globalThis.performance = { now: () => nowMs };
+globalThis.document = { hidden: false, addEventListener() {} };
+globalThis.window = globalThis; globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.setInterval = (f, ms) => { timers.push({ f, ms, next: ms }); return timers.length; };
+const root = process.argv[1];
+const { S } = await import(root + "/static/js/store.js");
+let fresh = 0;
+async function run(CAP, SECS) {
+  timers.length = 0; nowMs = 0;
+  const q = await import(root + "/static/js/quality.js?" + ++fresh);
+  S.conn = "live"; S.clock.rate = 1; q.setQualityPref("auto");
+  let linkFree = 0, nextFast = 0, nextState = 0, srvQ = S.quality, cliQ = S.quality, wantAt = null, maxQ = 0;
+  const pend = [], ups = [], switches = [];
+  for (let ms = 0; ms < SECS * 1000; ms += 5) {
+    nowMs = ms;
+    if (wantAt != null && ms >= wantAt) { srvQ = cliQ; wantAt = null; }
+    const hi = srvQ === "high";
+    if (ms >= nextFast) {
+      if (ms >= nextState) {
+        const b = hi ? 660 : 700; linkFree = Math.max(ms + 40, linkFree) + b / CAP * 1000;
+        pend.push({ at: linkFree, kind: "state", now: 1.8e9 + ms / 1000, b });
+        nextState = ms + (hi ? 1000 : 2000);
+      }
+      const b = hi ? 505 : 507; linkFree = Math.max(ms + 40, linkFree) + b / CAP * 1000;
+      pend.push({ at: linkFree, kind: "fast", t: ms / 1000, b });
+      nextFast = ms + (hi ? 200 : 500);
+    }
+    while (pend.length && pend[0].at <= ms) {
+      const a = pend.shift();
+      if (a.kind === "state") { q.noteFrame(a.b, null); q.noteState(a.at / 1000, a.now); }
+      else q.noteFrame(a.b, a.t, S.quality === "low" ? 0.5 : 0.2);
+    }
+    for (const t of timers) while (nowMs >= t.next) { t.f(); t.next += t.ms; }
+    if (S.quality !== cliQ) { switches.push(ms / 1000); if (S.quality === "high") ups.push(ms / 1000); cliQ = S.quality; wantAt = ms + 40; }
+    if (ms > 120000) maxQ = Math.max(maxQ, (linkFree - ms) / 1000);
+  }
+  return { switches: switches.length, ups, final: S.quality };
+}
+const out = {};
+for (const cap of [1800, 2600, 3000, 3300, 6000]) out[cap] = await run(cap, 1800);
+console.log(JSON.stringify(out));
+"""
+
+
+def test_quality_auto_backs_off_instead_of_flapping():
+    """A link that carries Low but not High: Auto still tries High now and then, but each failed try doubles the
+    wait (1, 2, 4, 8 min...), so in 30 minutes it switches a handful of times, not ~55. A link that carries High
+    never leaves it."""
+    out = node_js(OSC_JS, timeout=300)
+    for cap in ("1800", "2600", "3000"):
+        r = out[cap]
+        assert r["switches"] <= 9 and r["final"] == "low", (cap, r)
+        gaps = [b - a for a, b in zip(r["ups"], r["ups"][1:])]
+        assert len(r["ups"]) >= 2 and all(g2 > 1.7 * g1 for g1, g2 in zip(gaps, gaps[1:])), (cap, r)   # growing waits
+    for cap in ("3300", "6000"):
+        assert out[cap]["switches"] == 0 and out[cap]["final"] == "high", (cap, out[cap])
+
+
+INTERP_JS = r"""
+globalThis.performance = { now: () => 0 };
+globalThis.window = globalThis; globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+const { S, interpCars } = await import(process.argv[1] + "/static/js/store.js");
+const out = [];
+// [frame gap s, speed m/s, how far the car really moved (m): a teleport when it's not v * gap]
+for (const [dt, v, moved] of [[0.2, 90, 18], [0.5, 70, 35], [0.5, 100, 50], [0.5, 106, 53], [0.6, 110, 66],
+                              [0.2, 100, 60], [0.5, 100, 200], [0.5, 0, 45]]) {
+  S.snaps = [{ t: 10, cars: [{ id: 1, x: 0, y: 0, h: 0, v }] }, { t: 10 + dt, cars: [{ id: 1, x: moved, y: 0, h: 0, v }] }];
+  out.push({ dt, v, moved, xs: [0.25, 0.5, 0.75].map((u) => interpCars(10 + u * dt)[0].x) });
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def test_interp_follows_fast_cars_at_low_frame_rates():
+    """Low quality sends positions 0.5 s apart: a car at 100+ m/s moves 50+ m between frames and must glide, not
+    hop twice a second. A real teleport (pit box, respawn) still snaps."""
+    for r in node_js(INTERP_JS):
+        drove = abs(r["moved"] - r["v"] * r["dt"]) < 1e-6
+        want = [u * r["moved"] for u in (0.25, 0.5, 0.75)] if drove else [r["moved"]] * 3
+        assert all(abs(a - b) < 0.05 for a, b in zip(r["xs"], want)), r
+
+
+def test_ws_map_viewer_with_sound_stays_lean(http, field):
+    """The engines play on the map too: they need the surface (kerbs, gravel) and nothing else the map lacks, so a
+    map viewer with the sound on still gets type 5 records and a state without liv/next/dist/str."""
+    fr = frames(http, "v=4&view=map&q=high&snd=1", 2.2)
+    assert set(fast_types(fr)) == {5} and 9 <= len(fast_types(fr)) <= 13
+    ks = set(states(fr)[0]["cars"][0])
+    assert ks & SCENE == {"surf"} and SOUND_NEEDS <= ks and MAP_NEEDS <= ks and not NO_READER & ks
+    fr = frames(http, "v=4&view=map&q=low&snd=1", 2.2)
+    assert set(fast_types(fr)) == {5} and 4 <= len(fast_types(fr)) <= 6
+    fr = frames(http, "v=4&view=3d&q=high&snd=1", 1.2)   # 3D: full records and the whole scene, as before
+    assert set(fast_types(fr)) == {3} and SCENE - {"str"} <= set(states(fr)[0]["cars"][0])

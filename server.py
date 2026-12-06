@@ -3432,6 +3432,7 @@ def ws_input(data, who):
 VIEWS = ("3d", "map", "none")
 NO_READER_KEYS = ("glat", "glong", "grip", "slip", "mass", "pen", "pitreq", "stops", "gap")   # no page draws these
 SCENE_KEYS = ("liv", "next", "surf", "dist", "str")   # only the 3D scene (livery, pit crews, smoke, steering) and sound
+SOUND_KEYS = ("surf",)   # of those, the engines on the map need only the surface (kerb rumble, gravel); ERS comes with the state
 
 
 def viewer_profile(src, prof=None):
@@ -3453,15 +3454,17 @@ def viewer_profile(src, prof=None):
 
 
 def feed_plan(prof):
-    """What an opted-in viewer gets. The 3D view (or the sound, which plays in the map view too) needs the scene
-    detail; the map gets the lean position records (type 5); a bad connection gets fewer frames of either."""
-    low, scene = prof["q"] == "low", prof["view"] == "3d" or prof["snd"]
+    """What an opted-in viewer gets. The 3D view needs the scene detail and the full (type 3) position records; the map
+    gets the lean ones (type 5) and, while its sound plays, only the one scene key the engines read; a bad connection
+    gets fewer frames of either."""
+    low, scene = prof["q"] == "low", prof["view"] == "3d"
+    keep = SOUND_KEYS if prof["snd"] else ()
     return {"hz": FAST_HZ_IDLE if prof["view"] == "none" else FAST_HZ_LOW if low else FAST_HZ_V4,
             "slow": SLOW_DT_LOW if low else SLOW_DT,
             "lean": not scene,                                   # type 5 position records instead of type 3
             "sparks": 0 if prof["view"] == "none" and not prof["snd"] else 12 if low else 40,   # per frame; the map, the 3D effects and the sound all use them
             "lidar": prof["view"] == "map" and not low,          # only the map draws it
-            "drop": NO_READER_KEYS + (() if scene else SCENE_KEYS)}
+            "drop": NO_READER_KEYS + (() if scene else tuple(k for k in SCENE_KEYS if k not in keep))}
 
 
 def lean_state(snap, drop):

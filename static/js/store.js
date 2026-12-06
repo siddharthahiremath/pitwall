@@ -151,6 +151,8 @@ export function renderTime(now = performance.now()) { return simNow(now) - S.net
 
 /** Cars at sim time rt, interpolated between buffered frames (cubic Hermite along each car's velocity). */
 const running = (c) => !(c.retired || c.st === "retired");   // retired cars leave the track (still listed as OUT)
+/** Metres between two frames dt apart beyond which a car teleported instead of driving (40 m at High's 0.2 s). */
+export const teleportDist = (ca, cb, dt) => Math.max(40, 1.5 * Math.max(Math.abs(ca.v || 0), Math.abs(cb.v || 0)) * Math.max(0, dt) + 10);
 export function interpCars(rt) {
   const snaps = S.snaps;
   if (!snaps.length) return [];
@@ -162,8 +164,10 @@ export function interpCars(rt) {
   const prev = new Map(a.cars.map((c) => [c.id, c]));
   return b.cars.filter(running).map((cb) => {
     const ca = prev.get(cb.id);
-    if (!ca || Math.hypot(cb.x - ca.x, cb.y - ca.y) > 40) return cb;
     const dt = b.t - a.t;
+    // a jump further than the car could drive in the gap is a teleport (pit box, respawn): show it where it is now.
+    // The bound grows with the gap: on Low (frames 0.5 s apart) a car at 100 m/s covers 50 m between frames.
+    if (!ca || Math.hypot(cb.x - ca.x, cb.y - ca.y) > teleportDist(ca, cb, dt)) return cb;
     if (dt > 0 && dt < 0.75) {   // Hermite along the velocity: good up to Low quality's 2 frames/s
       const u2 = u * u, u3 = u2 * u, h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
       const ka = ca.v * dt, kb = cb.v * dt;
