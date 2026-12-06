@@ -2,14 +2,15 @@
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones the top-3 strip plus a bottom sheet.
 import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
-import { want, api } from "../net.js";
+import { want, api, setView } from "../net.js";
+import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, kmh, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
 import { setMap } from "../map2d.js";
-import { openScript, openLogin } from "./account.js";
+import { openScript, openLogin, openPractice } from "./account.js";
 import { act } from "../track.js";
-import { attachSound, toggleSound, onSound, soundState } from "../sound/index.js";
+import { attachSound, toggleSound, onSound, soundState, setSoundView } from "../sound/index.js";
 import { paintSoundBtn, toggleSoundPanel, closeSoundPanel } from "../sound/panel.js";
 
 const MOBILE = matchMedia("(max-width: 760px)");
@@ -17,18 +18,40 @@ const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit"
 const ROW_H = 24;
 
 export async function mount(el) {
+  const PR = S.feed === "/practice";   // the practice track: lap times, no race
   const release = want();
   const subs = [];
-  const v3 = await v3ready();
+  // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only when the
+  // viewer asks for it (a camera, or the Map/3D button on phones) or the connection recovers to High
+  const lazy3d = S.quality === "low";
+  let v3 = lazy3d ? null : await v3ready(), no3d = !lazy3d && !v3, gone = false, loading3d = false;
   document.getElementById("stage").hidden = false;
-  let cam = "auto";
-  const setCamMode = (k) => {
+  let cam = "auto", last3d = "auto", userMap = false, topReady = false;   // userMap: the viewer picked the map (vs. a Low start)
+  // the server sends only what this view draws (the sound adds just what the engines read: server.py feed_plan)
+  const tellFeed = () => setView(cam === "map" ? "map" : "3d", soundState().playing);
+  const setCamMode = async (k, byUser = false) => {
+    if (byUser) userMap = k === "map";
+    if (k !== "map" && !v3 && !no3d) {
+      loading3d = true; repaintTop();
+      v3 = await v3ready();
+      loading3d = false;
+      if (gone) return;
+      if (v3) setSoundView(v3); else no3d = true;
+      if (byUser ? userMap : userMap || S.quality === "low") { repaintTop(); return; }   // changed its mind meanwhile
+    }
+    if (k !== "map" && !v3) k = "map";
+    if (k !== "map") last3d = k;
     if (k !== cam) act("cam", { mode: k });
     cam = k;
     if (k === "map") { v3 && v3.set3d(false); setMap(true); }
     else { setMap(false); if (v3) { v3.set3d(true); v3.setCam(k); } }
     camBar.querySelectorAll("[data-cam]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cam === k)));
+    tellFeed();
+    repaintTop();
   };
+  const repaintTop = () => { if (topReady) paintMobileTop(); };   // the phone top bar is built further down
+  // a Low start put this viewer on the map; once the connection is good enough for High, give it the broadcast back
+  const upgrade3d = () => { if (S.quality === "high" && cam === "map" && !userMap && !no3d && !loading3d) setCamMode(last3d); };
 
   el.innerHTML = `<div class="bc">
     <div class="bc__scrim"></div>
@@ -37,7 +60,7 @@ export async function mount(el) {
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
-    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button></div>
+    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop glass" id="mtop"></div>
     <a class="bc__odds glass" id="odds" href="/markets" aria-label="Win chances: open the markets"></a>
@@ -50,11 +73,27 @@ export async function mount(el) {
   camBar.addEventListener("click", (e) => {
     if (e.target.closest("[data-lock]")) return toggleLock();
     if (e.target.closest("[data-snd]")) return toggleSoundPanel(sndBtn, el);
-    const b = e.target.closest("[data-cam]"); if (b) setCamMode(b.dataset.cam);
+    if (e.target.closest("[data-q]")) return cycleQuality();
+    const b = e.target.closest("[data-cam]"); if (b) setCamMode(b.dataset.cam, true);
   });
+  // stream quality: Auto (measured, js/quality.js) / High / Low. Low = fewer, leaner frames and a lighter 3D picture
+  const qBtn = camBar.querySelector("[data-q]");
+  function cycleQuality() { setQualityPref(nextPref()); act("quality", { pref: S.qualityPref }); }
+  const qLabel = () => S.qualityPref === "auto" ? `Auto<span class="muted"> · ${S.quality === "low" ? "Low" : "High"}</span>` : S.qualityPref === "low" ? "Low" : "High";
+  function paintQuality(b) {
+    if (!b) return;
+    const n = S.net || {}, html = qLabel();
+    if (b._h !== html) { b.innerHTML = html; b._h = html; }
+    b.setAttribute("aria-label", `Stream quality: ${S.qualityPref}${S.qualityPref === "auto" ? ", now " + S.quality : ""}. Change`);
+    b.title = `Stream quality: ${S.qualityPref === "auto" ? "Auto (picks Low on a slow or unsteady connection)" : S.qualityPref === "low" ? "Low" : "High"}.`
+      + ` Low sends fewer, smaller updates and draws a lighter 3D picture; the race itself is the same.`
+      + (n.kbps ? ` Now ${n.kbps.toFixed(0)} kbit/s, ${(n.delay * 1000).toFixed(0)} ms behind.` : "");
+  }
+  subs.push(on("quality", () => { paintQuality(qBtn); paintMobileTop(); upgrade3d(); }));
   // sound (js/sound): engines, battery, effects and music while this page is open; the button opens its mixer
   const sndBtn = camBar.querySelector("[data-snd]");
   const detachSound = attachSound(v3);
+  subs.push(onSound(tellFeed));   // engines and effects need the scene detail even on the map
   paintSoundBtn(sndBtn);
   // camera lock: picking a car locks onto it (the director varies the shot but never leaves it); one click unlocks,
   // or locks onto whatever car is on screen
@@ -79,6 +118,7 @@ export async function mount(el) {
   }
   subs.push(on("lock", paintLock), on("select", paintLock));
   setCamMode(v3 ? "auto" : "map");
+  paintQuality(qBtn);
 
   // ---------------------------------------------------------------- tower
   const towerEl = $("tower");
@@ -119,7 +159,7 @@ export async function mount(el) {
   function paint() {
     const s = S.latest;
     if (!s) { towerEl.hidden = true; return; }
-    const ph = phase(s), inQ = ph === "quali";
+    const ph = phase(s), inQ = ph === "quali" || PR;
     const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
     if (inQ) rows.sort((a, b) => (a.best ?? 1e9) - (b.best ?? 1e9));
     const pair = battlePair(rows);
@@ -131,8 +171,8 @@ export async function mount(el) {
     const sc = s.sc && s.sc.on;
     twh.className = "tower__head" + (sc && collapsed ? " tower__head--sc" : "");
     const head = collapsed
-      ? (sc ? `<span>SC</span>` : `<span class="label">${inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
-      : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"]].map(([k, n]) => `<button data-mode="${k}" class="${towerMode === k ? "on" : ""}">${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
+      ? (sc ? `<span>SC</span>` : `<span class="label">${PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
+      : PR ? `<span class="label">BEST LAPS</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"]].map(([k, n]) => `<button data-mode="${k}" class="${towerMode === k ? "on" : ""}">${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
     let list = rows;
     if (MOBILE.matches) list = rows.filter((c, i) => i < 3 || mine.has(c.id) || c.id === S.selected);
@@ -171,7 +211,7 @@ export async function mount(el) {
   const battleEl = $("battle");
   let battleSince = new Map();
   function paintBattle(pair) {
-    if (!pair || MOBILE.matches || phase() !== "race") { battleEl.hidden = true; return; }
+    if (!pair || PR || MOBILE.matches || phase() !== "race") { battleEl.hidden = true; return; }
     const [chaser, held] = pair;
     const key = chaser.id + ">" + held.id;
     if (!battleSince.has(key)) battleSince = new Map([[key, { at: performance.now(), g0: chaser.int }]]);
@@ -205,7 +245,7 @@ export async function mount(el) {
     if (trace.pts.length > 900) trace.pts.splice(0, 300);
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
     const top = Math.max(0, ...trace.pts.map((p) => p[1]));
-    const ahead = c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
+    const ahead = PR ? "" : c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
     const ers = c.ers != null && c.bat != null ? `${c.ers > 5 ? "DEPLOY" : c.ers < -5 ? "HARVEST" : "HOLD"}` : "";
     const setup = c.setup && typeof c.setup === "object" ? c.setup : null;
     const SU = [["downforce", "DF"], ["drag", "DRAG"], ["battery", "BATT"], ["tyres", "TYRE"], ["weight", "WGT"]];
@@ -230,7 +270,7 @@ export async function mount(el) {
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
       </div>`;
   }
-  cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) openScript(); });
+  cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) PR ? openPractice() : openScript(); });
   // the card is redrawn several times a second, so a click can land on a replaced button: act on the press
   cardEl.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest("[data-lock]")) { e.preventDefault(); toggleLock(); paintCard(); } });
 
@@ -282,7 +322,13 @@ export async function mount(el) {
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
     let html = "", pill = "";
-    if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">Race server</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
+    if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
+    else if (PR) {
+      const mine = myCars().length > 0;
+      const btn = S.auth.user ? `<button class="btn btn--sm btn--primary" data-act="practice">${mine ? "My practice script" : "Run my bot here"}</button>` : `<button class="btn btn--sm btn--primary" data-act="login">Enter a bot</button>`;
+      pill = `<div class="bc__pill glass"><span class="chip">PRACTICE</span><b>Classic</b><span class="muted hide-sm">${s.cars.length} car${s.cars.length === 1 ? "" : "s"} · runs all day · not scored</span>${btn}</div>`;
+      if (!s.cars.length) html = `<div class="bc__panel glass bc__next"><span class="label">Practice · Classic track</span><b>Nobody is practising right now</b><span class="muted">Put your bot on the practice track any time, even during a race. Nothing here counts, and your race script isn't touched.</span><div class="row">${btn}<a class="btn btn--sm" href="/">Watch the race</a></div></div>`;
+    }
     else if (ph === "grid" || (ph === "race" && S.race.at && S.race.at - now > -2 && S.race.at - now < 3600)) {
       const left = (s.race && s.race.lights_out_at) || S.race.at ? S.race.at - now : 0;
       const lit = left > 0 && left <= 5 ? Math.min(5, 6 - Math.ceil(left)) : 0;
@@ -302,7 +348,7 @@ export async function mount(el) {
     if (center._h !== html) { center.innerHTML = html; center._h = html; }
     if (pillEl._h !== pill) { pillEl.innerHTML = pill; pillEl._h = pill; }
   }
-  const onAct = (e) => { const a = e.target.closest("[data-act]"); if (!a) return; a.dataset.act === "script" ? openScript() : openLogin(true); };
+  const onAct = (e) => { const a = e.target.closest("[data-act]"); if (!a) return; a.dataset.act === "practice" ? openPractice() : a.dataset.act === "script" ? openScript() : openLogin(true); };
   center.addEventListener("click", onAct);
   pillEl.addEventListener("click", onAct);
 
@@ -325,9 +371,9 @@ export async function mount(el) {
     let html = "";
     if (sheetTab === "standings") {
       const mine = new Set(myCars().map((c) => c.id));
-      html = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos).map((c, i, rows) => {
+      html = s.cars.filter((c) => c.pos != null).sort((a, b) => PR ? (a.best ?? 1e9) - (b.best ?? 1e9) : a.pos - b.pos).map((c, i, rows) => {
         const [o, n] = carParts(c);
-        return C.towerRow({ id: c.id, pos: c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, phase() === "quali"), tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
+        return C.towerRow({ id: c.id, pos: c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, phase() === "quali" || PR), tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
       paintCard(true);
@@ -338,19 +384,26 @@ export async function mount(el) {
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
+  topReady = true;
   mtop.addEventListener("click", (e) => {
     if (e.target.closest("[data-lock]")) { toggleLock(); paintMobileTop(); }
+    if (e.target.closest("[data-q]")) cycleQuality();
+    if (e.target.closest("[data-view]") && !loading3d) setCamMode(cam === "map" ? last3d : "map", true);
     const sb = e.target.closest("[data-snd]"); if (sb) toggleSoundPanel(sb, el);
   });
   function paintMobileTop() {
     const s = S.latest;
     if (!s || !MOBILE.matches) { mtop.innerHTML = ""; return; }
-    const lapTxt = s.race && s.race.lap ? `L${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(phase(s)));
+    const lapTxt = PR ? "Practice" : s.race && s.race.lap ? `L${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(phase(s)));
     const lk = S.locked != null ? `<button class="bc__mlock" data-lock aria-label="Unlock the camera">${lockHTML(true)}</button>` : "";
     const snd = `<button class="bc__msnd" data-snd aria-haspopup="dialog"></button>`;   // painted in place: re-rendering it mid-tap would eat the tap
-    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${snd}`;
+    const q = `<button class="bc__mq" data-q></button>`;
+    // phones have no camera bar: this flips between the 2D map (the lightest feed) and the 3D broadcast
+    const vw = no3d ? "" : `<button class="bc__mq" data-view aria-label="${cam === "map" ? "Show the 3D broadcast" : "Show the 2D map"}">${loading3d ? "3D…" : cam === "map" ? "3D" : "Map"}</button>`;
+    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${q}${snd}`;
     if (mtop._h !== html) { mtop.innerHTML = html; mtop._h = html; }
     paintSoundBtn(mtop.querySelector("[data-snd]"));
+    paintQuality(mtop.querySelector("[data-q]"));
   }
 
   // ---------------------------------------------------------------- win chance: the market's price (set by the traders)
@@ -384,7 +437,7 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (now - t1 < 120) return; t1 = now;
-    paint(); paintCenter(); paintMobileTop(); paintOdds(); paintLock();
+    paint(); paintCenter(); paintMobileTop(); paintOdds(); paintLock(); paintQuality(qBtn);
     if (MOBILE.matches) { if (sheetTab !== "rc") paintSheet(); } else paintCard();
   };
   subs.push(on("snap", tick));
@@ -394,7 +447,7 @@ export async function mount(el) {
   const onKey = (e) => {
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
     const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
-    if (k) setCamMode(k);
+    if (k) setCamMode(k, true);
     if (e.key === "t") { collapsed = !collapsed; paint(); }
     if (e.key === "l") toggleLock();
     if (e.key === "x" && v3) v3.xray = !v3.xray;   // X-ray: see through the followed car's bodywork to the power unit
@@ -405,6 +458,8 @@ export async function mount(el) {
   tick(); paintSheet();
 
   return () => {
+    gone = true;
+    setView("none");   // no cars on screen: the feed drops to the standings
     release(); subs.forEach((f) => f()); clearInterval(iv); clearInterval(mkIv); clearInterval(slowIv); banners.clear();
     window.removeEventListener("keydown", onKey);
     detachSound(); closeSoundPanel();
