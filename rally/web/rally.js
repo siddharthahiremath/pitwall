@@ -2,8 +2,12 @@
 // The screen is the Grand Prix broadcast (same classes, same components): tower top left, the event bar and your
 // account top right, banners top centre, the car card bottom right, cameras bottom left. Rally adds pace notes and a stage map.
 import { World } from "./world.js";
+import { Director } from "./director.js";
+import { WX_ICON, WX_NAME } from "./weather.js";
+import { initWeatherAdmin } from "./wxadmin.js";
 import * as C from "/js/ui/components.js";
 import { esc } from "/js/fmt.js";
+import { xray, vitals } from "./xray.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const fmt = (t) => {
@@ -11,6 +15,7 @@ const fmt = (t) => {
   const m = Math.floor(t / 60), s = t - 60 * m;
   return m ? `${m}:${s.toFixed(1).padStart(4, "0")}` : s.toFixed(1);
 };
+const left = (d) => Math.round((1 - Math.min(1, d || 0)) * 100) + "%";      // what is left of a component (its damage is 0..1)
 const fmt3 = (t) => {
   if (t == null || !isFinite(t)) return "—";
   const m = Math.floor(t / 60), s = t - 60 * m;
@@ -56,8 +61,10 @@ const S = {
   tower: "stage", collapsed: false, traces: new Map(), traceStage: null, seen: new Set(), booted: false,
 };
 const world = new World($("#gl"));
+const director = new Director();
+const wxAdmin = initWeatherAdmin((p, b) => api(p, b), (m) => C.toastErr?.({ message: m }));   // the admin-only Weather (test) panel
 world.onPick = (id) => focusOn(id, true);        // click a car in 3-D to watch it
-window.__rally = { S, world };                   // for the console and headless checks
+window.__rally = { S, world, director };                   // for the console and headless checks
 const banners = new C.BannerStack($("#banner"), 5000);
 const DELAY = 0.35;     // seconds of sim time the view runs behind the newest snapshot (smooth interpolation)
 let renderT = null;
@@ -69,6 +76,7 @@ async function poll() {
     S.snaps.push(s);
     while (S.snaps.length > 12) S.snaps.shift();
     if (s.stage && s.stage.id !== S.stageId) loadStage(s.stage.id);
+    world.debrisSync(s, (p) => api(p));      // the debris delta in the snapshot (the full list is fetched by debris.js when needed)
     onSnapshot(s);
     S.fails = 0;
     $("#boot").classList.add("gone");      // only once a snapshot has actually been drawn
@@ -121,8 +129,14 @@ function carsAt(t) {
   });
 }
 
-let last = performance.now();
+// A 144 / 165 / 240 Hz screen would draw the same broadcast three or four times as often as a 60 Hz one, for nothing the eye
+// gets out of a spectator view: frames are capped (60 a second; ?fps=120 or any 20..360 to change it).
+const FPS_CAP = (() => { const q = +new URLSearchParams(location.search).get("fps"); return q >= 20 && q <= 360 ? q : 60; })();
+let last = performance.now(), lastDraw = -1e9;
 function frame(now) {
+  requestAnimationFrame(frame);          // first: one bad frame must not stop the broadcast
+  if (now - lastDraw < 820 / FPS_CAP) return;      // not due yet (0.82: a screen refresh that lands a little early still counts)
+  lastDraw = now;
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   const newest = S.snaps.length ? latest().t : 0;
@@ -139,9 +153,9 @@ function frame(now) {
     if (c.id === S.focus) focus = c;
   }
   world.dropMissing(ids);
-  if (S.stage) world.frame(dt, focus);
+  world.setDebris(S.snaps, renderT);
+  if (S.stage) world.frame(dt, focus, FPS_CAP);
   if (now - (S.cardT || 0) > 80) { S.cardT = now; paintCard(focus || (latest() && latest().cars.find((c) => c.id === S.focus))); }
-  requestAnimationFrame(frame);
 }
 
 // ---------------------------------------------------------------- choosing who to watch
@@ -154,11 +168,13 @@ function autoFocus(s) {
   const next = byPos("running")[0] || byPos("staged")[0] || s.cars.find((c) => c.x != null) || s.cars[0];
   if (next) S.focus = next.id;
 }
-function focusOn(id, lock = true) { S.focus = id; S.follow = !lock; paintLock(); const s = latest(); if (s) onSnapshot(s); }
+function focusOn(id, lock = true) { if (director.on) setCam(world.camMode); S.focus = id; S.follow = !lock; paintLock(); const s = latest(); if (s) onSnapshot(s); }
 
 // ---------------------------------------------------------------- HUD
 function onSnapshot(s) {
+  if (s.weather) { world.setWeather(s.weather); wxAdmin.update(s.weather); }
   if (S.focus == null || !s.cars.some((c) => c.id === S.focus)) S.follow = true;
+  runDirector(s);
   autoFocus(s);
   recordTraces(s);
   paintRaceBar(s);
@@ -181,6 +197,7 @@ function paintRaceBar(s) {
   if (ev) parts.push(`<div><span class="label">SS</span><span class="big">${ev.stage_no}<span class="muted"> / ${ev.stages.length}</span></span></div>`);
   if (st) parts.push(`<div class="hide-sm"><span class="flag" style="background:${SURF[THEME_SURF[st.theme]] || "var(--text-2)"}"></span>${esc(st.name)}<span class="muted">${cap(st.theme)} · ${km(st.lap_length || st.stage_length)} km lap</span></div>`);
   if (st && s.phase === "stage" && st.laps) parts.push(`<div><span class="label">LAP</span><span class="big">${Math.max(1, st.lap || 0)}<span class="muted"> / ${st.laps}</span></span></div>`);
+  if (s.weather) { const w = s.weather; parts.push(`<div class="wx" title="visibility ${Math.round(w.visibility)} m · wind ${Math.hypot(w.wind[0], w.wind[1]).toFixed(0)} m/s · ground ${pct(w.wetness)}% wet"><span class="wx__i">${WX_ICON[w.kind] || ""}</span>${esc(WX_NAME[w.kind] || w.kind)}<span class="muted">${Math.round(w.temp)}°C</span></div>`); }
   parts.push(s.phase === "stage" ? (st?.flag === "chequered" ? `<div><span class="chip chip--flag">🏁 FLAG</span></div>` : `<div><span class="chip chip--live">LIVE</span></div>`)
     : `<div><span class="dot dot--caution"></span>${esc(PHASE[s.phase] || cap(s.phase))}<span class="muted">${clock(s.phase_left)}</span></div>`);
   el.hidden = false;
@@ -208,6 +225,7 @@ function stageGap(c, best, laps, interval) {
   if (c.status === "staged") return `<span class="wait">GRID ${c.order || ""}</span>`;
   if (c.status === "waiting") return `<span class="wait">${clock(c.start_in)}</span>`;
   if (c.status === "dnf") return `<span class="chip chip--alert" title="${esc(c.reason || "")}">DNF</span>`;
+  if (c.status === "repair") return `<span class="chip chip--alert" title="${esc(c.reason || "")}">SERVICE ${c.repair_in != null ? Math.ceil(c.repair_in) + "s" : ""}</span>`;
   return `<span class="wait">${c.status === "waiting_next" ? "next SS" : c.status === "service" ? "service" : esc(c.status)}</span>`;
 }
 function paintTower(s) {
@@ -291,6 +309,7 @@ const BANNER_OF = {
   winner: (e) => ({ kind: "results", key: "RALLY WIN", prio: 3, hold: 8000 }),
   event: (e) => ({ kind: "track", key: "NEW RALLY" }),
   service: (e) => ({ kind: "flag", key: "SERVICE" }),
+  pit: (e) => ({ kind: "retired", key: "TO SERVICE" }),
 };
 function pushBanners(s) {
   const evs = s.events || [];
@@ -383,6 +402,14 @@ function paintNotes(s) {
   const ahead = (n) => { const d = ((n.s - cp) % L + L) % L; const e = ((((n.s_end ?? n.s) - cp) % L) + L) % L; return d > L - 40 && e < 40 ? 0 : d; };
   const notes = (S.stage.pacenotes || []).map((n) => [ahead(n), n]).sort((a, b) => a[0] - b[0]).slice(0, 4);
   el.hidden = false;
+  if (c.calls && c.calls.length) {      // a two-script team: what the technician has actually said on the radio, newest first
+    put(el, `<div class="nt__h"><span class="label">Technician calls · ${esc(nameParts(c).join(" "))}</span><span class="label faint">lap ${c.lap}/${S.stage.laps || latest()?.stage?.laps || ""} · ${km(L - cp)} km to the line</span></div>
+      <div class="nt__row">${c.calls.slice().reverse().map((n, i) => {
+        const cls = n.type === "corner" ? "corner" : n.type;
+        return `<div class="nt nt--${esc(cls)}${i === 0 ? " nt--now" : ""}"><b>${esc(n.text)}</b><small>${n.d > 0 ? n.d + " m" : "now"}</small></div>`;
+      }).join("")}</div>`);
+    return;
+  }
   put(el, `<div class="nt__h"><span class="label">Pace notes · ${esc(nameParts(c).join(" "))}</span><span class="label faint">lap ${c.lap}/${S.stage.laps || latest()?.stage?.laps || ""} · ${km(L - cp)} km to the line</span></div>
     <div class="nt__row">${notes.map(([d, n]) => {
       const cls = n.type === "corner" ? `s${n.severity}` : n.type;
@@ -423,7 +450,7 @@ function paintCard(c) {
   const fin = s.cars.filter((x) => x.status === "finished" && !x.down).map((x) => x.time);
   const best = fin.length ? Math.min(...fin) : null;
   const gap = c.status === "finished" ? (c.down ? lapsDown(c.down) : best != null && c.time > best + 0.05 ? `+${(c.time - best).toFixed(1)} to P1` : "🏁 winner")
-    : c.status === "running" ? (c.pos === 1 ? "leading" : c.down ? lapsDown(c.down) : `${gapTxt(c.gap)} to P1 · ${gapTxt(c.int)} ahead`) : c.status === "dnf" ? "out" : c.status === "staged" ? `grid ${c.order || ""}` : c.status === "waiting" ? `starts in ${clock(c.start_in)}` : esc(c.status);
+    : c.status === "running" ? (c.pos === 1 ? "leading" : c.down ? lapsDown(c.down) : `${gapTxt(c.gap)} to P1 · ${gapTxt(c.int)} ahead`) : c.status === "dnf" ? "out" : c.status === "repair" ? `in the service park${c.repair_in != null ? " · " + Math.ceil(c.repair_in) + " s" : ""}` : c.status === "staged" ? `grid ${c.order || ""}` : c.status === "waiting" ? `starts in ${clock(c.start_in)}` : esc(c.status);
   const mine = S.user && c.owner === S.user;
   const lockOn = !S.follow;
   const lapsTxt = `<span class="muted">Last <b>${fmt3(c.last)}</b></span><span class="muted">Best <b>${fmt3(c.best)}</b></span>`;
@@ -452,7 +479,7 @@ function paintCard(c) {
         <div class="pedals" aria-label="Throttle and brake"><span><i style="height:${pct(c.thr)}%"></i></span><span><i style="height:${pct(c.brk)}%"></i></span></div></div>
       <div class="kv"><span class="kv__k">RPM</span><span class="meter"><i style="width:${pct((c.rpm || 0) / 7500)}%;background:linear-gradient(90deg,var(--good),var(--caution) 80%,var(--alert))"></i></span><span class="kv__v">${live ? (c.rpm || 0).toLocaleString() : "–"}</span></div>
       <div class="kv"><span class="kv__k">STEER</span><span class="steer"><i style="left:${steerX.toFixed(1)}%"></i></span><span class="kv__v">${Math.abs(steerDeg).toFixed(0)}° ${steerDeg > 0.5 ? "L" : steerDeg < -0.5 ? "R" : ""}</span></div>
-      <div class="kv"><span class="kv__k">DAMAGE</span><span class="meter"><i style="width:${pct(c.dmg)}%;background:var(--alert)"></i></span><span class="kv__v">${pct(c.dmg)}%</span></div>
+      ${c.parts ? `<div class="cc__xr"><div class="cc__xrh"><span class="label">X-RAY</span><span class="xr__key" title="green = fine, red = done for"></span></div>${xray(c.parts)}<div class="cc__xrv">${vitals(c.parts)}</div></div>` : ""}
       ${c.pen > 0.05 ? `<div class="kv"><span class="kv__k">PENALTY</span><span class="muted">${c.rec ? c.rec + " recover" + (c.rec > 1 ? "ies" : "y") : "added to the time"}</span><span class="kv__v">${C.chip("+" + Math.round(c.pen) + " s", "live")}</span></div>` : ""}
       ${live ? `<div class="cc__su4" aria-label="Suspension travel">${wheels}</div>` : ""}
       ${chips.length ? `<div class="cc__chips">${chips.join("")}</div>` : ""}
@@ -514,7 +541,25 @@ function paintMap(s) {
 
 // ---------------------------------------------------------------- cameras, lock, keys
 const camButtons = [...document.querySelectorAll("#cam [data-cam]")];
-function setCam(m) { world.setCam(m); camButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cam === m))); }
+function setCam(m) {
+  director.on = m === "director";
+  if (director.on) { director.cur = null; const s = latest(); if (s) runDirector(s); }
+  else { world.setCam(m); $("#dirlab").hidden = true; }
+  camButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cam === m)));
+}
+// the director picks the car and the camera; its caption says why
+function runDirector(s) {
+  const cut = director.update(s, world.stage);
+  const lab = $("#dirlab");
+  if (!director.on) return;
+  if (cut) {
+    S.focus = cut.id; S.follow = true;
+    world.setCam(cut.cam);
+  }
+  const cur = director.cur;
+  lab.hidden = !cur || s.phase !== "stage";
+  if (cur && lab.textContent !== cur.label) lab.textContent = cur.label;
+}
 camButtons.forEach((b) => b.addEventListener("click", () => setCam(b.dataset.cam)));
 function paintLock() {
   const b = $("#cam [data-lock]"), s = latest();
@@ -529,7 +574,8 @@ const toggleLock = () => { S.follow = !S.follow; paintLock(); const s = latest()
 addEventListener("keydown", (e) => {
   if (e.target.closest("textarea, input") || C.modalOpen()) return;
   const order = camButtons.map((b) => b.dataset.cam);
-  if (e.key === "c" || e.key === "C") setCam(order[(order.indexOf(world.camMode) + 1) % order.length]);
+  if (e.key === "c" || e.key === "C") setCam(order.filter((m) => m !== "director")[(order.filter((m) => m !== "director").indexOf(world.camMode) + 1) % (order.length - 1)]);
+  if (e.key === "d" || e.key === "D") setCam(director.on ? world.camMode : "director");
   if (e.key === "l" || e.key === "L") toggleLock();
   if (e.key === "f" || e.key === "F") { S.follow = true; paintLock(); }
   const s = latest();
@@ -581,18 +627,19 @@ acct.addEventListener("click", async (e) => {
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
     case "bot": return openBot();
     case "results": return openResults();
-    case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.myBot = null; paintAcct(); return;
+    case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.myBot = null; paintAcct(); refreshMe(); return;
   }
 });
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) { const l = $(".menu__list", acct); if (l) l.hidden = true; } });
 
 async function refreshMe() {
-  if (!token()) { S.user = null; return paintAcct(); }
   try {
     const me = await api("/api/me");
+    api("/api/rally/admin").then((a) => wxAdmin.setAdmin(!!a.admin), () => wxAdmin.setAdmin(false));   // weather test panel: admins (the rally server decides)
+    if (!token()) { S.user = null; return paintAcct(); }
     if (!me.user) setToken(null);
     S.user = me.user || null;
-  } catch {}
+  } catch { if (!token()) { S.user = null; return paintAcct(); } }
   paintAcct();
   if (S.user) pollMyBot();
 }
@@ -633,7 +680,7 @@ function openLogin(signup = false) {
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
       const j = await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value });
       setToken(j.token); S.user = j.user;
-      m.close(); paintAcct(); pollMyBot();
+      m.close(); paintAcct(); refreshMe();          // (also: is this an admin? the weather panel)
       C.toast(`Logged in as ${j.user}. Open My rally bot to enter.`);
     } catch (x) { err.hidden = false; err.textContent = x.message; }
   });
@@ -697,27 +744,38 @@ async function openBot() {
   if (!S.user) return openLogin(false);
   let my;
   try { my = await api("/api/rally/my"); S.myBot = my; } catch (e) { return C.toastErr(e); }
-  let code = my.code;
-  if (code == null) { try { code = await api("/rally/api/template"); } catch { code = "def drive(state):\n    return {\"target_speed\": 15}\n"; } }
-  const entered = my.code != null;
+  const entered = my.driver != null && my.technician != null;
+  const FALLBACK = { driver: "def drive(state):\n    return {\"target_speed\": 15}\n", technician: "def call(state):\n    return {\"calls\": []}\n" };
+  const srcs = { driver: my.driver, technician: my.technician };
+  for (const k of ["driver", "technician"]) if (srcs[k] == null) { try { srcs[k] = await api("/rally/api/template?which=" + k); } catch { srcs[k] = FALLBACK[k]; } }
+  let cur = "driver";
+  const code = srcs.driver;
   const color = latest()?.cars.find((c) => c.owner === S.user)?.color || "#eef1f5";
   const m = C.modal(`<div class="ed" style="${C.teamStyle(color)}">
-    <div class="modal__h"><h2>rally/${esc(S.user)}.py</h2><span class="muted ed__status"></span></div>
-    <p class="muted ed__note">${entered ? "Your bot is entered. Deploy any time: a new script takes over your car on the next tick." : "Not entered yet: this is the starter bot. Edit it, then Enter rally: your car joins at the next service."} <a href="/docs">API reference</a></p>
+    <div class="modal__h"><h2>rally/${esc(S.user)}</h2><span class="ed__tabs"><button class="btn btn--sm btn--primary" data-tab="driver">Driver</button> <button class="btn btn--sm btn--ghost" data-tab="technician">Technician</button></span><span class="muted ed__status"></span></div>
+    <p class="muted ed__note">${entered ? "Your team is entered. Deploy any time: new scripts take over your car on the next tick." : "Not entered yet: these are the starter scripts. Edit them, then Enter rally: your car joins at the next service."} Two scripts per car: the <b>driver</b> has the wheel but no map, the <b>technician</b> has the map and calls the road to it over the radio. <a href="/docs">API reference</a></p>
     <div class="ed__cars" id="edcars"></div>
     <div class="ed__body"><pre class="ed__gutter" aria-hidden="true"></pre><textarea class="ed__code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Bot script"></textarea></div>
     <pre class="ed__log" aria-label="Your bot's output"></pre>
     <p class="err" hidden></p>
-    <div class="modal__actions"><label class="btn btn--ghost">Upload .py<input type="file" accept=".py" hidden></label><button class="btn btn--ghost" data-tpl>Load the starter bot</button>${entered ? '<button class="btn btn--ghost" data-stop>Withdraw</button>' : ""}<button class="btn" data-close>Close</button><button class="btn btn--team" data-deploy>${entered ? "Deploy ⌘S" : "Enter rally"}</button></div></div>`, { wide: true, label: "Rally bot" });
+    <div class="modal__actions"><label class="btn btn--ghost">Upload .py<input type="file" accept=".py" hidden></label><button class="btn btn--ghost" data-tpl>Load the starter script</button>${entered ? '<button class="btn btn--ghost" data-stop>Withdraw</button>' : ""}<button class="btn" data-close>Close</button><button class="btn btn--team" data-deploy>${entered ? "Deploy ⌘S" : "Enter rally"}</button></div></div>`, { wide: true, label: "Rally bot" });
   const ed = $(".ed__code", m.el), gut = $(".ed__gutter", m.el), status = $(".ed__status", m.el), err = $(".err", m.el), logEl = $(".ed__log", m.el);
   const sync = () => { gut.textContent = Array.from({ length: ed.value.split("\n").length }, (_, i) => i + 1).join("\n"); gut.scrollTop = ed.scrollTop; };
   ed.value = code; sync(); ed.focus(); ed.setSelectionRange(0, 0);
   ed.addEventListener("input", sync);
   ed.addEventListener("scroll", () => { gut.scrollTop = ed.scrollTop; });
-  const run = async (src = ed.value, name = "your script") => {
+  const tabs = [...m.el.querySelectorAll("[data-tab]")];
+  const pick = (k) => {
+    srcs[cur] = ed.value; cur = k; ed.value = srcs[k]; sync(); ed.scrollTop = 0;
+    tabs.forEach((b) => { b.classList.toggle("btn--primary", b.dataset.tab === k); b.classList.toggle("btn--ghost", b.dataset.tab !== k); });
+  };
+  tabs.forEach((b) => b.addEventListener("click", () => pick(b.dataset.tab)));
+  const run = async (src, name = "your scripts") => {
     status.textContent = "saving…";
+    srcs[cur] = src != null ? src : ed.value;
+    if (src != null) ed.value = src;
     try {
-      await api("/api/rally/bot", { code: src });
+      await api("/api/rally/bot", { driver: srcs.driver, technician: srcs.technician });
       status.textContent = "deployed " + new Date().toLocaleTimeString(); err.hidden = true;
       C.toast(entered ? `Deployed ${name}` : `Entered: your car joins at the next service`);
       $("[data-deploy]", m.el).textContent = "Deploy ⌘S";
@@ -729,7 +787,7 @@ async function openBot() {
   });
   $("[data-deploy]", m.el).addEventListener("click", () => run());
   $("[data-close]", m.el).addEventListener("click", m.close);
-  $("[data-tpl]", m.el).addEventListener("click", async () => { try { ed.value = await api("/rally/api/template"); sync(); } catch (e) { C.toastErr(e); } });
+  $("[data-tpl]", m.el).addEventListener("click", async () => { try { ed.value = await api("/rally/api/template?which=" + cur); sync(); } catch (e) { C.toastErr(e); } });
   $("[data-stop]", m.el)?.addEventListener("click", async () => { try { await api("/api/rally/stop", {}); C.toast("Withdrawn from the rally"); m.close(); } catch (e) { C.toastErr(e); } });
   $('input[type="file"]', m.el).addEventListener("change", async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -738,7 +796,7 @@ async function openBot() {
   const show = () => {
     const st = S.myBot?.status;
     const cars = st?.cars || [];
-    put($("#edcars", m.el), cars.map((c) => `<span><b>${esc(c.name)}</b> ${esc(c.status)}${c.late ? " (late entry)" : ""} · damage ${Math.round(c.damage * 100)}% · tyres ${esc(c.tyre)} → ${esc(c.next_tyre)}${(c.results || []).map((r, i) => ` · SS${i + 1} ${r.status === "finished" ? fmt3(r.time) : esc(r.reason || r.status)}`).join("")}</span>`).join("")
+    put($("#edcars", m.el), cars.map((c) => `<span><b>${esc(c.name)}</b> ${esc(c.status)}${c.late ? " (late entry)" : ""}${c.vital ? ` · engine ${left(c.vital.engine)} · gearbox ${left(c.vital.transmission)} · steering ${left(c.vital.steering)}` : ""} · tyres ${esc(c.tyre)} → ${esc(c.next_tyre)}${(c.results || []).map((r, i) => ` · SS${i + 1} ${r.status === "finished" ? fmt3(r.time) : esc(r.reason || r.status)}`).join("")}</span>`).join("")
       + (st?.bot ? `<span>${st.bot.running ? "bot process running" : '<span class="err">bot not running</span>'}${Object.keys(st.bot.ms || {}).length ? " · drive() " + Object.values(st.bot.ms)[0] + " ms" : ""}</span>` : ""));
     const lines = st?.bot ? [...(st.bot.fatal ? ["[fatal] " + st.bot.fatal] : []), ...st.bot.log] : [];
     const bad = lines.some((l) => /\[(error|fatal)\]/.test(l));
@@ -758,7 +816,7 @@ const onHash = () => { if (location.hash === "#bot") openBot(); else if (locatio
 onHash();
 addEventListener("hashchange", onHash);
 const qp = new URLSearchParams(location.search);
-if (qp.get("cam")) setCam(qp.get("cam"));
+setCam(qp.get("cam") || "director");      // the director runs the broadcast unless the link asks for a camera
 if (qp.get("car")) { S.focus = +qp.get("car"); S.follow = false; }
 poll();
 pollStandings();

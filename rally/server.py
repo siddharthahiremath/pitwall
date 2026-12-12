@@ -1,12 +1,15 @@
 """The rally server: runs the rally (rally/sim.py) in real time and serves it to viewers. It is its own app:
 its own process and service, its own site (rally/web/), its own data. Players keep their Grand Prix account:
 the site logs in against the main server, and this server checks each Bearer token by asking the main server
-(PITWALL_MAIN_API, GET /api/me) who it belongs to. Scripts go to DATA_DIR/bots/<user>.py; this process picks
-them up, hosts them (one sandboxed process per team, as in the Grand Prix) and fills the field with house cars.
+(PITWALL_MAIN_API, GET /api/me) who it belongs to. Every team is two scripts, a driver and a technician: they go
+to DATA_DIR/bots/<user>.driver.py and <user>.tech.py; this process picks the pair up, hosts them (two sandboxed
+processes per team, as in the Grand Prix) and fills the field with house cars.
 
 Public API (CORS open):  GET /api/snapshot /api/stage /api/stage/full /api/standings /api/history /api/params
-                         /api/replays /api/replay?name= /api/template;  with a token: GET /api/my, POST /api/bot
-                         {code}, POST /api/stop.  /rally/api/<x> is accepted as an alias of /api/<x>.
+                         /api/replays /api/replay?name= /api/debris?since= /api/template?which=driver|technician;
+                         with a token: GET /api/my, POST /api/bot {driver, technician}, POST /api/stop;
+                         admins: GET /api/admin, POST /api/admin/weather.
+                         /rally/api/<x> is accepted as an alias of /api/<x>.
 
 Run it:  python -m rally.server   (HOST=127.0.0.1 PORT=18767, data in ./data/rally,
                                     PITWALL_MAIN_API=http://127.0.0.1:8765)
@@ -42,10 +45,13 @@ MEM_DIR = os.path.join(DATA_DIR, "memory")
 PORT = int(os.environ.get("PORT", "18767"))
 KEY = os.environ.get("PITWALL_PRACTICE_KEY", "")
 DEMO = os.environ.get("PITWALL_DEMO") == "1"
+TEST_ADMIN = os.environ.get("PITWALL_RALLY_TEST_ADMIN") == "1"     # local testing: weather controls without a login (loopback only)
 CARS = int(os.environ.get("PITWALL_RALLY_CARS", "1"))
-FIELD = int(os.environ.get("PITWALL_RALLY_FIELD", "6"))
+FIELD = int(os.environ.get("PITWALL_RALLY_FIELD", "3"))        # house cars (each one costs sim CPU and viewer GPU: up to 16)
 SANDBOX = os.path.join(ROOT, "sandbox.sb")
-TEMPLATE = os.path.join(ROOT, "examples", "rally_template.py")
+TEMPLATE = os.path.join(ROOT, "examples", "rally_driver.py")
+TECH_TEMPLATE = os.path.join(ROOT, "examples", "rally_technician.py")
+PAIR_RE = re.compile(r"^([a-z0-9_\-]{1,32})\.(driver|tech)\.py$")
 NAME_RE = re.compile(r"^[a-z0-9_\-]{1,32}$")
 MAIN_API = (os.environ.get("PITWALL_MAIN_API") or "http://127.0.0.1:8765").rstrip("/")
 MAX_CODE = 200_000
@@ -74,8 +80,8 @@ def _bot_limits():
     os.setsid()
 
 
-def bot_command(path):
-    cmd = [sys.executable, "-u", os.path.join(ROOT, "rally", "runner.py"), path]
+def bot_command(path, role=None):
+    cmd = [sys.executable, "-u", os.path.join(ROOT, "rally", "runner.py"), path] + (["--role", role] if role else [])
     if sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec") and os.environ.get("PITWALL_NO_SANDBOX") != "1":
         home = os.path.expanduser("~")
         return ["/usr/bin/sandbox-exec", "-f", SANDBOX, "-D", "HOME=" + home, "-D", "PYHOME=" + sys.base_prefix,
@@ -84,7 +90,7 @@ def bot_command(path):
     return cmd
 
 
-def popen_bot(path):
+def popen_bot(path, role=None):
     u = _linux_bot_user()
     extra = {"user": u.pw_uid, "group": u.pw_gid, "extra_groups": [], "preexec_fn": _bot_limits} if u else {}
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin") if sys.platform == "win32" else "/usr/bin:/bin",
@@ -92,7 +98,7 @@ def popen_bot(path):
            "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PITWALL_GUARD": "1" if u else "0"}
     if sys.platform == "win32":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", r"C:\Windows")
-    return subprocess.Popen(bot_command(path), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    return subprocess.Popen(bot_command(path, role), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             cwd=ROOT, text=True, bufsize=1, encoding="utf-8", env=env, **extra)
 
 
@@ -102,61 +108,75 @@ SIM.drivers = DRIVERS
 
 
 # ---------------------------------------------------------------- the field
-HOUSE_STYLE = {"Apex": 0.86, "Blaze": 0.90, "Comet": 0.80, "Nova": 0.84, "Dune": 0.76, "Frost": 0.82}
+HOUSE_STYLE = {"Apex": 0.86, "Blaze": 0.90, "Comet": 0.80, "Nova": 0.84, "Dune": 0.76, "Frost": 0.82,
+               "Volt": 0.88, "Ridge": 0.78, "Ember": 0.85, "Talon": 0.81, "Gale": 0.83,
+               "Rogue": 0.87, "Storm": 0.84, "Flint": 0.79, "Viper": 0.86, "Onyx": 0.82}
+HOUSE_DRIFT = {"Apex": 0.70, "Blaze": 0.85, "Comet": 0.60, "Nova": 0.75, "Dune": 0.85, "Frost": 0.65,
+               "Volt": 0.80, "Ridge": 0.60, "Ember": 0.80, "Talon": 0.75, "Gale": 0.70,
+               "Rogue": 0.85, "Storm": 0.70, "Flint": 0.60, "Viper": 0.80, "Onyx": 0.75}   # how happily each goes sideways
 
 
 def house_script(name):
-    """the house cars run the template, each a little braver or more careful"""
+    """the house cars run the starter pair, each driver a little braver or more careful -> (driver path, technician path)"""
     os.makedirs(HOUSE_DIR, exist_ok=True)
-    fp = os.path.join(HOUSE_DIR, name + ".py")
+    fp = os.path.join(HOUSE_DIR, name + ".driver.py")
     with open(TEMPLATE, encoding="utf-8") as f:
         src = f.read()
     src = re.sub(r"^AGGRESSION = [0-9.]+", "AGGRESSION = %.2f" % HOUSE_STYLE.get(name, 0.8), src, count=1, flags=re.M)
+    src = re.sub(r"^DRIFT = [0-9.]+", "DRIFT = %.2f" % HOUSE_DRIFT.get(name, 0.7), src, count=1, flags=re.M)
     try:
         with open(fp, encoding="utf-8") as f:
             if f.read() == src:
-                return fp
+                return fp, TECH_TEMPLATE
     except OSError:
         pass
     with open(fp, "w", encoding="utf-8") as f:
         f.write(src)
-    return fp
+    return fp, TECH_TEMPLATE
 
 
 MTIMES = {}
+LEGACY_NOTED = set()
 
 
 def scan():
     os.makedirs(BOTS, exist_ok=True)
     while True:
         try:
-            users = {}
+            files = {}
             for fn in os.listdir(BOTS):
-                if fn.endswith(".py") and NAME_RE.match(fn[:-3]):
+                m = PAIR_RE.match(fn)
+                if m:
                     fp = os.path.join(BOTS, fn)
-                    users[fn[:-3]] = (fp, os.path.getmtime(fp))
+                    files.setdefault(m.group(1), {})[m.group(2)] = (fp, os.path.getmtime(fp))
+                elif fn.endswith(".py") and NAME_RE.match(fn[:-3]) and fn not in LEGACY_NOTED:
+                    LEGACY_NOTED.add(fn)
+                    print("rally: skipping %s: single-script bots are retired, deploy a driver and a technician" % fn, flush=True)
+            users = {u: (f["driver"][0], f["tech"][0], (f["driver"][1], f["tech"][1])) for u, f in files.items()
+                     if "driver" in f and "tech" in f}
             with SIM.lock:
                 for owner in [o for o, t in SIM.teams.items() if not t["house"] and o not in users]:
                     SIM.remove_team(owner, "script removed")
                     DRIVERS.drop(owner)
                     MTIMES.pop(owner, None)
-                for owner, (fp, mt) in users.items():
+                for owner, (fd, ft, mt) in users.items():
                     if owner not in SIM.teams:
                         SIM.add_team(owner)
-                        DRIVERS.set_team(SIM, owner, fp)
+                        DRIVERS.set_team(SIM, owner, fd, tech=ft)
                         MTIMES[owner] = mt
                         if SIM.phase in ("service", "tyre_zone"):
                             DRIVERS.restart(SIM, owner)
                     elif MTIMES.get(owner) != mt:
                         MTIMES[owner] = mt
-                        DRIVERS.set_team(SIM, owner, fp)
+                        DRIVERS.set_team(SIM, owner, fd, tech=ft)
                         DRIVERS.restart(SIM, owner)
-                        SIM.log("deploy", "%s deployed a new script" % owner, owner=owner)
+                        SIM.log("deploy", "%s deployed new scripts" % owner, owner=owner)
                 before = {o for o, t in SIM.teams.items() if t["house"]}
                 SIM.sync_house(len(users))
                 for o, t in SIM.teams.items():
                     if t["house"] and o not in before:
-                        DRIVERS.set_team(SIM, o, house_script(o), house=True)
+                        fd, ft = house_script(o)
+                        DRIVERS.set_team(SIM, o, fd, house=True, tech=ft)
                         if SIM.phase in ("service", "tyre_zone"):
                             DRIVERS.restart(SIM, o)
                 for o in before - set(SIM.teams):
@@ -237,10 +257,34 @@ def who(handler):
 def my_status(user):
     with SIM.lock:
         cars = [{"id": e.id, "name": e.name, "status": e.status, "results": e.results, "damage": e.car.damage,
+                 "vital": {k: round(e.car.parts[k], 3) for k in ("engine", "transmission", "steering")},
                  "reason": e.reason, "late": e.late, "setup": e.car.setup, "tyre": e.car.tyre,
                  "next_tyre": e.car.next_tyre}
                 for e in SIM.entries.values() if e.owner == user]
     return {"bot": DRIVERS.status(user), "cars": cars, "phase": SIM.phase}
+
+
+def is_admin(handler):
+    """may this request steer the weather? An admin account of the Grand Prix server, or (PITWALL_RALLY_TEST_ADMIN=1,
+    for testing at home) any request made on this machine itself. Never set that variable where a proxy, a tunnel or
+    Tailscale Funnel publishes this port: their requests arrive from 127.0.0.1 too (the X-Forwarded-For check is a
+    second lock, not the first)."""
+    if TEST_ADMIN and handler.client_address[0] in ("127.0.0.1", "::1") and not handler.headers.get("X-Forwarded-For"):
+        return True
+    me = who(handler)
+    return bool(me and me.get("admin"))
+
+
+def my_scripts(user):
+    """-> {"driver": src, "technician": src}, or None unless both are deployed"""
+    code = {}
+    for kind, name in (("driver", "driver"), ("tech", "technician")):
+        try:
+            with open(os.path.join(BOTS, "%s.%s.py" % (user, kind)), encoding="utf-8") as f:
+                code[name] = f.read()
+        except OSError:
+            return None
+    return code
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -277,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_CODE + 10_000:
+        if n > 2 * MAX_CODE + 10_000:                    # (a deploy is two scripts)
             raise ValueError("too large")
         raw = self.rfile.read(n).decode("utf-8", "replace") if n else ""
         return json.loads(raw or "{}")
@@ -286,40 +330,69 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path.startswith("/rally/api/"):
             path = path[len("/rally"):]
-        if path not in ("/api/bot", "/api/stop"):
+        if path not in ("/api/bot", "/api/stop", "/api/admin/weather", "/api/internal/weather"):
             return self._send(404, {"error": "not found"})
         try:
             data = self._body()
         except Exception:
             return self._send(400, {"error": "bad request"})
+        if path in ("/api/admin/weather", "/api/internal/weather"):     # force / lock / release the weather (rally/weather.py)
+            ok = (KEY and self.headers.get("X-Practice-Key") == KEY) if path == "/api/internal/weather" else False
+            if not (ok or is_admin(self)):
+                return self._send(403, {"error": "admin only"})
+            try:
+                if not isinstance(data, dict):
+                    raise ValueError("send a JSON object")
+                with SIM.lock:
+                    apply_weather(SIM.weather, data)
+                    state = SIM.weather.public()
+            except (ValueError, TypeError) as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(200, {"ok": True, "weather": state})
         me = who(self)
         if not me:
             return self._send(401, {"error": "log in first"})
         user = me["user"]
-        fp = os.path.join(BOTS, user + ".py")
+        fps = {"driver": os.path.join(BOTS, user + ".driver.py"), "tech": os.path.join(BOTS, user + ".tech.py")}
         if path == "/api/stop":
-            try:
-                os.remove(fp)
-            except OSError:
-                pass
+            for fp in list(fps.values()) + [os.path.join(BOTS, user + ".py")]:
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass
             return self._send(200, {"ok": True})
         if me.get("benched"):
             return self._send(403, {"error": "verify your account with Google on the Grand Prix site first"})
-        code = data.get("code") if isinstance(data, dict) else None
-        if not isinstance(code, str) or not code.strip():
-            return self._send(400, {"error": "empty script"})
-        if len(code) > MAX_CODE:
-            return self._send(400, {"error": "script too large (200 KB max)"})
-        try:
-            compile(code, user + ".py", "exec")
-        except SyntaxError as e:
-            return self._send(400, {"error": "SyntaxError line %s: %s" % (e.lineno, e.msg)})
-        if "def drive" not in code:
-            return self._send(400, {"error": "your script needs a function drive(state)"})
+        if not isinstance(data, dict):
+            return self._send(400, {"error": "bad request"})
+        if "code" in data and "driver" not in data:
+            return self._send(400, {"error": "every car is two scripts now: send {driver, technician}"})
+        srcs = {"driver": data.get("driver"), "tech": data.get("technician")}
+        need = {"driver": "def drive", "tech": "def call"}
+        for kind, code in srcs.items():
+            nm = "technician" if kind == "tech" else "driver"
+            if not isinstance(code, str) or not code.strip():
+                return self._send(400, {"error": "the %s script is empty (a team is a driver and a technician)" % nm})
+            if len(code) > MAX_CODE:
+                return self._send(400, {"error": "%s script too large (200 KB max)" % nm})
+            try:
+                compile(code, "%s.%s.py" % (user, kind), "exec")
+            except SyntaxError as e:
+                return self._send(400, {"error": "%s: SyntaxError line %s: %s" % (nm, e.lineno, e.msg)})
+            except ValueError:
+                return self._send(400, {"error": "%s: the script has characters Python can't read" % nm})
+            if need[kind] not in code:
+                return self._send(400, {"error": "your %s script needs a function %s(state)" % (nm, need[kind][4:])})
         os.makedirs(BOTS, exist_ok=True)
-        with open(fp + ".tmp", "w", encoding="utf-8") as f:
-            f.write(code)
-        os.replace(fp + ".tmp", fp)
+        for kind, fp in fps.items():
+            with open(fp + ".tmp", "w", encoding="utf-8") as f:
+                f.write(srcs[kind])
+        for fp in fps.values():
+            os.replace(fp + ".tmp", fp)
+        try:
+            os.remove(os.path.join(BOTS, user + ".py"))                  # a retired single-script deploy
+        except OSError:
+            pass
         return self._send(200, {"ok": True})
 
     def do_GET(self):
@@ -329,21 +402,30 @@ class Handler(BaseHTTPRequestHandler):
             path = path[len("/rally"):]
         if path in ("/", "/api", "/api/health"):
             return self._send(200, {"ok": True, "rally": True, "phase": SIM.phase})
-        if path == "/api/template":
-            with open(TEMPLATE, encoding="utf-8") as f:
+        if path == "/api/template":              # ?which=driver|technician
+            which = (qs.get("which") or ["driver"])[0]
+            if which not in ("driver", "technician"):
+                return self._send(400, {"error": "which must be driver or technician"})
+            with open(TEMPLATE if which == "driver" else TECH_TEMPLATE, encoding="utf-8") as f:
                 return self._send(200, f.read().encode(), "text/x-python; charset=utf-8")
+        if path == "/api/admin":                 # does this visitor get the weather test panel?
+            return self._send(200, {"admin": is_admin(self)})
         if path == "/api/my":
             me = who(self)
             if not me:
                 return self._send(401, {"error": "log in first"})
-            try:
-                with open(os.path.join(BOTS, me["user"] + ".py"), encoding="utf-8") as f:
-                    code = f.read()
-            except OSError:
-                code = None
-            return self._send(200, {"user": me["user"], "code": code, "status": my_status(me["user"]) if code is not None else None})
+            code = my_scripts(me["user"])
+            return self._send(200, {"user": me["user"], "driver": code and code["driver"], "technician": code and code["technician"],
+                                    "code": code and code["driver"], "status": my_status(me["user"]) if code is not None else None})
         if path == "/api/snapshot":
             return self._send(200, SIM.snapshot())
+        if path == "/api/debris":              # ?since=<rev>: the debris pieces changed after that revision (0 = all of them)
+            try:
+                since = max(0, int((qs.get("since") or ["0"])[0]))
+            except ValueError:
+                return self._send(400, {"error": "since must be a revision number"})
+            with SIM.lock:
+                return self._send(200, SIM.debris.since(since))
         if path == "/api/stage":
             b = stage_bytes("viewer")
             return self._send(200, b, gz=True) if b else self._send(503, {"error": "no stage yet"})
@@ -378,6 +460,47 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "forbidden"})
             return self._send(200, my_status((qs.get("user") or [""])[0]))
         return self._send(404, {"error": "not found"})
+
+
+def apply_weather(w, data):
+    """{"auto": true} hands the weather back to the generator; otherwise {"kind"| rain, fog, snow, wind, wetness, cloud,
+    temp, "transition_s", "lock"} forces it (see rally/weather.py)"""
+    if data.get("auto"):
+        w.auto()
+        return
+    keys = ("kind", "rain", "fog", "snow", "wind", "wetness", "cloud", "temp", "transition_s", "lock", "snow_depth", "puddles", "ice")
+    args = {k: data[k] for k in keys if data.get(k) is not None}
+    if not args:
+        raise ValueError("nothing to set: give a kind or fields, or {\"auto\": true}")
+
+    def num(v, name, lo, hi):                 # everything is checked before anything is set (json lets NaN and Infinity through)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf"):
+            raise ValueError("%s must be a number" % name)
+        return min(hi, max(lo, float(v)))
+    for k in ("rain", "fog", "cloud", "wetness", "puddles", "ice"):
+        if k in args:
+            args[k] = num(args[k], k, 0.0, 1.0)
+    for k in ("snow", "snow_depth"):          # no upper limit by hand: lying snow (1.0 = a full blanket, about 10 cm) and
+        if k in args:                         # snowfall (the generator itself never goes above 1)
+            args[k] = num(args[k], k, 0.0, float("inf"))
+    if "temp" in args:
+        args["temp"] = num(args["temp"], "temp", -40.0, 50.0)
+    if "transition_s" in args:
+        args["transition_s"] = num(args["transition_s"], "transition_s", 0.0, 600.0)
+    if "wind" in args:
+        v = args["wind"]
+        if isinstance(v, (list, tuple)):
+            if len(v) != 2:
+                raise ValueError("wind must be a speed or [x, y]")
+            args["wind"] = [num(v[0], "wind", -40.0, 40.0), num(v[1], "wind", -40.0, 40.0)]
+        else:
+            args["wind"] = num(v, "wind", 0.0, 40.0)
+    if "kind" in args and not isinstance(args["kind"], str):
+        raise ValueError("kind must be a name")
+    if "lock" in args:
+        args["lock"] = bool(args["lock"])
+    w.set(**args)
+    w.step(0.0)                  # a transition_s of 0 shows in the answer already
 
 
 def _alive(pid):

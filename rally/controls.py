@@ -16,7 +16,7 @@ from rally.car import TYRES
 
 NUMERIC = {"throttle": (-1.0, 1.0), "brake": (0.0, 1.0), "steer": (-1.0, 1.0)}
 IGNORED = {"drs", "pit", "ers", "service", "release"}
-KNOWN = set(NUMERIC) | {"handbrake", "gear", "tyre", "tire", "recover", "target_speed", "line"} | IGNORED
+KNOWN = {"say"} | set(NUMERIC) | {"handbrake", "gear", "tyre", "tire", "recover", "target_speed", "line"} | IGNORED
 
 
 def _number(v):

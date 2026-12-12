@@ -15,7 +15,7 @@ cp -r "$ROOT/rally/web/." "$OUT/"; rm -rf "$OUT/dist"
 cp "$ROOT/static/css/tokens.css" "$ROOT/static/css/components.css" "$ROOT/static/css/app.css" "$OUT/css/"
 cp "$ROOT/static/js/fmt.js" "$OUT/js/"
 cp "$ROOT/static/js/ui/components.js" "$OUT/js/ui/"
-cp "$ROOT/examples/rally_template.py" "$OUT/rally_template.py"
+cp "$ROOT/examples/rally_driver.py" "$ROOT/examples/rally_technician.py" "$OUT/"
 cat > "$OUT/config.js" <<CFG
 window.RALLY_API = "$RALLY_API";
 window.PITWALL_API = "$PITWALL_API";

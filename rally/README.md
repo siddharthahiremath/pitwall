@@ -7,10 +7,16 @@ surfaces, cars on four-wheel suspension with a full 3-D rigid body. It is its ow
 |---|---|---|
 | server | `rally/` (`python -m rally.server`) | its own service on Eric's server, `pitwall-rally.service`, data in `/var/lib/pitwall-rally` |
 | site | `rally/web/` | its own Vercel project (root directory `rally/web`), built from GitHub on every push to main by `rally/deploy/vercel_build.sh` |
-| bots | `examples/rally_template.py`, docs at `/docs` on the rally site | test at home with `python -m rally.local my_bot.py` |
+| bots | every team is two scripts: `examples/rally_driver.py` (drives, no map) and `examples/rally_technician.py` (has the map, calls the road over a radio); docs at `/docs` on the rally site | test at home with `python -m rally.local my_driver.py+my_technician.py` |
 
 Accounts are the Grand Prix's: the rally site logs in against the main server, and the rally server checks each
 token with the main server's `GET /api/me` (`PITWALL_MAIN_API`). Benched (unverified) accounts can't enter.
+Admin accounts get a weather test panel on the site (`POST /api/admin/weather`). `PITWALL_RALLY_TEST_ADMIN=1` opens it
+to requests made on the server's own machine without a login: for testing at home only, never on a published server
+(Funnel and proxies connect from 127.0.0.1 too).
+
+The rally car model (`rally/web/models/rally_car.glb`) is not in the repo: its source has no licence. Without it the
+site draws a built-in box car. Tree and grass models are CC BY 4.0, see `rally/web/models/CREDITS.md`.
 
 Run both locally:
 

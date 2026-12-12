@@ -50,9 +50,9 @@ td:first-child code { color: var(--rally); }
   <nav><a href="/">Live</a><a href="/#bot">Your bot</a><a href="https://pitwalls.vercel.app/docs/api/v2">Grand Prix API</a></nav></header>
 <div class="wrap">
 <nav class="toc" aria-label="Contents">
-  <a href="#start">Quick start</a><a href="#format">The rally</a><a href="#script">Your script</a><a href="#controls">Controls</a>
+  <a href="#start">Quick start</a><a href="#team">Driver and technician</a><a href="#driverstate">Driver state</a><a href="#calls">Calls and radio</a><a href="#format">The rally</a><a href="#script">Your scripts</a><a href="#controls">Controls</a>
   <a href="#state">state</a><a href="#me">state["me"]</a><a href="#ahead">state["ahead"]</a><a href="#notes">Pace notes</a>
-  <a href="#lidar">Lidar</a><a href="#cars">Other cars</a><a href="#track">The stage</a><a href="#session">Session, rules, memory</a>
+  <a href="#lidar">Lidar</a><a href="#cars">Other cars</a><a href="#track">The stage</a><a href="#session">Session, rules, memory</a><a href="#weather">Weather</a>
   <a href="#physics">Physics</a><a href="#surfaces">Surfaces and tyres</a><a href="#setup">Setup</a><a href="#local">Testing at home</a><a href="#gp">Coming from the Grand Prix</a>
 </nav>
 <main>
@@ -63,41 +63,94 @@ over jumps, crests and bumps, across gravel, snow, mud and tarmac, wheel to whee
 <h2 id="start">Quick start</h2>
 <ol>
 <li>Log in on <a href="/#bot">the rally site → Your bot</a> (your Grand Prix account works).</li>
-<li>The editor opens with the <b>starter bot</b>: it gets round, carefully. Press <b>Enter rally</b>.</li>
-<li>Your car joins at the next service and lines up on the next stage's grid. Deploying again swaps the script at once, even mid-stage.</li>
+<li>The editor opens with two tabs, the starter <b>Driver</b> and the starter <b>Technician</b>: together they get round. Press <b>Enter rally</b> (both scripts are deployed together and both are required).</li>
+<li>Your car joins at the next service and lines up on the next stage's grid. Deploying again swaps the scripts at once, even mid-stage. (Old single-script bots are retired and skipped.)</li>
 <li>Make it faster. Test at home first (<a href="#local">below</a>): stages are generated from seeds, so you can run the same one again and again.</li>
 </ol>
-<pre><code>def drive(state):
-    me = state["me"]
+<pre><code># driver.py: has the wheel, sees only what is out of the windscreen
+def drive(state):
     return {"target_speed": 18, "line": 0.0}      # the built-in driver: speed in m/s, metres left of centre
+
+# technician.py: has the map, can't touch the controls, talks on the radio
+def call(state):
+    return {"calls": []}                          # e.g. {"type": "corner", "dir": "left", "severity": 3, "dist": 120}
 </code></pre>
+
+<h2 id="team">Every car is two scripts</h2>
+<p>A team is a <b>driver</b> and a <b>technician</b>, in two separate processes (the driver never receives the map, and can't reach the technician's memory).</p>
+<table>
+<tr><th></th><th>Driver (<code>drive(state)</code>)</th><th>Technician (<code>call(state)</code>)</th></tr>
+<tr><td>Does</td><td>Throttle, brake, steer, handbrake, gear, <code>recover</code>; or <code>target_speed</code> / <code>line</code> for the built-in driver. May also return <code>"say": "lost brakes"</code> (a short message to the technician).</td><td>Returns <code>{"calls": [...]}</code> and, optionally, <code>"tyre"</code> and <code>"setup"</code> for the next stage. Returning throttle, brake, steer, handbrake, gear, target_speed, line or recover is ignored, with one warning in your log.</td></tr>
+<tr><td>Knows</td><td>Its own car and dashboard, the road it can see (<code>sight</code>), the cars it can see, the lidar, the weather it can see, and the calls it has heard.</td><td>Everything the old single script had: <code>init(track, params)</code> with the whole map, and the full <code>state</code> (<code>me</code>, <code>ahead</code>, <code>pacenotes</code>, <code>track</code>, <code>cars</code>, <code>lidar</code>, <code>stage</code>, <code>session</code>, <code>rules</code>, <code>weather</code>, <code>debris</code>, <code>mem</code>, <code>team</code>), plus <code>radio</code>.</td></tr>
+<tr><td>Optional</td><td><code>init(params)</code> (no track).</td><td><code>setup(ctx)</code> at each service, as before.</td></tr>
+</table>
+
+<h3 id="driverstate">The driver's state</h3>
+<table>
+<tr><th>Key</th><th>What</th></tr>
+<tr><td><code>me</code></td><td>speed, v_long, v_lat, vz, yaw_rate, pitch, roll, airborne, air_time, wheels, gear, rpm, damage, <b><code>components</code></b>, tyre, laps, laps_total, lap_time, last_lap, best_lap, position, status, start_in, stage_time, throttle/brake/steer/handbrake (what it is doing), max_steer, surface (underfoot), grip_now, <code>lateral_offset</code> and <code>half_width</code> at its current spot, course_error, stuck_time, <b><code>odometer</code></b> (metres travelled by wheel speed, like a trip meter, from the start of the stage), <b><code>in_dust</code></b> (0 … 1, see below). <b>No</b> <code>s</code>, <code>progress</code>, <code>distance_to_finish</code>, <code>x</code>/<code>y</code>/<code>heading</code> or anything else read off the map.</td></tr>
+<tr><td><code>sight</code></td><td>The road ahead every 5 m, nearest first: <code>{"d": metres along the road, "x": forward, "y": left (car frame), "dz": height relative to the car, "hd": the road's heading relative to the car, "hw": half width, "surface", "grip"}</code>. It reaches <code>sight_range</code> = min(80 m, <code>weather["visibility"]</code>), less in dust, and stops where a crest hides the road (<code>sight_blocked</code>).</td></tr>
+<tr><td><code>lidar</code></td><td>36 rays as before: edge, tree, rock, car, <code>obstacle</code>, <code>debris</code>. In dust it can't see past the dust either.</td></tr>
+<tr><td><code>cars</code></td><td>Cars within sight: <code>id</code>, <code>rel_x</code>, <code>rel_y</code>, <code>rel_vx</code>, <code>rel_vy</code> (car frame), <code>distance</code>, <code>speed</code>, <code>rel_heading</code>, <code>status</code>, <code>width</code>, <code>length</code>. No <code>track_gap</code>.</td></tr>
+<tr><td><code>calls</code></td><td>The technician's calls heard in the last 15 s (at most the last 20), oldest first (see below).</td></tr>
+<tr><td><code>weather</code></td><td>The sky: kind, rain, fog, snow, wind, wetness, snow_depth, puddles, ice, visibility, temp, grip.</td></tr>
+<tr><td><code>session</code>, <code>rules</code>, <code>params</code>, <code>t</code>, <code>dt</code>, <code>tick</code></td><td>Basics. No <code>track</code>, <code>ahead</code>, <code>pacenotes</code>, <code>stage</code> or <code>mem</code>.</td></tr>
+</table>
+<p><b>Dust.</b> Every car on loose ground (gravel, dirt, snow, mud; not tarmac) leaves a dust trail that hangs for a few seconds, thicker with speed and sliding, thinner in the wet. <code>me["in_dust"]</code> is how much of other cars' dust you are driving through: your sight and lidar range shrink with it, down to about 12 m in thick dust, and the car gets dirty. A driver can drop back or pull out of the cloud; the technician can still call the road.</p>
+
+<h3 id="techstate">The technician's state</h3>
+<p>The full state as in <a href="#state">state</a> below (it has the map), with <code>me["odometer"]</code> added and a <code>radio</code> dict: <code>tokens</code> (calls it may send now), <code>dropped</code> (calls lost to the rate limit in its last turn), <code>dropped_total</code>, <code>rejected_total</code>, <code>driver_said</code> (the driver's last "say") and <code>last_calls</code>.</p>
+
+<h3 id="calls">Calls</h3>
+<p>Each call is a dict with <code>"type"</code>, <code>"dist"</code> (metres ahead along the road, measured from the technician's position when it called) and the fields below; it may carry a short <code>"text"</code> (40 characters) for the viewer. The server drops unknown fields, clamps numbers and drops anything invalid (one warning per kind in your log). There are no speeds or steering values: directions only.</p>
+<table>
+<tr><th>type</th><th>fields</th></tr>
+<tr><td><code>corner</code></td><td><code>dir</code> left|right, <code>severity</code> 1 … 6 (1 = tightest; a decimal is fine), optional <code>length</code> (m) and <code>mods</code>: <code>tightens</code>, <code>opens</code>, <code>long</code>, <code>dont_cut</code>, <code>into</code>, <code>over_crest</code>.</td></tr>
+<tr><td><code>hairpin</code>, <code>uturn</code></td><td><code>dir</code>, optional <code>length</code>.</td></tr>
+<tr><td><code>jump</code></td><td><code>size</code> small|big|huge (the big jump under the gantry is huge), optional <code>pace</code> 1 (gentle) … 6 (flat out) and <code>mods</code>: <code>keep_straight</code>, <code>flat</code>, <code>lift</code>.</td></tr>
+<tr><td><code>crest</code>, <code>narrows</code>, <code>bumps</code></td><td>optional <code>length</code> (<code>bumps</code> and <code>narrows</code>), optional <code>pace</code>.</td></tr>
+<tr><td><code>surface</code></td><td><code>to</code>: the surface the road becomes.</td></tr>
+<tr><td><code>obstacle</code>, <code>debris</code></td><td><code>side</code> left|right|centre: where it is on the road.</td></tr>
+<tr><td><code>drop</code></td><td><code>side</code> left|right|both, optional <code>length</code>: the ground falls away past the road edge (going over is a DNF).</td></tr>
+<tr><td><code>keep</code></td><td><code>side</code> left|right|middle, optional <code>length</code>.</td></tr>
+<tr><td><code>caution</code></td><td><code>level</code> 1 … 3.</td></tr>
+<tr><td><code>flat</code>, <code>brake</code>, <code>finish</code></td><td>nothing more.</td></tr>
+</table>
+<p><b>Radio.</b> Calls reach the driver <b>0.2 s</b> after they are made. The radio is a token bucket: <b>4 calls a second, bursts of 6</b>; the rest are dropped and the technician is told in <code>state["radio"]["dropped"]</code> (it may send at most 12 per turn). The server stamps each delivered call with <code>id</code>, <code>t</code> (sim time sent), <code>odo</code> (the driver's odometer at that moment), <code>rx</code> (time heard) and <code>at</code> = <code>odo + dist</code>. So the distance to a call now is <code>call["at"] - me["odometer"]</code>, however far the car has driven since. Calls repeat nothing: the technician decides what to say and when (once, in good time, again when it matters).</p>
+<p>The viewer's pace-notes panel shows the selected car's actual calls as the driver hears them, and the snapshot's car records carry the last few as <code>calls</code>.</p>
 
 <h2 id="format">The rally</h2>
 <ul>
 <li>A <b>rally</b> is 3 stages. Each stage is a <b>closed loop</b> (about 1.5 to 2 km), generated from a seed, raced for <b>25 laps</b>.
   Its theme (<code>forest</code>, <code>mountain</code>, <code>snow</code>, <code>mud</code>, <code>mixed</code>) sets the surface, the width, the trees, the hills and the features:
   big <b>jumps</b> (up to ~2 m lip and ~2 m drop), <b>kicker series</b> (2 or 3 small jumps in a row), blind <b>crests</b> (some in bends) and <b>bumps</b> (rough whoops sections).
-  Forest loops carry the most jumps; mountain loops trade them for crests and steep hills.</li>
+  Forest loops carry the most jumps; mountain loops trade them for crests and steep hills.
+  Every loop also has <b>one big jump</b> under a <i>BIG AIR</i> gantry: a ski-jump kicker on the straightest stretch, with a long landing slope shaped for its
+  <code>air_speed</code> (15 to 30 m/s, the straighter the map the bigger). At that speed it's around two seconds in the air and a soft landing on the downslope;
+  slower and you hop onto the knoll, much faster and you overshoot the slope and land hard.</li>
 <li><b>Service</b> before stages 1 and 3: damage is repaired, new tyres, your <code>setup(ctx)</code> runs. Before stage 2 there is only a <b>tyre fitting zone</b>: new tyres and setup, <b>no repairs</b>.</li>
 <li><b>Everyone starts together</b> from a two-wide grid behind the line (rows 8 m apart, the right-hand car 4 m further back). Five lights come on one a second; when they go out, go.
   The first stage's grid is in championship order, later ones in rally order (leader on pole).</li>
 <li>When the leader completes the last lap the <b>chequered flag</b> is out: everyone else finishes the next time they cross the line, however many laps down. The stage closes 90 s after the flag (150 s in a full event).</li>
 <li><b>Stage time</b> = race time + penalties + one of the winner's average laps for every lap you're down. Car-to-car contact is on: you will touch.</li>
 <li><b>Recovery</b>: return <code>"recover": True</code> while nearly stopped (under 3 m/s) and the marshals put you back on the road where you left it, +10 s. They also do it for you, with the same penalty, if you're on your roof for 4 s, stuck off the road for 12 s, 30 m outside the road edge, or make no progress for 25 s.</li>
-<li><b>DNF</b>: damage reaches 100 %, or the stage closes before you finish (nobody finished by race distance ÷ 7 m/s + 2 min), or your bot errors for 30 s. A DNF's stage time is the slowest finisher's + 60 s, and you start the next stage (Rally2 style).</li>
+<li><b>Wrecked</b>: only when its <b>engine, transmission and steering are all completely wrecked</b> (each at 1.0), or it falls off a cliff, is the car towed to the <b>service park</b> (the gravel pad beside the grid), repaired (every component back to new) for 30 s (45 s outside demo weekends), and rejoins just before the start line once the road behind is clear. It loses the rest of that lap: the lap it was on starts again. While it's there <code>me.status</code> is <code>"repair"</code>, <code>in_pit</code> is true and <code>repair_in</code> counts down; <code>state["track"]["service_park"]</code> says where the pad is.</li>
+<li><b>DNF</b>: the stage closes before you finish (nobody finished by race distance ÷ 7 m/s + 2 min), or your bot errors for 30 s. A DNF's stage time is the slowest finisher's + 60 s, and you start the next stage (Rally2 style).</li>
 <li><b>Cutting</b> doesn't pay: your progress only follows you along the road. Leave it, and you must come back where you left.</li>
 <li><b>Telemetry</b>: every stage is recorded to a replay file (<a href="#replays">below</a>).</li>
 <li><b>Points</b> (rally result): 25, 18, 15, 12, 10, 8, 6, 4, 2, 1. The final stage is the <b>power stage</b>: 5, 4, 3, 2, 1 more for its five fastest. Teams that joined mid-rally run but aren't classified.</li>
-<li>Small fields are topped up with house cars (Apex, Blaze, Comet, Nova, Dune, Frost) running the starter bot at different levels of bravery.</li>
+<li>Small fields are topped up with house cars (Apex, Blaze, Comet, Nova, Dune, Frost, Volt, Ridge, Ember, Talon, Gale, Rogue, Storm, Flint, Viper, Onyx; a field of 3 by default, <code>PITWALL_RALLY_FIELD</code> on the server sets it, up to 16) running the starter bot at different levels of bravery and appetite for sliding (its <code>DRIFT</code> setting).</li>
 </ul>
 
-<h2 id="script">Your script</h2>
+<h2 id="script">Your scripts</h2>
 <table>
 <tr><th>Function</th><th>When</th></tr>
-<tr><td><code>drive(state) -> dict</code></td><td>20 times a second while your car is on a stage (also while staged at the start line). Return your controls. Required.</td></tr>
-<tr><td><code>init(track, params)</code></td><td>Once when your script loads (a new process is started for each stage), with the stage (<code>state["track"]</code>) and the car's parameters. Optional.</td></tr>
-<tr><td><code>setup(ctx) -> dict</code></td><td>At each service or tyre zone, before the stage. Return setup levels and the tyre (<a href="#setup">below</a>). Optional.</td></tr>
+<tr><td>driver: <code>drive(state) -> dict</code></td><td>20 times a second while your car is on a stage (also while staged at the start line). Return your controls. Required.</td></tr>
+<tr><td>technician: <code>call(state) -> dict</code></td><td>20 times a second too. Return <code>{"calls": [...]}</code>. Required.</td></tr>
+<tr><td>technician: <code>init(track, params)</code></td><td>Once when the script loads (a new process is started for each stage), with the stage (<code>state["track"]</code>) and the car's parameters. Optional. (The driver's <code>init(params)</code> gets no track.)</td></tr>
+<tr><td>technician: <code>setup(ctx) -> dict</code></td><td>At each service or tyre zone, before the stage. Return setup levels and the tyre (<a href="#setup">below</a>). Optional. Tyres and setup are the technician's job.</td></tr>
 </table>
+<p>The rest of this page describes the full state the <b>technician</b> gets; the driver's is a subset (<a href="#driverstate">above</a>). Everything below about controls applies to the driver.</p>
 <p>Each car gets its own copy of your script's globals. <code>print()</code> inside <code>drive()</code> shows up in your bot's log on the site. The rules of the Grand Prix sandbox apply: no network, no files, no subprocesses; <code>numpy</code> and the standard library are there. <code>drive()</code> must answer within 3 s or the bot is restarted (keep it to a few ms: the car keeps your previous controls until you answer).</p>
 
 <h2 id="controls">Controls</h2>
@@ -121,12 +174,13 @@ over jumps, crests and bumps, across gravel, snow, mud and tarmac, wheel to whee
 <tr><td><code>ahead</code></td><td>The road every 10 m for the next 400 m (41 points).</td></tr>
 <tr><td><code>pacenotes</code></td><td>The co-driver's next 10 calls.</td></tr>
 <tr><td><code>lidar</code></td><td>36 horizontal rays (computed the first time you read it).</td></tr>
+<tr><td><code>debris</code></td><td>Pieces off crashed cars lying (or sliding) on the stage <b>within about 350 m of your car</b> (the nearest 200 at most): <code>[{"id", "kind", "x", "y", "z", "r", "yaw", "color", "from"}]</code> (<a href="#hazards">Obstacles and debris</a>). There can be hundreds on the stage (at most 600: see below); the list is not the whole of them, it is the ones round you. The lidar still sees them all within its 150 m. The static obstacles are in <code>track["obstacles"]</code>.</td></tr>
 <tr><td><code>cars</code></td><td>Every other car, with the same fields as <code>me</code> (except <code>wheels</code>) plus <code>rel_x</code>, <code>rel_y</code>, <code>distance</code>, <code>track_gap</code>, <code>teammate</code>.</td></tr>
 <tr><td><code>track</code></td><td>The whole stage (<a href="#track">below</a>). Same as <code>init()</code>'s.</td></tr>
 <tr><td><code>params</code>, <code>tyres</code></td><td>The car's parameters (mass, wheelbase, gearing …) and the tyre × surface grip table.</td></tr>
 <tr><td><code>session</code>, <code>stage</code>, <code>rules</code></td><td>Where we are in the rally, this stage's summary, every rule as numbers.</td></tr>
 <tr><td><code>mem</code>, <code>team</code></td><td>Dicts you can write; kept between stages and restarts (64 KB each, JSON).</td></tr>
-<tr><td><code>tick</code>, <code>t</code>, <code>dt</code>, <code>api</code></td><td>Control tick, sim time (s), 0.05, 2. Also <code>pit_lane</code> = [] and a dry <code>weather</code>, as in the GP.</td></tr>
+<tr><td><code>tick</code>, <code>t</code>, <code>dt</code>, <code>api</code></td><td>Control tick, sim time (s), 0.05, 2. Also <code>pit_lane</code> = [] and <code>weather</code> (see <a href="#weather">Weather</a>).</td></tr>
 </table>
 
 <h3 id="me">state["me"]</h3>
@@ -157,7 +211,8 @@ over jumps, crests and bumps, across gravel, snow, mud and tarmac, wheel to whee
 <tr><td><code>status</code></td><td></td><td><code>service</code>, <code>waiting</code>, <code>staged</code> (on the line), <code>running</code>, <code>finished</code>, <code>dnf</code>.</td></tr>
 <tr><td><code>start_in</code> <code>start_order</code></td><td>s</td><td>Seconds to your start (while waiting or staged).</td></tr>
 <tr><td><code>stage_time</code></td><td>s</td><td>Race clock since the lights went out, with penalties. (<code>splits</code> is an empty list: laps replace splits.)</td></tr>
-<tr><td><code>damage</code> <code>last_hit</code> <code>last_hit_speed</code> <code>collisions</code></td><td>0 … 1</td><td>1 = out. Damage costs power (−30 % at 1), grip (−15 %) and adds drag.</td></tr>
+<tr><td><code>damage</code> <code>last_hit</code> <code>last_hit_speed</code> <code>collisions</code></td><td>0 … 1</td><td><code>damage</code> is just an overall figure derived from the components below; it no longer decides anything.</td></tr>
+<tr><td><code>components</code></td><td>0 … 1 each</td><td>Health of every part, 0 = fine, 1 = wrecked (for a body panel 1 = it has fallen off; light knocks only dent a panel and count for little, it takes a moderate blow or two, or a lot of light ones, to get one off). Names: <code>engine</code>, <code>transmission</code>, <code>steering</code>, <code>radiator</code>, <code>brakes</code>, <code>susp_fl/fr/rl/rr</code>, <code>wheel_fl/fr/rl/rr</code>, and the panels <code>hood</code>, <code>bumper_f</code>, <code>bumper_r</code>, <code>door_l</code>, <code>door_r</code>, <code>fender_l</code>, <code>fender_r</code>, <code>quarter_l</code>, <code>quarter_r</code>, <code>trunk</code>, <code>roof</code>, <code>glass</code>, <code>wing</code>. A hurt car keeps driving: the engine loses power and misfires, the gearbox slips, shifts slowly and loses its top gears, steering loses range, goes slack and pulls to one side, a hurt corner sags and loses damping, a wrecked wheel has little grip and drags, brakes fade, a lost wing costs downforce. Hits land by where they hit: the nose hurts the front bumper, hood, radiator, then engine and steering; a flank hurts that side's fender/door/quarter, suspension, wheel and steering; the tail hurts the rear bumper, trunk, wing and gearbox/diff; hard landings hurt the suspension (and on a big one the gearbox and engine mounts); rollovers the roof, glass and wing. A holed radiator or over-revving slowly cooks the engine. A panel at 1.0 drops off as a piece of debris; with the hood or front bumper gone the radiator and engine take more of each hit. A car that cannot move at all (engine or gearbox gone) is towed once it has stood still for a few seconds: it is in the road, and no marshal can push-start it. A car the marshals have put back four times in the same place without it getting anywhere is towed too.</td></tr>
 <tr><td><code>recoveries</code> <code>penalty_s</code> <code>stuck_time</code></td><td></td><td></td></tr>
 <tr><td><code>stage_position</code> <code>overall_time</code> <code>stage_results</code> <code>dnf_reason</code></td><td></td><td>Live order on this stage; your rally total so far and each stage's result.</td></tr>
 </table>
@@ -171,31 +226,56 @@ It wraps round the loop.</p>
 <h3 id="notes">Pace notes</h3>
 <p><code>state["pacenotes"]</code>: the next calls, as a co-driver reads them. Each has <code>type</code> (<code>corner</code>, <code>jump</code>, <code>crest</code>, <code>bumps</code>, <code>narrows</code>, <code>surface</code>, <code>finish</code>), <code>s</code> (where it starts), <code>dist</code> (metres from you), <code>text</code> ("3 left tightens into"), and by type:
 corners <code>dir</code>, <code>severity</code> (1 = hairpin … 6 = nearly flat), <code>radius</code>, <code>angle</code>, <code>length</code>, <code>s_end</code>, <code>mods</code> (<code>hairpin</code>, <code>square</code>, <code>long</code>, <code>tightens</code>, <code>opens</code>, <code>caution</code>, <code>dont_cut</code>);
-jumps <code>lip_s</code>, <code>height</code>, <code>drop</code>, <code>land</code> (<code>mods</code> <code>big</code> when height + drop &gt; 2.2 m); crests <code>height</code>, <code>radius</code> (you take off above √(9.81 × radius) m/s); bumps <code>amplitude</code>, <code>wavelength</code>; and <code>link</code> (<code>"into"</code>, <code>"and"</code> or the metres to the next call).</p>
+jumps <code>lip_s</code>, <code>height</code>, <code>drop</code>, <code>land</code> (<code>mods</code> <code>big</code> when height + drop &gt; 2.2 m, <code>big</code> and <code>huge</code> on the big jump); crests <code>height</code>, <code>radius</code> (you take off above √(9.81 × radius) m/s); bumps <code>amplitude</code>, <code>wavelength</code>; and <code>link</code> (<code>"into"</code>, <code>"and"</code> or the metres to the next call).</p>
 
 <h3 id="lidar">Lidar</h3>
-<p>36 rays every 10° (angle 0 = straight ahead, + = left), 150 m: <code>{"angle", "dist", "hit", "car_id"}</code>; <code>hit</code> is <code>edge</code> (the road's edge line), <code>tree</code>, <code>rock</code>, <code>car</code> or <code>none</code>. Horizontal, at the car's height: it doesn't see the ground or over crests.</p>
+<p>36 rays every 10° (angle 0 = straight ahead, + = left), 150 m: <code>{"angle", "dist", "hit", "car_id"}</code>; <code>hit</code> is <code>edge</code> (the road's edge line), <code>tree</code>, <code>rock</code>, <code>car</code>, <code>obstacle</code> (a rock, log, hay bale, stump or barrier in the road), <code>debris</code> (a piece off a crashed car) or <code>none</code>. Horizontal, at the car's height: it doesn't see the ground or over crests.</p>
 
 <h3 id="cars">Other cars</h3>
 <p>You're never alone: the whole field races at once. <code>rel_x</code> metres ahead of you, <code>rel_y</code> to your left, <code>track_gap</code> metres along the road (the short way round the loop: + ahead, − behind), <code>race_gap_m</code> race distance between you (laps included).</p>
 
 <h3 id="track">The stage: state["track"]</h3>
 <p>Arrays every <code>ds</code> = 2 m along the centreline (index <code>i = int(s / 2)</code>; the loop closes, so point <code>n − 1</code> joins point 0: index modulo <code>n</code>): <code>centerline</code> [[x, y]], <code>z</code>, <code>heading</code>, <code>curvature</code>, <code>half_width</code>, <code>width</code>, <code>surface</code>, <code>bank</code>, <code>grade</code>, <code>tree_gap_left</code>, <code>tree_gap_right</code>, <code>s</code>.
-Plus <code>trees</code> [[x, y, z, radius, height, kind]] (every tree and rock near the road), <code>jumps</code> [{s, height, drop, ramp, land}] (a kicker series is several entries with drop 0), <code>crests</code>, <code>bumps</code> [{s0, s1, amplitude, wavelength}], <code>narrows</code>, <code>pacenotes</code> (all of them), <code>surfaces</code> (the table below),
+Plus <code>obstacles</code> (<a href="#hazards">below</a>), <code>trees</code> [[x, y, z, radius, height, kind]] (every tree and rock near the road), <code>jumps</code> [{s, height, drop, ramp, land}] (a kicker series is several entries with drop 0; the big jump adds <code>mega: true</code> and <code>air_speed</code>, the take-off speed its landing is built for, and its shape is in <code>z</code>, not the height/drop/land formula), <code>crests</code>, <code>bumps</code> [{s0, s1, amplitude, wavelength}], <code>narrows</code>, <code>pacenotes</code> (all of them), <code>surfaces</code> (the table below),
 <code>loop</code> (true), <code>lap_length</code> (= <code>length</code>; the line is at s = 0), <code>start_s</code>, <code>finish_s</code>, <code>stage_length</code>, <code>theme</code>, <code>seed</code>, <code>name</code>, <code>crown</code>, <code>ditch_width</code>, <code>ditch_depth</code> (negative = a snowbank), <code>verge</code>.</p>
+
+<h3 id="hazards">Obstacles and debris</h3>
+<p><b>Obstacles</b> are fixed for the stage, in <code>state["track"]["obstacles"]</code> (and <code>init()</code>'s track): <code>{"id", "kind", "x", "y", "z", "r", "h", "yaw", "s", "offset", "len"}</code>.
+<code>kind</code>: <code>rock</code>, <code>boulder</code>, <code>log</code>, <code>stump</code>, <code>bale</code> (hay, soft: it slows you and barely hurts) or <code>barrier</code> (a broken spectator barrier). <code>r</code> is the collision radius; for a <code>log</code> or <code>barrier</code> (<code>len</code> &gt; 0) it is a capsule: radius <code>r</code> around the segment of length <code>len</code> through (<code>x</code>, <code>y</code>) along <code>yaw</code>. <code>h</code> is the height (a car in the air above <code>z + h</code> flies over it), <code>s</code> the distance along the loop, <code>offset</code> metres from the centreline (+ = left).
+They sit on or at the edge of the road, partly across it for logs and rocks, on the outside of corners for bales. At least 3.8 m of road stays open past any of them, two that reach into the road are never within 22 m of each other, and there are none on the grid, in the service park or on a jump. Hitting one gives an impulse and damage that grows with your speed (rocks and boulders hurt, logs and stumps hurt less, bales least) and a dent.</p>
+<p><b>Debris</b> is live: any hit big enough to cost a car damage (car against car, a tree or rock, an obstacle, a heavy landing) throws 1-5 pieces off at the impact point with the car's velocity plus scatter: <code>{"id", "kind", "x", "y", "z", "r", "yaw", "color", "from"}</code>, <code>kind</code> <code>bumper</code>, <code>panel</code>, <code>mirror</code>, <code>glass</code>, <code>wing</code> or <code>trim</code>, <code>color</code> the car's (glass and trim are not), <code>from</code> the car's id. They bounce and come to rest on the road surface; a panel that falls off a car (health 1.0) adds a piece of the matching kind. A car that drives into a piece takes a little damage and a jolt and kicks it along, so a piece you saw may have moved: read <code>state["debris"]</code> every tick. A piece stays where it lies, but the stage only holds so many: once more than 600 are lying about, the marshals sweep up down to 450, the small bits (glass, shards, trim) first and then the oldest pieces, never one that is still moving. A swept piece's <code>id</code> is not reused. All of it is cleared at the end of the stage. A piece at rest costs the server nothing until a car runs into it. <code>state["debris"]</code> holds only the pieces within about 350 m of your car (the nearest 200 if there are more), as they are this tick. The lidar reports the big pieces (<code>r</code> of 0.2 m or more: bumpers, panels, wings, wheels, lights) as <code>debris</code>. Glass, shards, trim and mirrors are too small and flat for it: a car just drives over them, for next to no damage and hardly a jolt, so they are not worth swerving for.</p>
+<p>A driver with no map has the lidar (<code>obstacle</code>, <code>debris</code>); a technician with the map has the obstacle list and the live debris within 350 m. With a lot of debris do not call every piece (the radio holds 6 calls and refills 4 a second): call each cluster once, e.g. <code>{"type": "debris", "side": "both", "length": 60, "text": "debris, both sides, 60 m long"}</code>, and only the pieces that actually lie in the road (<code>examples/rally_technician.py</code> does this). <code>examples/rally_template.py</code> shows both: it picks the line nearest the one it wants that leaves a car's width plus margin clear of everything in the way, and slows down if there is none.</p>
 
 <h3 id="session">Session, rules, memory</h3>
 <p><code>session</code>: <code>type</code> (the phase), <code>event</code>, <code>stage_no</code>, <code>stages_total</code>, <code>time_left</code>, <code>t</code>. <code>stage</code>: name, theme, lap length, laps, race distance, surfaces, jump and crest counts. <code>rules</code>: every number on this page (start interval, penalties, points …).
 <code>mem</code> / <code>team</code>: as in the GP (per car / per team; kept across stages and restarts).</p>
 
+<h3 id="weather">Weather: state["weather"]</h3>
+<p>Each stage draws its weather from its theme (snow: snowfall likely; mud: rain likely), and it can change during a stage (a shower passing over, the sky clearing). The same dict is in <code>/rally/api/snapshot</code> as <code>weather</code>.</p>
+<table>
+<tr><td><code>kind</code></td><td><code>clear</code>, <code>overcast</code>, <code>light_rain</code>, <code>storm</code>, <code>fog</code>, <code>snow</code> (nearest preset; <code>custom</code> if it is a mix).</td></tr>
+<tr><td><code>rain</code>, <code>fog</code>, <code>snow</code>, <code>cloud</code></td><td>0..1 intensities (storm = 0.95 rain).</td></tr>
+<tr><td><code>wind</code></td><td>[wx, wy] m/s in world axes (x east, y north).</td></tr>
+<tr><td><code>wetness</code></td><td>0..1, how wet the ground is. It lags the rain: it builds while it rains (faster and wetter in heavy rain) and takes minutes to dry afterwards.</td></tr>
+<tr><td><code>visibility</code></td><td>metres you can see (fog, heavy rain and snowfall shorten it; clear is 3000). A driver script should not trust anything it senses beyond this.</td></tr>
+<tr><td><code>temp</code></td><td>°C.</td></tr>
+<tr><td><code>kind</code> = <code>"downpour"</code></td><td>A cloudburst: <code>rain</code> = 1.0 (anything from 0.96 is torrential), fog 0.6, a gale, visibility around 60 m. The road is awash within seconds (<code>wetness</code> soaks 6x faster, <code>puddles</code> 4x: full in about a minute), water runs across it, and grip drops again on top of wetness and puddles (tarmac about 0.30, gravel 0.60, mud 0.7 once the puddles have built). It is rare (mud stages most), usually a passing cell that builds, dumps for one to two minutes and eases off to a storm. <code>visibility</code> and <code>grip</code> already include it, so a driver that reads them slows down by itself.</td></tr>
+<tr><td><code>snow_depth</code></td><td>0 and up, snow lying on the ground, with no upper limit: 1.0 is a full blanket (about 10 cm) and every further 1.0 is about another 10 cm. It builds slowly for as long as it snows, faster in heavier snowfall (a dusting after a minute of heavy snow, half cover in about 8 minutes, a full blanket in about 20) and melts slowly above freezing, faster in rain. It cuts grip on every surface, deeper is worse up to a full blanket: at 0.5 tarmac keeps ~75 %, gravel ~79 %, dirt ~80 %; from 1.0 on tarmac ~50 %, gravel ~58 %, dirt ~60 % (already-snowy surfaces lose less). Above 0.5 the wheels also have to plough through it: rolling resistance grows by 0.08 for every 1.0 of depth (about 0.8 m/s&sup2; of drag), without limit, so in really deep snow a car bogs down.</td></tr>
+<tr><td><code>puddles</code></td><td>0..1, standing water. It grows under sustained rain once the ground is soaked through (in a storm the first puddles after about a minute, full in about 5; light rain only ever makes a few) and drains slowly afterwards. It costs grip, more the faster you go (aquaplaning), most on tarmac: at 1.0 and 30 m/s tarmac loses another ~36 %, dirt ~22 %, gravel ~16 %; at 5 m/s only about a third of that. <code>grip</code> below assumes 30 m/s; the sim applies your real speed.</td></tr>
+<tr><td><code>ice</code></td><td>0..1, how frozen the standing water is. When the rain turns to snow (a cold front: more likely on mountain and snow stages) the puddles may freeze over, about 6 times in 10, in under a minute. Ice does not drain, stays under fresh snow and is slippery at any speed: with <code>puddles</code> and <code>ice</code> both at 1.0 tarmac loses another ~55 %, gravel and dirt ~45 % (the aquaplaning loss fades out as the water freezes). It thaws when the snow has stopped and it is above freezing, or in rain.</td></tr>
+<tr><td><code>grip</code></td><td>{surface: factor}: what the weather does to each surface's grip <em>right now</em>. It multiplies the tyre grip (and so <code>grip_now</code>). Wet tarmac loses up to ~40 %, wet gravel ~15 %, mud ~24 %, and snowfall on snow ~16 %, on top of <code>snow_depth</code>, <code>puddles</code> and <code>ice</code> (see above). <code>me.grip_now</code> includes it; <code>ahead[].grip</code> and <code>track.surfaces[..].mu</code> are dry values, so multiply them by it. Use it to slow down in the wet, as <code>examples/rally_template.py</code> does.</td></tr>
+<tr><td><code>locked</code>, <code>forecast</code></td><td><code>locked</code> is true while race control has pinned the weather; <code>forecast</code> is [{"in_s", "kind"}] for the next change the generator has planned (empty when none).</td></tr>
+</table>
+<p><b>Test control (admins).</b> <code>POST /api/admin/weather</code> on the rally server with a login token of an admin account: <code>{"kind": "storm", "transition_s": 10, "lock": true}</code> forces a preset; explicit fields <code>rain</code>, <code>fog</code>, <code>snow</code>, <code>cloud</code>, <code>wind</code> ([wx, wy] m/s or a speed), <code>wetness</code>, <code>snow_depth</code>, <code>puddles</code>, <code>ice</code>, <code>temp</code> can be given instead of (or on top of) <code>kind</code>; <code>lock</code> stops the generator changing it; <code>{"auto": true}</code> hands it back. It answers <code>{"ok": true, "weather": {...}}</code>. The rally page has a "Weather (test)" panel for it, shown to admins only. With <code>PITWALL_RALLY_TEST_ADMIN=1</code> on the rally server the endpoint and panel also work without a login for requests made on that machine itself (for testing at home: never set it on a server that a proxy or tunnel publishes).</p>
+
 <h2 id="physics">Physics</h2>
 <ul>
 <li>A <b>3-D rigid body</b> (1230 kg) on <b>four suspended wheels</b>, at 240 Hz. Each wheel has a spring, a damper (stiffer in rebound), a bump stop at the end of its travel and an anti-roll bar per axle; weight transfer, pitch, roll and squat come out of the forces.</li>
-<li>With no wheel on the ground the car <b>flies</b>: it keeps its spin, so a nose-down take-off lands nose-first. Landings past the bump stops and any part of the body touching the ground cost damage; land on the roof and the marshals come.</li>
+<li>With no wheel on the ground the car <b>flies</b>: it keeps its spin, so a nose-down take-off lands nose-first. Landings past the bump stops (suspension first) and any part of the body touching the ground cost damage; land on the roof and the marshals come.</li>
 <li><b>Tyres</b>: sideways force follows a Pacejka-style curve of slip angle, <code>sin(C·atan(B·α))</code>, scaled by the surface's grip, your tyres and the load (a tyre grips a little less per kilo the more it carries).
   Drive and braking share each tyre's grip with cornering (friction circle). A wheel that spins or locks slides with the surface's <b>kinetic</b> grip, which on loose surfaces is close to the peak: that's why gravel cars drift.</li>
-<li><b>Drivetrain</b>: 220 kW, 350 N·m, 6 gears, four-wheel drive with a front/rear split (the <code>diff</code> setup); a wheel in the air hands its drive to the other side.</li>
-<li><b>Trees and rocks</b> are solid. Hitting one stops you hard: damage ≈ 0.01 × (impact speed − 2.5 m/s)^1.5 (a 50 km/h tree is ~30 %). Low rocks can be driven over if you fly high enough.</li>
+<li><b>Drivetrain</b>: 400 kW, 560 N·m, 6 gears, four-wheel drive with a front/rear split (the <code>diff</code> setup); a wheel in the air hands its drive to the other side.</li>
+<li><b>Trees and rocks</b> are solid. Hitting one stops you hard: a hit of size ≈ 0.01 × (impact speed − 2.5 m/s)^1.5 (a 50 km/h tree is ~0.3), spread over the components it lands on. Low rocks can be driven over if you fly high enough.</li>
 <li>The road has a crown, banking, ditches (or snowbanks) and bumps (rougher on loose surfaces). Off the road is the verge: less grip, more drag.</li>
 </ul>
 <div class="callout"><p>What wins: braking before corners (not in them), steering the <b>velocity</b> rather than the nose (<code>course</code>), never asking the front tyres for more angle than their peak, and judging jumps: fast enough to clear the landing, straight enough to land on four wheels.</p></div>
@@ -241,11 +321,11 @@ Plus <code>trees</code> [[x, y, z, radius, height, kind]] (every tree and rock n
 <h2 id="local">Testing at home</h2>
 <pre><code>git clone https://github.com/siddharthahiremath/pitwall && cd pitwall
 pip install numpy
-python -m rally.local my_bot.py --seed 7 --stages 3          # headless, faster than real time
-python -m rally.local my_bot.py examples/rally_template.py   # against the starter bot
-python -m rally.local my_bot.py --theme snow --length 2500 -v
-python -m rally.local my_bot.py --laps 3                     # a quick race
-python -m rally.local my_bot.py --replays out/               # write each stage's telemetry</code></pre>
+python -m rally.local my_driver.py+my_technician.py --seed 7 --stages 3          # headless, faster than real time
+python -m rally.local my_driver.py+my_tech.py examples/rally_driver.py+examples/rally_technician.py   # against the starter pair
+python -m rally.local my_driver.py+my_tech.py --theme snow --length 2500 -v
+python -m rally.local my_driver.py+my_tech.py --laps 3                     # a quick race
+python -m rally.local my_driver.py+my_tech.py --replays out/               # write each stage's telemetry</code></pre>
 <p>Same physics, same stages (a seed is a stage), same <code>state</code>. Prints results, lap times, recoveries, DNFs and your log.</p>
 
 <h2 id="replays">Telemetry and replays</h2>

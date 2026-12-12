@@ -77,3 +77,52 @@ body { --rally: #ff9f0a; --rally-ink: #1a0f00; }
 
 /* chequered flag chip (race bar) */
 .chip--flag { background: #f2f4f7; color: #0b0d12; }
+
+/* the director's caption: what it cut to, just above the camera buttons */
+.bc__dir { position: absolute; left: 50%; transform: translateX(-50%); bottom: 152px; white-space: nowrap; padding: 6px 12px; border-radius: 8px;
+  font: 900 italic 15px/1.2 "Titillium Web", sans-serif; letter-spacing: .02em; text-transform: uppercase; color: #fff; pointer-events: none; }
+.bc__dir::before { content: "● "; color: #ff2d55; }
+@media (max-width: 720px) { .bc__dir { display: none; } }
+
+/* weather: the header readout and the admin-only test panel */
+.wx { display: inline-flex; align-items: center; gap: 6px; }
+.wx__i { font-size: 16px; line-height: 1; }
+.wxa { position: absolute; right: max(24px, env(safe-area-inset-right, 0px)); top: 64px; width: 280px; max-height: calc(100vh - 96px); padding: 0; overflow: hidden auto; z-index: 40; pointer-events: auto; }
+.wxa[hidden] { display: none; }
+.wxa__x { margin-left: 10px; font-size: 16px; line-height: 1; opacity: .7; }
+.wx-admin .wx { cursor: pointer; }
+.wx-admin .wx:hover { filter: brightness(1.25); }
+.wxa__h { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: none; border: 0; color: var(--text); font: inherit; font-weight: var(--fw-bold, 700); cursor: pointer; text-align: left; }
+.wxa__h .muted { margin-left: auto; font-weight: 400; font-size: 12px; }
+.wxa__b { padding: 4px 14px 14px; display: grid; gap: 8px; }
+.wxa__kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.wxa__kinds button { padding: 6px 8px; font-size: 12px; }
+.wxa__row { display: grid; grid-template-columns: 78px 1fr 40px; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+.wxa__row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.wxa__row input[type=range] { width: 100%; accent-color: var(--rally); }
+.wxa__row .input { grid-column: 2 / 4; padding: 4px 8px; }
+.wxa__lock { grid-template-columns: 20px 1fr; }
+.wxa__act { display: flex; gap: 8px; }
+.wxa__msg { margin: 0; font-size: 12px; color: var(--alert); }
+
+/* car X-ray (the selected-car card): top-down, each part green -> red by its health (xray.js) */
+.cc__xr { display: flex; flex-direction: column; gap: 6px; }
+.cc__xrh { display: flex; justify-content: space-between; align-items: center; }
+.xr__key { width: 84px; height: 5px; border-radius: 3px; background: linear-gradient(90deg, rgb(60, 207, 110), rgb(216, 210, 58) 35%, rgb(240, 138, 36) 65%, rgb(229, 50, 45)); }
+.xr { width: 100%; height: auto; display: block; border-radius: var(--r-3); background: rgba(255, 255, 255, .04); }
+.xr__p { stroke-width: 1; stroke-opacity: .9; fill-opacity: .88; transition: fill .3s, stroke .3s; }
+.xr__p:hover { stroke: #fff; stroke-opacity: 1; }
+.xr__z { fill-opacity: .55; stroke-width: 1.5; }
+.xr__cab { fill: rgba(255, 255, 255, .05); stroke: rgba(255, 255, 255, .16); stroke-width: 1; }
+.xr__w { stroke: rgba(0, 0, 0, .55); stroke-width: 1.5; }
+.xr__arm { stroke-width: 2.5; stroke-linecap: round; }
+.xr__d { stroke: rgba(0, 0, 0, .55); stroke-width: 1; }
+.xr__t text { font: 700 8px var(--font-sans, system-ui, sans-serif); fill: rgba(0, 0, 0, .78); text-anchor: middle; pointer-events: none; letter-spacing: .3px; }
+.xr__t .xr__s { fill: rgba(255, 255, 255, .6); font-size: 7px; }
+.cc__xrv { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-12); color: var(--text-2); }
+.xr__v { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.xr__v i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.xr__v b { color: var(--text); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
+.xr__r { fill-opacity: .22; }
+.xr__bump { stroke-width: 5; stroke-linecap: round; stroke-opacity: 1; }
+.xr__gone .xr__z, .xr__gone .xr__bump { stroke-dasharray: 3 3; fill-opacity: .12; stroke: var(--alert); }

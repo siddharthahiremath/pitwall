@@ -1,10 +1,11 @@
 """Test a rally bot at home, headless and faster than real time:
 
-    python -m rally.local examples/rally_template.py [more_bots.py ...] [--stages 3] [--laps 25] [--seed 7]
+    python -m rally.local examples/rally_driver.py+examples/rally_technician.py [more teams ...] [--stages 3] [--laps 25] [--seed 7]
                                                      [--theme forest] [--length 2000] [--verbose]
                                                      [--replays DIR] [--telemetry-hz 10]
 
-Each script drives one car; they race each other (a grid, then --laps laps of each loop). You get the results,
+Each team is a driver and a technician: DRIVER.py+TECHNICIAN.py (a lone script is the legacy single-script bot, for
+tests). Each team drives one car; they race each other (a grid, then --laps laps of each loop). You get the results,
 lap times, recoveries, damage and your bot's log. Use --laps 3 for a quick check. --replays DIR writes each stage's
 telemetry (the same replay files the server keeps, see rally/telemetry.py) for building replays.
 (Scripts run in this process, without the server's sandbox: only run code you trust.)
@@ -43,9 +44,10 @@ def main(argv=None):
         from rally.sim import CTRL_HZ
         sim.recorder = telemetry.Recorder(os.path.abspath(a.replays), hz=a.telemetry_hz, ctrl_hz=CTRL_HZ)
     for k, path in enumerate(a.scripts):
+        path, _, tech = path.partition("+")
         owner = os.path.splitext(os.path.basename(path))[0] + ("" if a.scripts.count(path) == 1 else str(k))
         sim.add_team(owner)
-        drv.set_team(sim, owner, os.path.abspath(path), house=True)
+        drv.set_team(sim, owner, os.path.abspath(path), house=True, tech=os.path.abspath(tech) if tech else None)
     sim.new_event()
     if a.theme or a.length:
         for sp in sim.event["stages"]:
