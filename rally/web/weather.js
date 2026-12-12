@@ -188,6 +188,7 @@ export class WeatherFx {
     const fx = wd.land._fx;
     wd.dust.heavy = clamp((rain - 0.9) / 0.1); wd.dust.windW[0] = w.wind[0]; wd.dust.windW[1] = w.wind[1];
     wd.dust.snowD = clamp(w.snow_depth); wd.dust.wx = clamp(w.wetness);
+    wd.obst?.deb?.snow(dt, Math.max(0, w.snow), Math.max(0, w.snow_depth), snowHeight(Math.max(0, w.snow_depth)));      // snow settles on the debris too
     wd.dust.pud = fx ? fx.uPud.value : clamp(w.puddles);
     wd.dust.ice = clamp(w.ice);              // (dust.js stops the splashes on frozen puddles)
     // ---- wet paint (cheap: only when the wetness moved, twice a second at most)

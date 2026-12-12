@@ -499,13 +499,14 @@ export class Land {
           float rD = rSnowK > 0.5 ? 0.55 + 0.45 * uSnowD : uSnowD;
           float rTh; float rSn = max(snowCover(vWP.xy, rD, rTh), rSnowK);
           if (rSnowK > 0.5) rTh = max(rTh, 0.5 + 0.5 * uSnowD);
-          // worn wheel lines carry less snow: in a thin cover the gravel shows through there
-          rSn *= 1.0 - 0.85 * trkM * (1.0 - smoothstep(0.25, 0.85, rD)) * (1.0 - rSnowK);
+          // the road's worn wheel lines hold a little less snow in the very first dusting, no more than that: snow settles
+          // everywhere, and it is the cars' own tracks (below) that wear it away
+          rSn *= 1.0 - 0.3 * trkM * (1.0 - smoothstep(0.1, 0.4, rD)) * (1.0 - rSnowK);
           // tyre tracks (snow.js): packed groove + ridges either side; fresh snowfall since the wheel passed fills them
           float tkV = 0.0, tkRg = 0.0;
           if (uTrkOn > 0.5) {
             vec4 tk0 = trkAt(rS, rL);
-            float tkFill = 1.0 - clamp((rD + uSnowX - tk0.g * 7.96875) / 0.2, 0.0, 1.0);        // 2 cm of fresh snow and a track is gone
+            float tkFill = 1.0 - clamp((rD + uSnowX - tk0.g * 7.96875 - 0.02) / 0.07, 0.0, 1.0);        // fresh snow settles in the tracks too: under 1 cm of it and a track is gone
             tkV = tk0.r * tkFill * (1.0 - smoothstep(60.0, 130.0, rDist));
             tkRg = tk0.a * tkFill * smoothstep(0.3, 0.8, rD) * (1.0 - smoothstep(30.0, 80.0, rDist));
           }
@@ -516,7 +517,7 @@ export class Land {
           diffuseColor.rgb = mix(diffuseColor.rgb, iceAlbedo(vWP.xy, rDist, rIce / max(uIce, 0.01)), rIce * 0.95);
           float rIceV = rIce * (1.0 - rSn);
           vec3 rSnC = snowAlbedo(vWP.xy, rTh, rDist, normalize(vViewPosition));
-          rSnC = mix(rSnC, vec3(0.5, 0.6, 0.78) * (0.9 + 0.1 * vn2(vec2(rS * 2.0, rL * 8.0))), tkDeep * 0.85);          // packed snow: darker, bluer
+          rSnC = mix(rSnC, vec3(0.62, 0.71, 0.86) * (0.9 + 0.1 * vn2(vec2(rS * 2.0, rL * 8.0))), tkDeep * 0.75);          // packed snow: darker, bluer
           diffuseColor.rgb = mix(diffuseColor.rgb, rSnC, rSn * 0.95);
           diffuseColor.rgb *= 1.0 - 0.25 * tkV * (1.0 - rSn);                      // thin snow: the groove shows the dark ground
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.7, 0.72, 0.76), trkM * rSn * 0.4 * rSnowK);
