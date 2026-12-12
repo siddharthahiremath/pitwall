@@ -6,7 +6,7 @@ surfaces, cars on four-wheel suspension with a full 3-D rigid body. It is its ow
 | piece | where | how it runs |
 |---|---|---|
 | server | `rally/` (`python -m rally.server`) | its own service on Eric's server, `pitwall-rally.service`, data in `/var/lib/pitwall-rally` |
-| site | `rally/web/` | its own Vercel project, built by `rally/deploy/build_site.sh` |
+| site | `rally/web/` | its own Vercel project (root directory `rally/web`), built from GitHub on every push to main by `rally/deploy/vercel_build.sh` |
 | bots | `examples/rally_template.py`, docs at `/docs` on the rally site | test at home with `python -m rally.local my_bot.py` |
 
 Accounts are the Grand Prix's: the rally site logs in against the main server, and the rally server checks each
@@ -21,4 +21,5 @@ Run both locally:
 
 Deploy: copy the repo to `/opt/pitwall-rally/app`, `rally/deploy/pitwall-rally.service` to systemd and
 `rally/deploy/pitwall-rally.env.example` to `/etc/pitwall-rally.env`; publish port 18767 with
-`tailscale funnel --bg --https=8443 http://127.0.0.1:18767`; build the site with that URL and `vercel deploy --prod`.
+`tailscale funnel --bg --https=8443 http://127.0.0.1:18767`; the site redeploys itself on every push to main (server URLs default in `rally/deploy/vercel_build.sh`, or set
+`RALLY_API` / `PITWALL_API` as Vercel environment variables).

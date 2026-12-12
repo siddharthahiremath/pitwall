@@ -1,5 +1,4 @@
 data/
-static/config.js
 .vercel/
 static/.vercel/
 __pycache__/
@@ -11,3 +10,4 @@ __pycache__/
 fast_bots/
 tools/
 tests/.data/
+rally/web/dist/

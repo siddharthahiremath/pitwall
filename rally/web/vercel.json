@@ -1,4 +1,6 @@
 {
+  "buildCommand": "bash ../deploy/vercel_build.sh",
+  "outputDirectory": "dist",
   "rewrites": [
     { "source": "/docs", "destination": "/docs/index.html" }
   ],
