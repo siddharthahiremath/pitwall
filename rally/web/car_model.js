@@ -123,5 +123,18 @@ export function makeModelCar(color) {
     paint,
   };
 
-  return { group, wheels, spin: 0, brake };
+  // damage.js adds materials of its own (broken-panel backs, the engine bay ...): they fade with the car too
+  // (like = the car material it was cloned from: a clone made while the car is faded has the fade in its opacity already,
+  // its real opacity is the original's)
+  const fadeAdd = (mat, like) => {
+    const b = like ? fade.find((x) => x.m === like) : null;
+    const f = { m: mat, opacity: b ? b.opacity : mat.opacity, transparent: b ? b.transparent : mat.transparent };
+    fade.push(f);
+    mat.opacity = f.opacity * opacity;
+    const tr = f.transparent || opacity < 1;
+    if (tr !== mat.transparent) { mat.transparent = tr; mat.needsUpdate = true; }
+  };
+
+  // disposeMats: the car is leaving the scene (its materials are its own clones; the geometry is everyone's)
+  return { group, wheels, spin: 0, brake, fadeAdd, disposeMats: () => { for (const c of clones.values()) c.dispose(); } };
 }

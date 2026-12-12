@@ -27,7 +27,7 @@ KEEP = int(os.environ.get("RALLY_REPLAYS_KEEP", "30"))   # replay files kept on 
 FIELDS = ("id", "x", "y", "z", "qw", "qx", "qy", "qz", "comp_fl", "comp_fr", "comp_rl", "comp_rr", "steer",
           "speed", "gear", "rpm", "throttle", "brake", "handbrake", "airborne", "sliding", "surface",
           "s", "lat", "progress", "lap", "pos", "status", "damage", "penalty", "gap_leader", "tyre_wear")
-STATUS = {"waiting": 0, "staged": 1, "running": 2, "finished": 3, "dnf": 4}
+STATUS = {"waiting": 0, "staged": 1, "running": 2, "finished": 3, "dnf": 4, "repair": 5}
 
 
 def _r(v, k=3):
@@ -87,7 +87,7 @@ class Recorder:
         rows = []
         surf = SURF_INDEX
         for e in sim.entries.values():
-            if not e.on_stage:
+            if not e.shown:
                 continue
             c = e.car
             q = c.quat()

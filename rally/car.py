@@ -12,8 +12,31 @@ ballistic body: it flies, keeps its rotation and lands on the springs (or on its
 with the ground (big landings, rollovers), trees and rocks, and other cars.
 """
 import math
+import random
+import zlib
 
 G = 9.81
+# component health, each 0 (fine) .. 1 (wrecked). Engine, transmission and steering are the vital three: the car drives
+# on while any of them has something left, and is only towed when all three are completely wrecked (see RallyCar.hurt).
+PARTS = ("engine", "transmission", "steering", "radiator", "brakes",
+         "susp_fl", "susp_fr", "susp_rl", "susp_rr", "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr",
+         "hood", "bumper_f", "bumper_r", "door_l", "door_r", "fender_l", "fender_r", "quarter_l", "quarter_r", "trunk", "roof", "glass",
+         "wing")
+PANELS = ("hood", "bumper_f", "bumper_r", "door_l", "door_r", "fender_l", "fender_r", "quarter_l", "quarter_r", "trunk", "roof", "glass", "wing")
+BODY = PANELS[:-1]
+# a body panel at 1.0 has come off the car: (debris kind, body-frame point it drops from)
+PANEL_DROP = {"hood": ("panel", (1.3, 0.0, 0.5)), "bumper_f": ("bumper", (2.0, 0.0, -0.1)), "bumper_r": ("bumper", (-2.0, 0.0, -0.1)),
+              "door_l": ("panel", (0.0, 0.9, 0.2)), "door_r": ("panel", (0.0, -0.9, 0.2)), "fender_l": ("panel", (1.4, 0.85, 0.1)),
+              "fender_r": ("panel", (1.4, -0.85, 0.1)), "quarter_l": ("panel", (-1.3, 0.85, 0.2)), "quarter_r": ("panel", (-1.3, -0.85, 0.2)),
+              "trunk": ("panel", (-1.4, 0.0, 0.5)), "roof": ("panel", (0.0, 0.0, 0.75)), "glass": ("glass", (0.5, 0.0, 0.65)),
+              "wing": ("wing", (-1.9, 0.0, 0.7))}
+PANEL_SCALE = 1.6                                         # panels are cheap: they come off sooner than the mechanics break
+# ... but not at a tap. A knock below PANEL_FIRM (a tree at about 7 m/s on the bumper) only dents: it counts for less the
+# lighter it is (down to PANEL_LIGHT of its size), so it takes a moderate blow or two, or a lot of light ones, to get a
+# panel off. And the slightest touches (below PANEL_TAP: debris under the wheels, a brush with a bank) never knock one
+# off: they leave it hanging at PANEL_LOOSE until something real hits it.
+PANEL_FIRM, PANEL_LIGHT, PANEL_TAP, PANEL_LOOSE = 0.12, 0.4, 0.03, 0.94
+LAND_SCALE, GROUND_SCALE, DEBRIS_SCALE = 3.0, 1.5, 2.0   # how a hit's size counts per kind (landings are many, small hits)
 RP = {
     "mass": 1230.0, "g": G,
     "inertia": [480.0, 1750.0, 1950.0],      # roll, pitch, yaw (kg m^2)
@@ -22,10 +45,10 @@ RP = {
     "wheel_radius": 0.32, "spring_rest": 0.30, "anchor_z": -0.05,   # suspension top, relative to the centre of mass
     "travel": 0.22,                            # spring compression before the bump stop
     "max_steer": 0.52, "steer_rate": 4.5,      # rad, rad/s
-    "torque_nm": 350.0, "power_kw": 220.0, "redline": 7500.0, "idle": 900.0,
+    "torque_nm": 1120.0, "power_kw": 800.0, "redline": 7500.0, "idle": 900.0,
     "gears": [3.30, 2.30, 1.75, 1.40, 1.15, 0.97], "final_drive": 4.40, "reverse_ratio": 3.2,
     "shift_time": 0.12, "drivetrain_eff": 0.90, "upshift_rpm": 7150.0, "downshift_rpm": 3600.0,
-    "brake_force": 17000.0, "handbrake_force": 7000.0,
+    "brake_force": 25500.0, "handbrake_force": 10500.0,
     "drag_area": 0.80, "lift_area": 0.30, "air_density": 1.2,
     "reverse_speed": 8.0,
     "recover_penalty_s": 10.0, "body_friction": 0.5,
@@ -36,6 +59,11 @@ TYRES = {
     "tarmac": {"tarmac": 1.08, "gravel": 0.84, "dirt": 0.90, "snow": 0.70, "mud": 0.78, "verge": 0.85, "snowbank": 0.8},
     "snow":   {"tarmac": 0.84, "gravel": 0.92, "dirt": 0.92, "snow": 1.42, "mud": 0.95, "verge": 1.00, "snowbank": 1.25},
 }
+SUSP_KEYS = ("susp_fl", "susp_fr", "susp_rl", "susp_rr")
+WHEEL_KEYS = ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr")
+CDOT_LP = 1.0 - math.exp(-(1.0 / 240.0) / 0.02)   # damper-speed low-pass per 240 Hz tick
+KNEE_B, KNEE_R, DIGR = 1.5, 99.0, 0.40            # damper knee speeds (m/s, bump / rebound) and the slope beyond them
+RELAX_INV = 1.0 / 0.15                               # 1 / tyre relaxation length (m)
 LOAD_SENS = 0.10          # grip lost per unit of load above 3 kN (relative): load transfer costs grip, so roll stiffness matters
 TYRE_WEAR = {"gravel": 1.0, "tarmac": 0.8, "snow": 1.3}
 SETUP_KEYS = ("springs", "dampers", "ride_height", "anti_roll", "diff", "brake_bias", "gearing", "steering")
@@ -69,7 +97,7 @@ def validate_setup(lv):
         out[k] = int(round(v))
     t = lv.get("tyre", lv.get("tire"))
     if t is not None:
-        if t not in TYRES:
+        if not isinstance(t, str) or t not in TYRES:
             return None, "setup tyre must be one of %s" % "/".join(TYRES)
         out["tyre"] = t
     return out, None
@@ -136,13 +164,16 @@ class RallyCar:
         self.gear, self.gear_cmd, self.shift_t, self.shift_hold = 1, None, 0.0, 0.0
         self.rpm = RP["idle"]
         self.comp = [0.0, 0.0, 0.0, 0.0]
+        self.arel = [0.0, 0.0, 0.0, 0.0]         # relaxed slip angle per wheel (tyre relaxation)
+        self.cdf = [0.0, 0.0, 0.0, 0.0]          # filtered compression speed per wheel (damper input)
         self.wheel = [{"contact": False, "compression": 0.0, "load": 0.0, "surface": "gravel", "slip_angle": 0.0,
                        "spin": False, "locked": False, "slip_speed": 0.0} for _ in range(4)]
         self.airborne = False
         self.air_t = 0.0
         self.last_air = 0.0
         self.max_air = 0.0
-        self.damage = 0.0
+        if not hasattr(self, "parts"):                 # component health survives a reset (recover, tow); repair() clears it
+            self.repair()
         self.wear = 0.0
         self.sliding = False
         self.slip = 0.0
@@ -157,6 +188,218 @@ class RallyCar:
         self.landing = 0.0           # g of the last landing (telemetry)
         self.tree_hit = None
         self.last_hit_v = 0.0
+        self.dents = []              # visible damage: [bx, by, bz, severity] in the body frame (see add_dent)
+        self.scratches = []          # paint scratches: [bx, by, bz, dx, dy, dz, length, severity], body frame (see add_dent)
+
+    # ------------------------------------------------------------ component health (0 fine .. 1 wrecked)
+    def repair(self):
+        """service: every component back to new"""
+        self.parts = {k: 0.0 for k in PARTS}
+        self.hit_total = 0.0         # raw size of every hit so far (the debris code watches it jump)
+        self.steer_dir = 1.0         # the side a hurt steering pulls to (+1 left)
+        self._mis = 0.0              # misfire timer
+        self.fallen = []             # panels that came off since the sim last looked
+        if not hasattr(self, "_rng"):
+            self._rng = random.Random(zlib.crc32(str(self.id).encode()))
+
+    @property
+    def damage(self):
+        """one overall figure for old code and bots (0..1); it no longer decides the tow"""
+        p = self.parts
+        vit = (p["engine"] + p["transmission"] + p["steering"]) / 3.0
+        mech = (p["radiator"] + p["brakes"] + sum(p[k] for k in PARTS if k.startswith(("susp_", "wheel_")))) / 10.0
+        body = sum(p[k] for k in PANELS) / float(len(PANELS))
+        return min(1.0, 0.5 * vit + 0.3 * mech + 0.2 * body)
+
+    @damage.setter
+    def damage(self, v):
+        """compatibility: 0 repairs everything; a higher number is a generic hit for the difference"""
+        if v <= 0.0:
+            self.repair()
+        elif v >= 1.0:
+            for k in PARTS:
+                self.parts[k] = 1.0
+        elif v > self.damage + 1e-9:
+            self.hurt(0.0, 0.0, 0.0, v - self.damage, "generic")
+
+    @property
+    def wrecked(self):
+        """engine, transmission and steering all completely wrecked: the only thing that gets a car towed"""
+        p = self.parts
+        return p["engine"] >= 1.0 and p["transmission"] >= 1.0 and p["steering"] >= 1.0
+
+    def _add(self, name, v):
+        p = self.parts
+        old = p[name]
+        n = old + v
+        p[name] = 1.0 if n > 1.0 else n
+        if p[name] >= 1.0 and old < 1.0 and name in PANEL_DROP:
+            self.fallen.append(name)                 # the sim drops a piece of debris for it (RallySim.drop_panels)
+
+    def _panel(self, name, v):
+        """a body panel takes a knock of size v: light knocks dent it, a moderate blow (or enough light ones) takes it off"""
+        if v <= 0.0:
+            return
+        k = v / PANEL_FIRM
+        add = v * PANEL_SCALE * (PANEL_LIGHT if k < PANEL_LIGHT else k if k < 1.0 else 1.0)
+        old = self.parts[name]
+        if v < PANEL_TAP and old < 1.0 and old + add > PANEL_LOOSE:
+            add = max(0.0, PANEL_LOOSE - old)
+        self._add(name, add)
+
+    def hurt(self, bx, by, bz, amt, kind="impact"):
+        """spread a hit of size amt (the old damage number) over the components by where it lands (body frame: x forward,
+        y left, z up) and what it was: impact (a tree, car, obstacle), land (hard landing), ground (the body hitting the
+        ground: rollovers), debris, generic (everywhere a bit). A missing hood or front bumper exposes the radiator and engine."""
+        if not amt > 0.0 or amt == float("inf"):         # (also turns away a NaN)
+            return
+        self.hit_total += amt
+        a0 = self._add
+        pp = self.parts
+        pa = self._panel
+        if kind == "generic":
+            for k in PARTS:
+                a0(k, amt)
+            return
+        f = max(-1.0, min(1.0, bx / 1.7))
+        fr, rr = max(f, 0.0), max(-f, 0.0)
+        sd = min(1.0, abs(by) / 0.8)
+        sx = "l" if by >= 0 else "r"
+        ox = "r" if by >= 0 else "l"
+        fsh = max(0.0, min(1.0, 0.5 + 0.7 * f))          # how much of a side hit is at the front axle
+        if kind == "land":
+            amt *= LAND_SCALE
+            for q in ("fl", "fr", "rl", "rr"):
+                a0("susp_" + q, amt * 1.1)
+                a0("wheel_" + q, amt * 0.3)
+            a0("brakes", amt * 0.1)
+            if amt > 0.1:                                 # a big one: the mounts and the gearbox take it
+                a0("transmission", amt * 0.4)
+                a0("engine", amt * 0.3)
+            return
+        if kind == "ground":
+            amt *= GROUND_SCALE
+            if bz > 0.15:                                 # the roof: a rollover
+                pa("roof", amt * 1.0)
+                pa("glass", amt * 1.2)
+                pa("hood", amt * 0.3 * fr)
+                pa("trunk", amt * 0.3 * rr)
+                pa("wing", amt * 0.9)
+                pa("door_" + sx, amt * 0.3 * sd)
+            else:                                         # the underside or the flanks
+                pa("bumper_f", amt * 1.1 * fr)
+                pa("bumper_r", amt * 1.1 * rr)
+                self._side(pa, sx, bx, amt * 1.1 * sd)
+                if bz < 0.0:
+                    a0("transmission", amt * 0.15 * (0.4 + rr))
+                    a0("radiator", amt * 0.15 * fr)
+                a0("susp_%s%s" % ("f" if f >= 0 else "r", sx), amt * 0.25 * sd)
+                pa("wing", amt * 0.8 * rr)
+            return
+        if kind == "debris":
+            amt *= DEBRIS_SCALE
+        if fr + rr + sd < 0.15:                           # the middle of the car, no particular side
+            for z in ("hood", "trunk", "door_l", "door_r", "roof"):
+                pa(z, amt * 0.3)
+            return
+        ex = 1.0 + 0.5 * (pp["hood"] >= 1.0) + 0.3 * (pp["bumper_f"] >= 1.0)    # a missing hood or bumper leaves the front open
+        pa("bumper_f", amt * 1.2 * fr)
+        pa("bumper_r", amt * 1.2 * rr)
+        self._side(pa, sx, bx, amt * 1.1 * sd)
+        if fr > 0.0:                                      # the nose: radiator first, then engine and steering
+            pa("hood", amt * 0.7 * fr)
+            pa("glass", amt * 0.2 * fr)
+            a0("radiator", amt * 1.0 * fr * ex)
+            a0("engine", amt * 0.5 * fr * ex)
+            a0("steering", amt * 0.45 * fr)
+            a0("susp_f" + sx, amt * 0.5 * fr * (0.35 + 0.65 * sd))
+            a0("susp_f" + ox, amt * 0.5 * fr * 0.35)
+            a0("wheel_f" + sx, amt * 0.3 * fr * (0.35 + 0.65 * sd))
+            a0("brakes", amt * 0.1 * fr)
+        if sd > 0.0:                                      # a flank: suspension, wheels and steering on that side
+            for ax_, sh in (("f", fsh), ("r", 1.0 - fsh)):
+                a0("susp_%s%s" % (ax_, sx), amt * 0.8 * sd * sh)
+                a0("wheel_%s%s" % (ax_, sx), amt * 0.6 * sd * sh)
+            a0("steering", amt * 0.5 * sd * fsh)
+            a0("brakes", amt * 0.15 * sd)
+        if rr > 0.0:                                      # the tail: gearbox and diff, the wing, the rear axle
+            pa("trunk", amt * 0.7 * rr)
+            pa("glass", amt * 0.2 * rr)
+            a0("transmission", amt * 0.65 * rr)
+            pa("wing", amt * 1.0 * rr)
+            a0("susp_rl", amt * 0.4 * rr)
+            a0("susp_rr", amt * 0.4 * rr)
+            a0("brakes", amt * 0.2 * rr)
+        if (fr > 0.0 or sd > 0.3) and amt > 0.01:
+            self.steer_dir = 1.0 if (by >= 0.0 if abs(by) > 0.15 else self._rng.random() < 0.5) else -1.0
+
+    @staticmethod
+    def _side(pa, sx, bx, v):
+        """a flank hit goes to the fender (front), door (middle) or quarter panel (rear) on that side"""
+        ff = max(0.0, min(1.0, (bx - 0.5) / 1.2))
+        qq = max(0.0, min(1.0, (-bx - 0.4) / 1.2))
+        pa("fender_" + sx, v * ff)
+        pa("quarter_" + sx, v * qq)
+        pa("door_" + sx, v * max(0.0, 1.0 - ff - qq))
+
+    def hurt_world(self, wx, wy, wz, amt, kind="impact"):
+        """hurt() for a point in the world"""
+        R = self.R
+        rx, ry, rz = wx - self.px, wy - self.py, wz - self.pz
+        self.hurt(max(-2.05, min(2.05, R[0] * rx + R[3] * ry + R[6] * rz)), max(-0.92, min(0.92, R[1] * rx + R[4] * ry + R[7] * rz)),
+                  max(-0.45, min(0.85, R[2] * rx + R[5] * ry + R[8] * rz)), amt, kind)
+
+    DENT_MAX = 16
+
+    def add_dent(self, wx, wy, wz, sev, dirw=None):
+        """record an impact for the viewers only (no physics): world point -> body frame (x fwd, y left, z up, m from the
+        centre of mass), clamped onto the car's box. When the list is full the impact joins the nearest dent."""
+        R = self.R
+        rx, ry, rz = wx - self.px, wy - self.py, wz - self.pz
+        bx = R[0] * rx + R[3] * ry + R[6] * rz
+        by = R[1] * rx + R[4] * ry + R[7] * rz
+        bz = R[2] * rx + R[5] * ry + R[8] * rz
+        bx = max(-2.05, min(2.05, bx))
+        by = max(-0.92, min(0.92, by))
+        bz = max(-0.45, min(0.85, bz))
+        self.add_dent_body(bx, by, bz, sev)
+        # a scratch along the way the body slides past what it hit (default: its own direction of travel)
+        vx, vy, vz = (dirw if dirw else (self.vx, self.vy, self.vz))
+        self.add_scratch(bx, by, bz, R[0] * vx + R[3] * vy + R[6] * vz, R[1] * vx + R[4] * vy + R[7] * vz,
+                         R[2] * vx + R[5] * vy + R[8] * vz, sev)
+
+    SCRATCH_MAX = 24
+
+    def add_scratch(self, bx, by, bz, dx, dy, dz, sev):
+        """a streak of scraped paint at a body-frame point, along (dx, dy, dz) (made tangent to the body there);
+        longer and more of them with a bigger impact. When full the oldest goes."""
+        if sev < 0.004:
+            return
+        nx, ny, nz = bx / 2.1, by / 0.95, (bz - 0.2) / 0.75              # outward, as the viewers' dents see it
+        nl = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        nx, ny, nz = nx / nl, ny / nl, nz / nl
+        k = dx * nx + dy * ny + dz * nz
+        dx, dy, dz = dx - k * nx, dy - k * ny, dz - k * nz
+        dl = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if dl < 0.2:                                                    # head-on: no slide, scrape across the face
+            dx, dy, dz = ny, -nx, 0.0
+            dl = math.sqrt(dx * dx + dy * dy) or 1.0
+        s = self.scratches
+        if len(s) >= self.SCRATCH_MAX:
+            s.pop(0)
+        s.append([round(bx, 2), round(by, 2), round(bz, 2), round(dx / dl, 2), round(dy / dl, 2), round(dz / dl, 2),
+                  round(min(1.6, 0.25 + 4.0 * sev), 2), round(min(1.0, sev * 3.0), 2)])
+
+    def add_dent_body(self, bx, by, bz, sev):
+        sev = round(sev, 3)
+        if sev <= 0.0:
+            return
+        d = self.dents
+        if len(d) >= self.DENT_MAX:
+            k = min(range(len(d)), key=lambda i: (d[i][0] - bx) ** 2 + (d[i][1] - by) ** 2 + (d[i][2] - bz) ** 2)
+            d[k][3] = round(d[k][3] + sev, 3)
+        else:
+            d.append([round(bx, 2), round(by, 2), round(bz, 2), sev])
 
     # ------------------------------------------------------------ placement
     def place(self, st, s, lat=0.0, v=0.0):
@@ -215,13 +458,28 @@ class RallyCar:
         return ((m10 - m01) / S, (m02 + m20) / S, (m12 + m21) / S, 0.25 * S)
 
     def grip_factor(self, surface):
-        return TYRES.get(self.tyre, TYRES["gravel"]).get(surface, 1.0) * (1.0 - 0.12 * self.wear) * (1.0 - 0.15 * self.damage)
+        return TYRES.get(self.tyre, TYRES["gravel"]).get(surface, 1.0) * (1.0 - 0.12 * self.wear) * getattr(self, "grip_scale", 1.0)
 
     # ------------------------------------------------------------ the gearbox
     def _drive(self, dt, v_long, wheel_spin):
         thr = self.throttle
         r = RP["wheel_radius"]
         fd = self.fx["final_drive"]
+        P = self.parts
+        eng, trn = P["engine"], P["transmission"]
+        # a hurt engine loses power and misfires; a hurt gearbox slips, shifts slowly and loses its top gears
+        emul = 1.0 - 0.7 * eng - 0.3 * eng ** 4
+        tmul = 1.0 - 0.4 * trn - 0.6 * trn ** 4
+        if eng > 0.25:
+            self._mis -= dt
+            if self._mis <= 0.0 and thr > 0.05 and self._rng.random() < dt * 4.0 * (eng - 0.25):
+                self._mis = 0.08 + 0.12 * self._rng.random()
+            if self._mis > 0.0 and thr > 0:
+                thr = 0.0
+        if thr > 0.5 and self.rpm > RP["redline"]:   # over-revving cooks the engine
+            self._add("engine", dt * 0.004)
+        if thr > 0.3 and P["radiator"] > 0.25:                                        # a holed radiator cooks it too
+            self._add("engine", dt * thr * 0.012 * (P["radiator"] - 0.25) / 0.75)
         if self.shift_t > 0:
             self.shift_t -= dt
         self.shift_hold = max(0.0, self.shift_hold - dt)
@@ -230,22 +488,24 @@ class RallyCar:
             self.rpm = max(RP["idle"], abs(v_long) / r * RP["reverse_ratio"] * fd * 9.549)
             if v_long < -RP["reverse_speed"]:
                 return 0.0
-            return thr * 4200.0 * (1 - 0.3 * self.damage)
+            return thr * 6300.0 * emul * tmul
         if self.gear == -1:
             self.gear = 1
         gears = RP["gears"]
+        gmax = max(1, int(round(len(gears) * (1.0 - 0.55 * trn))))
+        st_ = RP["shift_time"] * (1.0 + 3.0 * trn)
         if self.gear_cmd is not None:                              # manual
-            g = int(_clamp(self.gear_cmd, 1, len(gears)))
+            g = int(_clamp(self.gear_cmd, 1, gmax))
             if g != self.gear:
-                self.gear, self.shift_t = g, RP["shift_time"]
+                self.gear, self.shift_t = g, st_
         rpm = abs(v_long) / r * gears[self.gear - 1] * fd * 9.549
         if self.gear_cmd is None and self.shift_hold <= 0 and not self.airborne:
-            if rpm > RP["upshift_rpm"] and self.gear < len(gears):
+            if rpm > RP["upshift_rpm"] and self.gear < gmax:
                 self.gear += 1
-                self.shift_t, self.shift_hold = RP["shift_time"], 0.5
-            elif self.gear > 1 and (rpm < RP["downshift_rpm"] or (self.brake > 0.3 and rpm < 4600)):
+                self.shift_t, self.shift_hold = st_, 0.5 + 1.5 * trn
+            elif self.gear > 1 and (rpm < RP["downshift_rpm"] or self.gear > gmax or (self.brake > 0.3 and rpm < 4600)):
                 self.gear -= 1
-                self.shift_t, self.shift_hold = RP["shift_time"] * 0.7, 0.35
+                self.shift_t, self.shift_hold = st_ * 0.7, 0.35
             rpm = abs(v_long) / r * gears[self.gear - 1] * fd * 9.549
         target = max(RP["idle"], rpm)
         if wheel_spin or self.airborne:
@@ -258,7 +518,7 @@ class RallyCar:
         T = RP["torque_nm"] * _torque(max(rpm, 1000.0)) * thr
         F = T * gears[self.gear - 1] * fd * RP["drivetrain_eff"] / r
         Pcap = RP["power_kw"] * 1000.0 * thr / max(abs(v_long), 1.0)
-        return min(F, Pcap) * (1 - 0.3 * self.damage)
+        return min(F, Pcap) * emul * tmul
 
     # ------------------------------------------------------------ physics
     def step(self, dt, st):
@@ -293,8 +553,16 @@ class RallyCar:
         self.normal = (_nx * _ni, _ny * _ni, _ni)
 
         # steering (rate limited)
-        ds = self.steer_cmd * self.max_steer - self.steer
-        mx = RP["steer_rate"] * dt
+        P = self.parts
+        sth = P["steering"]
+        cmd = self.steer_cmd
+        if sth > 0.0:                                  # hurt steering: slack in the middle, less range, slower, a pull to one side
+            dz = 0.12 * sth
+            cmd = 0.0 if -dz < cmd < dz else (cmd - dz if cmd > 0 else cmd + dz) / (1.0 - dz)
+        pull = 0.04 * sth * self.steer_dir + 0.03 * ((P["susp_fl"] + P["wheel_fl"] + P["wheel_rl"]) - (P["susp_fr"] + P["wheel_fr"] + P["wheel_rr"]))
+        tgt = _clamp(cmd * self.max_steer * (1.0 - 0.6 * sth) + pull, -self.max_steer, self.max_steer)
+        ds = tgt - self.steer
+        mx = RP["steer_rate"] * (1.0 - 0.4 * sth) * dt
         self.steer += ds if -mx < ds < mx else (mx if ds > 0 else -mx)
         cd, sd = math.cos(self.steer), math.sin(self.steer)
 
@@ -305,12 +573,12 @@ class RallyCar:
         v = math.sqrt(v2)
         rho = RP["air_density"]
         if v > 0.1:
-            kd = 0.5 * rho * RP["drag_area"] * v * (1 + 0.2 * self.damage)
+            kd = 0.5 * rho * RP["drag_area"] * v * (1 + 0.25 * sum(P[k] for k in BODY) / float(len(BODY)))
             Fx -= kd * vx
             Fy -= kd * vy
             Fz -= kd * vz
         v_long = vx * fwx + vy * fwy + vz * fwz
-        dfc = 0.5 * rho * RP["lift_area"] * v_long * v_long
+        dfc = 0.5 * rho * RP["lift_area"] * v_long * v_long * (1.0 - 0.8 * P["wing"])   # a lost wing: less downforce
         Fx -= ux * dfc
         Fy -= uy * dfc
         Fz -= uz * dfc
@@ -337,7 +605,14 @@ class RallyCar:
                 c = L0r - t_hit
                 if c <= 0:
                     continue
-                geo[k] = (c, Ax - ux * t_hit, Ay - uy * t_hit, Az - uz * t_hit, gnx, gny, gnz, sf)
+                # compression speed straight from the kinematics: c' = -(v_anchor . n) / cos(angle). (Differencing c
+                # between ticks gave a fake velocity spike every time a wheel touched down or the ground kinked.)
+                rax, ray, raz = Ax - px, Ay - py, Az - pz
+                vax = vx + wy * raz - wz * ray
+                vay = vy + wz * rax - wx * raz
+                vaz = vz + wx * ray - wy * rax
+                cdot_ = -(vax * gnx + vay * gny + vaz * gnz) / cosang
+                geo[k] = (c, Ax - ux * t_hit, Ay - uy * t_hit, Az - uz * t_hit, gnx, gny, gnz, sf, cdot_)
         n_contact = 0
         drive_share = [e["front_drive"] / 2] * 2 + [(1 - e["front_drive"]) / 2] * 2
         for a_, b_ in ((0, 1), (2, 3)):            # a limited-slip diff: a wheel in the air hands its drive to the other
@@ -349,7 +624,7 @@ class RallyCar:
                 drive_share[b_] = 0.0
         spinning = any(w["spin"] for w in self.wheel)
         F_drive = self._drive(dt, v_long, spinning)
-        brk = self.brake * RP["brake_force"]
+        brk = self.brake * RP["brake_force"] * (1.0 - 0.7 * P["brakes"])               # brake fade
         bf = e["brake_front"]
         k_s, damp = e["k_spring"], e["damp"]
         travel = e["travel"]
@@ -372,24 +647,37 @@ class RallyCar:
                 self.comp[k] = 0.0
                 wk["contact"], wk["compression"], wk["load"], wk["spin"], wk["locked"] = False, 0.0, 0.0, False, False
                 continue
-            c, Px, Py, Pz, gnx, gny, gnz, sf = g_
+            c, Px, Py, Pz, gnx, gny, gnz, sf, cdot = g_
             n_contact += 1
-            cdot = (c - self.comp[k]) / dt
+            # The road profile is piecewise linear, so its slope steps at every node: at 20 m/s that is a velocity
+            # step of several tenths of a m/s that a massless wheel would pass straight into the damper. A real
+            # wheel has mass and a tyre that envelops the ground, so low-pass the compression speed (~20 ms).
+            cdot_raw = cdot
+            if wk["contact"]:
+                cdot = self.cdf[k] + (cdot - self.cdf[k]) * CDOT_LP
+            self.cdf[k] = cdot
             self.comp[k] = c
-            fd_ = (3400.0 if cdot > 0 else 4400.0) * damp * cdot
+            # digressive damper (blow-off valve): linear to a knee, then a much softer slope, so a hard landing or a
+            # sharp edge does not become a 30-60 kN spike through the body (that kicked the pitch around)
+            if cdot > 0:
+                fd_ = 3400.0 * damp * (cdot if cdot < KNEE_B else KNEE_B + DIGR * (cdot - KNEE_B))
+            else:
+                fd_ = 4400.0 * damp * (cdot if cdot > -KNEE_R else -KNEE_R + DIGR * (cdot + KNEE_R))
             fd_ = _clamp(fd_, -12000.0, 30000.0)
-            Fs = k_s * c + fd_ + arb[k]
+            sdm = P[SUSP_KEYS[k]]
+            Fs = k_s * (1.0 - 0.4 * sdm) * c + fd_ * (1.0 - 0.85 * sdm) + arb[k]      # a hurt corner sags and loses damping
             if c > travel:                                 # bump stop
-                Fs += 160000.0 * (c - travel) + 4000.0 * max(cdot, 0.0)
-                if cdot > 2.5:
-                    hard_land = max(hard_land, cdot)
+                Fs += 160000.0 * (c - travel) + 4000.0 * max(cdot_raw, 0.0)
+                if cdot_raw > 2.5:
+                    hard_land = max(hard_land, cdot_raw)
             if Fs < 0:
                 Fs = 0.0
             N = Fs * (ux * gnx + uy * gny + uz * gnz)
             sname = st_surf_name(sf)
             surf = SURF_PARAMS[sname]
             surf_votes[sname] = surf_votes.get(sname, 0) + 1
-            mu = surf["mu"] * self.grip_factor(sname)
+            wdm = P[WHEEL_KEYS[k]]
+            mu = surf["mu"] * self.grip_factor(sname) * (1.0 - 0.8 * wdm)             # a wrecked wheel/tyre: little grip
             ls = 1.0 - LOAD_SENS * (N - 3000.0) / 3000.0          # tyres grip a little less per kg the more they carry
             Fmax = mu * N * (ls if ls > 0.6 else 0.6)
             # wheel direction in the ground plane
@@ -428,18 +716,29 @@ class RallyCar:
                 if sp < 2.0:
                     fk = min(fk, m_eff * sp / dt * 0.5)
                 Fl, Ft = -fk * vl / sp, -fk * vt / sp
+                self.arel[k] = math.atan2(vt, avl if avl > 1.0 else 1.0)
                 spin = False
             else:
                 b_req = brk * (bf if k < 2 else 1 - bf) * 0.5 + hb_f
                 b_req = min(b_req, 0.90 * Fmax)            # ABS: leaves some grip to steer with
-                opp = b_req + surf["roll"] * N
+                opp = b_req + (surf["roll"] * (1.0 + 6.0 * wdm) + getattr(self, "snow_roll", 0.0)) * N    # ...and it drags (deep snow: more)
                 cap_o = m_eff * avl / dt * 0.5
+                if avl < 0.6 and self.throttle < 0.02 and self.speed < 0.8:     # at a crawl with no drive: the car stays put (auto-hold),
+                    opp = max(opp, 0.9 * Fmax)             # instead of creeping or buzzing on a slope
+                    cap_o = m_eff * avl / dt * 0.9
                 if opp > cap_o:
                     opp = cap_o
                 Fx_req = F_drive * drive_share[k] - sgn * opp
                 spin = Fx_req > Fmax or Fx_req < -Fmax
                 Fl = _clamp(Fx_req, -Fmax, Fmax)
                 alpha = math.atan2(vt, avl if avl > 1.0 else 1.0)
+                # tyre relaxation: the slip that builds the lateral force follows the real slip over the tyre's
+                # relaxation length (carcass + contact patch must roll through), so the force is smooth and a
+                # kicked wheel does not flip its force in one tick. Speed floor keeps it quick at a crawl.
+                if wk["contact"] and not wk["locked"]:
+                    ar = self.arel[k]
+                    alpha = ar + (alpha - ar) * (1.0 - math.exp(-(avl if avl > 2.5 else 2.5) * dt * RELAX_INV))
+                self.arel[k] = alpha
                 Ft = -Fmax * math.sin(surf["C"] * math.atan(surf["B"] * alpha))
                 if spin:
                     Fl *= surf["kin"]
@@ -471,7 +770,8 @@ class RallyCar:
         if self.wear > 1.0:
             self.wear = 1.0
         if hard_land > 4.5 and self.hit_cool <= 0:
-            self.damage += 0.004 * (hard_land - 4.5) ** 1.5
+            self.hurt(0.0, 0.0, -0.42, 0.004 * (hard_land - 4.5) ** 1.5, "land")
+            self.add_dent_body(0.0, 0.0, -0.42, 0.004 * (hard_land - 4.5) ** 1.5)
             self.hit_cool = 0.3
         self.landing = hard_land
 
@@ -501,7 +801,8 @@ class RallyCar:
                 if Fn <= 0:
                     continue
                 if vn < -4.0 and self.hit_cool <= 0:
-                    self.damage += 0.012 * (-vn - 4.0) ** 1.5
+                    self.hurt(bx, by, bz, 0.012 * (-vn - 4.0) ** 1.5, "ground")
+                    self.add_dent_body(bx, by, bz, 0.012 * (-vn - 4.0) ** 1.5)
                     self.hit_cool = 0.4
                     self.hits += 1
                     self.last_hit = "ground"
@@ -613,6 +914,7 @@ class RallyCar:
         Iz = RP["inertia"][2]
         m = RP["mass"]
         hit_v = 0.0
+        hit_pt = None
         for bx in self.TREE_X:
             cx, cy = self.px + fx * bx, self.py + fy * bx
             for t in st.trees_near(cx, cy):
@@ -650,8 +952,15 @@ class RallyCar:
                 if -vn > hit_v:
                     hit_v = -vn
                     self.tree_hit = TREE_NAMES[kind]
+                    hit_pt = (cx - nx * self.TREE_R, cy - ny * self.TREE_R)
         if hit_v > 2.5:
-            self.damage += 0.010 * (hit_v - 2.5) ** 1.5 * (0.75 if self.tree_hit == "rock" else 1.0)
+            tdm = 0.010 * (hit_v - 2.5) ** 1.5 * (0.75 if self.tree_hit == "rock" else 1.0)
+            if hit_pt is None:
+                self.hurt(1.0, 0.0, 0.0, tdm)
+            else:
+                self.hurt_world(hit_pt[0], hit_pt[1], self.pz + 0.05, tdm)
+            if hit_pt is not None:
+                self.add_dent(hit_pt[0], hit_pt[1], self.pz + 0.05, 0.010 * (hit_v - 2.5) ** 1.5 * (0.75 if self.tree_hit == "rock" else 1.0))
             self.hits += 1
             self.last_hit = self.tree_hit
             self.last_hit_v = hit_v

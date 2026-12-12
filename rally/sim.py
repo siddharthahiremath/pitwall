@@ -19,6 +19,9 @@ import threading
 import time
 
 from rally import controls as ctl
+from rally import dustcloud
+from rally import obstacles as obs
+from rally import weather
 from rally.car import RP, TYRES, TYRE_WEAR, RallyCar, validate_setup, SETUP_DEFAULT
 from rally.stage import Stage, SURFACES, THEMES, event_name
 
@@ -26,13 +29,16 @@ CTRL_HZ = 20
 PHYS_HZ = 240
 SUB = PHYS_HZ // CTRL_HZ
 DT = 1.0 / PHYS_HZ
+PIT_SPEED = 11.1                                     # pit-lane speed, m/s (40 km/h)
 
 POINTS = (25, 18, 15, 12, 10, 8, 6, 4, 2, 1)
 POWER_POINTS = (5, 4, 3, 2, 1)
 COLORS = ("#ff2d55", "#00c2ff", "#ffd60a", "#30d158", "#bf5af2", "#ff9f0a", "#64d2ff", "#ff6482", "#a2845e",
           "#5e5ce6", "#ffffff", "#66d4cf", "#ffcc00", "#ac8e68", "#ff453a", "#32ade6")
 HOUSE = (("Apex", "#ff9f0a"), ("Blaze", "#ff453a"), ("Comet", "#64d2ff"), ("Nova", "#bf5af2"),
-         ("Dune", "#ac8e68"), ("Frost", "#66d4cf"))
+         ("Dune", "#ac8e68"), ("Frost", "#66d4cf"), ("Volt", "#ffd60a"), ("Ridge", "#30d158"), ("Ember", "#ff6482"),
+         ("Talon", "#5e5ce6"), ("Gale", "#f2f4f7"),
+         ("Rogue", "#d70015"), ("Storm", "#0a84ff"), ("Flint", "#98989d"), ("Viper", "#a4e400"), ("Onyx", "#2c2c2e"))
 
 
 def rules_for(demo):
@@ -54,8 +60,11 @@ def rules_for(demo):
         "recover_max_speed": 3.0,
         "auto_recover_rolled_s": 4.0,
         "auto_recover_stuck_s": 12.0,
+        "tow_delay_s": 5.0,                              # a wreck lies where it stopped this long before the tow
+        "fall_m": 6.0,                                   # fallen this far below the road, over a drop: out
         "auto_recover_lost_m": 30.0,                     # this far outside the road edge
         "bot_error_retire_s": 30.0,
+        "repair_s": 30.0 if demo else 45.0,              # a wreck: towed to the service park, repaired, back at the line
         "points": list(POINTS), "power_stage_points": list(POWER_POINTS),
         "ctrl_hz": CTRL_HZ, "phys_hz": PHYS_HZ,
     }
@@ -73,6 +82,8 @@ def fmt(t):
 
 
 class Entry:
+    pit_out = None                  # while a repaired car drives itself out of the service park: its path state (sim.pit_drive)
+
     def __init__(self, cid, owner, num, color, house=False):
         self.id, self.owner, self.num, self.color, self.house = cid, owner, num, color, house
         self.car = RallyCar(cid, owner, num, color)
@@ -86,6 +97,7 @@ class Entry:
 
     def reset_stage(self):
         self.start_order = 0
+        self.wreck_t = None
         self.start_at = None
         self.t_start = None
         self.t_finish = None
@@ -93,6 +105,8 @@ class Entry:
         self.splits = []
         self.progress = 0.0
         self.recoveries = 0
+        self.fail_rec = 0                  # recoveries in a row that got the car nowhere (a dead engine or gearbox)
+        self.fail_at = 0.0
         self.stuck_t = 0.0
         self.rolled_t = 0.0
         self.err_t = 0.0
@@ -115,6 +129,10 @@ class Entry:
         self.car_behind = None
         self.gap_behind = None
         self.laps_behind = 0        # to the leader, live
+        self.repair_until = None    # in the service park after a wreck: back out at this time (if the road is clear)
+        self.repairs = 0
+        self.slot = None
+        self.pit_out = None         # (a drive out left over from the last stage would block every later pit exit)
 
     def dist(self):
         """race distance for the running order"""
@@ -122,7 +140,13 @@ class Entry:
 
     @property
     def on_stage(self):
-        return self.status in ("staged", "running") or (self.status in ("finished", "dnf") and not self.parked)
+        return self.status in ("staged", "running") or (self.status in ("finished", "dnf") and not self.parked) \
+            or (self.status == "repair" and self.pit_out is not None)
+
+    @property
+    def shown(self):
+        """drawn by viewers and recorded: on the stage, or parked in the service park"""
+        return self.on_stage or self.status == "repair"
 
     def stage_time(self, now):
         if self.t_start is None:
@@ -132,7 +156,7 @@ class Entry:
 
 
 class RallySim:
-    def __init__(self, data_dir=None, demo=False, seed=None, cars_per_team=1, field=6, save=True):
+    def __init__(self, data_dir=None, demo=False, seed=None, cars_per_team=1, field=16, save=True):
         self.lock = threading.RLock()
         self.data_dir = data_dir
         self.demo = demo
@@ -143,6 +167,11 @@ class RallySim:
         self.save = save and data_dir is not None
         self.clock = 0.0
         self.tick_n = 0
+        self.debris = obs.DebrisField()   # pieces off crashed cars, live state (rally/obstacles.py)
+        self.debris_seq = 0
+        self.drng = random.Random(seed if seed is not None else 1)
+        self.obs_stats = obs.new_stats()
+        self._dmg_prev = {}
         self.entries = {}          # car id -> Entry
         self.teams = {}            # owner -> {"house": bool, "cars": [ids]}
         self.next_id = 1
@@ -159,6 +188,8 @@ class RallySim:
         self.last_stage_results = []
         self._world = None
         self._snap = None
+        self.weather = weather.Weather(seed=(seed if seed is not None else time.time_ns()) ^ 0x7EA7)      # its own random stream: the sim's is untouched
+        self.dust = dustcloud.Dust()
         self._snap_t = -1.0
         self.flag_t = None          # when the winner took the chequered flag
         self.fastest = None         # (time, car id, lap) this stage
@@ -254,7 +285,8 @@ class RallySim:
         self.stage_no = 0
         for e in self.entries.values():
             e.results, e.late, e.event_points = [], False, 0
-            e.car.damage = 0.0
+            e.car.repair()
+            e.car.dents, e.car.scratches = [], []
         self.log("event", "%s: %d stages" % (self.event["name"], len(stages)))
         self.begin_service()
 
@@ -271,6 +303,8 @@ class RallySim:
     def begin_service(self):
         k = self.stage_no
         self.stage = self.load_stage(k)
+        self.weather.new_stage(self.stage.theme)
+        self.dust.clear()
         full = k != 1
         self.phase = "service" if full else "tyre_zone"
         self.phase_t0 = self.clock
@@ -279,7 +313,8 @@ class RallySim:
             e.status = "service"
             e.reset_stage()
             if full:
-                e.car.damage = 0.0
+                e.car.repair()
+                e.car.dents, e.car.scratches = [], []
             e.car.wear = 0.0
         self.log("service", "%s before SS%d %s (%s, %.1f km)" % ("Service" if full else "Tyre fitting", k + 1, self.stage.name,
                                                                self.stage.theme, self.stage.stage_length / 1000))
@@ -296,7 +331,8 @@ class RallySim:
                 "race_distance": st.length * self.rules["laps"], "surfaces": {k: round(v / tot, 3) for k, v in surf.items()},
                 "jumps": len(st.jumps), "crests": len(st.crests), "half_width_min": min(st.HW),
                 "repairs": self.phase == "service", "setup_keys": list(SETUP_DEFAULT), "tyres": list(TYRES),
-                "damage": {str(e.id): round(e.car.damage, 3) for e in self.entries.values()}}
+                "damage": {str(e.id): round(e.car.damage, 3) for e in self.entries.values()},
+                "components": {str(e.id): {k: round(v, 3) for k, v in e.car.parts.items()} for e in self.entries.values()}}
 
     def begin_stage(self):
         self.phase = "stage"
@@ -332,11 +368,15 @@ class RallySim:
             hw = st.HW[int((s0 % st.length) / 2.0) % st.n]
             lat = (1 if col == 0 else -1) * max(0.0, min(1.55, hw - 1.25))
             e.progress = s0
-            dmg, wear = e.car.damage, e.car.wear
+            wear = e.car.wear
             e.car.tyre = e.car.next_tyre
+            dents, scr = e.car.dents, e.car.scratches
             e.car.reset_state()
-            e.car.damage, e.car.wear = dmg, wear
+            e.car.wear = wear
+            e.car.dents, e.car.scratches = dents, scr
             e.car.place(st, s0, lat, 0.0)
+        self.debris.clear()
+        self._dmg_prev = {}
         race = st.length * R["laps"]
         self.phase_len = R["countdown_s"] + race / R["min_avg_speed"] + 120 + R["close_after_winner_s"]
         if self.recorder:
@@ -345,6 +385,7 @@ class RallySim:
                                                                              R["laps"], st.length / 1000))
 
     def end_stage(self):
+        self.debris.clear()
         st_res = self.stage_results()
         laps = self.rules["laps"]
         wins = [e for e in self.entries.values() if e.status == "finished" and e.down == 0]
@@ -419,7 +460,7 @@ class RallySim:
                          "laps": e.laps, "laps_down": e.down if e.status == "finished" else e.laps_behind,
                          "best_lap": min(e.lap_times) if e.lap_times else None,
                          "last_lap": e.lap_times[-1] if e.lap_times else None,
-                         "gap": e.gap_leader, "pos": e.pos})
+                         "gap": e.gap_leader, "pos": e.pos, "repairs": e.repairs})
         rows.sort(key=lambda r: (r["pos"] or 999))
         lead = rows[0] if rows else None
         for k, r in enumerate(rows):
@@ -472,11 +513,11 @@ class RallySim:
             elif self.phase == "stage":
                 self.run_stage()
                 closing = self.flag_t is not None and self.clock - self.flag_t > self.rules["close_after_winner_s"]
-                if all(e.status not in ("waiting", "staged", "running") for e in self.entries.values()) or left <= 0 or closing:
+                if all(e.status not in ("waiting", "staged", "running", "repair") for e in self.entries.values()) or left <= 0 or closing:
                     for e in self.entries.values():
-                        if e.status == "running" and self.flag_t is not None:
+                        if e.status in ("running", "repair") and self.flag_t is not None:
                             self.finish(e, self.clock, crossed=False)      # classified where it is, laps down
-                        elif e.status in ("waiting", "staged", "running"):
+                        elif e.status in ("waiting", "staged", "running", "repair"):
                             self.dnf(e, "stage closed")
                     self.end_stage()
             elif self.phase == "stage_results":
@@ -490,6 +531,7 @@ class RallySim:
                 if left <= 0:
                     self.new_event()
             self.clock += 1.0 / CTRL_HZ
+            self.weather.step(1.0 / CTRL_HZ)
             world = self.world()
             self._world = world
         if self.drivers and world is not None:
@@ -531,18 +573,36 @@ class RallySim:
                 e.coast_t += 1.0 / CTRL_HZ
                 if (c.speed < 0.5 and e.coast_t > 1.0) or e.coast_t > 6.0 or abs(c.lat) > st.HW[c.idx] + 6.0:
                     e.parked = True
+        for e in list(self.entries.values()):
+            if e.status == "repair" and now >= e.repair_until:
+                self.rejoin(e, now)
+            if e.status == "repair" and e.pit_out is not None:
+                self.pit_drive(e, now)
         if any(e.status == "running" for e in self.entries.values()) and all(
                 e.status != "staged" for e in self.entries.values()) and not getattr(self, "_lights_out", False):
             self._lights_out = True
             self.log("start", "Lights out! SS%d is under way" % (self.stage_no + 1))
         moving = [e for e in self.entries.values() if e.on_stage]
+        wx = self.weather.public()
+        for e in moving:
+            e.car.grip_scale = weather.grip_scale(wx, e.car.surface, e.car.speed)
+            e.car.snow_roll = weather.snow_roll(wx)
         for _ in range(SUB):
             for e in moving:
                 if e.status == "staged":
                     e.car.vx = e.car.vy = 0.0
                 e.car.step(DT, st)
+                if e.status == "running":
+                    obs.collide_obstacles(self, e.car, e)
             if len(moving) > 1:
                 self.collide(moving)
+        obs.step_debris(self, moving, 1.0 / CTRL_HZ)
+        for e in moving:
+            if e.car.fallen:
+                self.drop_panels(e)
+        self.dust.step(1.0 / CTRL_HZ, [(e.id, e.car.px, e.car.py, e.car.speed, e.car.slip if e.car.sliding else 0.0,
+                                        0.0 if e.car.airborne else SURFACES.get(e.car.surface, {}).get("dust", 0.0))
+                                       for e in moving if e.status == "running"], wx)
         for e in moving:
             self.rules_after(e, now + 1.0 / CTRL_HZ)
         if moving:
@@ -552,6 +612,9 @@ class RallySim:
 
     def controls(self, e, now):
         c = e.car
+        if getattr(e, "wreck_t", None) is not None:              # wrecked and waiting for the tow: nobody is driving
+            c.throttle, c.brake, c.handbrake, c.steer_cmd = 0.0, 0.7, 0.0, 0.0
+            return
         res = self.drivers.get(e.id) if self.drivers else None
         err = self.drivers.error(e.id) if self.drivers else "no driver"
         if res is None:
@@ -588,15 +651,245 @@ class RallySim:
             return
         st = self.stage
         s = e.progress % st.length
-        dmg, wear, tyre, hits = c.damage, c.wear, c.tyre, c.hits
+        wear, tyre, hits = c.wear, c.tyre, c.hits
+        dents, scr = c.dents, c.scratches
         c.reset_state()
-        c.damage, c.wear, c.tyre, c.hits = dmg, wear, tyre, hits
+        c.wear, c.tyre, c.hits = wear, tyre, hits
+        c.dents, c.scratches = dents, scr
+        L = st.length
+        cars = [o.car.s for o in self.entries.values() if o is not e and o.on_stage and o.car.s is not None and abs(o.car.lat) < 3.0]
+        for _ in range(12):                                      # not on top of a rock, a log or another car: a little further back
+            if not any(-5.0 < ((o["s"] - s + L / 2) % L) - L / 2 < 12.0
+                       and abs(o["offset"]) - o["r"] - o.get("len", 0.0) / 2 < 1.7 for o in st.obstacles) \
+                    and not any(-6.0 < ((so - s + L / 2) % L) - L / 2 < 8.0 for so in cars):
+                break
+            s = (s - 5.0) % L
         c.place(st, s, 0.0, 0.0)
         e.penalty += self.rules["recover_penalty_s"]
         e.recoveries += 1
         e.stuck_t = e.rolled_t = 0.0
+        if e.progress > e.fail_at + 40.0:
+            e.fail_rec = 0                                       # it got somewhere since the last one
+        if why in ("no progress", "stuck", "asked for the marshals"):
+            e.fail_rec += 1                                      # ...a run of these in one spot means the car cannot move
+            e.fail_at = e.progress
         e.last_progress_t = self.clock
         self.log("recover", "%s recovered to the road (%s) +%ds" % (e.name, why, self.rules["recover_penalty_s"]), car=e.id)
+
+    def drop_panels(self, e):
+        """a body panel that came off the car (health 1.0) leaves a matching piece of debris where it was"""
+        from rally.car import PANEL_DROP
+        c = e.car
+        names, c.fallen = c.fallen, []
+        for name in names:
+            kind, (bx, by, bz) = PANEL_DROP[name]
+            n0 = len(self.debris)
+            obs.spawn_debris(self, e, 0.0, bx, by, bz)
+            if len(self.debris) > 0:
+                p = self.debris[-1]
+                p["kind"], p["r"] = kind, obs.PIECE_R[kind]
+                p["color"] = obs.GLASS if kind == "glass" else e.color
+            self.log("panel", "%s lost its %s" % (e.name, name.replace("_f", " front").replace("_r", " rear").replace("_l", " left").replace("_", " ")), car=e.id)
+
+    def wreck(self, e, why):
+        """the car is done for this lap: it stays where it ends up for tow_delay_s (dead engine), then goes to service"""
+        if getattr(e, "wreck_t", None) is None:
+            e.wreck_t = self.clock + self.rules.get("tow_delay_s", 5.0)
+            e.wreck_why = why
+            self.log("wreck", "%s %s" % (e.name, why), car=e.id)
+
+    def to_service(self, e, why):
+        """a wreck: the car is towed to the service park beside the start line, repaired, and rejoins at the line
+        (it loses the rest of its lap plus the repair time). Without a service park it is out."""
+        st = self.stage
+        p = st.pit
+        e.wreck_t = None
+        if p is None:
+            self.dnf(e, "terminal damage " + why.replace("wrecked ", ""))
+            return
+        used = {o.slot for o in self.entries.values() if o.status == "repair" and o is not e}
+        e.slot = next((k for k in range(len(p["slots"])) if k not in used), len(e.name) % len(p["slots"]))
+        a, off = p["slots"][e.slot]
+        c = e.car
+        wear, tyre, hits = c.wear, c.tyre, c.hits
+        dents, scr = c.dents, c.scratches
+        c.reset_state()
+        c.wear, c.tyre, c.hits = wear, tyre, hits
+        c.dents, c.scratches = dents, scr
+        i = int(a / 2.0) % st.n
+        c.place(st, a, p["side"] * (st.HW[i] + off), 0.0)
+        c.throttle, c.brake, c.handbrake = 0.0, 1.0, 1.0
+        e.status = "repair"
+        e.pit_out = None
+        e.reason = why
+        e.repair_until = self.clock + self.rules["repair_s"]
+        e.repairs += 1
+        self.log("pit", "%s %s: towed to the service park for repairs (%ds)" % (e.name, why, self.rules["repair_s"]), car=e.id)
+
+    def rejoin(self, e, now):
+        """repaired: the car drives itself out of the service park (pit_drive): bay -> pit lane -> a taper that joins
+        the road past the line, at pit-lane speed, waiting for a gap in the traffic before it merges. Control goes back
+        to the bot once it is on the road. Cars wait their turn: one drives out at a time."""
+        st = self.stage
+        p = st.pit
+        if e.pit_out is not None:
+            return                                           # already on its way
+        if p is None or not p.get("exit") or e.slot is None or e.slot >= len(p["slots"]):
+            return self.rejoin_at_line(e, now)
+        if any(o is not e and o.pit_out is not None for o in self.entries.values()):
+            return
+        c = e.car
+        wear, tyre = c.wear, c.tyre
+        c.reset_state()
+        c.repair()
+        c.wear, c.tyre, c.hits = wear, tyre, 0
+        c.dents, c.scratches = [], []
+        a, off = p["slots"][e.slot]
+        i = int(a / 2.0) % st.n
+        c.place(st, a, p["side"] * (st.HW[i] + off), 0.0)
+        c.throttle, c.brake, c.handbrake = 0.0, 1.0, 1.0
+        e.pit_out = self.pit_path(e, a, off)
+        e.stuck_t = e.rolled_t = 0.0
+        self.log("pit", "%s is repaired and leaves the service park" % e.name, car=e.id)
+
+    def pit_path(self, e, a, off):
+        """the drive out as world points about 1 m apart: from the bay it blends into the pit lane (front row: straight
+        onto it; back row: into the aisle between the rows, then across to the lane past the last bay), follows the
+        lane and its taper onto the road. 'hold' = the point before the taper, where it gives way to the traffic."""
+        from rally.stage import sstep
+        st = self.stage
+        p = st.pit
+        L = st.length
+        front = off <= p["rows"][0] + 0.1
+        end = p["end_s"] + 14.0
+        pts = []
+        s = a
+        while s <= end:
+            lane = st.pit_lane_e(s)
+            if front:
+                ee = off + (lane - off) * sstep((s - (a + 2.0)) / 8.0)
+            else:
+                aisle = off + (p["aisle_e"] - off) * sstep((s - (a + 0.5)) / 5.0)
+                ee = aisle + (lane - aisle) * sstep((s - (p["s1"] - 8.0)) / 12.0)
+            i = int(s / 2.0) % st.n
+            x, y, _ = st.pose_at(s, p["side"] * (st.HW[i] + ee))
+            pts.append((x, y, s))
+            s += 1.0
+        hold = next((k for k, q in enumerate(pts) if q[2] >= p["taper_s"] - 2.0), len(pts) - 1)
+        return {"pts": pts, "k": 0, "hold": hold, "t0": self.clock, "still": 0.0, "wait": 0.0}
+
+    def pit_traffic(self, e, s_merge):
+        """a running car close enough to the merge point that it would be on top of a car pulling out now"""
+        L = self.stage.length
+        for o in self.entries.values():
+            if o is not e and o.status == "running" and o.car.idx is not None:
+                d = (o.car.s - s_merge + L / 2) % L - L / 2
+                if -(18.0 + 5.5 * o.car.speed) < d < 6.0:
+                    return True
+        return False
+
+    def pit_drive(self, e, now):
+        """one control tick of the scripted drive out of the service park: pure-pursuit steering along the path,
+        about 40 km/h, give way before the merge, hand the car back to its bot once it is on the road and pointing
+        along it. A car stuck for 20 s (or out for a minute) is put on the road at the line as it used to be."""
+        po = e.pit_out
+        st = self.stage
+        c = e.car
+        L = st.length
+        pts = po["pts"]
+        n = len(pts)
+        dt = 1.0 / CTRL_HZ
+        k = po["k"]
+        best = 1e18
+        for j in range(k, min(n, k + 10)):
+            d2 = (pts[j][0] - c.px) ** 2 + (pts[j][1] - c.py) ** 2
+            if d2 < best:
+                best, k = d2, j
+        po["k"] = k
+        vt = PIT_SPEED
+        hold = po["hold"]
+        if k < hold:
+            if self.pit_traffic(e, st.pit["taper_s"]):
+                vt = min(vt, math.sqrt(2.0 * 2.5 * max(0.0, hold - k - 1.5)))
+                po["wait"] = min(30.0, po["wait"] + dt)         # (give way, but not for ever: a car parked at the merge)
+            elif k >= hold - 3:
+                po["go"] = True
+        sp = c.speed
+        ld = 3.5 + 0.4 * sp
+        j = k
+        while j < n - 1 and (pts[j][0] - c.px) ** 2 + (pts[j][1] - c.py) ** 2 < ld * ld:
+            j += 1
+        dx, dy = pts[j][0] - c.px, pts[j][1] - c.py
+        R = c.R
+        lx = dx * R[0] + dy * R[3]
+        ly = dx * R[1] + dy * R[4]
+        d2 = max(1.0, dx * dx + dy * dy)
+        steer = math.atan(RP["wheelbase"] * 2.0 * ly / d2)
+        c.steer_cmd = max(-1.0, min(1.0, steer / max(0.05, c.max_steer)))
+        err = vt - sp
+        c.handbrake = 0.0
+        if vt < 0.05 and sp < 0.4:
+            c.throttle, c.brake, c.handbrake = 0.0, 1.0, 1.0
+        elif err > 0.0:
+            c.throttle, c.brake = min(0.55, 0.4 * err), 0.0
+        else:
+            c.throttle, c.brake = 0.0, min(1.0, -0.5 * err)
+        po["still"] = po["still"] + dt if sp < 0.5 and vt > 1.0 else 0.0
+        # on the road and along it: back to the bot
+        done = k >= n - 4
+        if done:
+            hd = math.atan2(R[3], R[0])
+            rh = st.pose_at(c.s, 0.0)[2]
+            if abs((hd - rh + math.pi) % (2 * math.pi) - math.pi) > 0.25:
+                done = False
+        if done and c.idx is not None and abs(c.lat) < st.HW[c.idx] - 0.2:
+            self.pit_done(e, now)
+        elif po["still"] > 20.0 or now - po["t0"] > 90.0 + po["wait"]:
+            self.rejoin_at_line(e, now, force=True)
+
+    def pit_done(self, e, now):
+        st = self.stage
+        L = st.length
+        c = e.car
+        base = e.laps * L - 3.0 if e.progress > 0 else min(e.progress, -3.0)
+        e.progress = base + (c.s - (L - 3.0)) % L               # it has driven on past the line since the old rejoin point
+        e.pit_out = None
+        e.status = "running"
+        e.reason = None
+        e.repair_until = None
+        e.slot = None
+        e.stuck_t = e.rolled_t = 0.0
+        e.last_progress_t = now
+        self.log("rejoin", "%s is repaired and back on the stage" % e.name, car=e.id)
+
+    def rejoin_at_line(self, e, now, force=False):
+        """the old rejoin: on the road just before the line, when nothing is coming (force: regardless)"""
+        e.pit_out = None
+        st = self.stage
+        L = st.length
+        s0 = L - 3.0
+        for o in self.entries.values():
+            if o is not e and o.status == "running" and o.car.idx is not None:
+                d = (o.car.s - s0 + L / 2) % L - L / 2
+                if -45.0 < d < 10.0 and not force:
+                    return                                   # traffic: wait for a gap
+        c = e.car
+        wear, tyre = c.wear, c.tyre
+        c.reset_state()
+        c.repair()
+        c.wear, c.tyre, c.hits = wear, tyre, 0
+        c.dents, c.scratches = [], []
+        i = int(s0 / 2.0) % st.n
+        side = st.pit["side"]
+        c.place(st, s0, side * max(0.0, st.HW[i] - 1.3), 0.0)
+        e.progress = e.laps * L - 3.0 if e.progress > 0 else min(e.progress, -3.0)
+        e.status = "running"
+        e.reason = None
+        e.repair_until = None
+        e.slot = None
+        e.stuck_t = e.rolled_t = 0.0
+        e.last_progress_t = now
+        self.log("rejoin", "%s is repaired and back on the stage" % e.name, car=e.id)
 
     def dnf(self, e, why):
         e.status = "dnf"
@@ -650,20 +943,34 @@ class RallySim:
                 if e.laps >= R["laps"] or self.flag_t is not None:
                     self.finish(e, now)
                     return
-        if c.damage >= 1.0:
-            self.dnf(e, "terminal damage (%s)" % (c.last_hit or "impact"))
+        if abs(c.lat) > hw + 1.5 and not c.airborne or abs(c.lat) > hw + 6.0:
+            # over a drop edge: fallen more than R["fall_m"] below the road, or well out over a drop
+            dd = st.drop_at(c.idx, 0.0, c.lat)
+            if dd > 6.0 and (st.Z[c.idx] - c.z_ground > R["fall_m"] or abs(c.lat) > hw + 6.0 and dd > 8.0):
+                self.wreck(e, "went over the edge")
+        if c.wrecked:                                            # engine, transmission AND steering all gone: the only damage tow
+            self.wreck(e, "wrecked (%s)" % (c.last_hit or "impact"))
+        if getattr(e, "wreck_t", None) is not None:              # wrecked: it lies where it stopped for a few seconds, then the tow
+            if self.clock >= e.wreck_t:
+                self.to_service(e, e.wreck_why)
             return
         up = c.R[8]
+        dead = c.parts["engine"] >= 0.999 or c.parts["transmission"] >= 0.999     # no drive at all: it cannot move on its own
         e.rolled_t = e.rolled_t + dtc if up < 0.3 else 0.0
         e.stuck_t = e.stuck_t + dtc if c.speed < 1.0 else 0.0
-        if e.rolled_t > R["auto_recover_rolled_s"]:
+        if dead and e.stuck_t > 3.0 and not c.airborne:          # no drive and at a stand: nothing a marshal can do, and it is
+            self.wreck(e, "dead car (cannot move)")                # in the road. The tow, without the pointless recoveries first
+        elif e.rolled_t > R["auto_recover_rolled_s"]:
             self.recover(e, "on its roof", force=True)
         elif abs(c.lat) > hw + R["auto_recover_lost_m"]:
             self.recover(e, "lost in the woods", force=True)
-        elif now - e.last_progress_t > 25.0 and e.progress > st.start_s + 5:
+        elif now - e.last_progress_t > (10.0 if dead else 25.0) and e.progress > st.start_s + 5:
             self.recover(e, "no progress", force=True)
         elif e.stuck_t > R["auto_recover_stuck_s"] and e.progress > st.start_s + 5 and abs(c.lat) > hw - 0.5:
             self.recover(e, "stuck", force=True)
+        if e.fail_rec >= (2 if dead else 4):                   # a car that cannot move: the recoveries do not help, tow it
+            e.fail_rec = 0
+            self.wreck(e, "dead car (cannot move)" if dead else "stuck fast (the marshals could not free it)")
 
     def collide(self, es):
         """car-car: three discs per car in plan view; equal masses, a little bounce, damage on big hits"""
@@ -690,7 +997,7 @@ class RallySim:
                         dx, dy = qa[0] - qb[0], qa[1] - qb[1]
                         d2 = dx * dx + dy * dy
                         if d2 < (2 * r) ** 2 and (best is None or d2 < best[0]):
-                            best = (d2, dx, dy)
+                            best = (d2, dx, dy, qa, qb)
                 if not best:
                     continue
                 d = math.sqrt(best[0]) + 1e-6
@@ -710,8 +1017,11 @@ class RallySim:
                 b.vy -= J * ny
                 if -vn > 3.0:
                     dmg = 0.008 * (-vn - 3.0) ** 1.5
-                    a.damage += dmg
-                    b.damage += dmg
+                    mx, my = (best[3][0] + best[4][0]) / 2, (best[3][1] + best[4][1]) / 2
+                    a.hurt_world(mx, my, a.pz + 0.05, dmg)
+                    b.hurt_world(mx, my, b.pz + 0.05, dmg)
+                    a.add_dent(mx, my, a.pz + 0.05, dmg, (a.vx - b.vx, a.vy - b.vy, 0.0))
+                    b.add_dent(mx, my, b.pz + 0.05, dmg, (b.vx - a.vx, b.vy - a.vy, 0.0))
                     a.last_hit = b.last_hit = "car"
                     ea.collisions += 1
                     eb.collisions += 1
@@ -821,13 +1131,14 @@ class RallySim:
             "id": e.id, "name": e.name, "owner": e.owner, "car_number": e.num, "color": e.color,
             "x": c.px, "y": c.py, "heading": h, "vx": c.vx, "vy": c.vy, "speed": sp, "yaw_rate": wz,
             "s": c.s, "lateral_offset": c.lat, "laps": e.laps, "dist": prog,
-            "status": e.status, "in_pit": e.status in ("service", "waiting", "waiting_next"),
+            "status": e.status, "in_pit": e.status in ("service", "waiting", "waiting_next", "repair"),
+            "repair_in": round(e.repair_until - now, 2) if e.status == "repair" else None, "repairs": e.repairs,
             "ghost": e.status != "running", "sliding": c.sliding, "tyre": c.tyre, "tyre_wear": c.wear,
-            "damage": c.damage, "drs": 0,
+            "damage": c.damage, "components": {k: round(v, 3) for k, v in c.parts.items()}, "drs": 0,
             "hitbox": {"length": RP["length"], "width": RP["width"], "height": RP["height"], "corners": corners},
             "v_long": c.v_long, "v_lat": c.v_lat, "accel_long": c.a_long, "accel_lat": c.a_lat,
             "throttle": c.throttle, "brake": c.brake, "steer": c.steer / c.max_steer if c.max_steer else 0.0,
-            "slip_angle_deg": c.slip, "surface": c.surface, "on_track": abs(c.lat) <= st.HW[i],
+            "in_dust": round(self.dust.in_dust(e.id), 3), "slip_angle_deg": c.slip, "surface": c.surface, "on_track": abs(c.lat) <= st.HW[i],
             "track_heading": th, "heading_error": wrap(h - th),
             "lap_progress": (prog % st.length) / st.length,
             "lap_time": (now - e.lap_start) if e.status == "running" and e.lap_start is not None else None,
@@ -878,7 +1189,8 @@ class RallySim:
         st = self.stage
         return {"type": "tick", "tick": self.tick_n, "t": self.clock, "dt": 1.0 / CTRL_HZ,
                 "cars": [self.car_record(e) for e in es],
-                "x2": {"session": self.session(), "stage": self.stage_info(), "rules": self.rules}}
+                "x2": {"session": self.session(), "stage": self.stage_info(), "rules": self.rules,
+                        "weather": self.weather.public()}}
 
     def session(self):
         left = max(0.0, self.phase_t0 + self.phase_len - self.clock)
@@ -923,22 +1235,27 @@ class RallySim:
             cars = []
             for e in self.entries.values():
                 c = e.car
-                show = e.on_stage or (e.status == "dnf" and e.start_order and self.phase == "stage")
+                show = e.shown or (e.status == "dnf" and e.start_order and self.phase == "stage")
                 d = {"id": e.id, "name": e.name, "owner": e.owner, "num": e.num, "color": e.color, "status": e.status,
                      "house": e.house, "late": e.late, "order": e.start_order, "pos": e.pos,
                      "time": e.stage_time(now), "pen": e.penalty, "splits": e.splits, "reason": e.reason,
-                     "dmg": round(c.damage, 3), "tyre": c.tyre, "rec": e.recoveries,
+                     "dmg": round(c.damage, 3), "parts": {k: round(v, 2) for k, v in c.parts.items()}, "dents": c.dents, "scratches": c.scratches, "tyre": c.tyre, "rec": e.recoveries,
                      "lap": min(self.rules["laps"], e.laps + 1), "laps": e.laps,
                      "last": e.lap_times[-1] if e.lap_times else None, "best": min(e.lap_times) if e.lap_times else None,
                      "gap": e.gap_leader, "int": e.gap_ahead, "down": e.down if e.status == "finished" else e.laps_behind,
-                     "start_in": round(e.start_at - now, 2) if e.start_at is not None and e.status in ("waiting", "staged") else None}
+                     "start_in": round(e.start_at - now, 2) if e.start_at is not None and e.status in ("waiting", "staged") else None,
+                     "repair_in": round(max(0.0, e.repair_until - now), 1) if e.status == "repair" else None, "repairs": e.repairs}
+                if self.drivers and hasattr(self.drivers, "calls_for") and e.status == "running":
+                    cl = self.drivers.calls_for(e.id, now)
+                    if cl:
+                        d["calls"] = cl                 # what the technician has told this car's driver lately
                 if show and st is not None:
                     yaw, pitch, roll = c.euler()
                     d.update({"x": round(c.px, 3), "y": round(c.py, 3), "z": round(c.pz, 3),
                               "q": [round(v, 5) for v in c.quat()], "c": [round(v, 3) for v in c.comp],
                               "st": round(c.steer, 3), "v": round(c.speed, 2), "g": c.gear, "rpm": int(c.rpm),
                               "thr": round(c.throttle, 2), "brk": round(c.brake, 2), "hb": round(c.handbrake, 2),
-                              "air": c.airborne, "surf": c.surface, "sl": c.sliding, "slip": round(c.slip, 1),
+                              "air": c.airborne, "dust": round(self.dust.in_dust(e.id), 2), "surf": c.surface, "sl": c.sliding, "slip": round(c.slip, 1),
                               "p": round(e.progress, 1), "s": round(c.s, 1), "lat": round(c.lat, 2),
                               "ride": round(c.ride, 3), "pitch": round(pitch, 3), "roll": round(roll, 3),
                               "spin": [w["spin"] or w["locked"] for w in c.wheel],
@@ -949,7 +1266,8 @@ class RallySim:
                     "event": {"id": self.event["id"], "name": self.event["name"], "stage_no": self.stage_no + 1,
                               "stages": [{"name": s.get("name"), "theme": s["theme"], "length": s["length"]}
                                          for s in self.event["stages"]]} if self.event else None,
-                    "stage": self.stage_info() if st else None, "cars": cars,
+                    "stage": self.stage_info() if st else None, "weather": self.weather.public(), "cars": cars,
+                    "debris": self.debris.delta(),
                     "events": list(self.events)[-25:]}
             self._snap, self._snap_t = snap, now
             return snap
