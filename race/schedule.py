@@ -362,7 +362,8 @@ class BackToBack:
                            est=False)                # revealed: qualifying starts at this time
                 row["end_at"] = row["start_at"] + self.race_est(km) + d.results_s
             rows.append(row)
-        for s in self._upcoming(now, None, n=ahead):
+        n = ahead - sum(1 for r in rows if r["state"] == "next")   # a revealed slot counts toward the `ahead` races
+        for s in self._upcoming(now, None, n=n):
             rows.append(dict(s, state="later"))
         nx = next((r for r in rows if r["state"] in ("next", "later")), None)
         if nx is not None:
