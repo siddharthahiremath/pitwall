@@ -6,6 +6,7 @@ import { refreshMe, openLogin, openScript, openSetup, openLivery, openPractice, 
 import { authConfig } from "./ui/google.js";
 import { at, until, esc, hhmm, countdown, cap, pct } from "./fmt.js";
 import { icon, toastErr } from "./ui/components.js";
+import { lockPageZoom } from "./gestures.js";
 import "./track.js";   // site analytics (what people click and watch), see analytics.py
 
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
@@ -132,6 +133,7 @@ on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct
 
 // ---------------------------------------------------------------- boot
 paintAcct();
+lockPageZoom();
 startRouter(document.getElementById("view"));
 start().then(refreshMe).then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
 
