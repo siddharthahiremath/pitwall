@@ -1,0 +1,15 @@
+[Unit]
+Description=PITWALL Rally server (its own app: python -m rally.server)
+After=network-online.target pitwall.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/pitwall-rally/app
+EnvironmentFile=/etc/pitwall-rally.env
+ExecStart=/usr/bin/python3 -u -m rally.server
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
