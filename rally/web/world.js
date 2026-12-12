@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { loadRallyCar, makeModelCar, rallyCarReady } from "./car_model.js";
 import { attachDamage } from "./damage.js";
 import { attachDirt } from "./dirt.js";
+import { attachLivery, liveryHub } from "./livery_fx.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Land, LAND } from "./land.js";
 import { Forest, loadTrees, snowCap } from "./forest.js";
@@ -457,9 +458,11 @@ export class World {
   car(c) {
     let m = this.cars.get(c.id);
     if (m && m.procedural && rallyCarReady()) { this.removeCar(m); m = null; }   // the model just loaded
+    if (m && !m.procedural && c.owner && m.pv !== liveryHub.partsVer(c.owner)) { this.removeCar(m); m = null; }   // the driver changed their car parts: rebuild (the kit goes in before the damage shell is read)
     if (!m) {
       if (rallyCarReady()) {
-        m = makeModelCar(c.color);
+        m = makeModelCar(c.color, c.owner ? liveryHub.partsOf(c.owner) : null);     // the driver's body kit and rims (parts.js / rims.js)
+        m.pv = c.owner ? liveryHub.partsVer(c.owner) : 0;
         const num = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: numberTexture(c.id, c.color), transparent: true, depthWrite: false }));
         num.position.set(-0.45, 0, 0.848); num.rotation.z = -Math.PI / 2;
         m.group.children[0].add(num); m.num = num;
@@ -473,6 +476,8 @@ export class World {
       m.rev.visible = false; m.group.add(m.rev);
       m.dam = attachDamage(m);
       m.dirt = attachDirt(m, c.id);
+      m.livery = attachLivery(m);                      // the driver's livery decals (livery_fx.js; nothing is fetched for a driver with none)
+      if (c.owner) liveryHub.bind(m.livery, c.owner);
       this.scene.add(m.group); this.cars.set(c.id, m); this.carGen = (this.carGen || 0) + 1;
     }
     return m;
@@ -504,6 +509,7 @@ export class World {
   removeCar(m) {
     this.scene.remove(m.group);
     m.dam?.dispose?.();
+    m.livery?.dispose?.();
     const all = (o) => { o.geometry?.dispose(); for (const mt of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) { mt.map?.dispose(); mt.dispose(); } };
     if (m.procedural) m.group.traverse(all);
     else { m.disposeMats?.(); if (m.num) all(m.num); m.rev?.traverse(all); }
@@ -782,7 +788,7 @@ function numberTexture(num, color) {
   return t;
 }
 
-function makeCar(c) {
+export function makeCar(c) {
   const group = new THREE.Group();
   const paint = new THREE.MeshStandardMaterial({ color: c.color, roughness: 0.45, metalness: 0.25, transparent: true });
   const dark = new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.7 });

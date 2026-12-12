@@ -28,7 +28,7 @@ body { --rally: #ff9f0a; --rally-ink: #1a0f00; }
 .bc__map canvas { width: 100%; height: 100%; display: block; }
 
 /* pace notes: bottom centre, where the Grand Prix shows a battle */
-.bc__notes { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: 600px; max-width: calc(100vw - 48px - 220px - 24px - 384px); min-width: 380px; padding: var(--s-3) var(--s-4) 14px; }
+.bc__notes { position: absolute; bottom: 28px; left: max(496px, calc(50% - 300px)); right: max(408px, calc(50% - 300px)); width: auto; min-width: 0; padding: var(--s-3) var(--s-4) 14px; }
 .bc__notes .nt__h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .bc__notes .nt__row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2); }
 .nt { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 8px; border-radius: var(--r-3); background: rgba(255, 255, 255, .05); border-top: 3px solid var(--line-2); min-width: 0; }
@@ -69,7 +69,12 @@ body { --rally: #ff9f0a; --rally-ink: #1a0f00; }
 .boot__in { text-align: center; }
 .boot p { color: var(--text-2); }
 
-@media (max-width: 1100px) { .bc__notes { display: none; } }
+@media (max-width: 1200px) { .bc__notes { display: none; } }
+/* the car card is taller than a short window: it scrolls instead of climbing over the standings panel and the top bar */
+.bc__card { max-height: calc(100dvh - 28px - 250px); overflow: hidden auto; scrollbar-width: thin; }
+/* the event bar is wider than the room the site nav leaves it on a laptop screen: drop the long names first, then tighten the nav */
+@media (max-width: 1600px) { .topbar__race .hide-sm { display: none !important; } }
+@media (max-width: 1380px) { body[data-route="live"] .topbar__nav .pills > * { padding: 6px 7px; font-size: 13px; } .topbar__race > div { padding: 0 9px; } }
 @media (max-width: 760px) {
   .bc__map { width: 120px; height: 120px; bottom: 16px; left: 12px; }
   .bc__tower { max-height: 40vh; }
@@ -126,3 +131,13 @@ body { --rally: #ff9f0a; --rally-ink: #1a0f00; }
 .xr__r { fill-opacity: .22; }
 .xr__bump { stroke-width: 5; stroke-linecap: round; stroke-opacity: 1; }
 .xr__gone .xr__z, .xr__gone .xr__bump { stroke-dasharray: 3 3; fill-opacity: .12; stroke: var(--alert); }
+
+/* narrow pace-notes panel: the header's two halves ellipsize instead of wrapping onto a second line */
+.bc__notes .nt__h { gap: var(--s-3); }
+.bc__notes .nt__h > .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bc__notes .nt__h > .faint { flex: none; }
+@media (max-width: 1200px) { .topbar__race { display: none; } }      /* the account buttons need the room (the race order panel carries the lap and LIVE) */
+@media (min-width: 761px) and (max-width: 900px) {      /* tablets: a tighter nav so the account buttons stay on screen, and a card that clears the camera bar */
+  body[data-route="live"] .topbar__nav .pills > * { padding: 6px 5px; font-size: 12px; }
+  .bc__card { width: 300px; }
+}

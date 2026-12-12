@@ -189,6 +189,17 @@ vec4 trkAt(float s, float l){
   float f = clamp(l * uTrkP.y + 0.5, 0.004, 0.996);
   return texture2D(uTrk, vec2(u, (st + f) * uTrkP.z));
 }
+vec4 trkAtL(float s, float l){                      // the same, safe inside a loop (no implicit derivatives)
+  float st = floor(s * uTrkP.x), u = (s * uTrkP.x - st) * 0.99805 + 0.000977;
+  float f = clamp(l * uTrkP.y + 0.5, 0.004, 0.996);
+  return textureLod(uTrk, vec2(u, (st + f) * uTrkP.z), 0.0);
+}
+// the track height field below the snow top (m, + down): the packed groove, minus the ridge thrown up beside it
+float trkField(vec2 sl, float d, float gD, float rgH){
+  vec4 t = trkAtL(sl.x, sl.y);
+  float fill = 1.0 - clamp((d + uSnowX - t.g * 7.96875 - 0.02) / 0.07, 0.0, 1.0);
+  return smoothstep(0.0, 0.8, t.r * fill) * gD - t.a * fill * rgH;        // (a gentle wall: the texels are 25 cm long, a steep one shows them)
+}
 `;
 
 // ---------------------------------------------------------------- image / model loading (shared, cached)
@@ -503,9 +514,40 @@ export class Land {
           // everywhere, and it is the cars' own tracks (below) that wear it away
           rSn *= 1.0 - 0.3 * trkM * (1.0 - smoothstep(0.1, 0.4, rD)) * (1.0 - rSnowK);
           // tyre tracks (snow.js): packed groove + ridges either side; fresh snowfall since the wheel passed fills them
-          float tkV = 0.0, tkRg = 0.0;
+          float tkV = 0.0, tkRg = 0.0, tkHit = 0.0, tkGD = 0.0;
+          // genuine depth: the view ray is marched down through the track height field (parallax occlusion), so a groove is a
+          // real trench in the snow: its near wall hides part of its floor, the far wall shows, and it holds still as the camera
+          // moves. pM maps a world xy offset to road (s, lat), from the screen-space derivatives (no tangent attribute needed).
+          vec2 pdx = dFdx(vWP.xy), pdy = dFdy(vWP.xy);
+          float pdet = pdx.x * pdy.y - pdx.y * pdy.x;
+          mat2 pM = mat2(vec2(dFdx(rS), dFdx(rL)), vec2(dFdy(rS), dFdy(rL))) * mat2(pdy.y, -pdx.y, -pdy.x, pdx.x) / (abs(pdet) > 1e-12 ? pdet : 1e-12);
+          vec2 tkSL = vec2(rS, rL);
           if (uTrkOn > 0.5) {
-            vec4 tk0 = trkAt(rS, rL);
+            tkGD = rSn * (0.07 * min(rD, 1.0) + uSnowH) * (1.0 - smoothstep(22.0, 40.0, rDist)) * (1.0 - rSnowK * 0.5);    // how deep a packed groove goes (m)
+            float rgH = rSn * (0.02 * rD + 0.3 * min(uSnowH, 0.3)) * smoothstep(0.3, 0.8, rD);                                   // how high its ridge stands
+            if (tkGD > 0.005 && abs(pdet) > 1e-12) {
+              vec3 pV = normalize(cameraPosition - vec3(vWP.xy, vWP.z + uSnowH));
+              vec2 pStep = pM * (-pV.xy / max(pV.z, 0.18));       // (s, lat) per metre down the ray
+              // fewer, longer steps looking straight down; more at a low angle (where a trench hides most of itself)
+              float nSt = floor(mix(18.0, 6.0, clamp(pV.z * 1.4, 0.0, 1.0)));
+              float span = tkGD + rgH, dz = span / nSt, z = -rgH, zPrev = z;
+              bool hit = false;
+              for (int i = 0; i < 18; i++) {                      // step down until the ray is under the field
+                if (float(i) >= nSt) break;
+                zPrev = z; z += dz;
+                if (trkField(tkSL + pStep * z, rD, tkGD, rgH) <= z) { hit = true; break; }
+              }
+              if (hit) {
+                for (int i = 0; i < 5; i++) {                     // then home in on the crossing (no terracing between the steps)
+                  float zm = 0.5 * (zPrev + z);
+                  if (trkField(tkSL + pStep * zm, rD, tkGD, rgH) <= zm) z = zm; else zPrev = zm;
+                }
+              }
+              z = min(z, tkGD);
+              tkSL += pStep * z;
+              tkHit = max(z, 0.0);
+            }
+            vec4 tk0 = trkAt(tkSL.x, tkSL.y);
             float tkFill = 1.0 - clamp((rD + uSnowX - tk0.g * 7.96875 - 0.02) / 0.07, 0.0, 1.0);        // fresh snow settles in the tracks too: under 1 cm of it and a track is gone
             tkV = tk0.r * tkFill * (1.0 - smoothstep(60.0, 130.0, rDist));
             tkRg = tk0.a * tkFill * smoothstep(0.3, 0.8, rD) * (1.0 - smoothstep(30.0, 80.0, rDist));
@@ -517,7 +559,8 @@ export class Land {
           diffuseColor.rgb = mix(diffuseColor.rgb, iceAlbedo(vWP.xy, rDist, rIce / max(uIce, 0.01)), rIce * 0.95);
           float rIceV = rIce * (1.0 - rSn);
           vec3 rSnC = snowAlbedo(vWP.xy, rTh, rDist, normalize(vViewPosition));
-          rSnC = mix(rSnC, vec3(0.62, 0.71, 0.86) * (0.9 + 0.1 * vn2(vec2(rS * 2.0, rL * 8.0))), tkDeep * 0.75);          // packed snow: darker, bluer
+          rSnC = mix(rSnC, vec3(0.62, 0.71, 0.86) * (0.9 + 0.1 * vn2(vec2(tkSL.x * 2.0, tkSL.y * 8.0))), tkDeep * 0.75);          // packed snow: darker, bluer
+          rSnC *= 1.0 - 0.28 * smoothstep(0.0, 1.0, tkHit / max(tkGD, 1e-4)) * smoothstep(0.02, 0.12, tkGD);        // the bottom of a deep trench gets less sky
           diffuseColor.rgb = mix(diffuseColor.rgb, rSnC, rSn * 0.95);
           diffuseColor.rgb *= 1.0 - 0.25 * tkV * (1.0 - rSn);                      // thin snow: the groove shows the dark ground
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.7, 0.72, 0.76), trkM * rSn * 0.4 * rSnowK);
@@ -533,7 +576,7 @@ export class Land {
 }
           // (a snow blanket buries the gravel's normal map and bump: not sampled at all there)
           normal = perturbNormalArb(-vViewPosition, normal, vec2(dFdx(rutH), dFdy(rutH)), faceDirection);
-          normal = snowBump(-vViewPosition, normal, vec2(dFdx(rSnH), dFdy(rSnH)), faceDirection);`)
+          normal = snowBump(-vViewPosition, normal, clamp(vec2(dFdx(rSnH), dFdy(rSnH)), -0.04, 0.04), faceDirection);     // (clamped: a trench's rim is a step from one pixel to the next)`)
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor - 0.3 * rutM * step(2.5, rKind) * step(rKind, 3.5) - 0.7 * pud, 0.12, 1.0); roughnessFactor = clamp(roughnessFactor * (1.0 - 0.45 * wetSheen) - 0.5 * wxPud + 0.5 * rRip, 0.06, 1.0); roughnessFactor = mix(roughnessFactor, 0.36, rIceV); roughnessFactor = mix(roughnessFactor, 0.85, rSn * (1.0 - 0.5 * trkM) * (1.0 - 0.35 * tkDeep));")
         .replace("#include <opaque_fragment>", "outgoingLight += uSkyC * (wetSheen * 0.3 + wxPud * 0.16 * uPud + rIceV * 0.2) * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);\n#include <opaque_fragment>");
     };

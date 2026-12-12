@@ -15,6 +15,7 @@ Run it:  python -m rally.server   (HOST=127.0.0.1 PORT=18767, data in ./data/ral
                                     PITWALL_MAIN_API=http://127.0.0.1:8765)
 """
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -36,12 +37,15 @@ from rally.car import RP, SETUP_KEYS, TYRES, TYRE_WEAR, setup_effects    # noqa:
 from rally.sim import CTRL_HZ, HOUSE, RallySim                           # noqa: E402
 from rally.stage import SURFACES, THEMES                                 # noqa: E402
 from rally import telemetry                                              # noqa: E402
+from rally import livery as RLV                                          # noqa: E402
 
 DATA_DIR = os.environ.get("PITWALL_DATA") or os.path.join(ROOT, "data", "rally")
 MAIN_DATA = os.environ.get("PITWALL_MAIN_DATA") or os.path.dirname(DATA_DIR)
 BOTS = os.path.join(DATA_DIR, "bots")
 HOUSE_DIR = os.path.join(DATA_DIR, "house")
 MEM_DIR = os.path.join(DATA_DIR, "memory")
+LIVERIES = os.path.join(DATA_DIR, "liveries")      # rally/livery.py: <user>.json + .atlas (decals), <user>.parts.json (body kit and rims)
+LIVERY_LAST, PARTS_LAST = {}, {}                   # save times per user (livery.rate_ok)
 PORT = int(os.environ.get("PORT", "18767"))
 KEY = os.environ.get("PITWALL_PRACTICE_KEY", "")
 DEMO = os.environ.get("PITWALL_DEMO") == "1"
@@ -326,10 +330,89 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n).decode("utf-8", "replace") if n else ""
         return json.loads(raw or "{}")
 
+    def _livery_get(self, path, qs):
+        """/api/livery/revs {revs: {user: rev}, parts: {user: {rev, ...}}} (what viewers poll), /api/livery?user=, /api/livery/atlas?user=&rev="""
+        if path == "/api/livery/revs":
+            body = json.dumps({"revs": RLV.revs(LIVERIES), "parts": RLV.parts_revs(LIVERIES)}, sort_keys=True, separators=(",", ":")).encode()
+            etag = '"%s"' % hashlib.sha1(body).hexdigest()[:16]
+            same = self.headers.get("If-None-Match") == etag
+            self.send_response(304 if same else 200)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "0" if same else str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            if not same:
+                self.wfile.write(body)
+            return
+        user = (qs.get("user") or [""])[0]
+        if not RLV.valid_user(user):
+            return self._send(400, {"error": "bad user name"})
+        if path == "/api/livery":
+            meta = RLV.load_meta(LIVERIES, user)
+            return self._send(200, RLV.public_doc(meta)) if meta else self._send(404, {"error": "no livery"})
+        got = RLV.load_atlas(LIVERIES, user)                                   # /api/livery/atlas
+        rev = (qs.get("rev") or [""])[0]
+        if not got or (rev and rev != str(got[2])):                             # a stale ?rev= is never answered with newer bytes (it is cached forever)
+            return self._send(404, {"error": "no livery"})
+        self.send_response(200)
+        self.send_header("Content-Type", got[0])
+        self.send_header("Content-Length", str(len(got[1])))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'")
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable" if rev else "no-cache")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(got[1])
+
+    def _livery_post(self, path):
+        """POST /api/livery {decals, atlas: base64} saves your livery, {clear: true} removes it; POST /api/livery/parts {parts} saves the body kit and
+        rims, {clear: true} resets them. Own car only; an admin (is_admin) may add user: NAME with clear: true to reset anyone's."""
+        me = who(self)
+        if not me:
+            return self._send(401, {"error": "log in first"})
+        user = me["user"]
+        parts = path == "/api/livery/parts"
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if n > (4096 if parts else RLV.MAX_BODY):
+            self.close_connection = True
+            return self._send(413, {"error": "too large"})
+        try:
+            body = json.loads(self.rfile.read(n) if n > 0 else b"{}")
+        except ValueError:
+            return self._send(400, {"error": "bad JSON"})
+        if not isinstance(body, dict):
+            return self._send(400, {"error": "send a JSON object"})
+        target = user
+        if body.get("user") is not None and str(body["user"]).strip().lower() != user:
+            if not is_admin(self):
+                return self._send(403, {"error": "you can only change your own car"})
+            target = str(body["user"]).strip().lower()
+            if body.get("clear") is not True or not RLV.valid_user(target):
+                return self._send(403, {"error": "admins can only clear another player's livery or parts"})
+        if body.get("clear") is True:
+            return self._send(200, {"ok": True, "cleared": (RLV.clear_parts if parts else RLV.clear)(LIVERIES, target)})
+        try:
+            if parts:
+                clean = RLV.validate_parts(body.get("parts"))
+            else:
+                decals, ctype, image = RLV.parse_request(body)
+        except RLV.LiveryError as e:
+            return self._send(400, {"error": str(e)})
+        if not RLV.valid_user(user):
+            return self._send(400, {"error": "this account name can not have a livery"})
+        if not RLV.rate_ok(PARTS_LAST if parts else LIVERY_LAST, user):
+            return self._send(429, {"error": "slow down: one save every few seconds"})
+        rev = RLV.save_parts(LIVERIES, user, clean) if parts else RLV.save(LIVERIES, user, decals, ctype, image)
+        return self._send(200, {"ok": True, "rev": rev})
+
     def do_POST(self):
         path = urlparse(self.path).path
         if path.startswith("/rally/api/"):
             path = path[len("/rally"):]
+        if path in ("/api/livery", "/api/livery/parts"):
+            return self._livery_post(path)
         if path not in ("/api/bot", "/api/stop", "/api/admin/weather", "/api/internal/weather"):
             return self._send(404, {"error": "not found"})
         try:
@@ -402,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
             path = path[len("/rally"):]
         if path in ("/", "/api", "/api/health"):
             return self._send(200, {"ok": True, "rally": True, "phase": SIM.phase})
+        if path in ("/api/livery", "/api/livery/revs", "/api/livery/atlas"):
+            return self._livery_get(path, qs)
         if path == "/api/template":              # ?which=driver|technician
             which = (qs.get("which") or ["driver"])[0]
             if which not in ("driver", "technician"):

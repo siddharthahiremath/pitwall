@@ -598,6 +598,8 @@ class RallySim:
                 self.collide(moving)
         obs.step_debris(self, moving, 1.0 / CTRL_HZ)
         for e in moving:
+            if e.car.totalled:
+                e.car.total_step(1.0 / CTRL_HZ)                  # a cliff fall: the wreck builds up during the tumble
             if e.car.fallen:
                 self.drop_panels(e)
         self.dust.step(1.0 / CTRL_HZ, [(e.id, e.car.px, e.car.py, e.car.speed, e.car.slip if e.car.sliding else 0.0,
@@ -711,6 +713,9 @@ class RallySim:
         e.slot = next((k for k in range(len(p["slots"])) if k not in used), len(e.name) % len(p["slots"]))
         a, off = p["slots"][e.slot]
         c = e.car
+        c.total_step(99.0)                                       # (a totalled car's wreck is complete by the time it is towed)
+        if c.fallen:
+            self.drop_panels(e)
         wear, tyre, hits = c.wear, c.tyre, c.hits
         dents, scr = c.dents, c.scratches
         c.reset_state()
@@ -948,8 +953,9 @@ class RallySim:
             dd = st.drop_at(c.idx, 0.0, c.lat)
             if dd > 6.0 and (st.Z[c.idx] - c.z_ground > R["fall_m"] or abs(c.lat) > hw + 6.0 and dd > 8.0):
                 self.wreck(e, "went over the edge")
-        if c.wrecked:                                            # engine, transmission AND steering all gone: the only damage tow
-            self.wreck(e, "wrecked (%s)" % (c.last_hit or "impact"))
+                c.total()                                        # a real fall: the whole car is destroyed (not a short drop or a bank)
+        if c.wrecked:                                            # engine, gearbox AND steering all gone, or the engine first: the only damage tow
+            self.wreck(e, ("engine blown (%s)" if getattr(c, "engine_first", False) else "wrecked (%s)") % (c.last_hit or "impact"))
         if getattr(e, "wreck_t", None) is not None:              # wrecked: it lies where it stopped for a few seconds, then the tow
             if self.clock >= e.wreck_t:
                 self.to_service(e, e.wreck_why)
@@ -1134,7 +1140,7 @@ class RallySim:
             "status": e.status, "in_pit": e.status in ("service", "waiting", "waiting_next", "repair"),
             "repair_in": round(e.repair_until - now, 2) if e.status == "repair" else None, "repairs": e.repairs,
             "ghost": e.status != "running", "sliding": c.sliding, "tyre": c.tyre, "tyre_wear": c.wear,
-            "damage": c.damage, "components": {k: round(v, 3) for k, v in c.parts.items()}, "drs": 0,
+            "damage": c.damage, "components": {k: round(v, 3) for k, v in c.parts.items()}, "totalled": c.totalled, "drs": 0,
             "hitbox": {"length": RP["length"], "width": RP["width"], "height": RP["height"], "corners": corners},
             "v_long": c.v_long, "v_lat": c.v_lat, "accel_long": c.a_long, "accel_lat": c.a_lat,
             "throttle": c.throttle, "brake": c.brake, "steer": c.steer / c.max_steer if c.max_steer else 0.0,
@@ -1239,7 +1245,7 @@ class RallySim:
                 d = {"id": e.id, "name": e.name, "owner": e.owner, "num": e.num, "color": e.color, "status": e.status,
                      "house": e.house, "late": e.late, "order": e.start_order, "pos": e.pos,
                      "time": e.stage_time(now), "pen": e.penalty, "splits": e.splits, "reason": e.reason,
-                     "dmg": round(c.damage, 3), "parts": {k: round(v, 2) for k, v in c.parts.items()}, "dents": c.dents, "scratches": c.scratches, "tyre": c.tyre, "rec": e.recoveries,
+                     "dmg": round(c.damage, 3), "parts": {k: round(v, 2) for k, v in c.parts.items()}, "totalled": c.totalled, "crush": round(c.crush, 2), "dents": c.dents, "scratches": c.scratches, "tyre": c.tyre, "rec": e.recoveries,
                      "lap": min(self.rules["laps"], e.laps + 1), "laps": e.laps,
                      "last": e.lap_times[-1] if e.lap_times else None, "best": min(e.lap_times) if e.lap_times else None,
                      "gap": e.gap_leader, "int": e.gap_ahead, "down": e.down if e.status == "finished" else e.laps_behind,

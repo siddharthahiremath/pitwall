@@ -73,6 +73,7 @@ const latest = () => S.snaps[S.snaps.length - 1];
 async function poll() {
   try {
     const s = await api("/rally/api/snapshot");
+    if (S.snaps.length && s.t < latest().t - 1) { S.snaps.length = 0; renderT = null; S.stageId = null; }     // the server restarted: its clock starts over, so the old snapshots (and the old stage) must not be mixed in
     S.snaps.push(s);
     while (S.snaps.length > 12) S.snaps.shift();
     if (s.stage && s.stage.id !== S.stageId) loadStage(s.stage.id);
@@ -479,7 +480,7 @@ function paintCard(c) {
         <div class="pedals" aria-label="Throttle and brake"><span><i style="height:${pct(c.thr)}%"></i></span><span><i style="height:${pct(c.brk)}%"></i></span></div></div>
       <div class="kv"><span class="kv__k">RPM</span><span class="meter"><i style="width:${pct((c.rpm || 0) / 7500)}%;background:linear-gradient(90deg,var(--good),var(--caution) 80%,var(--alert))"></i></span><span class="kv__v">${live ? (c.rpm || 0).toLocaleString() : "–"}</span></div>
       <div class="kv"><span class="kv__k">STEER</span><span class="steer"><i style="left:${steerX.toFixed(1)}%"></i></span><span class="kv__v">${Math.abs(steerDeg).toFixed(0)}° ${steerDeg > 0.5 ? "L" : steerDeg < -0.5 ? "R" : ""}</span></div>
-      ${c.parts ? `<div class="cc__xr"><div class="cc__xrh"><span class="label">X-RAY</span><span class="xr__key" title="green = fine, red = done for"></span></div>${xray(c.parts)}<div class="cc__xrv">${vitals(c.parts)}</div></div>` : ""}
+      ${c.parts ? `<div class="cc__xr"><div class="cc__xrh"><span class="label">X-RAY</span><span class="xr__key" title="green = fine, red = done for"></span></div>${xray(c.parts, c.totalled)}<div class="cc__xrv">${vitals(c.parts)}</div></div>` : ""}
       ${c.pen > 0.05 ? `<div class="kv"><span class="kv__k">PENALTY</span><span class="muted">${c.rec ? c.rec + " recover" + (c.rec > 1 ? "ies" : "y") : "added to the time"}</span><span class="kv__v">${C.chip("+" + Math.round(c.pen) + " s", "live")}</span></div>` : ""}
       ${live ? `<div class="cc__su4" aria-label="Suspension travel">${wheels}</div>` : ""}
       ${chips.length ? `<div class="cc__chips">${chips.join("")}</div>` : ""}
@@ -572,7 +573,7 @@ function paintLock() {
 }
 const toggleLock = () => { S.follow = !S.follow; paintLock(); const s = latest(); if (s) onSnapshot(s); };
 addEventListener("keydown", (e) => {
-  if (e.target.closest("textarea, input") || C.modalOpen()) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("textarea, input, select, [contenteditable]") || C.modalOpen()) return;     // Ctrl+C / Ctrl+F / Alt+Left are the browser's, not the camera's
   const order = camButtons.map((b) => b.dataset.cam);
   if (e.key === "c" || e.key === "C") setCam(order.filter((m) => m !== "director")[(order.filter((m) => m !== "director").indexOf(world.camMode) + 1) % (order.length - 1)]);
   if (e.key === "d" || e.key === "D") setCam(director.on ? world.camMode : "director");
@@ -603,7 +604,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 
 // ---------------------------------------------------------------- top bar: site nav + account
-const NAV = [["/", "Rally"], ["/#results", "Results"], ["/#bot", "Your bot"], ["/docs", "Rally API"], [GP + "/", "Grand Prix ↗"]];
+const NAV = [["/", "Rally"], ["/#results", "Results"], ["/#bot", "Your bot"], ["/livery.html", "Livery"], ["/docs", "Rally API"], [GP + "/", "Grand Prix ↗"]];
 $("#nav").innerHTML = NAV.map(([h, n]) => `<a href="${h}"${h === "/" ? ' aria-current="page"' : ""}>${n}</a>`).join("");
 const acct = $("#acct");
 function paintAcct() {
@@ -614,7 +615,7 @@ function paintAcct() {
   const mine = latest()?.cars.find((c) => c.owner === S.user);
   acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(mine?.color || "var(--text-2)")}"></i>${esc(S.user)}${C.icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
-      <button role="menuitem" data-a="bot">My rally bot</button><button role="menuitem" data-a="results">Rally results</button><a role="menuitem" href="/docs">Rally API</a>
+      <button role="menuitem" data-a="bot">My rally bot</button><button role="menuitem" data-a="results">Rally results</button><a role="menuitem" href="/livery.html">Livery designer</a><a role="menuitem" href="/docs">Rally API</a>
       <hr><a role="menuitem" href="${GP}/">Grand Prix</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
 acct.addEventListener("click", async (e) => {
@@ -643,10 +644,13 @@ async function refreshMe() {
   paintAcct();
   if (S.user) pollMyBot();
 }
+let myBotTimer = 0;
 async function pollMyBot() {
+  clearTimeout(myBotTimer);          // one poll chain only: logging out and in again, or refreshMe twice, must not start a second
   if (!S.user) return;
   try { S.myBot = await api("/api/rally/my"); if (!acct._colored && latest()?.cars.some((c) => c.owner === S.user)) { acct._colored = true; paintAcct(); } } catch {}
-  setTimeout(pollMyBot, document.hidden ? 10000 : 2500);
+  clearTimeout(myBotTimer);
+  myBotTimer = setTimeout(pollMyBot, document.hidden ? 10000 : 2500);
 }
 
 function openLogin(signup = false) {
@@ -816,8 +820,8 @@ const onHash = () => { if (location.hash === "#bot") openBot(); else if (locatio
 onHash();
 addEventListener("hashchange", onHash);
 const qp = new URLSearchParams(location.search);
-setCam(qp.get("cam") || "director");      // the director runs the broadcast unless the link asks for a camera
-if (qp.get("car")) { S.focus = +qp.get("car"); S.follow = false; }
+setCam(camButtons.some((b) => b.dataset.cam === qp.get("cam")) ? qp.get("cam") : "director");      // the director runs the broadcast unless the link asks for a camera
+if (/^\d+$/.test(qp.get("car") || "")) { S.focus = +qp.get("car"); S.follow = false; }
 poll();
 pollStandings();
 requestAnimationFrame(frame);

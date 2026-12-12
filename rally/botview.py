@@ -362,8 +362,11 @@ SIGHT_MAX = 80.0                    # m: how far a driver sees in clear weather 
 EYE_HEIGHT = 1.2                    # m above the car's floor: crests hide the road behind them
 SIGHT_OCCLUSION = True
 DUST_MIN_SIGHT = 12.0               # m: how far a driver sees in the thickest dust
+GLASS_CRACK = 0.2                   # components["glass"] from which the windscreen is cracked enough to get in the way
+GLASS_SIGHT = 0.65                  # a fully smashed (still fitted) windscreen cuts the sight range by this share
+GLASS_MIN_SIGHT = 15.0              # m: what a driver still makes out through the worst of it
 DRIVER_ME = ("id name owner car_number color speed v_long v_lat vz yaw_rate pitch roll airborne air_time last_air_time wheels gear "
-             "gear_mode rpm redline max_steer steer_angle throttle brake steer handbrake damage components tyre tyre_wear surface grip_now "
+             "gear_mode rpm redline max_steer steer_angle throttle brake steer handbrake damage components totalled tyre tyre_wear surface grip_now "
              "tyre_grip_factor laps laps_total lap_time last_lap best_lap lap_times position status start_in stage_time "
              "lateral_offset half_width course_error sliding slip_angle_deg accel_long accel_lat collisions recoveries "
              "in_dust last_hit last_hit_speed stuck_time repair_in landing_g upside_down in_pit setup mass").split()
@@ -375,6 +378,16 @@ def sight_range(world):
     if isinstance(vis, (int, float)) and not isinstance(vis, bool) and vis == vis:
         return max(10.0, min(SIGHT_MAX, float(vis)))
     return SIGHT_MAX
+
+
+def glass_sight(car, rng):
+    """a cracked or shattered windscreen hides the road further ahead: the sight range shrinks with components["glass"]"""
+    comp = car.get("components")
+    g = comp.get("glass") if isinstance(comp, dict) else None
+    if not isinstance(g, (int, float)) or isinstance(g, bool) or not g == g or g <= GLASS_CRACK:
+        return rng
+    k = min(1.0, (float(g) - GLASS_CRACK) / (0.9 - GLASS_CRACK))
+    return min(rng, max(GLASS_MIN_SIGHT, rng * (1.0 - GLASS_SIGHT * k)))
 
 
 def sight(view, me, rng):
@@ -429,6 +442,7 @@ def build_driver_state(view, world, my_id, odo, calls, mat_lidar=False):
     dust = float(mine.get("in_dust") or 0.0)
     if dust > 0.02:                                   # driving through another car's dust: blind
         rng = max(DUST_MIN_SIGHT, rng * (1.0 - dust) ** 1.5)
+    rng = glass_sight(mine, rng)
     h = mine["heading"]
     x, y = mine["x"], mine["y"]
     fx, fy = math.cos(h), math.sin(h)

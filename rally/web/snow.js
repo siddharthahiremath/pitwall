@@ -106,7 +106,7 @@ export class SnowTracks {
   }
 
   dabIn(strip, cx, cy, rad, tag, d255, soft) {
-    const R = soft ? rad : rad + 0.34, rx = R / this.ts, ry = R / TL;
+    const R = soft ? rad + 0.25 : rad + 0.34, rx = R / this.ts, ry = R / TL;
     const x0 = Math.max(0, Math.floor(cx - rx)), x1 = Math.min(W - 1, Math.ceil(cx + rx));
     const y0 = Math.max(0, Math.floor(cy - ry)), y1 = Math.min(this.latN - 1, Math.ceil(cy + ry));
     if (x1 < x0) return;
@@ -117,6 +117,10 @@ export class SnowTracks {
         const dxM = (x + 0.5 - cx) * ts, d = Math.sqrt(dxM * dxM + dyM * dyM);
         const i = ((base + y) * W + x) * 4;
         const g = 1 - (d / rad) * (d / rad);
+        // the depth stamp (G) goes on the whole footprint, ridge ring and a margin included, not only under the tyre: the
+        // shader filters the texture, and a groove texel next to an unstamped one (G = 0, "long filled in") would flicker at
+        // its edge, and the ridges would never show. Not over an old groove (R), whose own fill it would undo.
+        if (d < R && D[i + 1] < d255 && (g > 0 || D[i] < 16)) D[i + 1] = d255;
         if (soft) {
           if (g > 0) { const v = soft * Math.min(1, 3 * g); if (v > D[i]) D[i] = v; if (D[i + 1] < d255) D[i + 1] = d255; }
           continue;

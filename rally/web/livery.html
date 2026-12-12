@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23090b0f%22/%3E%3Cpath d=%22M9 24 13 8h8l-4 16z%22 fill=%22%23ff9f0a%22/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PITWALL Rally · livery designer</title>
+<meta name="description" content="Design your rally car's livery: put your own images on a 3-D preview of the car, size and rotate them, and everyone sees them on your car in the race.">
+<meta name="theme-color" content="#090b0f">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,400;0,600;0,700;0,900;1,900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/components.css">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/rally.css">
+<link rel="stylesheet" href="/livery.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body data-route="live" class="lv">
+<div id="stage"><canvas id="gl" tabindex="0" aria-label="3-D preview of your rally car"></canvas></div>
+<svg class="lv__ov" id="ov" aria-hidden="true"></svg>
+
+<header class="topbar" id="topbar">
+  <a class="wordmark" href="/" aria-label="PITWALL home" data-external>PIT<b>WALL</b></a>
+  <nav class="topbar__nav" aria-label="Site"><div class="pills" id="nav"></div></nav>
+  <div class="topbar__sp"></div>
+  <div class="topbar__acct" id="acct"></div>
+</header>
+
+<main class="lv__ui" id="view">
+  <section class="lv__side lv__layers glass" aria-label="Layers">
+    <div class="lv__h"><h2>Livery</h2><span class="chip chip--ghost" id="count">0 / 12</span></div>
+    <p class="lv__note" id="mode" hidden></p>
+    <div class="lv__tabs" id="tabs" role="tablist" aria-label="What to customise">
+      <button type="button" role="tab" data-t="decals" aria-selected="true">Decals</button><button type="button" role="tab" data-t="parts" aria-selected="false">Parts</button><button type="button" role="tab" data-t="wheels" aria-selected="false">Wheels</button>
+    </div>
+    <div class="lv__tab" id="tab-decals">
+    <div class="lv__drop" id="drop">
+      <button class="btn btn--primary btn--block" id="add" type="button">Add image</button>
+      <small>or drop a PNG, JPEG or WebP here</small>
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+    </div>
+    <div class="lv__list" id="list" role="listbox" aria-label="Decal layers"></div>
+    <div class="lv__row2">
+      <button class="btn btn--sm" id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+      <button class="btn btn--sm" id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
+    </div>
+    <div class="lv__tip">Drag a decal to move it, the corner dot to resize, the round dot to rotate. The wheel resizes the selected decal.</div>
+    </div>
+    <div class="lv__tab" id="tab-parts" hidden></div>
+    <div class="lv__tab" id="tab-wheels" hidden></div>
+  </section>
+
+  <section class="lv__side lv__props glass" id="props" aria-label="Selected decal" hidden>
+    <div class="lv__h"><h2 id="pname">Decal</h2></div>
+    <label class="lv__f">Size <output id="o-size"></output><input type="range" id="size" min="3" max="300" step="1"></label>
+    <label class="lv__f">Rotation <output id="o-rot"></output><input type="range" id="rot" min="-180" max="180" step="1"></label>
+    <label class="lv__f">Opacity <output id="o-op"></output><input type="range" id="op" min="5" max="100" step="1"></label>
+    <label class="lv__f">Wrap depth <output id="o-dep"></output><input type="range" id="dep" min="4" max="80" step="1" title="How far off the flat plane the paint still reaches: more wraps further round curves"></label>
+    <div class="lv__chk">
+      <label><input type="checkbox" id="flip"> Flip</label>
+      <label><input type="checkbox" id="mirror"> Mirror to the other side</label>
+    </div>
+    <div class="lv__row2">
+      <button class="btn btn--sm" id="up" type="button" title="Bring forward ( ] )">Forward</button>
+      <button class="btn btn--sm" id="down" type="button" title="Send back ( [ )">Back</button>
+      <button class="btn btn--sm" id="dup" type="button" title="Duplicate (Ctrl+D)">Duplicate</button>
+      <button class="btn btn--sm" id="del" type="button" title="Delete (Del)">Delete</button>
+    </div>
+  </section>
+
+  <div class="lv__views glass pills" id="views" role="group" aria-label="View">
+    <button data-v="front">Front</button><button data-v="left">Left</button><button data-v="right">Right</button><button data-v="rear">Rear</button><button data-v="top">Top</button>
+    <label class="lv__paint" title="Preview paint colour (your real car colour is set by the rally)"><input type="color" id="paint" value="#ff2d55"><span>Paint</span></label>
+  </div>
+
+  <div class="lv__bar glass" id="bar">
+    <span class="lv__status" id="status"></span>
+    <button class="btn btn--ghost btn--sm" id="clear" type="button">Clear</button>
+    <button class="btn btn--sm" id="revert" type="button">Revert</button>
+    <button class="btn btn--primary btn--sm" id="save" type="button">Save</button>
+  </div>
+
+  <div class="lv__admin glass" id="admin" hidden>
+    <label class="field">Moderation: remove a player's livery<input class="input" id="admin-user" maxlength="16" spellcheck="false" autocapitalize="off" placeholder="username"></label>
+    <button class="btn btn--sm" id="admin-go" type="button">Remove</button>
+  </div>
+  <div class="lv__dropveil" id="veil" hidden><div>Drop an image to add it</div></div>
+</main>
+
+<div class="boot" id="boot"><div class="boot__in"><div class="wordmark">PIT<b>WALL</b> <span class="chip rally-chip">LIVERY</span></div><p id="bootmsg">Loading the car…</p></div></div>
+<script src="/config.js"></script>
+<script type="module" src="/livery.js"></script>
+</body>
+</html>

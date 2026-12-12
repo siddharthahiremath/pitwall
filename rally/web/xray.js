@@ -1,6 +1,8 @@
 // PITWALL Rally: the car's X-ray, seen from above (nose to the right). Every component is drawn inside the outline and
 // filled green -> yellow -> orange -> red by its health (the sim's car.parts: 0 fine .. 1 wrecked; red = done for).
 // A car drives on while its engine, gearbox or steering has anything left: it is only towed when all three are red.
+// The hood never comes off: red on the hood is "fully crumpled" (a jagged fold is drawn on it), every other panel at 1 is
+// "fallen off" (dashed). A totalled car (it went over a cliff) is stamped TOTALLED across the picture.
 
 const STOPS = [[0, [60, 207, 110]], [0.35, [216, 210, 58]], [0.65, [240, 138, 36]], [1, [229, 50, 45]]];
 export function healthColor(h) {
@@ -23,14 +25,21 @@ export const PART_NAMES = {
   glass: "Windows and windscreen", wing: "Wing",
 };
 const PANELS = ["hood", "bumper_f", "bumper_r", "door_l", "door_r", "fender_l", "fender_r", "quarter_l", "quarter_r", "trunk", "roof", "glass", "wing"];
-const state = (h, k) => (h >= 1 && PANELS.includes(k) ? "fallen off" : h < 0.05 ? "fine" : h < 0.35 ? "scuffed" : h < 0.65 ? "damaged" : h < 0.97 ? "badly damaged" : "wrecked");
+const state = (h, k, tot) => (k === "hood" && h >= 0.97 ? "fully crumpled" : k === "hood" && h >= 0.85 ? "badly crumpled, ajar" : h >= 1 && PANELS.includes(k) ? "fallen off" : tot && h >= 0.95 && PANELS.includes(k) ? "crushed" : h < 0.05 ? "fine" : h < 0.35 ? "scuffed" : h < 0.65 ? "damaged" : h < 0.97 ? "badly damaged" : "wrecked");
+
+// the hood's crumple lines: a dent mark, then a fold across it, then a second fold and a peak (never dashed or hidden: it is still there)
+function hoodFolds(h) {
+  const l = (d, w) => `<path d="${d}" fill="none" stroke="rgba(0,0,0,.6)" stroke-width="${w}" stroke-linejoin="round"/>`;
+  return (h >= 0.3 ? l("M236 48L240 56L234 62", 1.4) : "") + (h >= 0.6 ? l("M244 42L250 54L242 64L252 76L246 90", 1.8) : "") +
+    (h >= 0.85 ? l("M226 44L232 56L224 66L234 78L228 90M262 42L256 56L264 68L258 80L264 92", 2.2) : "");
+}
 
 // the car, 4.1 m x 1.85 m at ~56 px/m, centre (160, 66); left is up
-export function xray(P) {
+export function xray(P, totalled) {
   const p = P || {};
   const f = (k) => healthColor(p[k]);
-  const t = (k) => `<title>${PART_NAMES[k]}: ${Math.round((p[k] || 0) * 100)}% (${state(p[k] || 0, k)})</title>`;
-  const part = (k, inner, extra = "") => `<g class="xr__p${(p[k] || 0) >= 1 && PANELS.includes(k) ? " xr__gone" : ""}" fill="${f(k)}" stroke="${f(k)}"${extra}>${t(k)}${inner}</g>`;
+  const t = (k) => `<title>${PART_NAMES[k]}: ${Math.round((p[k] || 0) * 100)}% (${state(p[k] || 0, k, totalled)})</title>`;
+  const part = (k, inner, extra = "") => `<g class="xr__p${(p[k] || 0) >= 1 && k !== "hood" && PANELS.includes(k) ? " xr__gone" : ""}" fill="${f(k)}" stroke="${f(k)}"${extra}>${t(k)}${inner}</g>`;
   const wheel = (k, x, y) => part(k, `<rect x="${x - 18}" y="${y - 8}" width="36" height="16" rx="4" class="xr__w"/>`);
   const arms = (k, x, y, s) => part(k, `<path d="M${x - 7} ${66 - s * 18}L${x - 5} ${y + s * 8}M${x + 7} ${66 - s * 18}L${x + 5} ${y + s * 8}" class="xr__arm" fill="none"/>`);
   const ax = [228, 88], ay = [66 - 46, 66 + 46];            // front / rear axle x; left / right wheel centre y
@@ -48,7 +57,7 @@ export function xray(P) {
     ${part("door_r", `<path d="M120 90L190 90L190 106L120 106Z" class="xr__z"/>`)}
     ${part("fender_l", `<path d="M190 26L262 28Q272 31 276 38L216 42L190 42Z" class="xr__z"/>`)}
     ${part("fender_r", `<path d="M190 90L216 90L276 94Q272 101 262 104L190 106Z" class="xr__z"/>`)}
-    ${part("hood", `<path d="M216 42L276 38Q282 52 282 66Q282 80 276 94L216 90Z" class="xr__z"/>`)}
+    ${part("hood", `<path d="M216 42L276 38Q282 52 282 66Q282 80 276 94L216 90Z" class="xr__z"/>${hoodFolds(p.hood || 0)}`)}
     ${part("bumper_f", `<path d="M278 40Q286 52 286 66Q286 80 278 92" class="xr__bump" fill="none"/>`)}
     ${part("bumper_r", `<path d="M44 38Q36 50 36 66Q36 82 44 94" class="xr__bump" fill="none"/>`)}
     ${wheels}${armEl}
@@ -58,6 +67,7 @@ export function xray(P) {
     ${part("radiator", `<rect x="265" y="42" width="9" height="48" rx="2"/>`)}
     ${part("steering", `<rect x="206" y="38" width="9" height="56" rx="3"/><path d="M210 38L${ax[0]} ${ay[0] + 8}M210 94L${ax[0]} ${ay[1] - 8}" fill="none" stroke-width="3"/>`)}
     ${part("brakes", disc, ' fill-opacity=".9"')}
+    ${totalled ? `<g pointer-events="none"><rect x="0" y="0" width="320" height="132" fill="rgba(229,50,45,.12)"/><g transform="rotate(-12 160 66)"><rect x="80" y="48" width="160" height="36" rx="4" fill="rgba(20,0,0,.72)" stroke="#e5322d" stroke-width="3"/><text x="160" y="75" text-anchor="middle" font-size="24" font-weight="900" letter-spacing="3" fill="#ff5a52" font-family="system-ui, sans-serif">TOTALLED</text></g></g>` : ""}
     <g class="xr__t"><text x="245" y="70">ENG</text><text x="269.5" y="38" class="xr__s">RAD</text><text x="210.5" y="104" class="xr__s">STR</text><text x="175" y="70">GBX</text><text x="93" y="70">DIF</text></g>
   </svg>`;
 }

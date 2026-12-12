@@ -12,8 +12,23 @@
 // the shell into a panel by its position in the car frame. From PART_LOOSE (0.2) a panel is split off into its own pieces
 // (same shared vertices, so dents still show) that hang on a hinge and loosen with the value (flapping at speed past 0.6);
 // at 1 it tumbles away for a second and its triangles are gone. What is behind a missing panel is car_bay.js (radiator,
-// crash bar, wheel-arch liners, boot floor ...) and, under a loose or missing hood, a low-poly engine bay that blackens
+// crash bar, wheel-arch liners, boot floor ...) and, under an ajar hood, a low-poly engine bay that blackens
 // with soot as the engine part gets worse and that the engine smoke comes out of.
+// THE HOOD NEVER COMES OFF: its value is how crumpled it is. Dented (to 0.35), buckled across (to 0.7), then folded up into a
+// peak, pushed back and, from HOOD_AJAR (0.85), sitting ajar on its hinge so the engine bay shows through the gap. The crumple
+// is a displacement of the shell's vertices (applyHood) weighted so that it stops at the fenders; a dent from a hit on a fender
+// never touches hood vertices and the other way round (vertData), so the two panels move and fall independently.
+// VARIANTS: nothing is the same on two cars. A car's `seed` (from c.id) and each impact's own hash (seed + where it landed) decide how a
+// dent is shaped (elongated along a random axis, deeper or shallower, its own wrinkle phase, scraped-dark patches), how far and which way a
+// loose panel hangs (and from which corner a bumper dangles), whether a dead lamp is cracked (milky lens) or smashed (dark), how the
+// wreck is crushed and which wheels are torn off. Glass: per pane (windscreen from parts.glass, side windows from the doors, the rear
+// from the trunk) a chip, then a spiderweb crack, then a heavy web, as one shared-texture decal quad per pane (at most 4 draw calls,
+// none for an uncracked car); at 1 the pane is gone as before. A parts-only change (the same c.parts on two cars) still differs by seed.
+// TOTALLED (a car that went over a cliff: c.totalled, c.crush 0..1 rising during the fall, parts all at 1): on top of the panels the
+// whole car is crushed and twisted by `crush` (updateWreck): the roof and pillars sink and fold in, the nose and tail are shortened,
+// the body bends and twists, one side is pushed in, everything is dented, scorched and scraped (per-vertex offsets from wreckData,
+// scaled by crush: one multiply-add per vertex, nothing is allocated per frame), the lamps are dead, wheels splay and some are torn
+// off to a bent stub, the number is gone and the engine smokes. The procedural box car gets the same by moving its boxes (wreckBox).
 // Test by hand:  car.parts = { hood: 0.7, door_l: 1 }   (record in the preview page);  dam.debugPanels(true) colours the panels.
 import * as THREE from "three";
 import { PANEL, PID, classify, second as _second } from "./panels.js";
@@ -23,9 +38,11 @@ const SHELL = new Set(["paint", "trim", "glass", "headlight", "brakelight"]);
 const MAX_DISP = 0.3;          // a vertex never moves further than this in total
 const _v = new THREE.Vector3();
 const NP = PANEL.length;
-const PART_LOOSE = 0.2, PART_GONE = 0.995, FLIGHT = 1.15;
+const PART_LOOSE = 0.2, PART_GONE = 0.995, FLIGHT = 1.15, HOOD_AJAR = 0.85;
 const HOOD = PID.hood, BF = PID.bumper_f, BR = PID.bumper_r, DL = PID.door_l, DR = PID.door_r, FLD = PID.fender_l, FRD = PID.fender_r,
   QL = PID.quarter_l, QR = PID.quarter_r, TRK = PID.trunk, ROOF = PID.roof, GLS = PID.glass, WING = PID.wing;
+const PANE_OWN = [GLS, DL, DR, TRK];          // the panel that carries each pane (windscreen, left / right side windows, rear window)
+const STAY_T = new Set([ROOF, QL, QR, DL, DR, FLD, FRD]);       // a totalled car keeps these panels on, crushed (the sim sends them at 0.99), unless they are at 1
 const REVEAL = [BF, BR, DL, DR, FLD, FRD, QL, QR, TRK, ROOF];       // panels whose absence shows a group of car_bay.js
 // per-triangle panel data of a shell geometry, shared by all cars (the original geometry is shared): { tp, tp2, ts, pc }
 const triCache = new WeakMap();
@@ -34,7 +51,7 @@ let bayGeo = null, revGeo = null;                    // shared geometry of car_b
 const _q = new THREE.Quaternion(), _iq = new THREE.Quaternion(), _dq = new THREE.Quaternion(), _e = new THREE.Euler(), _a = new THREE.Vector3(),
   _h = new THREE.Vector3(), _off = new THREE.Vector3();
 let _rx = 0, _ry = 0, _rz = 0;
-const _ones = new THREE.Vector3(1, 1, 1);
+const _ones = new THREE.Vector3(1, 1, 1), _zup = new THREE.Vector3(0, 0, 1), _by = new THREE.Vector3(), _m4 = new THREE.Matrix4();
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export function attachDamage(m) { return new CarDamage(m); }
@@ -61,6 +78,131 @@ function triData(key, mat, pos, ix) {
   triCache.set(key, d);
   return d;
 }
+
+// per original shell geometry (shared by all cars): which vertices belong to the hood / a front fender (by their triangles, welded
+// by position so a seam vertex counts for both), and the hood's crumple weights: 1 in the middle of the hood, 0 at the cowl and
+// at every vertex a fender uses, so crumpling the hood cannot drag a fender (and a fender coming off cannot leave a hole in it)
+const vertCache = new WeakMap();
+function vertData(key, orig, ix, tp) {
+  let d = vertCache.get(key);
+  if (d) return d;
+  const n = orig.length / 3, map = new Map(), gi = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const k = Math.round(orig[3 * i] * 400) + "," + Math.round(orig[3 * i + 1] * 400) + "," + Math.round(orig[3 * i + 2] * 400);
+    let id = map.get(k);
+    if (id === undefined) { id = map.size; map.set(k, id); }
+    gi[i] = id;
+  }
+  const hoodG = new Uint8Array(map.size), fendG = new Uint8Array(map.size);
+  for (let t = 0; t < tp.length; t++) {
+    const p = tp[t], a = p === HOOD ? hoodG : p === FLD || p === FRD ? fendG : null;
+    if (a) { a[gi[ix[3 * t]]] = 1; a[gi[ix[3 * t + 1]]] = 1; a[gi[ix[3 * t + 2]]] = 1; }
+  }
+  const vh = new Uint8Array(n), vf = new Uint8Array(n), idx = [], hw = [], hu = [], hs = [], hn = [];
+  for (let i = 0; i < n; i++) {
+    vh[i] = hoodG[gi[i]]; vf[i] = fendG[gi[i]];
+    if (vf[i]) continue;
+    const x = orig[3 * i], y = orig[3 * i + 1], z = orig[3 * i + 2], ay = Math.abs(y);
+    const zl = 0.28 - 0.2 * (x - 0.95);                               // the hood's lower edge (panels.js)
+    const w = smooth(0.95, 1.3, x) * (1 - smooth(0.45, 0.64, ay)) * smooth(zl - 0.14, zl - 0.02, z);
+    if (w < 0.004) continue;
+    idx.push(i); hw.push(w); hu.push(Math.min(1, Math.max(0, (x - 0.95) / 1.05))); hs.push(y / 0.66); hn.push(crumple(x, y, z));
+  }
+  d = { vh, vf, idx: Int32Array.from(idx), w: Float32Array.from(hw), u: Float32Array.from(hu), s: Float32Array.from(hs), nz: Float32Array.from(hn) };
+  vertCache.set(key, d);
+  return d;
+}
+
+// the totalled car's shape, per original shell geometry (shared by all cars): at crush 1 a vertex has moved by D + sk * T (sk = +-1 is
+// the car's random side) and its paint is darkened by K (soot and scrapes)
+const wreckCache = new WeakMap();
+function wreckData(key, orig) {
+  let d = wreckCache.get(key);
+  if (d) return d;
+  const n = orig.length / 3, Dv = new Float32Array(3 * n), Tv = new Float32Array(3 * n), K = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = orig[3 * i], y = orig[3 * i + 1], z = orig[3 * i + 2], ay = Math.abs(y), sg = y < 0 ? -1 : 1;
+    const hz = z - 0.3, cab = smooth(-1.75, -1.15, x) * (1 - smooth(0.95, 1.5, x));       // above the belt line, over the greenhouse
+    let dx = 0, dy = 0, dz = 0, tx = 0, ty = 0, tz = 0;
+    if (hz > 0) {                                                                         // roof and pillars: crushed down, sides folded in
+      dz -= hz * 0.66 * cab;
+      dy -= sg * Math.min(ay, 0.9) * 0.2 * Math.min(1, hz / 0.5) * cab;
+      dz += 0.045 * crumple(x * 2.1, y * 2.1, z * 2.1) * cab * Math.min(1, hz / 0.12);
+    }
+    const nose = smooth(0.7, 2.1, x), tail = smooth(1.2, 2.1, -x);                       // shortened: nose pushed back and down, tail shoved in
+    dx -= 0.36 * nose; dz -= 0.17 * nose * (0.4 + 0.6 * smooth(-0.3, 0.5, z)); dx += 0.2 * tail; dz -= 0.09 * tail;
+    const n1 = crumple(x * 2.3 + 1, y * 2.1, z * 2.5), n2 = crumple(x * 5.1, y * 4.3 + 2, z * 4.9);
+    dz += 0.05 * n1 + 0.02 * n2; dx += 0.035 * n1; dy += 0.03 * n2 * sg;
+    const bend = (x / 2.05) * (x / 2.05);                                                 // bent sideways and twisted along its length
+    ty += 0.22 * bend; tz += 0.2 * (x / 2.05) * (ay > 0.05 ? y / 0.92 : 0); tx += 0.05 * bend;
+    const L = -0.24 * smooth(0.15, 0.9, y), R = 0.24 * smooth(0.15, 0.9, -y);            // one side pushed in (which one: sk)
+    dy += 0.5 * (L + R); ty += 0.5 * (L - R);
+    Dv[3 * i] = dx; Dv[3 * i + 1] = dy; Dv[3 * i + 2] = dz; Tv[3 * i] = tx; Tv[3 * i + 1] = ty; Tv[3 * i + 2] = tz;
+    K[i] = Math.min(0.85, Math.max(0.35, 0.5 + 0.28 * n1 + 0.2 * smooth(0.8, 2.0, x) + (z < 0 ? 0.15 : 0)));
+  }
+  d = { D: Dv, T: Tv, K };
+  wreckCache.set(key, d);
+  return d;
+}
+const stubGeo = new THREE.CylinderGeometry(0.045, 0.06, 0.3, 8), stubMat = new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.6, metalness: 0.7 });
+const CAMBER = [0.34, -0.2, -0.42, 0.16], TOE = [0.2, 0.3, -0.12, 0.1];
+
+// deterministic random numbers from a car seed and a key (no allocation)
+function hrand(seed, k) {
+  let x = (seed ^ Math.imul(k + 1, 0x9E3779B1)) >>> 0;
+  x = Math.imul(x ^ (x >>> 15), 0x85EBCA6B); x = Math.imul(x ^ (x >>> 13), 0xC2B2AE35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+function hashId(id) {
+  const s = String(id); let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+// glass cracks: two shared textures (a chip, a spiderweb) drawn once, and one plane geometry; every cracked pane is a decal quad
+let crackMat = null;
+const decalGeo = new THREE.PlaneGeometry(1, 1);
+function crackMaterials() {
+  if (crackMat) return crackMat;
+  const mk = (draw) => {
+    const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+    const x = cv.getContext("2d"); x.lineCap = "round"; x.lineJoin = "round";
+    let s = 12345; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+    draw(x, r);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide });
+  };
+  const web = (x, r, rays, rings, rad, lw) => {
+    const ang = [];
+    for (let i = 0; i < rays; i++) ang.push((i + 0.2 + 0.6 * r()) / rays * 6.2832);
+    x.strokeStyle = "rgba(235,242,248,0.92)";
+    for (const a of ang) {                                    // a crack out from the hit, wandering
+      x.lineWidth = lw; x.beginPath(); x.moveTo(128, 128);
+      let px = 128, py = 128, aa = a;
+      const n = 9;
+      for (let k = 1; k <= n; k++) { aa += (r() - 0.5) * 0.22; const d = rad * k / n * (0.9 + 0.2 * r()); px = 128 + Math.cos(aa) * d; py = 128 + Math.sin(aa) * d; x.lineTo(px, py); }
+      x.stroke();
+    }
+    x.lineWidth = lw * 0.75;
+    for (let g = 1; g <= rings; g++) {                        // the rings of cracks round the hit, joining the rays
+      const rr = rad * g / (rings + 0.6);
+      x.beginPath();
+      for (let i = 0; i <= rays; i++) { const a = ang[i % rays] + (i === rays ? 6.2832 : 0), d = rr * (0.85 + 0.3 * r()); const px = 128 + Math.cos(a) * d, py = 128 + Math.sin(a) * d; if (i) x.lineTo(px, py); else x.moveTo(px, py); }
+      x.stroke();
+    }
+    const gr = x.createRadialGradient(128, 128, 0, 128, 128, rad * 0.25); gr.addColorStop(0, "rgba(250,252,255,0.85)"); gr.addColorStop(1, "rgba(250,252,255,0)");
+    x.fillStyle = gr; x.fillRect(0, 0, 256, 256);            // the milky crushed spot at the middle
+  };
+  crackMat = { chip: mk((x, r) => web(x, r, 6, 1, 40, 3.2)), web: mk((x, r) => web(x, r, 13, 4, 124, 2.6)) };
+  return crackMat;
+}
+// the panes (car frame): centre, outward normal, size across / up the pane
+const PANES = [
+  { c: [0.61, 0, 0.54], n: [0.449, 0, 0.893], w: 1.3, h: 0.9 },              // windscreen
+  { c: [-0.05, 0.66, 0.52], n: [0, 0.95, 0.31], w: 1.9, h: 0.45 },             // left side windows
+  { c: [-0.05, -0.66, 0.52], n: [0, -0.95, 0.31], w: 1.9, h: 0.45 },           // right
+  { c: [-1.65, 0, 0.51], n: [-0.614, 0, 0.789], w: 1.05, h: 0.48 },           // rear window
+];
 
 let puffTex = null;
 function smokeMaterial() {
@@ -100,12 +242,30 @@ class CarDamage {
     this.fl = new Array(NP).fill(null);     // flight state of a panel that is coming off
     this.primed = false;                    // false until the first parts evaluation: panels already gone just vanish, no animation
     this.anyParts = false; this.active = false; this.hoodOpen = false; this.eng = 0; this.soot = 0;
-    this.side = Math.random() < 0.5 ? 1 : -1;
+    this.tot = false; this.crT = 0; this.cr = 0; this.crApplied = 0; this.rnT = 0; this.lightsOut = false; this.wheelsDirty = false; this.fb = null;     // totalled
+    this.hv = 0; this.hvApplied = 0;        // the hood's eased crumple value and the one the vertices are at
+    this.seed = 0; this.seeded = false; this.side = 1;      // set from the car's id on the first update (setSeed)
+    this.pamp = new Float32Array(NP).fill(1); this.psd = new Float32Array(NP).fill(1);       // per panel: how far it hangs, which way
+    this.torn = [false, false, false, false]; this.amp = [1, 1, 1]; this.cracked = false;
+    this.decal = [null, null, null, null]; this.dstage = [0, 0, 0, 0];
     this.bay = null; this.bayMat = null; this.rev = null; this.revMat = null; this.backMat = null; this.dbg = null;
     this.num = this.body.children.find((o) => o.isMesh && o.geometry?.type === "PlaneGeometry") || null;     // the number on the roof
   }
 
+  /** everything that makes this car different from the next: its side, how its panels hang, which wheels tear off, how it is crushed */
+  setSeed(id) {
+    const s = this.seed = hashId(id);
+    this.seeded = true;
+    this.side = hrand(s, 0) < 0.5 ? 1 : -1;
+    for (let p = 1; p < NP; p++) { this.pamp[p] = 0.7 + 0.6 * hrand(s, 10 + p); this.psd[p] = hrand(s, 40 + p) < 0.5 ? 1 : -1; }
+    const k = 1 + Math.floor(hrand(s, 70) * 3), first = Math.floor(hrand(s, 71) * 4);        // 1-3 wheels torn off in a wreck
+    for (let i = 0; i < 4; i++) this.torn[(first + i * (hrand(s, 72) < 0.5 ? 1 : 3)) % 4] = i < k;
+    this.amp = [0.8 + 0.4 * hrand(s, 73), 0.8 + 0.4 * hrand(s, 74), 0.8 + 0.4 * hrand(s, 75)];
+    this.milky = hrand(s, 76) < 0.5;                        // dead lamps: cracked (milky lens) or smashed (dark)
+  }
+
   update(c, dt) {
+    if (!this.seeded) this.setSeed(c.id != null ? c.id : 0);
     const d = c.dents || null;
     let sig = "";
     if (d) for (let i = 0; i < d.length; i++) sig += d[i][3] + "|";
@@ -113,8 +273,11 @@ class CarDamage {
     if (sig !== this.sig) { this.sig = sig; this.sync(d || []); }
     const P = c.parts || null;
     this.eng = P && P.engine > 0 ? Math.min(1, P.engine) : 0;
+    this.tot = !!c.totalled;
+    if (this.model && P) this.updateGlass(P, c);
     if (this.model && (P || this.anyParts || this.active)) this.updateParts(c, dt);
     else this.primed = true;
+    if (this.tot || this.cr > 0) this.updateWreck(c, dt);
     if (this.hang.length) { this.t += dt; this.sway(c); }
     this.tickSmoke(c, dt);
   }
@@ -142,7 +305,8 @@ class CarDamage {
       this.shell.push({
         mesh: o, name, g, orig, onorm: g.attributes.normal.array.slice(), ocol: col.array.slice(),
         dsp: new Float32Array(pos.count), touched: new Uint8Array(pos.count), index, wid: null,
-        tp: td.tp, tp2: td.tp2, ts: td.ts, pc: td.pc, deadSide: [0, 0], deadMat: null, tg: [], tl: [],
+        tp: td.tp, tp2: td.tp2, ts: td.ts, pc: td.pc, deadSide: [0, 0], deadMat: null, tg: [], tl: [], og,
+        hd: vertData(og, orig, index, td.tp), cr: null,
       });
       if (name === "glass") { this.glassMat = o.material; this.glassCol = o.material.color.clone(); }
     });
@@ -188,29 +352,37 @@ class CarDamage {
   stamp(bx, by, bz, sev) {
     if (!this.model) return;
     if (!this.cloned) this.clone();
-    const R = Math.max(0.5, Math.min(1.05, 0.5 + 1.4 * sev));
-    const depth = Math.min(0.2, 0.04 + 0.55 * sev);
+    // this impact's own shape: seeded by the car and by where it landed
+    const hs = (this.seed ^ Math.imul(Math.round(bx * 50) + 1000, 73856093) ^ Math.imul(Math.round(by * 50) + 1000, 19349663) ^ Math.imul(Math.round(bz * 50) + 1000, 83492791)) >>> 0;
+    const elong = 1 + 0.9 * hrand(hs, 1), phi = 6.2832 * hrand(hs, 2), axx = Math.cos(phi), axy = Math.sin(phi), axz = 0.6 * (hrand(hs, 3) - 0.5);
+    const al = Math.hypot(axx, axy, axz), ax = axx / al, ay = axy / al, az = axz / al, ek = 1 - 1 / (elong * elong), ph = 10 * hrand(hs, 6), scrape = hrand(hs, 7) < 0.6;
+    const R = Math.max(0.5, Math.min(1.05, (0.5 + 1.4 * sev) * (0.85 + 0.35 * hrand(hs, 4))));
+    const depth = Math.min(0.2, (0.04 + 0.55 * sev) * (0.8 + 0.5 * hrand(hs, 5)));
     // inward = towards the middle of the car, using an ellipsoid so a front corner pushes in and sideways
     _v.set(bx / 2.1, by / 0.95, (bz - 0.2) / 0.75);
     if (_v.lengthSq() < 1e-4) _v.set(0, 0, 1);
     _v.normalize();
     const ox = _v.x, oy = _v.y, oz = _v.z;                // outward
     const R2 = R * R, Rs2 = (R * 1.35) ** 2;
+    const hp = classify("paint", bx, by, bz), onFend = hp === FLD || hp === FRD, onHood = hp === HOOD;     // a dent stays on its own panel
     for (const s of this.shell) {
+      const vh = onFend ? s.hd.vh : null, vf = onHood ? s.hd.vf : null;
       const pos = s.g.attributes.position, col = s.g.attributes.color, p = pos.array, o = s.orig, no = s.onorm, cl = col.array;
       for (let i = 0, n = o.length / 3; i < n; i++) {
         const x = o[3 * i], y = o[3 * i + 1], z = o[3 * i + 2];
-        const dx = x - bx, dy = y - by, dz = z - bz, d2 = dx * dx + dy * dy + dz * dz;
+        const dx = x - bx, dy = y - by, dz = z - bz, pr = dx * ax + dy * ay + dz * az, d2 = dx * dx + dy * dy + dz * dz - ek * pr * pr;
         if (d2 >= Rs2) continue;
+        if (vh && vh[i] || vf && vf[i]) continue;
         const face = no[3 * i] * ox + no[3 * i + 1] * oy + no[3 * i + 2] * oz;     // surface facing the hit?
         if (face < -0.15) continue;
         const f = Math.min(1, 0.3 + 0.9 * Math.max(0, face));
         // scuffed, dirty paint around the dent
         const ws = 1 - d2 / Rs2, sc = Math.min(0.7, ws * ws * f * (0.5 + 0.9 * sev * 3));
         cl[3 * i] *= 1 - 0.55 * sc; cl[3 * i + 1] *= 1 - 0.62 * sc; cl[3 * i + 2] *= 1 - 0.72 * sc;
+        if (scrape && ws > 0.3 && crumple(x * 4 + ph, y * 4, z * 4) > 0.15) { const m = Math.min(0.8, (ws - 0.3) * 1.4 * (0.5 + sev * 2)); cl[3 * i] += (0.2 - cl[3 * i]) * m; cl[3 * i + 1] += (0.19 - cl[3 * i + 1]) * m; cl[3 * i + 2] += (0.19 - cl[3 * i + 2]) * m; }     // paint scraped off
         if (d2 < R2) {
           const w = 1 - d2 / R2;
-          let h = depth * w * w * f * (0.68 + 0.4 * crumple(x, y, z));
+          let h = depth * w * w * f * (0.68 + 0.4 * crumple(x + ph, y, z - ph));
           if (s.dsp[i] + h > MAX_DISP) h = Math.max(0, MAX_DISP - s.dsp[i]);
           if (h > 0) {
             s.dsp[i] += h;
@@ -239,7 +411,7 @@ class CarDamage {
   // a dead light: that side of the lamp mesh is drawn with a dark material instead (rebuild() moves the triangles over)
   killLight(s, side) {         // side +1 = left (y > 0), -1 = right
     if (!s.deadMat) {
-      s.deadMat = new THREE.MeshStandardMaterial({ color: s.name === "headlight" ? 0x3a3f44 : 0x2a1010, roughness: 0.55, metalness: 0.2, vertexColors: true });
+      s.deadMat = new THREE.MeshStandardMaterial({ color: this.milky ? (s.name === "headlight" ? 0x9aa2a8 : 0x6a2a2a) : (s.name === "headlight" ? 0x3a3f44 : 0x2a1010), roughness: this.milky ? 0.9 : 0.55, metalness: 0.2, vertexColors: true });
       if (this.m.fadeAdd) this.m.fadeAdd(s.deadMat);
     }
     s.deadSide[side > 0 ? 1 : 0] = 1;
@@ -271,13 +443,14 @@ class CarDamage {
 
   addHang(k) {
     const front = k < 2, side = k % 2 === 0 ? 1 : -1;
-    const g = new THREE.BoxGeometry(0.12, 0.5, 0.14);
+    const rs = this.seed, g = new THREE.BoxGeometry(0.1 + 0.08 * hrand(rs, 80 + k), 0.35 + 0.35 * hrand(rs, 84 + k), 0.12 + 0.06 * hrand(rs, 88 + k));
     const mat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.7, metalness: 0.1 });
     const mesh = new THREE.Mesh(g, mat);
     mesh.castShadow = true;
     mesh.userData = { base: new THREE.Vector3(front ? 1.95 : -1.95, side * 0.5, -0.3), side, front };
     mesh.position.copy(mesh.userData.base);
-    mesh.rotation.set(side * (front ? 0.4 : -0.4), front ? 0.3 : -0.3, side * 0.12);
+    const v0 = hrand(rs, 92 + k);
+    mesh.rotation.set(side * (front ? 0.4 : -0.4) * (0.5 + v0 * 1.5), (front ? 0.3 : -0.3) * (0.4 + 1.4 * hrand(rs, 96 + k)), side * (0.05 + 0.5 * hrand(rs, 100 + k)));    // dangling from one corner, or dragging
     mesh.visible = this.pst[front ? BF : BR] === 0;
     this.body.add(mesh);
     this.hang.push(mesh);
@@ -334,6 +507,7 @@ class CarDamage {
       attr.setUsage(THREE.DynamicDrawUsage);
       const g = new THREE.BufferGeometry();
       for (const k of ["position", "normal", "color"]) g.setAttribute(k, s.g.attributes[k]);
+      for (const k of ["aRest", "aRestN"]) if (s.g.attributes[k]) g.setAttribute(k, s.g.attributes[k]);      // livery_fx.js: decals follow loose panels
       g.setIndex(attr);
       const mesh = new THREE.Mesh(g, dead ? s.deadMat : (s.name === "paint" || s.name === "trim") && own > 0 ? this.pieceMaterial(s) : s.mesh.material);
       mesh.castShadow = !dead && s.name === "paint"; mesh.receiveShadow = false; mesh.frustumCulled = own === 0;
@@ -379,7 +553,7 @@ class CarDamage {
     this.hoodOpen = pst[HOOD] !== 0;
     this.syncReveals();
     for (const h of this.hang) h.visible = pst[h.userData.front ? BF : BR] === 0;
-    if (this.num) this.num.visible = pst[ROOF] === 0;
+    if (this.num) this.num.visible = pst[ROOF] === 0 && this.cr < 0.05;
   }
 
   /** the engine bay (hood loose / gone) and the groups of car_bay.js behind the panels that are loose / gone */
@@ -421,7 +595,7 @@ class CarDamage {
   loosePose(p, u, fl, sd) {
     _off.set(0, 0, 0); _rx = _ry = _rz = 0;
     switch (p) {
-      case HOOD: _h.set(0.97, 0, 0.36); _ry = -(0.05 + 0.5 * u + 0.1 * fl); _rx = 0.05 * u * sd; _off.set(0.03 * u, 0, 0.012 * u); break;
+      case HOOD: { const a = smooth(0.8, 1, 0.1 + 0.9 * u); _h.set(0.97, 0, 0.36); _ry = -(0.17 * a + 0.012 * fl * a); _rx = 0.03 * a * sd; _off.set(0, 0, 0); break; }    // ajar, not open: the gap shows the bay
       case BF: _h.set(1.8, sd * 0.75, -0.1); _rz = sd * 0.3 * u; _rx = sd * (0.04 + 0.3 * u) + 0.04 * fl; _off.set(0.03 * u, 0, 0); break;
       case BR: _h.set(-1.85, sd * 0.75, -0.1); _rz = -sd * 0.3 * u; _rx = sd * (0.04 + 0.3 * u) + 0.04 * fl; _off.set(-0.03 * u, 0, 0); break;
       case DL: case DR: { const s = p === DL ? 1 : -1; _h.set(0.8, s * 0.98, 0.1); _rz = -s * (0.05 + 0.45 * u + 0.06 * fl); _rx = s * 0.02 * u; break; }
@@ -435,9 +609,9 @@ class CarDamage {
   }
 
   applyLoose(p, sp) {
-    const v = this.val[p], u = Math.min(1, Math.max(0, (v - 0.1) / 0.9));
+    const v = this.val[p], u = Math.min(1, Math.max(0, ((v - 0.1) / 0.9) * this.pamp[p]));
     const fl = Math.sin(this.t * 13 + p * 1.7) * sp * smooth(0.5, 0.75, v) + Math.sin(this.t * 23 + p) * 0.4 * sp * smooth(0.5, 0.75, v);
-    this.loosePose(p, u, fl, this.side);
+    this.loosePose(p, u, fl, this.psd[p]);
     const pv = this.pivot(p);
     _q.setFromEuler(_e.set(_rx, _ry, _rz, "ZYX"));
     pv.position.copy(this.C(p)).sub(_h).applyQuaternion(_q).add(_h).add(_off);
@@ -498,7 +672,7 @@ class CarDamage {
     this.t += dt;
     const sp = Math.min(1, (c.v || 0) / 25), ease = Math.min(1, dt * 5);
     for (let p = 1; p < NP; p++) {
-      const v = this.tgt[p], want = v >= PART_GONE ? 2 : v >= PART_LOOSE ? 1 : 0;
+      const v = this.tgt[p], want = p === HOOD ? (v >= HOOD_AJAR ? 1 : 0) : this.tot && v < PART_GONE && STAY_T.has(p) ? 0 : v >= PART_GONE ? 2 : v >= PART_LOOSE ? 1 : 0;     // the hood never goes: ajar at most
       let st = this.pst[p];
       if (want === 2) {
         if (st === 0 || st === 1) {
@@ -514,10 +688,190 @@ class CarDamage {
       else if (st === 3) { if (this.stepFlight(p, dt)) changed = true; }
     }
     this.primed = true;
+    this.crumpleHood(dt);
     if (changed) this.rebuildAll();
     if (this.bayMat) {                                    // soot on the engine bay as the engine part gets worse
       this.soot += (smooth(0.25, 0.9, this.eng) - this.soot) * Math.min(1, dt * 1.5);
       this.bayMat.color.setScalar(1 - 0.82 * this.soot);
+    }
+  }
+
+  /** the hood's crumple: dented, buckled, folded up and pushed back as its value rises (see the header). The offsets are added to
+   *  whatever the dents already did to the same vertices, and only this hood's vertices (vertData) are touched. */
+  crumpleHood(dt) {
+    const tg = this.tgt[HOOD];
+    this.hv = this.primed ? this.hv + (tg - this.hv) * Math.min(1, dt * 4) : tg;
+    if (Math.abs(this.hv - tg) < 0.004) this.hv = tg;
+    if (!this.cloned || Math.abs(this.hv - this.hvApplied) < 0.002 && !(this.hv === 0 && this.hvApplied !== 0)) return;
+    const h = this.hv, a = smooth(0, 0.35, h), b = smooth(0.3, 0.7, h), c = smooth(0.65, 1, h), sk = this.side;
+    for (const s of this.shell) {
+      const d = s.hd, n = d.idx.length;
+      if (!n) continue;
+      if (!s.cr) s.cr = new Float32Array(n * 3);
+      const p = s.g.attributes.position.array, cr = s.cr;
+      for (let k = 0; k < n; k++) {
+        const w = d.w[k], u = d.u[k], sv = d.s[k], nz = d.nz[k];
+        const g1 = Math.exp(-(((u - 0.45) / 0.2) ** 2)), g2 = Math.exp(-(((u - 0.8) / 0.15) ** 2)), g3 = Math.exp(-(((u - 0.72) / 0.12) ** 2));
+        const t = Math.max(0, 1 - Math.abs(u - 0.38) / 0.38);
+        const dz = (-0.035 * a * (0.5 + 0.5 * nz) + 0.09 * b * g1 - 0.04 * b * g2
+          + c * (0.2 * Math.pow(t, 1.3) * (1 + 0.25 * sv * sk) - 0.07 * g3 + 0.09 * u * u + 0.04 * nz)) * w;
+        const dx = -(0.06 * b * u + 0.28 * c * smooth(0.1, 1, u)) * w;
+        const dy = -0.05 * c * sv * w;
+        const i = d.idx[k], j = 3 * k;
+        p[3 * i] += dx - cr[j]; p[3 * i + 1] += dy - cr[j + 1]; p[3 * i + 2] += dz - cr[j + 2];
+        cr[j] = dx; cr[j + 1] = dy; cr[j + 2] = dz;
+        s.touched[i] = 1;
+      }
+      s.g.attributes.position.needsUpdate = true;
+      this.renormal(s);
+    }
+    this.hvApplied = h;
+  }
+
+  paneGone(k) {
+    const ps = this.pst;
+    return ps[PANE_OWN[k]] === 2;          // (3 = tumbling away: still drawn, and its cracks go with it)
+  }
+
+  /** glass: chip -> spiderweb -> heavy web per pane as a decal quad (shared textures and geometry); what shows where: the windscreen from
+   *  parts.glass, a side window from its door (or the glass), the rear window from the trunk. A pane that is gone (its panel fell) has none. */
+  updateGlass(P, c) {
+    const g = P.glass || 0, vals = this.gv || (this.gv = [0, 0, 0, 0]);
+    vals[0] = g; vals[1] = Math.max(P.door_l || 0, 0.6 * g); vals[2] = Math.max(P.door_r || 0, 0.6 * g); vals[3] = Math.max(P.trunk || 0, 0.6 * g);
+    for (let k = 0; k < 4; k++) {
+      let st = vals[k] >= 0.55 ? 3 : vals[k] >= 0.3 ? 2 : vals[k] >= 0.12 ? 1 : 0;
+      if (this.paneGone(k) || this.cr > 0.05) st = 0;
+      if (st === this.dstage[k]) continue;
+      this.dstage[k] = st;
+      let m = this.decal[k];
+      if (st === 0) { if (m) m.visible = false; continue; }
+      const mats = crackMaterials();
+      if (!m) { m = this.decal[k] = new THREE.Mesh(decalGeo, mats.web); m.renderOrder = 3; m.frustumCulled = false; this.body.add(m); }
+      const pn = PANES[k], s = this.seed, big = st === 3;
+      // the hit: the nearest recorded dent to the pane if there is one, otherwise a seeded spot
+      let ox = (hrand(s, 110 + k) - 0.5) * 0.5 * pn.w, oy = (hrand(s, 114 + k) - 0.5) * 0.4 * pn.h;
+      const dl = c.dents;
+      if (dl && dl.length) { let best = 1e9; for (let i = 0; i < dl.length; i++) { const d = dl[i], dd = (d[0] - pn.c[0]) ** 2 + (d[1] - pn.c[1]) ** 2 + (d[2] - pn.c[2]) ** 2; if (dd < best) { best = dd; ox = Math.max(-0.25 * pn.w, Math.min(0.25 * pn.w, k === 0 ? d[1] : d[0] - pn.c[0])); } } }
+      _a.set(pn.n[0], pn.n[1], pn.n[2]).normalize();
+      // the pane's own axes: across it (x along the car for the side windows, y for the windscreen and the rear), up it, and the normal
+      _h.set(k === 0 || k === 3 ? 0 : 1, k === 0 || k === 3 ? 1 : 0, 0); _h.addScaledVector(_a, -_h.dot(_a)).normalize();
+      _by.crossVectors(_a, _h);
+      _q.setFromRotationMatrix(_m4.makeBasis(_h, _by, _a));
+      const sz = big ? 0.7 + 0.2 * hrand(s, 122 + k) : 0.3 + 0.1 * hrand(s, 122 + k);
+      m.material = st === 1 ? mats.chip : mats.web;
+      m.scale.set(pn.w * sz * (k === 1 || k === 2 ? 0.55 : 0.85) * (hrand(s, 126 + k) < 0.5 ? 1 : -1), pn.h * sz * 1.05 * (hrand(s, 130 + k) < 0.5 ? 1 : -1), 1);
+      m.position.set(pn.c[0] + pn.n[0] * 0.015, pn.c[1] + pn.n[1] * 0.015, pn.c[2] + pn.n[2] * 0.015);
+      m.position.addScaledVector(_h, ox).addScaledVector(_by, oy);
+      m.quaternion.copy(_q); m.visible = true;
+      (m.userData.bp || (m.userData.bp = new THREE.Vector3())).copy(m.position);     // its place in the car frame
+      m.userData.on = null;                                                             // (re-placed below)
+    }
+    // a crack rides on its pane: while the panel that carries the pane (the glass, a door, the hatch) hangs loose, swings or tumbles
+    // away, the decal is a child of that panel's pivot group (whose rest is the panel centre, unrotated), so it moves with the glass
+    for (let k = 0; k < 4; k++) {
+      const m = this.decal[k];
+      if (!m || !m.visible) continue;
+      const o = PANE_OWN[k], pv = this.pst[o] !== 0 ? this.piv[o] : null, want = pv || this.body;
+      if (m.userData.on === want) continue;
+      want.add(m);
+      m.position.copy(m.userData.bp);
+      if (pv) m.position.sub(this.C(o));
+      m.userData.on = want;
+    }
+  }
+
+  /** a totalled car (c.totalled, c.crush): ease towards the server's crush, then crush the shell / the boxes, splay the wheels, put the
+   *  lights out. Costs nothing for a car that is not totalled (update() does not call it). */
+  updateWreck(c, dt) {
+    const tg = this.tot ? (c.crush != null ? Math.min(1, Math.max(0, c.crush)) : 1) : 0;
+    this.cr = this.wprimed ? this.cr + (tg - this.cr) * Math.min(1, dt * 5) : tg;
+    this.wprimed = true;
+    if (Math.abs(this.cr - tg) < 0.004) this.cr = tg;
+    const cr = this.cr;
+    if (this.model) {
+      if (!this.cloned) this.clone();
+      this.applyWreck(cr, dt);
+      if (cr > 0.25 && !this.lightsOut) {
+        this.lightsOut = true;
+        const f = this.shell.find((s) => s.name === "headlight"), r = this.shell.find((s) => s.name === "brakelight");
+        for (const sd of [1, -1]) { if (f) this.killLight(f, sd); if (r) this.killLight(r, sd); }
+        this.rebuildAll();
+      }
+      const sc = 1 - 0.2 * cr;
+      for (const o of [this.bay, this.rev && this.rev.mesh]) if (o) o.scale.set(1 - 0.08 * cr, 1, sc);
+    } else this.wreckBox(cr);
+    this.wheelsWreck(cr);
+    if (this.num) this.num.visible = this.pst[ROOF] === 0 && cr < 0.05;
+  }
+
+  /** the GLB shell: vertex = original + dents + crumple + cr * (D + sk * T), the paint darkened by cr * K */
+  applyWreck(cr, dt) {
+    const dc = cr - this.crApplied;
+    if (Math.abs(dc) < 0.002 && !(cr === 0 && this.crApplied !== 0)) return;
+    const sk = this.side, last = Math.abs(cr - this.crApplied) < 0.01, A0 = this.amp[0], A1 = this.amp[1], A2 = this.amp[2];
+    this.rnT += dt;
+    for (const s of this.shell) {
+      const w = wreckData(s.og, s.orig), p = s.g.attributes.position.array, cl = s.g.attributes.color.array, D = w.D, T = w.T, K = w.K, t = s.touched;
+      for (let i = 0, n = K.length; i < n; i++) {
+        const j = 3 * i;
+        p[j] += dc * (D[j] * A0 + sk * T[j]); p[j + 1] += dc * (D[j + 1] * A1 + sk * T[j + 1]); p[j + 2] += dc * (D[j + 2] * A2 + sk * T[j + 2]);
+        const a = K[i], f = (1 - 0.9 * a * cr) / (1 - 0.9 * a * this.crApplied), g = (1 - 0.94 * a * cr) / (1 - 0.94 * a * this.crApplied), b = (1 - 0.97 * a * cr) / (1 - 0.97 * a * this.crApplied);
+        cl[j] *= f; cl[j + 1] *= g; cl[j + 2] *= b;
+        t[i] = 1;
+      }
+      s.g.attributes.position.needsUpdate = true; s.g.attributes.color.needsUpdate = true;
+      if (this.rnT > 0.1 || last) this.renormal(s);
+    }
+    if (this.rnT > 0.1 || last) this.rnT = 0;
+    this.crApplied = cr;
+  }
+
+  /** the box car: its boxes are tipped, shortened, shoved down and darkened by cr */
+  wreckBox(cr) {
+    const g = this.m.group;
+    if (!this.fb) {
+      const ch = g.children.filter((o) => o.isMesh && !this.m.wheels.includes(o));
+      if (ch.length < 14) { this.fb = []; return; }
+      this.fb = ch.slice(0, 14).map((o) => ({ o, p: o.position.clone(), r: o.rotation.clone(), s: o.scale.clone() }));
+      this.fbCol = [ch[0].material.color.clone(), ch[1].material.color.clone()];
+    }
+    const F = this.fb, sk = this.side;
+    if (F.length < 14 || Math.abs(cr - this.crApplied) < 0.002 && !(cr === 0 && this.crApplied !== 0)) return;
+    this.crApplied = cr;
+    const set = (k, px, py, pz, rx, ry, rz, sx, sy, sz) => {
+      const f = F[k], o = f.o;
+      o.position.set(f.p.x + px, f.p.y + py, f.p.z + pz); o.rotation.set(f.r.x + rx, f.r.y + ry, f.r.z + rz); o.scale.set(f.s.x * (1 - sx), f.s.y * (1 - sy), f.s.z * (1 - sz));
+    };
+    const c = cr;
+    set(0, -0.05 * c, 0, -0.06 * c, sk * 0.12 * c, 0.05 * c, sk * 0.06 * c, 0.1 * c, 0, 0.18 * c);              // body
+    set(1, 0, 0, -0.2 * c, sk * 0.1 * c, 0.12 * c, 0, 0.15 * c, 0, 0.55 * c);                                  // cabin
+    set(2, 0, 0, -0.36 * c, sk * 0.3 * c, 0.14 * c, 0, 0.1 * c, 0, 0);                                         // roof
+    set(3, -0.3 * c, 0, 0.06 * c, sk * 0.08 * c, -0.38 * c, 0, 0.25 * c, 0, 0);                                // bonnet
+    set(5, 0, 0, -0.15 * c, sk * 0.7 * c, 0, sk * 0.4 * c, 0, 0, 0);                                           // wing
+    for (const k of [6, 7]) set(k, 0, 0, -0.1 * c, sk * 0.5 * c, 0, 0, 0, 0, 0);
+    set(8, -0.28 * c, sk * 0.15 * c, 0, 0, 0.2 * c, sk * 0.45 * c, 0, 0, 0);                                   // bumper
+    F[4].o.visible = cr < 0.2;
+    for (const k of [9, 10, 11, 12, 13]) F[k].o.visible = cr < 0.4;                                             // lamps smashed
+    for (let k = 0; k < 2; k++) F[k].o.material.color.copy(this.fbCol[k]).multiplyScalar(1 - 0.85 * c);       // scorched
+  }
+
+  /** wheels (after the world has posed them this frame): cambered and toed out as the axles bend; two of them torn off to a bent stub */
+  wheelsWreck(cr) {
+    const W = this.m.wheels, sk = this.side;
+    if (!W) return;
+    if (cr === 0 && !this.wheelsDirty) return;
+    this.wheelsDirty = cr > 0;
+    for (let k = 0; k < W.length && k < 4; k++) {
+      const w = W[k], torn = cr > 0.55 && this.torn[k], spin = w.children[0];
+      if (!w.userData.stub) {
+        const st = new THREE.Mesh(stubGeo, stubMat);
+        st.position.y = Math.sign(w.position.y) * 0.1; st.rotation.z = Math.sign(w.position.y) * 0.45; st.visible = false; w.add(st); w.userData.stub = st;
+      }
+      w.rotation.x = CAMBER[k] * sk * cr;
+      w.rotation.z += TOE[k] * sk * cr;
+      w.position.z -= 0.04 * cr;
+      if (spin) spin.visible = !torn;
+      w.userData.stub.visible = torn;
     }
   }
 
@@ -571,7 +925,7 @@ class CarDamage {
       s.g.attributes.position.array.set(s.orig); s.g.attributes.position.needsUpdate = true;
       s.g.attributes.normal.array.set(s.onorm); s.g.attributes.normal.needsUpdate = true;
       s.g.attributes.color.array.set(s.ocol); s.g.attributes.color.needsUpdate = true;
-      s.dsp.fill(0); s.touched.fill(0);
+      s.dsp.fill(0); s.touched.fill(0); if (s.cr) s.cr.fill(0);
       s.deadSide[0] = s.deadSide[1] = 0;
     }
     for (const h of this.hang) { h.parent?.remove(h); h.geometry.dispose(); h.material.dispose(); }
@@ -579,6 +933,8 @@ class CarDamage {
     if (this.glassMat) this.glassMat.color.copy(this.glassCol);
     this.state = { hl: [false, false], bl: [false, false], hang: [false, false, false, false], glass: false };
     this.applied = [];
+    this.crApplied = 0; this.lightsOut = false;     // (the wreck too: updateWreck puts it back)
+    this.hvApplied = 0;                    // (the hood's crumple went with the positions: updateParts puts it back)
     this.zone = { fl: 0, fr: 0, rl: 0, rr: 0, glass: 0 };
     // repaired: the panels come back too (unless the server still reports parts as broken: then c.parts is the truth)
     if (!this.anyParts) { this.pst.fill(0); this.val.fill(0); for (let p = 1; p < NP; p++) this.endFlight(p); }
@@ -604,6 +960,7 @@ class CarDamage {
     let rate = dmg > 0.7 ? 10 + 40 * Math.min(1, (dmg - 0.7) / 0.4) : 0;
     const eng = this.eng;                                  // c.parts.engine: smoke from a hurt engine even when the car's total damage is low
     if (eng > 0.4) rate = Math.max(rate, 8 + 50 * Math.min(1, (eng - 0.4) / 0.5));
+    if (this.cr > 0.2) rate = Math.max(rate, 30 + 25 * this.cr);                  // a totalled car smoulders
     if (!this.smoke) {
       if (rate <= 0) return;
       const N = 36, geo = new THREE.BufferGeometry();

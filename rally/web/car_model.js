@@ -5,6 +5,9 @@
 // "brakelight" (glows under braking), plus trim, glass, headlight, interior, tyre, rim, metal.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { restAttrs } from "./livery_fx.js";
+import { applyParts, kitKey } from "./parts.js";
+import { applyRims, rimKey } from "./rims.js";
 
 const WHEELS = ["wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR"];
 let template = null;
@@ -45,6 +48,7 @@ function prepare(scene) {
     const ms = Array.isArray(o.material) ? o.material : [o.material];
     for (const m of ms) if (!seen.has(m)) { seen.add(m); tune(m); }
   });
+  restAttrs(body);          // undeformed position/normal for the livery decals (livery_fx.js), before damage.js clones anything
   return {
     body,
     wheels: wheels.map((w) => ({ hub: w.position.clone(), spin: w.children[0] })),
@@ -52,8 +56,10 @@ function prepare(scene) {
 }
 
 /** A new car: { group, wheels: [FL, FR, RL, RR], spin, brake }. Call only after loadRallyCar() resolved.
- *  color: CSS colour string such as "#ff2d55". Geometry is shared; materials are cloned per car. */
-export function makeModelCar(color) {
+ *  color: CSS colour string such as "#ff2d55". Geometry is shared; materials are cloned per car.
+ *  parts: the player's customisation ({bumper_f, wing, ..., rim, rimc, tyre}, see parts.js / rims.js; null = stock). The kit is built into
+ *  the shell right here, before attachDamage(m) sees it, so the damage system treats the new parts like the stock panels. */
+export function makeModelCar(color, parts = null) {
   if (!template) throw new Error("makeModelCar() before loadRallyCar() resolved");
   const clones = new Map();
   const cloneMat = (m) => {
@@ -79,7 +85,9 @@ export function makeModelCar(color) {
   // every material of this car (body and wheels) - the game sets group.children[0].material.opacity.
   const body = new THREE.Group();
   body.name = "body";
-  const shell = adopt(template.body.clone(), true);
+  const shellRaw = template.body.clone();
+  applyParts(shellRaw, parts);          // the template's own materials: adopt() below clones them with everything else
+  const shell = adopt(shellRaw, true);
   shell.position.set(0, 0, 0);
   body.add(shell);
   group.add(body);
@@ -91,6 +99,7 @@ export function makeModelCar(color) {
     const spin = adopt(t.spin.clone(), true);
     spin.position.set(0, 0, 0);
     spin.rotation.set(0, 0, 0);
+    applyRims(spin, k % 2 === 0 ? 1 : -1, parts);       // rim style / colour / tyre band (the spin group itself stays children[0])
     w.add(spin);            // children[0]: rotation.y spins it about the axle (local Y)
     group.add(w);
     return w;
@@ -136,5 +145,5 @@ export function makeModelCar(color) {
   };
 
   // disposeMats: the car is leaving the scene (its materials are its own clones; the geometry is everyone's)
-  return { group, wheels, spin: 0, brake, fadeAdd, disposeMats: () => { for (const c of clones.values()) c.dispose(); } };
+  return { group, wheels, spin: 0, brake, fadeAdd, partsKey: kitKey(parts) + "#" + rimKey(parts), disposeMats: () => { for (const c of clones.values()) c.dispose(); } };
 }

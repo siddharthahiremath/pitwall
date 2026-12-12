@@ -17,25 +17,34 @@ import zlib
 
 G = 9.81
 # component health, each 0 (fine) .. 1 (wrecked). Engine, transmission and steering are the vital three: the car drives
-# on while any of them has something left, and is only towed when all three are completely wrecked (see RallyCar.hurt).
+# on while any of them has something left, and is only towed when all three are completely wrecked, or when the engine is
+# the first of the three to go (a blown engine on an otherwise sound car: see RallyCar.wrecked). The engine is tough (every
+# hit and every bit of heat counts ENGINE_TOUGH of its size); the gearbox and diff sit low on the floor pan and take the
+# knocks from underneath (UNDER_TRANS).
 PARTS = ("engine", "transmission", "steering", "radiator", "brakes",
          "susp_fl", "susp_fr", "susp_rl", "susp_rr", "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr",
          "hood", "bumper_f", "bumper_r", "door_l", "door_r", "fender_l", "fender_r", "quarter_l", "quarter_r", "trunk", "roof", "glass",
          "wing")
 PANELS = ("hood", "bumper_f", "bumper_r", "door_l", "door_r", "fender_l", "fender_r", "quarter_l", "quarter_r", "trunk", "roof", "glass", "wing")
 BODY = PANELS[:-1]
-# a body panel at 1.0 has come off the car: (debris kind, body-frame point it drops from)
-PANEL_DROP = {"hood": ("panel", (1.3, 0.0, 0.5)), "bumper_f": ("bumper", (2.0, 0.0, -0.1)), "bumper_r": ("bumper", (-2.0, 0.0, -0.1)),
+# a body panel at 1.0 has come off the car: (debris kind, body-frame point it drops from). The hood is not in the list: it
+# never comes off, it only crumples (1.0 = fully crumpled, still on the car; from HOOD_AJAR it sits ajar and shows the engine
+# bay, which is also what leaves the radiator and engine more exposed to a frontal hit). The roof is dropped only by a real blow.
+PANEL_DROP = {"bumper_f": ("bumper", (2.0, 0.0, -0.1)), "bumper_r": ("bumper", (-2.0, 0.0, -0.1)),
               "door_l": ("panel", (0.0, 0.9, 0.2)), "door_r": ("panel", (0.0, -0.9, 0.2)), "fender_l": ("panel", (1.4, 0.85, 0.1)),
               "fender_r": ("panel", (1.4, -0.85, 0.1)), "quarter_l": ("panel", (-1.3, 0.85, 0.2)), "quarter_r": ("panel", (-1.3, -0.85, 0.2)),
               "trunk": ("panel", (-1.4, 0.0, 0.5)), "roof": ("panel", (0.0, 0.0, 0.75)), "glass": ("glass", (0.5, 0.0, 0.65)),
               "wing": ("wing", (-1.9, 0.0, 0.7))}
+HOOD_AJAR = 0.85                                         # a hood this crumpled sits ajar: the radiator and engine are open to the front
+HOOD_TOP, HOOD_NOSE = 0.6, 0.5                            # a hood takes much less than the fenders: a frontal hit (by height on the nose) and a roll onto it
 PANEL_SCALE = 1.6                                         # panels are cheap: they come off sooner than the mechanics break
 # ... but not at a tap. A knock below PANEL_FIRM (a tree at about 7 m/s on the bumper) only dents: it counts for less the
 # lighter it is (down to PANEL_LIGHT of its size), so it takes a moderate blow or two, or a lot of light ones, to get a
 # panel off. And the slightest touches (below PANEL_TAP: debris under the wheels, a brush with a bank) never knock one
 # off: they leave it hanging at PANEL_LOOSE until something real hits it.
 PANEL_FIRM, PANEL_LIGHT, PANEL_TAP, PANEL_LOOSE = 0.12, 0.4, 0.03, 0.94
+ENGINE_TOUGH = 0.6           # the engine takes this share of what would hurt it (a block is far tougher than sheet metal)
+UNDER_TRANS = 0.35           # a hit on the underside (bz below the floor) sends this share of it to the gearbox and diff
 LAND_SCALE, GROUND_SCALE, DEBRIS_SCALE = 3.0, 1.5, 2.0   # how a hit's size counts per kind (landings are many, small hits)
 RP = {
     "mass": 1230.0, "g": G,
@@ -196,9 +205,13 @@ class RallyCar:
         """service: every component back to new"""
         self.parts = {k: 0.0 for k in PARTS}
         self.hit_total = 0.0         # raw size of every hit so far (the debris code watches it jump)
+        self.totalled, self.crush, self._keep = False, 0.0, ()
         self.steer_dir = 1.0         # the side a hurt steering pulls to (+1 left)
         self._mis = 0.0              # misfire timer
         self.fallen = []             # panels that came off since the sim last looked
+        self.engine_first = False    # the engine blew while the gearbox and steering still had something left: wrecked
+        self.totalled = False        # went over a cliff: every part is wrecked (total_step builds it up over the fall)
+        self.crush = 0.0             # 0..1: how far the wreck has built up (the viewer crushes the shell by it)
         if not hasattr(self, "_rng"):
             self._rng = random.Random(zlib.crc32(str(self.id).encode()))
 
@@ -224,17 +237,57 @@ class RallyCar:
 
     @property
     def wrecked(self):
-        """engine, transmission and steering all completely wrecked: the only thing that gets a car towed"""
+        """engine, transmission and steering all completely wrecked, or the engine blown before either of the other two:
+        the only damage that gets a car towed"""
         p = self.parts
-        return p["engine"] >= 1.0 and p["transmission"] >= 1.0 and p["steering"] >= 1.0
+        return p["engine"] >= 1.0 and (getattr(self, "engine_first", False) or p["transmission"] >= 1.0 and p["steering"] >= 1.0)
 
     def _add(self, name, v):
         p = self.parts
         old = p[name]
+        if name == "engine" and not self.totalled:
+            v *= ENGINE_TOUGH
         n = old + v
         p[name] = 1.0 if n > 1.0 else n
+        if name == "engine" and p[name] >= 1.0 and old < 1.0 and not self.totalled and p["transmission"] < 1.0 and p["steering"] < 1.0:
+            self.engine_first = True
         if p[name] >= 1.0 and old < 1.0 and name in PANEL_DROP:
             self.fallen.append(name)                 # the sim drops a piece of debris for it (RallySim.drop_panels)
+
+    TOTAL_RAMP = 2.2                                          # s the wreck of a cliff fall builds up in (about the fall)
+    TOTAL_STAY = ("hood", "roof", "quarter_l", "quarter_r")   # these stay on, crushed (the hood at 1.0, the others at 0.99: attached);
+    TOTAL_KEEP = 0.99                                         # ... one door and one front fender stay too (total() picks which side)
+
+    def total(self):
+        """a fall off a cliff: the car is totalled. total_step() builds the wreck up over the next TOTAL_RAMP seconds (so the
+        viewer sees it happen during the tumble) and then every component is at 1.0"""
+        if not self.totalled:
+            self.totalled = True
+            sd = self._rng.random() < 0.5                      # the side whose door stays (the other side's fender stays)
+            self._keep = ("door_l" if sd else "door_r", "fender_r" if sd else "fender_l")
+
+    def total_step(self, dt):
+        """advance a totalled car's wreck: every component rises with `crush`, the panels loosen and fall off one by one (each
+        leaves a piece of debris as usual); the hood, roof, quarters and one door and fender are crushed but stay on"""
+        if not self.totalled or self.crush >= 1.0:
+            return
+        k = self.crush = min(1.0, self.crush + dt / self.TOTAL_RAMP)
+        p = self.parts
+        stay = self.TOTAL_STAY + self._keep
+        drop = [n for n in PANELS if n in PANEL_DROP and n not in stay]
+        for name in PARTS:
+            if name in stay:
+                p[name] = max(p[name], k if name == "hood" else min(self.TOTAL_KEEP, k * self.TOTAL_KEEP))   # crushed, still attached
+            elif name in PANEL_DROP:
+                i = drop.index(name)
+                if k >= 1.0 or k >= 0.3 + 0.7 * (i + 1) / len(drop) - 0.05:
+                    self._add(name, 1.0)                           # it comes off (if it is not off yet)
+                else:
+                    p[name] = max(p[name], min(0.9, k))            # hanging loose until then
+            elif k >= 1.0:
+                p[name] = 1.0
+            else:
+                p[name] = max(p[name], k)
 
     def _panel(self, name, v):
         """a body panel takes a knock of size v: light knocks dent it, a moderate blow (or enough light ones) takes it off"""
@@ -250,7 +303,7 @@ class RallyCar:
     def hurt(self, bx, by, bz, amt, kind="impact"):
         """spread a hit of size amt (the old damage number) over the components by where it lands (body frame: x forward,
         y left, z up) and what it was: impact (a tree, car, obstacle), land (hard landing), ground (the body hitting the
-        ground: rollovers), debris, generic (everywhere a bit). A missing hood or front bumper exposes the radiator and engine."""
+        ground: rollovers), debris, generic (everywhere a bit). A badly crumpled hood or a missing front bumper exposes the radiator and engine."""
         if not amt > 0.0 or amt == float("inf"):         # (also turns away a NaN)
             return
         self.hit_total += amt
@@ -273,8 +326,9 @@ class RallyCar:
                 a0("susp_" + q, amt * 1.1)
                 a0("wheel_" + q, amt * 0.3)
             a0("brakes", amt * 0.1)
-            if amt > 0.1:                                 # a big one: the mounts and the gearbox take it
-                a0("transmission", amt * 0.4)
+            a0("transmission", amt * 0.08)                # the floor pan bottoms out: the gearbox and diff feel every one
+            if amt > 0.08:                                # a big one: the mounts and the gearbox take it
+                a0("transmission", amt * 0.5)
                 a0("engine", amt * 0.3)
             return
         if kind == "ground":
@@ -282,7 +336,7 @@ class RallyCar:
             if bz > 0.15:                                 # the roof: a rollover
                 pa("roof", amt * 1.0)
                 pa("glass", amt * 1.2)
-                pa("hood", amt * 0.3 * fr)
+                pa("hood", amt * 0.3 * fr)                    # (a roll onto the nose)
                 pa("trunk", amt * 0.3 * rr)
                 pa("wing", amt * 0.9)
                 pa("door_" + sx, amt * 0.3 * sd)
@@ -290,24 +344,30 @@ class RallyCar:
                 pa("bumper_f", amt * 1.1 * fr)
                 pa("bumper_r", amt * 1.1 * rr)
                 self._side(pa, sx, bx, amt * 1.1 * sd)
-                if bz < 0.0:
-                    a0("transmission", amt * 0.15 * (0.4 + rr))
+                if bz < 0.0:                              # the floor pan: the gearbox and diff hang lowest
+                    a0("transmission", amt * 0.3 * (0.5 + rr))
                     a0("radiator", amt * 0.15 * fr)
                 a0("susp_%s%s" % ("f" if f >= 0 else "r", sx), amt * 0.25 * sd)
                 pa("wing", amt * 0.8 * rr)
             return
         if kind == "debris":
             amt *= DEBRIS_SCALE
+        if bz < -0.1:                                     # from underneath (a rock, a stump, debris under the car)
+            a0("transmission", amt * UNDER_TRANS * (1.0 - 0.5 * fr))
         if fr + rr + sd < 0.15:                           # the middle of the car, no particular side
-            for z in ("hood", "trunk", "door_l", "door_r", "roof"):
+            for z in ("trunk", "door_l", "door_r", "roof"):
                 pa(z, amt * 0.3)
+            pa("hood", amt * 0.1)
             return
-        ex = 1.0 + 0.5 * (pp["hood"] >= 1.0) + 0.3 * (pp["bumper_f"] >= 1.0)    # a missing hood or bumper leaves the front open
+        ex = 1.0 + 0.5 * (pp["hood"] >= HOOD_AJAR) + 0.3 * (pp["bumper_f"] >= 1.0)    # a badly crumpled hood or a missing bumper leaves the front open
         pa("bumper_f", amt * 1.2 * fr)
         pa("bumper_r", amt * 1.2 * rr)
         self._side(pa, sx, bx, amt * 1.1 * sd)
         if fr > 0.0:                                      # the nose: radiator first, then engine and steering
-            pa("hood", amt * 0.7 * fr)
+            # the hood only takes a square-on hit (a corner goes to that side's fender and the bumper, see _side), and then
+            # far less than the fenders get; a hit high on the nose (something landing on it) counts for more than the grille
+            top = max(0.0, min(1.0, (bz - 0.15) / 0.3))
+            pa("hood", amt * fr * (1.0 - sd) ** 2 * (HOOD_TOP * top + HOOD_NOSE * (1.0 - top)))
             pa("glass", amt * 0.2 * fr)
             a0("radiator", amt * 1.0 * fr * ex)
             a0("engine", amt * 0.5 * fr * ex)
@@ -325,7 +385,7 @@ class RallyCar:
         if rr > 0.0:                                      # the tail: gearbox and diff, the wing, the rear axle
             pa("trunk", amt * 0.7 * rr)
             pa("glass", amt * 0.2 * rr)
-            a0("transmission", amt * 0.65 * rr)
+            a0("transmission", amt * 0.75 * rr)
             pa("wing", amt * 1.0 * rr)
             a0("susp_rl", amt * 0.4 * rr)
             a0("susp_rr", amt * 0.4 * rr)

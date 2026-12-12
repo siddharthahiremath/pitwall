@@ -1,0 +1,84 @@
+/* PITWALL Rally: the livery designer (livery.html). Same top bar, glass panels and tokens as the live view. */
+.lv #stage { background: radial-gradient(ellipse at 50% 38%, #1a2230 0, #0b0e13 70%); cursor: grab; }
+.lv #stage canvas { cursor: grab; }
+.lv #stage canvas.lv--drag { cursor: grabbing; }
+.lv #stage canvas.lv--hit { cursor: move; }
+.lv__ov { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; overflow: visible; }
+.lv__ov .lv__outline { fill: rgba(255, 159, 10, .10); stroke: var(--rally); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.lv__ov .lv__stem { stroke: var(--rally); stroke-width: 2; }
+.lv__ov .lv__grip { fill: #fff; stroke: var(--rally); stroke-width: 2.5; pointer-events: auto; cursor: nwse-resize; touch-action: none; }
+.lv__ov .lv__grip--rot { cursor: grab; fill: var(--rally); stroke: #fff; }
+.lv__ov .lv__grip:hover { filter: brightness(1.15); }
+.lv__ov.lv--away { opacity: .45; }
+
+#view.lv__ui { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+.lv__ui > * { pointer-events: auto; }
+.lv__side { position: absolute; top: 72px; width: 292px; max-height: calc(100dvh - 72px - 84px); overflow: auto; padding: var(--s-3) var(--s-4) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); scrollbar-width: thin; }
+.lv__layers { left: max(24px, env(safe-area-inset-left, 0px)); }
+.lv__props { right: max(24px, env(safe-area-inset-right, 0px)); }
+.lv__h { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.lv__h h2 { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-bold); letter-spacing: var(--label-track); text-transform: uppercase; }
+.lv__note { margin: 0; padding: 8px 10px; border-radius: var(--r-3); background: color-mix(in srgb, var(--caution) 14%, transparent); color: var(--text); font-size: var(--fs-13); }
+.lv__note button { background: none; border: 0; padding: 0; color: var(--caution); font: inherit; font-weight: var(--fw-bold); cursor: pointer; text-decoration: underline; }
+.lv__drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: var(--s-3); border: 1px dashed var(--line-3); border-radius: var(--r-3); text-align: center; }
+.lv__drop small { color: var(--text-3); font-size: var(--fs-12); }
+.lv__drop.is-over { border-color: var(--rally); background: color-mix(in srgb, var(--rally) 10%, transparent); }
+.lv__list { display: flex; flex-direction: column; gap: 4px; min-height: 8px; }
+.lv__item { display: grid; grid-template-columns: 40px 1fr auto; gap: 10px; align-items: center; padding: 5px 8px 5px 5px; border-radius: var(--r-3); border: 1px solid transparent; background: rgba(255, 255, 255, .04); cursor: pointer; text-align: left; color: var(--text); font: inherit; }
+.lv__item:hover { background: var(--hover); }
+.lv__item[aria-selected="true"] { border-color: var(--rally); background: color-mix(in srgb, var(--rally) 14%, transparent); }
+.lv__item img { width: 40px; height: 40px; object-fit: contain; border-radius: var(--r-2); background: repeating-conic-gradient(#2a303c 0 25%, #1c212c 0 50%) 0 0 / 12px 12px; }
+.lv__item b { font-size: var(--fs-14); font-weight: var(--fw-semi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.lv__item small { color: var(--text-3); font-size: var(--fs-12); }
+.lv__item .tag { font-size: var(--fs-12); color: var(--text-2); }
+.lv__row2 { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.lv__row2 .btn { flex: 1; padding: 0 var(--s-2); }
+.lv__tip { color: var(--text-3); font-size: var(--fs-12); line-height: 1.4; }
+.lv__f { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; font-size: var(--fs-13); color: var(--text-2); }
+.lv__f output { color: var(--text); font-weight: var(--fw-semi); font-variant-numeric: tabular-nums; }
+.lv__f input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--rally); height: 24px; margin: 0; }
+.lv__chk { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-14); }
+.lv__chk label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.lv__chk input { accent-color: var(--rally); width: 16px; height: 16px; }
+
+.lv__views { position: absolute; left: max(24px, env(safe-area-inset-left, 0px)); bottom: 28px; }
+.lv__views > button { font: inherit; }
+.lv__paint { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--text-2); font-size: var(--fs-14); cursor: pointer; }
+.lv__paint input { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line-3); border-radius: 50%; background: none; cursor: pointer; }
+.lv__bar { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); max-width: calc(100vw - 32px); }
+.lv__status { color: var(--text-2); font-size: var(--fs-13); padding: 0 var(--s-2); max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lv__status.ok { color: var(--good); }
+.lv__status.warn { color: var(--caution); }
+.lv__admin { position: absolute; right: max(24px, env(safe-area-inset-right, 0px)); bottom: 28px; display: flex; align-items: flex-end; gap: var(--s-2); padding: var(--s-3); }
+.lv__admin .input { height: 32px; width: 150px; }
+.lv__dropveil { position: absolute; inset: 0; background: rgba(9, 11, 15, .55); display: grid; place-items: center; font-size: var(--fs-24); font-weight: var(--fw-bold); border: 3px dashed var(--rally); margin: 12px; border-radius: var(--r-4); }
+.lv__dropveil[hidden] { display: none; }
+
+@media (max-width: 860px) {
+  .lv__side { width: min(260px, 44vw); top: 64px; max-height: calc(100dvh - 64px - 150px); padding: var(--s-2) var(--s-3) var(--s-3); }
+  .lv__layers { left: 8px; }
+  .lv__props { right: 8px; }
+  .lv__views { left: 8px; bottom: 76px; max-width: calc(100vw - 16px); overflow-x: auto; }
+  .lv__bar { bottom: 12px; }
+  .lv__tip { display: none; }
+  .lv__admin { right: 8px; bottom: 140px; }
+}
+
+/* tabs and the parts / wheels pickers */
+.lv__tabs { display: flex; gap: 2px; padding: 3px; border-radius: var(--r-3); background: rgba(255, 255, 255, .05); }
+.lv__tabs > button { flex: 1; padding: 6px 4px; border: 0; border-radius: var(--r-2); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-13); font-weight: var(--fw-semi); cursor: pointer; }
+.lv__tabs > button:hover { color: var(--text); }
+.lv__tabs > button[aria-selected="true"] { background: color-mix(in srgb, var(--rally) 22%, transparent); color: var(--text); }
+.lv__tab { display: flex; flex-direction: column; gap: var(--s-3); }
+.lv__tab[hidden] { display: none; }
+.lv__grp { display: flex; flex-direction: column; gap: 5px; }
+.lv__grp > b { font-size: var(--fs-12); font-weight: var(--fw-semi); color: var(--text-2); letter-spacing: var(--label-track); text-transform: uppercase; }
+.lv__opts { display: flex; flex-wrap: wrap; gap: 4px; }
+.lv__opt { padding: 5px 9px; border-radius: var(--r-2); border: 1px solid var(--line-3); background: rgba(255, 255, 255, .04); color: var(--text); font: inherit; font-size: var(--fs-13); cursor: pointer; }
+.lv__opt:hover { background: var(--hover); }
+.lv__opt[aria-pressed="true"] { border-color: var(--rally); background: color-mix(in srgb, var(--rally) 16%, transparent); }
+.lv__swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lv__sw { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line-3); padding: 0; cursor: pointer; }
+.lv__sw[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 2px var(--rally); }
+.lv__swatches input[type=color] { width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-3); border-radius: 50%; background: none; cursor: pointer; }
+.lv__nomodel { margin: 0; padding: 8px 10px; border-radius: var(--r-3); background: rgba(255, 255, 255, .05); color: var(--text-2); font-size: var(--fs-13); }

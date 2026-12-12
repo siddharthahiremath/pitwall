@@ -890,6 +890,65 @@ def test_mountain_has_cliffs_and_a_fall_is_a_dnf():
     assert any("went over the edge" in ev["text"] for ev in sim.events)
 
 
+def _cliff_sim():
+    sim = RallySim(None, demo=True, seed=5, field=0, save=False)
+    sim.rules.update(stages_per_event=1, laps=2, countdown_s=1.0, service_s=0.1, tyre_zone_s=0.1, stage_results_s=0.1)
+    drv = Drivers()
+    sim.drivers = drv
+    sim.add_team("t0")
+    drv.set_team(sim, "t0", TEMPLATE, house=True)
+    sim.new_event()
+    sim.event["stages"][0]["theme"] = "mountain"
+    sim.begin_service()
+    e = next(iter(sim.entries.values()))
+    for _ in range(20 * 60):
+        sim.tick()
+        if e.status == "running":
+            break
+    return sim, e
+
+
+def test_a_cliff_fall_totals_the_car_but_a_short_slide_off_the_road_does_not():
+    from rally.car import PARTS, PANEL_DROP
+    # an ordinary off: a few metres out on flat ground beside the road (no drop there) is nobody's wreck
+    sim, e = _cliff_sim()
+    st = sim.stage
+    i = next(q for q in range(60, st.n - 60, 5) if all(st.drop_at(q + d, 0.0, st.HW[q] + 2.5) < 1.0 and st.drop_at(q + d, 0.0, -(st.HW[q] + 2.5)) < 1.0 for d in range(-10, 11)))
+    e.car.place(st, i * 2.0, st.HW[i] + 2.5, 0.0)
+    for _ in range(40):
+        sim.tick()
+    assert not e.car.totalled and e.wreck_t is None and max(e.car.parts.values()) < 1.0
+    # over a cliff: the car falls (it is not frozen in mid-air), the wreck builds up during the fall, then it is towed totalled
+    sim, e = _cliff_sim()
+    st = sim.stage
+    d = st.drops[0]
+    i = int((d["s0"] + d["s1"]) / 2 / 2.0)
+    side = 1 if d["left"] else -1
+    c = e.car
+    c.place(st, i * 2.0, side * (st.HW[i] + 9.0), 0.0)
+    n0, z0, crush = len(sim.debris), c.pz, []
+    for _ in range(20 * 3):
+        sim.tick()
+        crush.append(c.crush)
+        if e.wreck_t is not None and e.wreck_why == "went over the edge" and c.crush >= 1.0:
+            break
+    assert c.totalled and c.crush == 1.0 and c.pz < z0 - 5.0
+    assert crush[0] < crush[-1] and any(0.0 < k < 1.0 for k in crush)       # progressive, not a pop
+    assert all(c.parts[k] >= 0.99 for k in PARTS) and c.parts["hood"] == 1.0 and c.parts["roof"] >= 0.99
+    gone = [k for k in PANEL_DROP if c.parts[k] >= 1.0]
+    assert {"bumper_f", "bumper_r", "glass", "wing", "trunk"} <= set(gone) and len(sim.debris) > n0
+    assert sum(1 for ev in sim.events if ev["kind"] == "panel") <= len(PANEL_DROP)            # one piece per panel, as ever
+    snap = sim.snapshot()["cars"][0]
+    assert snap["totalled"] is True and snap["crush"] == 1.0 and snap["parts"]["engine"] == 1.0
+    assert sim.car_record(e)["totalled"] is True
+    # the tow and the service go on as for any wreck: a fixed repair time, then everything is new
+    for _ in range(int(20 * sim.rules["tow_delay_s"]) + 5):
+        sim.tick()
+    assert e.status == "repair" and e.reason == "went over the edge" and c.totalled and e.repair_until > sim.clock
+    sim.rejoin(e, sim.clock)
+    assert not c.totalled and c.crush == 0.0 and all(v == 0.0 for v in c.parts.values())
+
+
 # ---------------------------------------------------------------- obstacles and debris
 def _obstacle_stages():
     return [Stage(seed, theme=th, length=1700) for seed in (3, 11) for th in ("forest", "mountain", "mud")]
@@ -1274,16 +1333,21 @@ def test_hits_land_on_the_components_where_they_hit():
     assert p["transmission"] > 0 and p["wing"] > p["transmission"] and p["bumper_r"] > 0 and p["trunk"] > 0
     assert p["engine"] == 0 and p["radiator"] == 0 and p["steering"] == 0
     p = hurt(0.0, 0.0, -0.4, 0.02, "land")                    # a small landing: suspension and wheels only
-    assert all(p["susp_" + q] > 0 for q in ("fl", "fr", "rl", "rr")) and p["engine"] == 0 and p["transmission"] == 0
+    assert all(p["susp_" + q] > 0 for q in ("fl", "fr", "rl", "rr")) and p["engine"] == 0
+    assert 0 < p["transmission"] < 0.2 * p["susp_fl"]           # the floor pan bottoms out: a little on the gearbox/diff
     p = hurt(0.0, 0.0, -0.4, 0.2, "land")                     # a big one reaches the mounts and the gearbox
     assert p["engine"] > 0 and p["transmission"] > 0
     p = hurt(0.0, 0.0, 0.6, 0.2, "ground")                    # a rollover: body and wing
     assert p["wing"] > 0 and p["roof"] > 0 and p["glass"] > 0
     c = RallyCar(1, "t", 1)
     for _ in range(40):
-        c.hurt(2.0, 0.0, 0.0, 0.5)
+        c.hurt(-2.0, 0.0, 0.0, 0.5)
     assert max(c.parts.values()) == 1.0 and all(0.0 <= v <= 1.0 for v in c.parts.values())
-    assert 0 < c.damage < 1.0 and not c.wrecked                # the overall figure is derived; one end of the car is not a wreck
+    assert 0 < c.damage < 1.0 and not c.wrecked                # the overall figure is derived; a smashed tail is not a wreck
+    c = RallyCar(1, "t", 1)
+    for _ in range(40):
+        c.hurt(2.0, 0.0, 0.0, 0.5)
+    assert c.engine_first and c.wrecked                        # ... but a nose smashed until the engine blows first is
 
 
 def _drive_car(parts, secs=8.0, steer=0.0):
@@ -1403,12 +1467,53 @@ def test_a_panel_at_full_damage_falls_off_and_drops_debris():
     sim.drop_panels(e)
     assert c.fallen == [] and len(sim.debris) > n0
     assert sim.debris[-1]["kind"] in ("bumper", "panel") and set(PANELS) <= set(c.parts)
-    # with the hood gone the engine and radiator take more of the same hit
+    # with the hood badly crumpled (ajar) the engine and radiator take more of the same hit
     a, b = RallyCar(3, "t", 3), RallyCar(4, "t", 4)
     b.parts["hood"] = 1.0
     a.hurt(2.0, 0.0, 0.0, 0.1)
     b.hurt(2.0, 0.0, 0.0, 0.1)
     assert b.parts["engine"] > a.parts["engine"] and b.parts["radiator"] > a.parts["radiator"]
+
+
+def test_the_hood_only_crumples_and_the_fenders_take_the_beating():
+    from rally.car import PANEL_DROP
+    assert "hood" not in PANEL_DROP and "fender_l" in PANEL_DROP and "fender_r" in PANEL_DROP
+    # however hard it is hit (square-on, landed on, rolled onto) the hood goes to 1.0 = fully crumpled and never drops a piece
+    c = RallyCar(1, "t", 1)
+    for _ in range(80):
+        c.hurt(2.0, 0.0, 0.0, 0.5)
+        c.hurt(1.2, 0.0, 0.5, 0.5)
+        c.hurt(1.2, 0.0, 0.6, 0.5, "ground")
+    assert c.parts["hood"] == 1.0 and "hood" not in c.fallen and "bumper_f" in c.fallen
+    sim, e = _sim_with_car()
+    e.status = "running"
+    e.car.place(sim.stage, 300.0, 0.0, 20.0)
+    e.car.parts["hood"] = 0.99
+    e.car.hurt(2.0, 0.0, 0.0, 0.5)
+    assert e.car.parts["hood"] == 1.0 and "hood" not in e.car.fallen
+    sim.drop_panels(e)
+    assert e.car.fallen == [] and not any("hood" in ev["text"] for ev in sim.events if ev["kind"] == "panel")
+    # a front corner and a flank go to that side's fender (and the bumper), not to the hood
+    a = RallyCar(2, "t", 2)
+    a.hurt(1.9, 0.85, 0.1, 0.2)
+    assert a.parts["fender_l"] > 0 and a.parts["bumper_f"] > 0 and a.parts["hood"] == 0.0 and a.parts["fender_r"] == 0.0
+    b = RallyCar(3, "t", 3)
+    b.hurt(1.2, -0.9, 0.1, 0.2)
+    assert b.parts["fender_r"] > 0 and b.parts["hood"] == 0.0 and b.parts["fender_l"] == 0.0
+    # only a square-on hit reaches the hood, and then the fenders stay untouched
+    s = RallyCar(4, "t", 4)
+    s.hurt(2.0, 0.0, 0.0, 0.2)
+    assert s.parts["hood"] > 0 and s.parts["fender_l"] == 0.0 and s.parts["fender_r"] == 0.0
+    # over a mix of front hits the fenders end up far worse than the hood, and they can come off
+    m = RallyCar(5, "t", 5)
+    for k in range(3):
+        for by in (0.0, 0.5, 0.85, -0.5, -0.85):
+            m.hurt(1.9, by, 0.1, 0.12)
+    assert 0.0 < m.parts["hood"] < 0.5 * (m.parts["fender_l"] + m.parts["fender_r"])
+    for k in range(6):
+        for by in (0.9, -0.9):
+            m.hurt(1.9, by, 0.1, 0.2)
+    assert "fender_l" in m.fallen and "fender_r" in m.fallen and "hood" not in m.fallen
 
 
 def _pit_out_run(slot, blocker=False):

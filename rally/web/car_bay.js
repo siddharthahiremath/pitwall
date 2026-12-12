@@ -137,7 +137,7 @@ export function buildBay() {
 /** what is behind the other panels, as index ranges ("groups") of one geometry */
 export function buildReveals() {
   const b = new Builder();
-  // radiator, fan and the front crossmember: visible with the front bumper OR the hood gone
+  // radiator, fan and the front crossmember: visible with the front bumper gone OR the hood ajar (badly crumpled: the hood never comes off)
   b.group("radiator");
   b.box(1.70, 1.76, -0.46, 0.46, -0.30, 0.10, 0x1b1d20);
   for (let k = 0; k < 6; k++) b.box(1.76, 1.775, -0.44, 0.44, -0.27 + 0.065 * k, -0.255 + 0.065 * k, 0x6a6f75);
