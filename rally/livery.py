@@ -56,6 +56,8 @@ PART_OPTIONS = {
     "roof": ("none", "scoop", "vent", "pod", "rack"),
     "mudflaps": ("none", "flaps", "wide"),
     "exhaust": ("none", "single", "dual", "quad"),
+    "headlights": ("stock", "twin", "led", "proj", "taped"),
+    "taillights": ("stock", "bar", "round", "blades", "smoked"),
     "rim": ("stock", "multi", "five", "split", "rally", "turbo"),
     "tyre": ("stock", "red", "yellow", "white"),
 }

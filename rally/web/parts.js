@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { ensureRest } from "./livery_fx.js";
 import { classify, PID } from "./panels.js";
+import { lampGeo } from "./lamps.js";
 import { soup, box, rbox, rrect, cyl, tube, bar, sweep, smooth, foil, revolve, bolt, finish, frame, loft, prismX, prismY, prismZ, arc, mirror, toGeometry, CHROME, LENS } from "./partgeo.js";
 
 /** the options: key -> [label, [[id, label], ...]]. The first id of each is stock. rally/livery.py has the same lists. */
@@ -25,6 +26,8 @@ export const CATALOG = {
   roof: ["Roof", [["none", "Plain"], ["scoop", "Air scoop"], ["vent", "Vent hatch"], ["pod", "Light pod"], ["rack", "Roof rack"]]],
   mudflaps: ["Mudflaps", [["none", "None"], ["flaps", "Flaps"], ["wide", "Big flaps"]]],
   exhaust: ["Exhaust tip", [["none", "Hidden"], ["single", "Single"], ["dual", "Dual"], ["quad", "Quad"]]],
+  headlights: ["Headlights", [["stock", "Stock"], ["twin", "Round rally twins"], ["led", "LED strip"], ["proj", "Projector pods"], ["taped", "Taped stage lamps"]]],
+  taillights: ["Taillights", [["stock", "Stock"], ["bar", "LED light bar"], ["round", "Round twin lamps"], ["blades", "LED blades"], ["smoked", "Smoked lenses"]]],
 };
 export const PART_KEYS = Object.keys(CATALOG);
 export const DEFAULT_PARTS = Object.fromEntries(PART_KEYS.map((k) => [k, CATALOG[k][1][0][0]]));
@@ -401,7 +404,7 @@ function whiten(geo) {
  *  has chrome / lens finishes, so after the materials are cloned call finishTrim()) */
 export function applyParts(shell, parts) {
   const kit = kitFor(parts);
-  if (!kit.key) return { meshes: 0, special: false };
+  if (!kit.key) return { meshes: 0, special: false, lamps: false };
   let paintMat = null, trimMat = null;
   const stock = [];
   shell.traverse((o) => { if (o.isMesh && o.material && (o.material.name === "paint" || o.material.name === "trim")) stock.push(o); });
@@ -413,6 +416,12 @@ export function applyParts(shell, parts) {
     }
     if (kit.special && o.material.name === "trim") whiten(o.geometry);
   }
+  const p = cleanParts(parts);
+  let lamps = false;
+  shell.traverse((o) => {                       // the lamp styles swap the shell's own lamp meshes for cached recoloured copies (lamps.js): no extra mesh
+    const mn = o.isMesh && o.material && o.material.name, st = mn === "headlight" ? p.headlights : mn === "brakelight" ? p.taillights : "stock";
+    if (st !== "stock") { o.geometry = lampGeo(o.geometry, mn, st); lamps = true; }
+  });
   let n = 0;
   for (const [geo, mat, name] of [[kit.paint, paintMat, "paint"], [kit.trim, trimMat, "trim"]]) {
     if (!geo || !mat) continue;
@@ -420,5 +429,5 @@ export function applyParts(shell, parts) {
     m.name = "kit_" + name; m.castShadow = true; m.receiveShadow = false;
     shell.add(m); n++;
   }
-  return { meshes: n, special: kit.special };
+  return { meshes: n, special: kit.special, lamps };
 }

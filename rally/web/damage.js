@@ -33,6 +33,7 @@
 import * as THREE from "three";
 import { PANEL, PID, classify, second as _second } from "./panels.js";
 import { buildBay, buildReveals } from "./car_bay.js";
+import { patchLamp } from "./kitfx.js";
 
 const SHELL = new Set(["paint", "trim", "glass", "headlight", "brakelight"]);
 const MAX_DISP = 0.3;          // a vertex never moves further than this in total
@@ -412,6 +413,7 @@ class CarDamage {
   killLight(s, side) {         // side +1 = left (y > 0), -1 = right
     if (!s.deadMat) {
       s.deadMat = new THREE.MeshStandardMaterial({ color: this.milky ? (s.name === "headlight" ? 0x9aa2a8 : 0x6a2a2a) : (s.name === "headlight" ? 0x3a3f44 : 0x2a1010), roughness: this.milky ? 0.9 : 0.55, metalness: 0.2, vertexColors: true });
+      patchLamp(s.deadMat);               // a styled lamp's housing / bezel vertex colours must decode on the dead lens too (kitfx.js)
       if (this.m.fadeAdd) this.m.fadeAdd(s.deadMat);
     }
     s.deadSide[side > 0 ? 1 : 0] = 1;

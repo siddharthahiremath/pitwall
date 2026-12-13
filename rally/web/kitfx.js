@@ -38,3 +38,32 @@ export function patchTrim(mat) {
   mat.customProgramCacheKey = () => (prevKey && prevKey !== DEF_KEY ? prevKey.call(mat) : "") + "|kitfx1";
   mat.needsUpdate = true;
 }
+
+/** the lamp materials ("headlight" / "brakelight") of a car whose lamps have a style (lamps.js): vertex colour with green well below red marks an
+ *  unlit part (housing, tape, bezel: the diffuse grey is the red channel); otherwise the colour tints the lens and its emission */
+export function patchLamp(mat) {
+  if (mat.userData.lampFx) return;
+  mat.userData.lampFx = true;
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev && prev !== DEF_COMPILE) prev.call(mat, sh, r);
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        float lHouse = 0.0;
+        #ifdef USE_COLOR
+        lHouse = 1.0 - step(0.55, vColor.g / max(vColor.r, 0.02));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(vColor.r), lHouse);
+        #endif`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        #ifdef USE_COLOR
+        if (lHouse > 0.5) roughnessFactor = vColor.r > 0.7 ? 0.22 : 0.6;
+        #endif`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        #ifdef USE_COLOR
+        totalEmissiveRadiance *= (1.0 - lHouse) * vColor.rgb;
+        totalEmissiveRadiance += lHouse * step(0.7, vColor.r) * vec3(0.26, 0.28, 0.32) * vColor.r;
+        #endif`);
+  };
+  mat.customProgramCacheKey = () => (prevKey && prevKey !== DEF_KEY ? prevKey.call(mat) : "") + "|lampfx1";
+  mat.needsUpdate = true;
+}

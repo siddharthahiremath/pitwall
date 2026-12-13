@@ -8,6 +8,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { restAttrs } from "./livery_fx.js";
 import { applyParts, kitKey } from "./parts.js";
 import { applyRims, rimKey } from "./rims.js";
+import { patchLamp } from "./kitfx.js";
 
 const WHEELS = ["wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR"];
 let template = null;
@@ -89,6 +90,7 @@ export function makeModelCar(color, parts = null) {
   const kit = applyParts(shellRaw, parts);          // the template's own materials: adopt() below clones them with everything else
   const shell = adopt(shellRaw, true);
   if (kit.special) for (const c of clones.values()) if (c.name === "trim") c.vertexColors = true;    // chrome / lens finishes ride in the kit's vertex colours (kitfx.js)
+  if (kit.lamps) for (const c of clones.values()) if (c.name === "headlight" || c.name === "brakelight") { c.vertexColors = true; patchLamp(c); }       // lamp styles ride in the vertex colour (lamps.js, kitfx.js)    // chrome / lens finishes ride in the kit's vertex colours (kitfx.js)
   shell.position.set(0, 0, 0);
   body.add(shell);
   group.add(body);
