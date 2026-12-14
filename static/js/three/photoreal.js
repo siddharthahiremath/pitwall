@@ -359,7 +359,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ scene, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1 }) {
+export function buildTrees({ groves = [], scene, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1 }) {
   const R = rng(99), leaf = leafCardTexture(R), frond = frondTexture(R);
   const geos = {
     broad: [broadleafGeo(R, mobile ? 26 : 70, 0.34), broadleafGeo(R, 40, 0.42)],
@@ -374,8 +374,8 @@ export function buildTrees({ scene, span, cx, cy, W, clearOf, rnd, count, time, 
   const N = Math.round(count * density), pts = [];
   let tries = 0;
   while (pts.length < N && tries++ < N * 10) {
-    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * span * 1.45;
-    const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * span * (rnd() < 0.68 ? 0.72 : 1.45);
+    const [x, y] = groves.pop() || [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
     if (!clearOf(x, y, W + 14 + rnd() * 10)) continue;
     pts.push([x, y]);
     const k = rnd() < 0.35 ? 18 + rnd() * 30 : rnd() * 5, rad = 14 + k * 1.6;
@@ -480,11 +480,10 @@ vec3 grassTrack(vec2 wp) {
   vec2 tuv = (wp - uTFbox.xy) / uTFbox.zw;
   vec4 tf = (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0) ? vec4(999.0, 1.0, 0.0, 0.0) : textureLod(uTF, tuv, 0.0);
   vec2 v = normalize(wp - cameraPosition.xz + vec2(1e-4));
-  // stripes: 5.5 m passes alongside the track out to ~45 m, then straight passes across the open field
-  float nearT = 1.0 - smoothstep(38.0, 52.0, tf.x);
-  float bandT = fract(tf.x / 5.5 + 0.08 * (vn(wp * 0.05) - 0.5)), bandF = fract(dot(wp, vec2(0.82, 0.57)) / 7.0 + 0.08 * (vn(wp * 0.04) - 0.5));
-  float altT = smoothstep(0.42, 0.58, bandT) * 2.0 - 1.0, altF = smoothstep(0.42, 0.58, bandF) * 2.0 - 1.0;
-  float look = mix(dot(v, vec2(-0.57, 0.82)) * altF, dot(v, tf.yz) * altT, nearT);
+  // Mow just the verge. The field beyond the barriers grows unevenly.
+  float nearT = 1.0 - smoothstep(16.0, 26.0, tf.x);
+  float band = fract(tf.x / 5.5 + 0.08 * (vn(wp * 0.05) - 0.5));
+  float look = dot(v, tf.yz) * (smoothstep(0.42, 0.58, band) * 2.0 - 1.0) * nearT;
   float wear = 0.0;
   if (tf.x < 900.0) {
     float de = tf.x - uTFedge;                                                     // metres past the edge of the run-off
@@ -497,6 +496,11 @@ vec3 grassWorn(vec3 g, float wear, vec2 wp) {
   g = mix(g, g * vec3(1.5, 1.12, 0.95), wear * 0.75);                             // dry, thin, flattened
   return mix(g, g * vec3(1.45, 0.86, 1.35), smoothstep(0.55, 0.9, wear * vn(wp * 2.3 + 5.0) * 1.6) * 0.8);   // bare soil where it's worn through
 }
+vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
+  float meadow = smoothstep(0.38, 0.71, vn(wp * 0.014) + 0.18 * (vn(wp * 0.091) - 0.5));
+  g *= mix(vec3(1.0), mix(vec3(0.72, 0.87, 0.92), vec3(1.38, 1.06, 0.78), meadow), 1.0 - tk.z);
+  return grassWorn(g, tk.y, wp);
+}
 vec3 grassMacro(vec2 wp, float dcam) {
   vec3 g = vec3(1.0);
   float m1 = fbm(wp * 0.006), m2 = fbm(wp * 0.04 + 5.0), m3 = fbm(wp * 0.45 + 9.0);
@@ -507,8 +511,8 @@ vec3 grassMacro(vec2 wp, float dcam) {
   g *= 1.0 + nd * ((t1 - 0.5) * 0.46 + (t2 - 0.5) * 0.5 + (t3 - 0.5) * 0.4);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm(wp * 0.0027 + 3.0)));          // sun-dried patches
   vec3 tk = grassTrack(wp);
-  g *= 1.0 + mix(0.085, 0.12, tk.z) * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
-  return grassWorn(g, tk.y, wp);
+  g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
+  return grassField(g, tk, wp);
 }
 float fbm2(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 2; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s * 1.25; }
 vec3 grassMacroLite(vec2 wp, float dcam) {
@@ -518,8 +522,8 @@ vec3 grassMacroLite(vec2 wp, float dcam) {
   g *= 1.0 + nd * ((vn(wp * 26.0) - 0.5) * 0.46 + (vn(wp * 8.0 + 3.0) - 0.5) * 0.5 + (vn(wp * 2.6 + 7.0) - 0.5) * 0.4);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm2(wp * 0.0027 + 3.0)));
   vec3 tk = grassTrack(wp);
-  g *= 1.0 + mix(0.085, 0.12, tk.z) * tk.x;
-  return grassWorn(g, tk.y, wp);
+  g *= 1.0 + 0.045 * tk.x;
+  return grassField(g, tk, wp);
 }`;
 // Distance to the track's centre line and the track's direction there, for every ~1.2 m of ground within 70 m of the
 // track, as a half-float texture over the circuit's bounding box (grassTrack() above reads it). Built once on the CPU

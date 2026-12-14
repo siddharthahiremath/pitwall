@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { clone as skClone } from "three/addons/utils/SkeletonUtils.js";
+import { spectatorBanks } from "./spectators.js";
 import { Sky } from "three/addons/objects/Sky.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -245,9 +246,9 @@ function build() {
 
   // sky + sun (late afternoon), image-based lighting from the same sky
   sky = new Sky(); sky.scale.setScalar(8000);
-  const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(PHOTO ? 62 : 73), THREE.MathUtils.degToRad(228));   // photo: a higher, less orange afternoon sun
+  const sun = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(PHOTO ? 57 : 61), THREE.MathUtils.degToRad(228));
   Object.assign(sky.material.uniforms, {});
-  sky.material.uniforms.turbidity.value = 6.5; sky.material.uniforms.rayleigh.value = 2.4;
+  sky.material.uniforms.turbidity.value = 3.8; sky.material.uniforms.rayleigh.value = 2.4;
   sky.material.uniforms.mieCoefficient.value = 0.003; sky.material.uniforms.mieDirectionalG.value = 0.86;
   sky.material.uniforms.sunPosition.value.copy(sun);
   scene.add(sky);
@@ -301,6 +302,7 @@ function build() {
   sunLight.userData.dir = sun.clone();
   scene.add(sunLight, sunLight.target);
 
+  seed = T.scenery_seed || 11;
   const cl = T.centerline, n = cl.length, L = T.length, hw = T.half_width, kerb = T.kerb, W = T.wall;
   let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
   for (const [x, y] of cl) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y); }
@@ -320,7 +322,7 @@ function build() {
     return true;
   };
 
-  // ground: one huge grass plane; the shader breaks up tiling (macro colour, dry patches, mowing stripes up close)
+  // ground: one huge grass plane; the shader breaks up tiling (meadow greens and patches of straw)
   const grassTex = PHOTO ? null : canvasTex(512, 512, (x, w, h) => {
     x.fillStyle = "#56813a"; x.fillRect(0, 0, w, h);
     for (let i = 0; i < 60000; i++) {
@@ -332,11 +334,10 @@ function build() {
   const grassMat = PHOTO ? PH.grassMaterial() : worldShader(std({ map: grassTex, roughness: 0.97 }), `
     vec2 wp = vWP.xz;
     vec3 g = mix(texture2D(map, wp * 0.11).rgb, texture2D(map, wp * 0.017).rgb, 0.45) / max(sampledDiffuseColor.rgb, vec3(0.001));
-    float dcam = length(vWP - cameraPosition);
-    float stripe = step(0.5, fract((wp.x * 0.8 + wp.y * 0.6) / 16.0));
-    g *= mix(0.74, 1.16, fbm(wp * 0.0045)) * mix(0.9, 1.08, fbm(wp * 0.035 + 7.0));
-    g = mix(g, g * vec3(1.18, 1.05, 0.7), 0.6 * smoothstep(0.52, 0.78, fbm(wp * 0.0021 + 3.0)));
-    g *= mix(1.0, mix(0.975, 1.025, stripe), 1.0 - smoothstep(60.0, 260.0, dcam));
+    float meadow = fbm(wp * 0.012 + 3.0);
+    float clump = fbm(wp * 0.085);
+    g *= mix(0.68, 1.18, meadow) * mix(0.82, 1.16, clump);
+    g *= mix(vec3(0.84, 1.0, 1.06), vec3(1.65, 1.1, 0.78), smoothstep(0.43, 0.72, meadow + 0.18 * (clump - 0.5)));
     diffuseColor.rgb *= g;`);
   if (PHOTO) PH.setTrackField(grassMat, cl, T.heading, hw + kerb + 2.2);   // worn verges and track-following mowing stripes (grass starts past the run-off strip)
   const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
@@ -610,6 +611,10 @@ function build() {
       break;
     }
   }
+  const bankMaterial = worldShader(std({ roughness: 1 }), `
+    diffuseColor.rgb *= mix(0.56, 1.26, fbm(vWP.xz * 0.13)) * mix(0.65, 1.23, vn(vWP.xz * 6.0));`, { instanced: true });
+  bankMaterial.customProgramCacheKey = () => "spectator-bank";
+  const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE });
   // photo: blade grass around the camera. Everything laid on top of the ground plane (asphalt, kerbs, runoff, gravel,
   // pit lane, garages) is what keeps it off the road, so those meshes are handed over as the cover mask. Not on phones.
   if (PHOTO && !MOBILE && PQ.get("grass") !== "0") {
@@ -621,7 +626,7 @@ function build() {
   // trees: lumpy instanced canopies (broadleaf + conifer), split into spatial chunks so the camera AND the
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
-    v3.trees = PH.buildTrees({ scene, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME, mobile: MOBILE, density: pnum("trees", 1) });
+    v3.trees = PH.buildTrees({ groves, scene, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME, mobile: MOBILE, density: pnum("trees", 1) });
   } else {
     const lump = (r, ox, oy, oz) => {
       const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes.position;
@@ -643,8 +648,8 @@ function build() {
     const N = MOBILE ? 2500 : 8000, pts = [];
     let tries = 0;
     while (pts.length < N && tries++ < N * 10) {   // woods: big clumps, thicker away from the circuit
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * span * 1.45;
-      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * span * (rnd() < 0.68 ? 0.72 : 1.45);
+      const [x, y] = groves.pop() || [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
       if (!clearOf(x, y, W + 14 + rnd() * 10)) continue;
       pts.push([x, y]);
       const k = rnd() < 0.35 ? 18 + rnd() * 30 : rnd() * 5, rad = 14 + k * 1.6;
@@ -976,7 +981,7 @@ function updateWeather(dt) {
     m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }
-  if (sky) sky.material.uniforms.turbidity.value = 6.5 + 10 * gloom;
+  if (sky) sky.material.uniforms.turbidity.value = 3.8 + 10 * gloom;
 }
 
 function buildFx() {
