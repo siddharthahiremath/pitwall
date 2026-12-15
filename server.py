@@ -2814,6 +2814,28 @@ def mk_trade(user, data):
     return rec
 
 
+def team_profile(data):
+    """Only these fields are public. Media is played by the visitor, never fetched by the server."""
+    limits = {"headline": 80, "about": 1200, "anthem": 1024, "video": 1024}
+    if not isinstance(data, dict) or data.keys() - limits.keys():
+        raise ValueError("unknown profile fields")
+    profile = {}
+    for key, limit in limits.items():
+        value = data.get(key, "")
+        if not isinstance(value, str) or len(value) > limit or re.search(r"[\ud800-\udfff]", value):
+            raise ValueError(f"{key} must be text up to {limit} characters")
+        value = value.strip()
+        if not value:
+            continue
+        if key in ("anthem", "video"):
+            url = urlparse(value)
+            if (url.scheme != "https" or not url.hostname or url.username is not None
+                    or re.search(r"[\s\x00-\x1f\\]", value)):
+                raise ValueError(f"use a direct HTTPS link for {key}")
+        profile[key] = value
+    return profile
+
+
 def set_livery(user, png):
     """Store (png bytes) or remove (None) a player's livery; returns the new version tag (None when removed)."""
     fp = livery_path(user)
@@ -3962,6 +3984,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/template":
             with open(TEMPLATE_FILE) as f:
                 return self._send(200, {"code": f.read()})
+        if path.startswith("/api/team/"):
+            owner = path[len("/api/team/"):]
+            account = ACCOUNTS.get(owner)
+            if account is None:
+                return self._send(404, {"error": "no such team"})
+            return self._send(200, account.get("profile", {}))
         if path == "/api/me":
             user = session_user(self)
             return self._send(200, {"user": user, "admin": bool(user and ACCOUNTS.get(user, {}).get("admin")),
@@ -4351,6 +4379,17 @@ class Handler(BaseHTTPRequestHandler):
         user = session_user(self)
         if not user:
             return self._send(401, {"error": "log in first"})
+        if path == "/api/my/profile":
+            try:
+                profile = team_profile(data)
+            except ValueError as exc:
+                return self._send(400, {"error": str(exc)})
+            with ACC_LOCK:
+                if user not in ACCOUNTS:
+                    return self._send(401, {"error": "log in first"})
+                ACCOUNTS[user]["profile"] = profile
+                save_json(ACCOUNTS_FILE, ACCOUNTS)
+            return self._send(200, profile)
         if path.startswith("/api/practice/") and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
         if path == "/api/practice/bot":   # {code} (or nothing: run my race script): put my car on the practice track

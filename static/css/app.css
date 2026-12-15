@@ -494,3 +494,12 @@ a.rc:not([aria-disabled]):hover { border-color: var(--line-3); }
 body.hud-off .bc__tower, body.hud-off .bc__top, body.hud-off .bc__battle, body.hud-off .bc__card, body.hud-off .bc__odds,
 body.hud-off .bc__credit, body.hud-off .bc__sheet, body.hud-off .topbar__race { display: none !important; }
 body.hud-off .bc__mtop > :not(button) { display: none; }
+
+.team-intro { border-top: 3px solid var(--team); overflow-wrap: anywhere; }
+.team-intro h2, .team-intro p { margin: var(--s-3) 0 0; }
+.team-intro p { white-space: pre-wrap; max-width: 75ch; line-height: 1.6; }
+.team-intro textarea { height: auto; resize: vertical; }
+.team-tools { flex-wrap: wrap; margin-bottom: var(--s-4); }
+.team-media { margin-top: var(--s-3); overflow-wrap: anywhere; }
+.team-media audio, .team-media video { display: block; width: 100%; max-width: 720px; }
+.team-media video { max-height: 60vh; background: #000; }

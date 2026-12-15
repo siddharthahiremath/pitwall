@@ -1,4 +1,5 @@
 // /race/:id : results, qualifying grid, safety-car and weather timeline, and (later) the replay.
+import { addPlayer, getProfile } from "./profile.js";
 import { getData } from "../../net.js";
 import * as C from "../components.js";
 import { esc, lap, cap, raceTime, carParts, raceEpoch, day } from "../../fmt.js";
@@ -48,12 +49,25 @@ export async function mount(el, { id }) {
         ${table(rc.rows, timeOfIn(rc, rc.rows[0]))}
         </tbody></table></div></section>` : ""}</div>
       <div class="stack">
+        <div data-anthems hidden></div>
         <section class="card card--pad"><span class="label">Replay</span><div class="replay-ph">${C.icon.code}<span>Full replays and moment links (<code>/race/${esc(id)}?t=&amp;car=</code>) arrive with the replay stream.</span></div></section>
         <section class="card"><h2 class="card__h">Race control<small>safety car, weather, flags</small></h2>${marks.length ? `<ul class="rclog">${marks.map((e) => `<li class="k-${esc(e.kind)}"><span class="faint">${e.lap ? "L" + e.lap : ""}</span>${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Nothing from race control.</div>`}</section>
         ${q && q.grid ? gridCard(q, "Grid", "set by each team's #1 car") : ""}
         ${qc ? gridCard(qc, "F3 grid", "third division") : ""}
         ${rb && qb ? gridCard(qb, "F2 grid", "second division") : ""}
       </div></div>`;
+  const podium = main.querySelector("[data-anthems]");
+  if (!sample) [r, rb, rc].forEach((result, i) => {
+    const winner = result?.rows?.[0];
+    if (!winner?.classified || !winner.owner) return;
+    const slot = document.createElement("div");
+    podium.append(slot);
+    getProfile(winner.owner).then(({ anthem }) => {
+      if (!anthem) return;
+      addPlayer(slot, anthem, `F${i + 1} winner · ${winner.owner} anthem`);
+      podium.hidden = false;
+    }).catch(() => {}); // Results remain available without profiles.
+  });
 }
 function gridCard(q, title, sub) {
   const pole = q.grid[0] && q.times ? q.times[q.grid[0].car] : null;

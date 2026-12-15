@@ -1,5 +1,6 @@
 // /team/:name : one player's team: season points, their two cars, recent results, live status.
-import { S, on } from "../../store.js";
+import { mountProfile } from "./profile.js";
+import { S } from "../../store.js";
 import { getData } from "../../net.js";
 import * as C from "../components.js";
 import { esc, seasonName, carParts, raceTime, lap, tyreName, pct } from "../../fmt.js";
@@ -13,15 +14,21 @@ export async function mount(el, { name }) {
   const cars = (data.drivers || []).filter((d) => d.name.split("#")[0] === name).sort((a, b) => a.name.localeCompare(b.name));
   const color = teamColor(name);
   const leader = (data.constructors || [])[0];
+  const header = document.createElement("div");
+  const stats = document.createElement("div");
+  const intro = document.createElement("div");
+  intro.style.cssText = C.teamStyle(color);
+  main.replaceChildren(header, intro, stats);
   const render = () => {
     const live = S.latest ? S.latest.cars.filter((c) => c.owner === name).sort((a, b) => (a.num || 0) - (b.num || 0)) : [];
-    main.innerHTML = `<div class="teamhead" style="${C.teamStyle(color)}">
+    header.innerHTML = `<div class="teamhead" style="${C.teamStyle(color)}">
         <i class="tick" style="width:6px;height:48px"></i>
         <div><h1>${esc(name)}</h1><div class="muted">${teamApi(name) || "Team"} · ${esc(seasonName(data.season))}${sampleNote(sample) ? " · " + sampleNote(sample) : ""}</div></div>
         <span class="sp"></span>
         ${t ? `<div class="stat"><b>P${t.pos}</b><small>in the championship</small></div><div class="stat"><b>${t.points}</b><small>${leader && leader.name !== name ? (leader.points - t.points) + " behind " + esc(leader.name) : "points, leading"}</small></div><div class="stat"><b>${t.wins}</b><small>wins</small></div><div class="stat"><b>${t.podiums}</b><small>podiums</small></div>` : ""}
-      </div>
-      ${!t && !live.length ? `<div class="empty">No team called ${esc(name)} has raced this season.</div>` : ""}
+      </div>`;
+    stats.innerHTML = `
+      ${!t && !live.length ? `<div class="empty">${esc(name)} hasn’t raced this season yet.</div>` : ""}
       ${t ? `<section class="card card--pad" style="${C.teamStyle(color)}"><div class="row-between"><span class="label">Points this season</span><span class="muted">${(t.history || []).length} races</span></div>${C.sparkline((t.history || []).map((h) => h.total), { w: 1100, h: 120, dot: true, mid: true, label: `${name}: points after each race` }).replace('class="spark"', 'class="spark spark--wide"')}</section>` : ""}
       <div class="cars3">${(cars.length ? cars : live.map((c) => ({ name: c.name }))).map((d) => {
         const lc = live.find((c) => c.name === d.name), [o, n] = carParts(d.name);
@@ -33,6 +40,7 @@ export async function mount(el, { name }) {
         ${t.history.slice().reverse().map((h) => `<tr data-href="/race/${esc(h.race_id)}"><td class="l"><a href="/race/${esc(h.race_id)}">${esc(h.race_id.slice(0, 10))} · ${esc(raceTime(h.race_id))}</a></td><td>${h.points}</td><td><b>${h.total}</b></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
   };
   render();
+  const cleanup = mountProfile(intro, name);
   const iv = setInterval(render, 2000);
-  return () => clearInterval(iv);
+  return () => { clearInterval(iv); cleanup(); };
 }
