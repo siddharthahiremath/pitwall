@@ -143,7 +143,9 @@ function frame(now) {
 
   carCues(cars, L, t);
   lights(t);
-  A.score.setLevel(musicLevel(s, serverNow()));
+  // The flag may have sounded a full lap ago while the field finished.
+  A.score.setLevel(musicLevel(s, serverNow()), ph === "results" && live.phase !== ph);
+  live.phase = ph;
   const rain = s && s.weather ? Math.min(1, s.weather.rain || 0) : 0;
   A.amb.set(ph === "race" ? 0.09 : ph === "grid" ? 0.1 : ph === "quali" ? 0.05 : 0.02, rain * 0.16);
 }

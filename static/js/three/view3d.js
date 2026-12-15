@@ -50,7 +50,16 @@ const stage = document.getElementById("stage");
 
 // ---------------------------------------------------------- DOM: the canvas only (overlays are js/ui/broadcast.js)
 let T = S.track;
-on("track", (g) => { if (v3.built && g && T && g !== T) location.reload(); T = g; });   // TODO(3D stream): rebuild the scene in place for a new track
+on("track", (g) => {
+  if (g === T) return;
+  T = g;
+  if (v3.built) {
+    resetDirector();
+    disposeCircuit();
+    buildCircuit();
+    applyQuality();
+  }
+});
 const canvas = Object.assign(document.createElement("canvas"), { id: "world3d", hidden: true });
 stage.append(canvas);
 
@@ -231,7 +240,7 @@ function worldShader(mat, frag, { instanced = false } = {}) {
 const layer = (m, k) => Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -4 * k });
 
 // ---------------------------------------------------------- build the world
-function build() {
+function buildLighting() {
   v3.built = true;
   renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.setPixelRatio(MOBILE ? Math.min(1.25, window.devicePixelRatio || 1) : Math.min(2, Math.max(1, window.devicePixelRatio || 1)));
@@ -300,7 +309,34 @@ function build() {
   sunLight.shadow.bias = -0.0004; sunLight.shadow.normalBias = 0.03;
   sunLight.userData.dir = sun.clone();
   scene.add(sunLight, sunLight.target);
+}
 
+// Keep the renderer, lights, camera, car models and post-processing across reveals.
+let circuit = [];
+function disposeCircuit() {
+  const assets = new Set();
+  v3.grass?.dispose();
+  v3.grass = v3.trees = null;
+  for (const root of circuit) {
+    scene.remove(root);
+    root.traverse(o => {
+      if (o.isInstancedMesh) assets.add(o);
+      if (o.geometry) assets.add(o.geometry);
+      for (const m of [].concat(o.material || [])) {
+        if (assets.has(m)) continue;
+        assets.add(m);
+        for (const t of Object.values(m)) if (t?.isTexture) assets.add(t);
+      }
+    });
+  }
+  for (const asset of assets) asset.dispose();
+  crews.clear();
+  tvCams.length = gantryLights.length = pendingSparks.length = 0;
+}
+
+function buildCircuit() {
+  const first = scene.children.length;
+  seed = 11;
   const cl = T.centerline, n = cl.length, L = T.length, hw = T.half_width, kerb = T.kerb, W = T.wall;
   let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
   for (const [x, y] of cl) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y); }
@@ -794,6 +830,13 @@ function build() {
     tvCams.push(new THREE.Vector3(p[0], 6 + (i % 3) * 3, -p[1]));
   }
 
+  circuit = scene.children.slice(first);
+}
+
+function build() {
+  buildLighting();
+  buildCircuit();
+
   // post: MSAA render target + gentle bloom for lights
   const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Math.min(4, renderer.capabilities.maxSamples || 4) });
   composer = new EffectComposer(renderer, rt);
@@ -1102,9 +1145,10 @@ function syncCars(cars, dt) {
       else liveryTexture(`${S.api || ""}/api/livery/${encodeURIComponent(c.owner)}.png?v=${liv}`).then((t) => { if (m.liv === liv) { m.livTex = t; m.dirty = true; } });
     }
     if (m.dirty) { if (carProto && novaReady()) buildCarMeshes(m, m.color); else if (!m.body) simpleCar(m, m.color); }
+    m.g.visible = true;
     m.g.position.set(c.x, 0, -c.y);
     m.g.rotation.y = c.h;
-    const isSel = c.id === S.selected;
+    const isSel = c.victory || c.id === S.selected;
     if (m.lodMeshes) {   // level of detail by how big the car is on screen; the followed car is always full detail up close
       const k = camera.position.distanceTo(m.g.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
       // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
@@ -1128,9 +1172,13 @@ function syncCars(cars, dt) {
     }
     const tag = `${c.pos ?? ""}|${c.name}|${isSel}`;
     if (tag !== m.tag) { m.tag = tag; drawTag(m, c, isSel); }
-    m.label.visible = S.opts.labels && !(isSel && ["cockpit", "tcam", "wheel"].includes(curShot()));
+    m.label.visible = !c.victory && S.opts.labels && !(isSel && ["cockpit", "tcam", "wheel"].includes(curShot()));
   }
-  for (const [id, m] of v3.cars) if (!seen.has(id)) { scene.remove(m.g); v3.cars.delete(id); }
+  for (const [id, m] of v3.cars) if (!seen.has(id)) {
+    // The rest of the field is still present on the server. Reuse its painted models after the lap.
+    if (cars[0]?.victory) m.g.visible = false;
+    else { scene.remove(m.g); v3.cars.delete(id); }
+  }
 }
 function drawTag(m, c, isSel) {
   const x = m.lc.getContext("2d"), w = m.lc.width, h = m.lc.height;
@@ -1532,6 +1580,14 @@ const multi = () => ((S.latest && S.latest.cars_per_player) || 1) > 1;
 const director = { until: 0, minUntil: 0, prio: 0, shot: "tv", recent: [], manual: 0, pan: null,
   prev: new Map(), events: [], pairs: new Map(), contacts: [] };
 v3.director = director;
+function resetDirector() {
+  smooth = v3.mbLast = null;
+  director.prev.clear();
+  director.pairs.clear();
+  director.events.length = director.contacts.length = director.recent.length = 0;
+  Object.assign(director, { until: 0, minUntil: 0, prio: 0, pan: null, shot: "tv" });
+}
+on("session", resetDirector);
 on("lock", () => { director.until = 0; });   // locked: cut to the car now; unlocked: the director picks the action now
 function curShot() { return v3.cam === "auto" ? director.shot : v3.cam; }
 const dname = (c) => (multi() ? c.name : c.owner || c.name || "").toUpperCase();
@@ -1591,8 +1647,21 @@ function cutTo(car, kind, now, prio, text, cars) {
 }
 function runDirector(cars, now) {
   if (!cars.length) return;
-  detectEvents(cars, now);
+  // Pit-box teleports and the parade are not overtakes. Keep the user's lock for the next grid.
   if (v3.cam === "orbit" && now > director.manual) setCam("auto");
+  if (["results", "break", "overnight"].includes(S.race.phase)) return;
+  // Stay with the first car home during runoff. Penalties can still change the official winner.
+  const first = S.latest?.race?.flag_car;
+  if (first && v3.cam === "auto" && S.locked == null) {
+    const car = cars.find(c => c.name === first && c.st === "track");
+    if (car) {
+      if (S.selected !== car.id || director.shot !== "chase") resetDirector();
+      select(car.id, "director");
+      director.shot = "chase";
+      return;
+    }
+  }
+  detectEvents(cars, now);
   if (v3.cam !== "auto") { if (S.selBy !== "user" && FIXED.includes(v3.cam)) { /* keep the car */ } return; }
   const byId = new Map(cars.map((c) => [c.id, c]));
   const locked = S.locked != null ? byId.get(S.locked) : null;
@@ -1634,8 +1703,16 @@ function place(c, dt) {
   const fwd = c ? new THREE.Vector3(Math.cos(c.h), 0, -Math.sin(c.h)) : null, side = c ? new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)) : null;
   const pos = c ? P(c.x, c.y) : null;
   let fov = 60, want, target, lerpK = 1;
-  const shot = c ? curShot() : "orbit";
+  const shot = c?.victory && v3.cam === "auto" ? "parade" : c ? curShot() : "orbit";
   switch (shot) {
+    case "parade": {
+      const angle = 0.52 * Math.sin(performance.now() / 5400);
+      want = pos.clone().addScaledVector(fwd, -10 * Math.cos(angle)).addScaledVector(side, 10 * Math.sin(angle));
+      want.y = 2.2 + 1.4 * (1 - Math.cos(performance.now() / 4100));
+      target = pos.clone().addScaledVector(fwd, 2.8); target.y = 0.85;
+      fov = 46; lerpK = 1 - Math.exp(-dt * 10);
+      break;
+    }
     case "chase": want = pos.clone().addScaledVector(fwd, -10.5).add(tmp.set(0, 3.0, 0)); target = pos.clone().addScaledVector(fwd, 7).add(tmp.set(0, 1.1, 0)); fov = 56 + Math.min(10, (c.v || 0) / 9); lerpK = 1 - Math.exp(-dt * 7); break;
     case "cockpit": want = pos.clone().addScaledVector(fwd, 0.02).add(tmp.set(0, 0.8, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, -0.6, 0)); fov = 74 + Math.min(8, (c.v || 0) / 12); break;   // want = the NOVA driver's eyes
     case "tcam": want = pos.clone().addScaledVector(fwd, -1.05).add(tmp.set(0, 1.32, 0)); target = want.clone().addScaledVector(fwd, 20).add(tmp.set(0, -1.1, 0)); fov = 64; break;
@@ -1766,18 +1843,25 @@ function loop(now) {
   requestAnimationFrame(loop);
   const rawDt = (now - lastT) / 1000, dt = Math.min(0.1, rawDt); lastT = now;
   if (!v3.on) return;
+  if (S.latest?.track_id && S.latest.track_id !== S.trackId) return;
   if (v3.built) govern(rawDt, now);
   if (!v3.built) { if (T) build(); else return; }
   const r = stage.getBoundingClientRect();
   if (Math.abs(canvas.width - Math.round(r.width * renderer.getPixelRatio())) > 1) onResize();
   const simNow = now / 1000 * S.clock.rate + S.clock.offset;
   const cars = interpCars(simNow - S.netDelay * Math.max(S.clock.rate, 0.0001));
+  if (v3.parade !== !!cars[0]?.victory) {
+    v3.parade = !!cars[0]?.victory;
+    resetDirector();
+  }
   runDirector(cars, now);
   syncCars(cars, dt);
   updateCrews(cars, dt, now);
   updateFx(cars, dt);
   updateWeather(dt);
-  const sel = cars.find((c) => c.id === S.selected);
+  // Frame the circuit between sessions instead of following a parked car through the pit wall.
+  const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
+  const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
   place(sel, dt);
   TIME.value = now / 1000;
   if (clouds) clouds.position.copy(camera.position);

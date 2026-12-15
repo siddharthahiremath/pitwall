@@ -1,19 +1,15 @@
 // Fake race for ?fixtures: moves the fixture cars round the fixture track and replays fixture events.
-// ?fixtures&phase=race|sc|rain|quali|grid|break previews the other race states.
+// ?fixtures&phase=race|sc|rain|quali|grid|break|results previews the other race states.
+import { pace } from "./pace.js";
+
 export class FixtureRace {
   constructor(track, state, events, phase = "race") {
     this.T = track; this.base = JSON.parse(JSON.stringify(state));
     const shift = Math.round((Date.now() / 1000 - (state.now || Date.now() / 1000)) / 5400) * 5400;   // fixture times are relative to "now"
     if (this.base.race && this.base.race.next) this.base.race.next.quali_at += shift; this.events = events; this.phase = phase;
     this.t = 1200; this.full = 0; this.evAt = 3; this.evI = 0; this.evId = 1;
-    const n = track.centerline.length, L = track.length;
-    // curvature-limited speed profile, smoothed backwards for braking and forwards for traction
-    const v = track.curvature.map((k) => Math.min(88, Math.sqrt(32 / Math.max(1e-4, Math.abs(k)))));
-    for (let pass = 0; pass < 3; pass++) {
-      for (let i = n - 1; i >= 0; i--) { const j = (i + 1) % n, ds = L / n; v[i] = Math.min(v[i], Math.sqrt(v[j] ** 2 + 2 * 38 * ds)); }
-      for (let i = 0; i < n; i++) { const j = (i + n - 1) % n, ds = L / n; v[i] = Math.min(v[i], Math.sqrt(v[j] ** 2 + 2 * 11 * ds)); }
-    }
-    this.v = v;
+    const L = track.length;
+    this.v = pace(track);
     this.cars = state.cars.map((c, i) => Object.assign({}, c, { s: ((L - i * 38) % L + L) % L, laps: 22 - Math.floor(i / 21), k: 1 - i * 0.0011, lat: ((i % 3) - 1) * 2.2 }));
   }
   at(s) {
@@ -62,6 +58,15 @@ export class FixtureRace {
       if (this.phase === "grid") out.race.lights_out_at = Date.now() / 1000 + 25 - (this.t % 30);
       if (this.phase === "quali") out.race.quali_ends_at = Date.now() / 1000 + 600;
       if (this.phase === "break") out.race.next = Object.assign({}, out.race.next, { quali_at: Date.now() / 1000 + 1798 });
+    }
+    if (this.phase === "results") {
+      this.finishedAt ??= out.now;
+      out.race.phase = "results";
+      out.race.lap = null;
+      out.race.results_at = this.finishedAt;
+      out.race.results_s = 120;
+      out.race.results = { race_id: out.race.race_id, rows: ranked.map(c => ({ car: c.name, owner: c.owner, classified: true })) };
+      return out;
     }
     // replay fixture events every few seconds so the banners have something to show
     if (moving && this.t - 1200 > this.evAt && this.events.length) {

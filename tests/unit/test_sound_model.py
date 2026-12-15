@@ -42,6 +42,7 @@ out.levels = {
   sc: musicLevel({ race: { phase: "race", lap: 10, laps_total: 50 }, sc: { on: true } }, now),
   last: musicLevel({ race: { phase: "race", lap: 48, laps_total: 50 } }, now),
   flag: musicLevel({ race: { phase: "race", lap: 50, laps_total: 50, flag: true } }, now),
+  winner: musicLevel({ race: { phase: "results", results: { rows: [{ classified: true }] } } }, now),
   results: musicLevel({ race: { phase: "results" } }, now),
   v1: musicLevel({ phase: "race", cars: [] }, now),
 };
@@ -97,7 +98,7 @@ def test_the_car_on_screen_always_gets_a_voice_then_the_loudest(res):
 
 def test_the_music_follows_the_session(res):
     assert res["levels"] == {"none": 0, "brk": 0, "quali": 1, "grid": 2, "countdown": 2, "race": 3, "sc": 2,
-                             "last": 4, "flag": 5, "results": 0, "v1": 3}
+                             "last": 4, "flag": 5, "winner": 5, "results": 0, "v1": 3}
 
 
 def test_start_light_beeps_match_the_lights_panel(res):

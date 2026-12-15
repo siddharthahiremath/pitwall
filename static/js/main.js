@@ -82,7 +82,7 @@ function paintRaceBar() {
     const far = !r.next || r.next.quali_at - now > 2 * 3600;   // "Overnight" only when racing is hours away
     parts.push(`<div><span class="big">${ph === "quali" ? "Qualifying" : ph === "grid" ? "Grid" : ph === "results" ? "Results" : ph === "overnight" && far ? "Overnight" : ph === "break" || ph === "overnight" ? "Break" : cap(ph)}</span></div>`);
   }
-  const sc = s.sc && s.sc.on, flag = r.flag;
+  const sc = s.sc && s.sc.on, flag = r.flag || ph === "results";
   parts.push(`<div><span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span>${sc ? (s.sc.ending ? "SC in this lap" : "Safety car") : flag ? "Chequered" : "Green"}</div>`);
   if (s.weather) {
     const w = s.weather, wet = w.wetness > 0.05;

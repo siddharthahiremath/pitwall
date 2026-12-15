@@ -10,6 +10,7 @@
 //   "lock"     the camera lock changed (car id or null)
 //   "conn"     connection status changed (S.conn)
 //   "quality"  the live feed quality changed (S.quality: "high" | "low"; js/quality.js)
+import { pace } from "./pace.js";
 import { lerp, lerpAngle } from "./fmt.js";
 
 export const NET_DELAY = 0.35;  // render this far (sim s) behind the newest frame; positions arrive 5x/s (v4)
@@ -86,6 +87,12 @@ export const serverNow = () => Date.now() / 1000 + (S.race.skew || 0);
 /** Feed one frame (full state + positions) into the buffer. Called by net.js for every frame. */
 export function ingest(s) {
   const prev = S.latest;
+  // Never interpolate a lap into a garage, a new grid or a different circuit.
+  if (prev && (s.track_id !== prev.track_id || s.t < prev.t || phase(prev) !== phase(s))) {
+    S.snaps.length = S.sparks.length = 0;
+    S.clock.init = false;
+    emit("session", phase(s));
+  }
   normalize(s, prev);
   S.latest = s;
   const now = performance.now();
@@ -97,7 +104,7 @@ export function ingest(s) {
   const want = S.quality === "low" ? NET_DELAY_LOW : NET_DELAY;   // ease, so the cars never jump back or ahead
   S.netDelay += Math.max(-0.03, Math.min(0.03, want - S.netDelay));
   S.snaps.push(s);
-  while (S.snaps.length > 2 && S.snaps[1].t < s.t - 2) S.snaps.shift();
+  while (S.snaps.length > 2 && (S.snaps[1].t < s.t - 2 || S.snaps.length > 100)) S.snaps.shift();
   if (s.sparks && s.sparks.length) S.sparks.push(...s.sparks);
   if (S.sparks.length > 400) S.sparks.splice(0, S.sparks.length - 400);
 
@@ -160,6 +167,9 @@ export const teleportDist = (ca, cb, dt) => Math.max(40, 1.5 * Math.max(Math.abs
 const carMaps = new WeakMap();   // frame -> Map(id -> car): built once per frame, not every render
 const carsById = (snap) => { let m = carMaps.get(snap); if (!m) carMaps.set(snap, m = new Map(snap.cars.map((c) => [c.id, c]))); return m; };
 export function interpCars(rt) {
+  if (S.latest?.track_id && S.latest.track_id !== S.trackId) return [];
+  const lap = victoryCar();
+  if (lap) return [lap];
   const snaps = S.snaps;
   if (!snaps.length) return [];
   let a = snaps[0], b = snaps[snaps.length - 1];
@@ -198,4 +208,39 @@ export function setTrack(geom, want) {
   const id = want || (geom && (geom.id || geom.track_id)) || "classic";
   S.track = geom; S.trackId = id;
   emit("track", geom);
+}
+
+// A presentation lap only. Timing, bots, locks and standings keep the official server state.
+let route;
+export function victoryCar(now = serverNow()) {
+  const r = S.latest?.race, track = S.track;
+  if (S.latest?.track_id && S.latest.track_id !== S.trackId) return null;
+  if (r?.phase !== "results" || !track?.centerline?.length || !r.results_s) return null;
+  const win = r.results?.rows?.[0];
+  const car = win?.classified && S.latest.cars.find(c => c.name === win.car);
+  if (!car) return null;
+  if (route?.track !== track) {
+    const speeds = pace(track), times = [0], ds = track.length / speeds.length;
+    for (let i = 0; i < speeds.length; i++) {
+      times.push(times[i] + 2 * ds / (speeds[i] + speeds[(i + 1) % speeds.length]));
+    }
+    route = { track, speeds, times };
+  }
+  const { speeds, times } = route;
+  const normal = times.at(-1), duration = Math.max(normal, r.results_s - 5);
+  const elapsed = now - r.results_at;
+  if (!(elapsed >= 0 && elapsed < duration && elapsed < r.results_s)) return null;
+  const t = elapsed * normal / duration;
+  let i = 0, end = speeds.length;
+  while (end - i > 1) {
+    const mid = (i + end) >> 1;
+    if (times[mid] > t) end = mid; else i = mid;
+  }
+  const j = end % speeds.length, u = (t - times[i]) / (times[end] - times[i]);
+  const [x, y] = track.centerline[i], [nx, ny] = track.centerline[j];
+  const k = lerp(track.curvature[i], track.curvature[j], u);
+  return { ...car, x: lerp(x, nx, u), y: lerp(y, ny, u), h: lerpAngle(track.heading[i], track.heading[j], u),
+    v: lerp(speeds[i], speeds[j], u) * normal / duration, str: Math.max(-1, Math.min(1, k * 18)),
+    thr: 0.36, brk: 0, st: "track", retired: false, inPit: false, slide: false, drsOpen: false,
+    pos: 1, lidar: null, victory: true };
 }

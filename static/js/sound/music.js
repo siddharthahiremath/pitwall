@@ -29,7 +29,10 @@ export class Score {
     this.level = 0; this.want = 0; this.step = 0; this.bar = 0; this.next = 0; this.fin = 0;
     this.iv = setInterval(() => this.tick(), 30);
   }
-  setLevel(l) { this.want = l; }
+  setLevel(l, restart = false) {
+    if (restart && l === 5) this.fin = 0;
+    this.want = l;
+  }
   dispose() { clearInterval(this.iv); }
 
   tick() {

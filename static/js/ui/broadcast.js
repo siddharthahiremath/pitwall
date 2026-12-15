@@ -2,6 +2,7 @@
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones the top-3 strip plus a bottom sheet.
 import { S, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { finale } from "./finale.js";
 import { want, api, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
@@ -61,6 +62,7 @@ export async function mount(el) {
     <div class="bc__scrim"></div>
     <div class="bc__tower glass" id="tower"></div>
     <div class="bc__top"><div class="bc__pillslot" id="pill"></div><div class="bc__banner" id="banner"></div><div class="bc__pen glass" id="penclock" role="status" hidden></div></div>
+    <div class="bc__finish glass" role="status"></div>
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
@@ -446,10 +448,12 @@ export async function mount(el) {
   function pushRC(e) { rc.unshift(e); if (rc.length > 60) rc.length = 60; if (sheetTab === "rc") paintSheet(); }
 
   // ---------------------------------------------------------------- center: lights, countdowns, quali sheet, break card
+  const finish = finale(el.querySelector(".bc"));
   const center = $("center"), pillEl = $("pill");
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
     let html = "", pill = "";
+    if (finish.paint()) return;
     if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
@@ -457,9 +461,20 @@ export async function mount(el) {
       pill = `<div class="bc__pill glass"><span class="chip">PRACTICE</span><b>${esc(s.track_name || "Classic")}</b><span class="muted hide-sm">${s.cars.length} car${s.cars.length === 1 ? "" : "s"} · runs all day · not scored</span>${btn}</div>`;
       if (!s.cars.length) html = `<div class="bc__panel glass bc__next"><span class="label">Practice · ${esc(s.track_name || "Classic")}</span><b>Nobody is practising right now</b><span class="muted">Put your bot on the practice track any time, even during a race. Nothing here counts, and your race script isn't touched.</span><div class="row">${btn}<a class="btn btn--sm" href="/">Watch the race</a></div></div>`;
     }
-    else if (RB && (ph === "break" || ph === "overnight" || ph === "results")) {
+    else if (ph === "race" && s.race?.flag) {
+      pill = `<div class="bc__pill glass"><span class="flag flag--chequered"></span><b>Chequered flag</b><span class="muted">Awaiting results</span></div>`;
+    }
+    else if (ph === "results") {
+      const res = s.race?.results, podium = res?.rows?.filter(c => c.classified).slice(0, 3) || [];
+      html = `<section class="bc__panel glass bc__next">
+        <span class="label">Chequered flag · ${esc(res?.name || s.track_name || "Race results")}</span>
+        ${podium.map((c, i) => `<b class="bc__win">${C.tick(byName(c.car)?.color, true)} P${i + 1} · ${esc(carLabel(c.car))}</b>`).join("") || "No classified finishers"}
+        ${res?.race_id ? `<a class="btn btn--sm" href="/race/${encodeURIComponent(res.race_id)}">Full results ›</a>` : ""}
+      </section>`;
+    }
+    else if (RB && (ph === "break" || ph === "overnight")) {
       const res = s.race && s.race.results;
-      const win = res && res.rows && res.rows[0];
+      const win = res?.rows?.[0]?.classified ? res.rows[0] : null;
       html = `<div class="bc__panel glass bc__next">
         ${win ? `<span class="label">Last ${division} · ${esc(res.name || cap(res.type || ""))}</span><b class="bc__win">${C.tick(byName(win.car)?.color, true)}${esc(carLabel(win.car))} won</b>` : `<span class="label">${division}</span><b>Nothing on track right now</b>`}
         <span class="muted">One classified podium by either car moves your team up to ${F3 ? "F2" : "F1"}. Qualifying sets your starting position within the division.</span>
@@ -472,10 +487,10 @@ export async function mount(el) {
     } else if (ph === "quali") {
       const end = s.race && s.race.quali_ends_at;
       pill = end ? `<div class="bc__pill glass"><span class="chip chip--live">QUALIFYING</span><b>${end - now > 0 ? countdown(end - now) : "Last laps"}</b><span class="muted hide-sm">${end - now > 0 ? "left" : ""} · each team's #1 car sets the grid</span></div>` : "";
-    } else if (ph === "break" || ph === "overnight" || ph === "results") {
+    } else if (ph === "break" || ph === "overnight") {
       const nx = s.race && s.race.next;
       const res = s.race && s.race.results;
-      const win = res && res.rows && res.rows[0];
+      const win = res?.rows?.[0]?.classified ? res.rows[0] : null;
       html = `<div class="bc__panel glass bc__next">
         ${win ? `<span class="label">Last race · ${esc(cap(res.type || ""))}</span><b class="bc__win">${C.tick(byName(win.car)?.color, true)}${esc(carLabel(win.car))} won</b>` : ""}
         ${nx ? `<span class="label">Next race · ${nx.name ? esc(nx.name) + " · " + (nx.length_km ? nx.length_km + " km · " : "") : ""}${esc(cap(nx.type))}</span><div class="countdown">${countdown(nx.quali_at - now)}<small>until qualifying</small></div><span class="muted">Qualifying at ${at(nx.quali_at, true)} · uploads and setup are open</span>` : `<span class="label">That's it for today</span><span class="muted">Racing resumes tomorrow morning.</span>`}
@@ -552,7 +567,7 @@ export async function mount(el) {
     const hud = `<button class="bc__mq" data-hud aria-pressed="${hudOff}">${hudOff ? "Show" : "Hide"}</button>`;
     // phones have no camera bar: this flips between the 2D map (the lightest feed) and the 3D broadcast
     const vw = no3d ? "" : `<button class="bc__mq" data-view aria-label="${cam === "map" ? "Show the 3D broadcast" : "Show the 2D map"}">${loading3d ? "3D…" : cam === "map" ? "3D" : "Map"}</button>`;
-    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${hud}${q}${snd}${gfx}`;
+    const html = `<span>${lapTxt}</span><span class="flag${s.sc && s.sc.on ? " flag--sc" : s.race?.flag || phase(s) === "results" ? " flag--chequered" : ""}"></span><span class="muted">${s.weather && s.weather.rain > 0.1 ? "Rain" : "Dry"}</span>${lk}${vw}${hud}${q}${snd}${gfx}`;
     if (mtop._h !== html) { mtop.innerHTML = html; mtop._h = html; }
     paintSoundBtn(mtop.querySelector("[data-snd]"));
     paintQuality(mtop.querySelector("[data-q]"));
@@ -626,7 +641,7 @@ export async function mount(el) {
     release(); subs.forEach((f) => f()); clearInterval(iv); clearInterval(mkIv); clearInterval(slowIv); banners.clear();
     window.removeEventListener("keydown", onKey);
     document.body.classList.remove("hud-off");
-    detachSound(); closeSoundPanel(); closeGfxPanel();
+    finish.dispose(); detachSound(); closeSoundPanel(); closeGfxPanel();
     if (v3) v3.set3d(false);
     setMap(false);
     document.getElementById("stage").hidden = true;

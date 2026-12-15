@@ -863,7 +863,12 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground }
       m.visible = vis; if (vis) shown += m.geometry.instanceCount;
     }
   }
-  return { group, update, count, get shown() { return shown; }, U, rings: GRASS_RINGS, renderMask, readMask: () => { const b = new Uint8Array(MASK_N * MASK_N * 4); renderer.readRenderTargetPixels(rtA, 0, 0, MASK_N, MASK_N, b); return b; } };
+  function dispose() {
+    rtA.dispose(); rtB.dispose(); blurMat.dispose(); maskMat.dispose(); quad.dispose();
+    for (const mesh of maskScene.children) if (mesh.isInstancedMesh) mesh.dispose();
+    ground.userData.tfU.uTF.value?.dispose();
+  }
+  return { group, update, dispose, count, get shown() { return shown; }, U, rings: GRASS_RINGS, renderMask, readMask: () => { const b = new Uint8Array(MASK_N * MASK_N * 4); renderer.readRenderTargetPixels(rtA, 0, 0, MASK_N, MASK_N, b); return b; } };
 }
 
 // ---------------------------------------------------------- camera motion blur

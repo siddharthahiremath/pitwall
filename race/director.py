@@ -693,7 +693,9 @@ class Director:
                 "lap": min(lead + 1, self.laps_total) if self.phase == "race" else None,
                 "quali_ends_at": self.t_phase + self.quali_s if self.phase == "quali" else None,
                 "lights_out_at": sim.start_at if self.phase == "grid" else None,
+                **({"results_at": self.t_phase, "results_s": self.results_s} if self.phase == "results" else {}),
                 "flag": self.flag_t is not None if self.phase == "race" else False,
+                **({"flag_car": next(iter(self.finish))} if self.phase == "race" and self.flag_t is not None and self.finish else {}),
                 "next": dict({"race_id": nxt["race_id"], "quali_at": nxt["quali_at"], "type": nxt["type"]},
                              **({k: self.next_meta[k] for k in ("name", "length_km", "turns")}
                                 if self.next_meta and self.next_meta.get("race_id") == nxt["race_id"] else {})) if nxt else None,

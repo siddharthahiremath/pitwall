@@ -45,6 +45,7 @@ export function musicLevel(s, now) {
   const r = s.race || {}, ph = r.phase || s.phase || "race";
   if (ph === "quali") return 1;
   if (ph === "grid") return 2;
+  if (ph === "results" && r.results?.rows?.[0]?.classified) return 5;
   if (ph !== "race") return 0;
   if (r.flag) return 5;
   if (r.lights_out_at && now < r.lights_out_at) return 2;

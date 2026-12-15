@@ -14,7 +14,7 @@ const lastRear = new Map();
 const canvas = Object.assign(document.createElement("canvas"), { id: "map2d", hidden: true });
 const ctx = canvas.getContext("2d");
 document.getElementById("stage").append(canvas);
-on("track", (g) => { T = g; paths = null; view.fitted = false; });
+on("track", (g) => { T = g; paths = null; lastRear.clear(); skids = []; sparks = []; view.fitted = false; });
 on("snap", (s) => {
   if (!active) return;
   for (const sp of s.sparks || []) for (let i = 0; i < 10 * sp.p + 4; i++) {

@@ -305,19 +305,21 @@ async function startPolling() {
 }
 
 // ---------------------------------------------------------------- track
-let trackLoading = null;
+let trackLoading = null, requestedTrack = null;
 async function loadTrack(id) {
   if (trackLoading) return trackLoading;
   trackLoading = (async () => {
     const geom = S.sample ? await (await fetch("/fixtures/track.json")).json() : await api(S.feed + "/api/track");
-    setTrack(geom, id);
+    // A reveal can overtake the request. Never label old geometry with the requested id.
+    if (id && (geom.id || geom.track_id || "classic") !== id) return;
+    if (!id || requestedTrack === id) setTrack(geom, id);
   })().finally(() => { trackLoading = null; });
   return trackLoading;
 }
 function checkTrack(s) {
   const id = s.track_id || null;
+  requestedTrack = id;
   if (id && S.track && S.trackId !== id && !trackLoading) {
-    S.trackId = id;   // don't refetch on every frame while it loads
     loadTrack(id).catch(() => {});
   }
 }
