@@ -52,7 +52,7 @@ STATS_FILE = os.path.join(DATA_DIR, "stats.json")
 TEMPLATE_FILE = os.path.join(ROOT, "examples", "v3_template.py")
 SANDBOX = os.path.join(ROOT, "sandbox.sb")
 STATIC = os.path.join(ROOT, "static")
-MAX_CODE = 200_000
+MAX_CODE = 600_000   # bytes of UTF-8 (no character limit)
 CARS_PER_PLAYER = int(os.environ.get("PITWALL_CARS", "1"))   # cars per player, all running their one script
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,15}$")
 RESERVED_NAMES = {"admin", "root", "pitwall", "system", "bot", "bots", "api", "null", "none", "undefined"}
@@ -3827,7 +3827,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self):
         n = int(self.headers.get("Content-Length", 0) or 0)
-        if n > MAX_CODE + 10_000:
+        if n > 2 * MAX_CODE + 10_000:                   # JSON escaping can roughly double a script
             raise ValueError("request too large")
         raw = self.rfile.read(n).decode("utf-8", "replace") if n else ""
         return json.loads(raw or "{}")
@@ -4532,8 +4532,8 @@ class Handler(BaseHTTPRequestHandler):
                     code = f.read()
             if not isinstance(code, str) or not code.strip():
                 return self._send(400, {"error": "empty script"})
-            if len(code) > MAX_CODE:
-                return self._send(400, {"error": "script too large (200 KB max)"})
+            if len(code.encode("utf-8")) > MAX_CODE:
+                return self._send(400, {"error": "script too large (600 KB max)"})
             try:
                 compile(code, user + ".py", "exec")
             except SyntaxError as e:
@@ -4575,8 +4575,8 @@ class Handler(BaseHTTPRequestHandler):
                     code = f.read()
             if not isinstance(code, str) or not code.strip():
                 return self._send(400, {"error": "empty script"})
-            if len(code) > MAX_CODE:
-                return self._send(400, {"error": "script too large (200 KB max)"})
+            if len(code.encode("utf-8")) > MAX_CODE:
+                return self._send(400, {"error": "script too large (600 KB max)"})
             try:
                 compile(code, user + ".py", "exec")
             except SyntaxError as e:
@@ -4592,8 +4592,8 @@ class Handler(BaseHTTPRequestHandler):
             code = data.get("code", "")
             if not isinstance(code, str) or not code.strip():
                 return self._send(400, {"error": "empty script"})
-            if len(code) > MAX_CODE:
-                return self._send(400, {"error": "script too large (200 KB max)"})
+            if len(code.encode("utf-8")) > MAX_CODE:
+                return self._send(400, {"error": "script too large (600 KB max)"})
             try:
                 compile(code, user + ".py", "exec")
             except SyntaxError as e:

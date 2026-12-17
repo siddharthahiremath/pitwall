@@ -60,7 +60,7 @@ TECH_TEMPLATE = os.path.join(ROOT, "examples", "rally_technician.py")
 PAIR_RE = re.compile(r"^([a-z0-9_\-]{1,32})\.(driver|tech)\.py$")
 NAME_RE = re.compile(r"^[a-z0-9_\-]{1,32}$")
 MAIN_API = (os.environ.get("PITWALL_MAIN_API") or "http://127.0.0.1:8765").rstrip("/")
-MAX_CODE = 200_000
+MAX_CODE = 600_000   # bytes of UTF-8 per script (no character limit)
 
 SIM = RallySim(DATA_DIR, demo=DEMO, cars_per_team=CARS, field=FIELD)
 REPLAYS = os.path.join(DATA_DIR, "replays")       # telemetry: one replay file per stage (rally/telemetry.py)
@@ -327,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 2 * MAX_CODE + 10_000:                    # (a deploy is two scripts)
+        if n > 4 * MAX_CODE + 10_000:                    # (a deploy is two scripts; JSON escaping can double each)
             raise ValueError("too large")
         raw = self.rfile.read(n).decode("utf-8", "replace") if n else ""
         return json.loads(raw or "{}")
@@ -471,8 +471,8 @@ class Handler(BaseHTTPRequestHandler):
             nm = "technician" if kind == "tech" else "driver"
             if not isinstance(code, str) or not code.strip():
                 return self._send(400, {"error": "the %s script is empty (a team is a driver and a technician)" % nm})
-            if len(code) > MAX_CODE:
-                return self._send(400, {"error": "%s script too large (200 KB max)" % nm})
+            if len(code.encode("utf-8")) > MAX_CODE:
+                return self._send(400, {"error": "%s script too large (600 KB max)" % nm})
             try:
                 compile(code, "%s.%s.py" % (user, kind), "exec")
             except SyntaxError as e:
