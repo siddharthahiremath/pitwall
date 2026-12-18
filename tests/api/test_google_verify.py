@@ -62,7 +62,9 @@ def _server(**extra):
     tmp = tempfile.mkdtemp()
     old = time.time() - 30 * 86400   # accounts from before Google sign-in: password only, unverified
     with open(os.path.join(tmp, "accounts.json"), "w") as f:
-        json.dump({"oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
+        from server import google_gid
+        blocked = dict(pw_account("ef" * 16, "correct horse 42", old), google=google_gid("999"))
+        json.dump({"trueadam": blocked, "oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
     port = free_port()
     env = dict(os.environ, PITWALL_DATA=tmp, PORT=str(port), PITWALL_CARS="3", PITWALL_NO_PREGEN="1", PITWALL_SAME_ORIGIN="1",
                PITWALL_PRACTICE="0", PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_F3_PORT=str(free_port()), PITWALL_GOOGLE_CLIENT_ID=CLIENT, PITWALL_EXPORT_TOKEN="admintok",
@@ -167,3 +169,20 @@ def test_unverified_are_benched_after_the_deadline(past_deadline):
     assert me(base, r["token"])["benched"] is False                      # verifying lifts it
     code, j = post(base, "/api/my/bot", {"code": "def drive(s):\n    return {}\n"}, token=r["token"])
     assert code == 200, j
+
+
+def test_suspended_login(server):
+    base, _ = server
+    assert post(base, "/api/login", {"user": "TrueAdam", "password": "correct horse 42"})[0] == 401
+    assert post(base, "/api/login/google", {"credential": tok("999")})[0] == 403
+
+
+def test_suspended_team_stays_out(monkeypatch, tmp_path):
+    import server as race
+    monkeypatch.setattr(race, "TRUSTED_FILE", str(tmp_path / "trusted.json"))
+    monkeypatch.setattr(race, "ACCOUNTS", {"trueadam": {"admin": False}})
+    assert race.benched("trueadam")
+    assert race.SIM.add_team("trueadam", str(tmp_path / "bot.py")) == []
+    assert not race.SIM.team("trueadam")
+    monkeypatch.setitem(race.ACCOUNTS["trueadam"], "admin", True)
+    assert not race.suspended("trueadam")
