@@ -245,7 +245,7 @@ function onBinary(buf, sock) {
 }
 
 function connect() {
-  if (S.conn === "fixtures" || polling) return;
+  if (S.feed === "/timetrial/watch" || S.conn === "fixtures" || polling) return;
   if (ws && ws.readyState <= 1) return;
   const base = S.api || location.origin;
   let sock;
@@ -333,6 +333,10 @@ function checkTrack(s) {
 /** Resolve the server, load the track and start the feed (or the fixture source with ?fixtures). */
 export async function start() {
   const q = new URLSearchParams(location.search);
+  if (S.feed === "/timetrial/watch") {
+    S.api = await resolveApi();
+    return;  // trial-view.js supplies its own track and frames
+  }
   if (q.has("fixtures") || local.get("pw_fixtures") === "1") return startFixtures(q.get("phase") || "race");
   S.api = await resolveApi();
   for (let tries = 0; ; tries++) {

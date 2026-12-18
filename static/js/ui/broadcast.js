@@ -22,7 +22,8 @@ const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit"
 const ROW_H = 24;
 
 export async function mount(el) {
-  const PR = S.feed === "/practice";   // the practice track: lap times, no race
+  const TT = S.feed === "/timetrial/watch";
+  const PR = TT || S.feed === "/practice";   // solo sessions skip the Grand Prix grid and race control
   const F3 = S.feed === "/f3", RB = F3 || S.feed === "/race-b", division = F3 ? "F3" : "F2";     // F2: the second division, alongside the main race
   const release = want();
   const subs = [];
@@ -129,7 +130,7 @@ export async function mount(el) {
     if (lockBtn._h !== html) { lockBtn.innerHTML = html; lockBtn._h = html; }
   }
   subs.push(on("lock", paintLock), on("select", paintLock));
-  setCamMode(v3 ? "auto" : "map");
+  setCamMode(v3 ? (TT ? "chase" : "auto") : "map");
   paintQuality(qBtn);
 
   // ---------------------------------------------------------------- tower
@@ -191,8 +192,9 @@ export async function mount(el) {
 
   // qualifying: the time that sets the grid (race/director.py lap_done), not the car's raw best lap, which also has
   // laps started after the flag or deleted for track limits. Practice: the best lap.
-  const qBest = (c) => PR ? c.best : ((S.latest && S.latest.quali) || {})[c.name];
+  const qBest = (c) => TT ? c.pos : PR ? c.best : ((S.latest && S.latest.quali) || {})[c.name];
   function gapHTML(c, i, rows, inQ) {
+    if (TT) return esc(c.trialGap ?? lap(c.best));
     if (c.retired) return C.chip("OUT", "alert");
     if (inQ) return qBest(c) != null ? lap(qBest(c)) : "";
     if (c.inPit || (c.st && c.st !== "track")) return C.chip("pit");
@@ -231,8 +233,8 @@ export async function mount(el) {
     const sc = s.sc && s.sc.on;
     twh.className = "tower__head" + (sc && collapsed ? " tower__head--sc" : "");
     const head = collapsed
-      ? (sc ? `<span>SC</span>` : `<span class="label">${PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
-      : PR ? `<span class="label">BEST LAPS</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
+      ? (sc ? `<span>SC</span>` : `<span class="label">${TT ? "TRIAL" : PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
+      : PR ? `<span class="label">${TT ? "TRACK POSITION" : "BEST LAPS"}</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
     if (mode === "grid" && !collapsed && !MOBILE.matches) return paintGridTower(s, mine);
     let list = rows;
@@ -243,7 +245,7 @@ export async function mount(el) {
       seen.add(c.id);
       const [o, n] = carParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
-      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
+      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", !TT && qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
         pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);
@@ -324,11 +326,11 @@ export async function mount(el) {
     // speed trace for this lap (vs the last one), sampled by lap distance
     if (trace.id !== c.id) { trace.id = c.id; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
     if (c.laps !== trace.lap) { trace.prev = trace.pts; trace.pts = []; trace.lap = c.laps; }
-    if (c.s != null) trace.pts.push([c.s / L, c.v || 0]);
+    if (c.s != null && (!TT || trace.pts.at(-1)?.[0] !== c.s / L)) trace.pts.push([c.s / L, c.v || 0]);
     if (trace.pts.length > 900) trace.pts.splice(0, 300);
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
     const top = Math.max(0, ...trace.pts.map((p) => p[1]));
-    const ahead = PR ? "" : c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
+    const ahead = TT ? esc(c.trialGap || "") : PR ? "" : c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
     const ers = c.ers != null && c.bat != null ? `${c.ers > 5 ? "DEPLOY" : c.ers < -5 ? "HARVEST" : "HOLD"}` : "";
     const setup = c.setup && typeof c.setup === "object" ? c.setup : null;
     const SU = [["downforce", "DF"], ["drag", "DRAG"], ["battery", "BATT"], ["tyres", "TYRE"], ["weight", "WGT"]];
@@ -336,7 +338,7 @@ export async function mount(el) {
     // the lap it is on (c.laps counts the ones it has finished), out of the race distance when there is one
     const rc = S.latest && S.latest.race, lapTot = !PR && rc && rc.laps_total > 0 ? rc.laps_total : 0;
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
-    const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
+    const lapTag = TT || lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
     cardEl.style.cssText = C.teamStyle(c.color);
     cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · API v${c.api || 1}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
@@ -360,7 +362,7 @@ export async function mount(el) {
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
       </div>`;
   }
-  cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) PR ? openPractice() : openScript(); });
+  cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) PR && !TT ? openPractice() : openScript(); });
   // the card is redrawn several times a second, so a click can land on a replaced button: act on the press
   cardEl.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest("[data-lock]")) { e.preventDefault(); toggleLock(); paintCard(); } });
 
@@ -456,7 +458,7 @@ export async function mount(el) {
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
     let html = "", pill = "";
-    if (finish.paint()) return;
+    if (TT || finish.paint()) return;
     if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
@@ -564,7 +566,7 @@ export async function mount(el) {
   function paintMobileTop() {
     const s = S.latest;
     if (!s || !MOBILE.matches) { mtop.innerHTML = ""; return; }
-    const lapTxt = PR ? "Practice" : RB && !(s.race && s.race.lap) ? division : s.race && s.race.lap ? `L${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(phase(s)));
+    const lapTxt = TT ? "TT" : PR ? "Practice" : RB && !(s.race && s.race.lap) ? division : s.race && s.race.lap ? `L${s.race.lap}<span class="muted">/${s.race.laps_total || 50}</span>` : esc(cap(phase(s)));
     const lk = S.locked != null ? `<button class="bc__mlock" data-lock aria-label="Unlock the camera">${lockHTML(true)}</button>` : "";
     const snd = `<button class="bc__msnd" data-snd aria-haspopup="dialog"></button>`;   // painted in place: re-rendering it mid-tap would eat the tap
     const gfx = `<button class="bc__msnd" data-gfx aria-haspopup="dialog"></button>`;
@@ -582,7 +584,7 @@ export async function mount(el) {
   // ---------------------------------------------------------------- win chance: the market's price (set by the traders)
   const oddsEl = $("odds");
   let mkts = [], tOdds = 0, lastPh = null;
-  const loadMk = () => api("/api/markets").then((r) => { mkts = r.markets || []; }).catch(() => {});
+  const loadMk = () => TT ? Promise.resolve() : api("/api/markets").then((r) => { mkts = r.markets || []; }).catch(() => {});
   loadMk();
   const mkIv = setInterval(() => { if (!document.hidden && mkts.some((m) => m.status === "open")) loadMk(); }, 5000);
   const slowIv = setInterval(() => { if (!document.hidden) loadMk(); }, 60000);
@@ -606,7 +608,7 @@ export async function mount(el) {
   }
 
   // Practice can deliver the first car before or after the session check.
-  if (PR && new URLSearchParams(location.search).has("first")) {
+  if (!TT && PR && new URLSearchParams(location.search).has("first")) {
     history.replaceState(null, "", location.pathname);
     const follow = () => {
       const mine = myCars()[0];

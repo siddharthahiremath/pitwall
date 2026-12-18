@@ -42,6 +42,7 @@ from race import weather as WX
 from botapi.controls import parse_v2
 from race import dynamics as DYN
 from race import timetrial as TT
+from race.trial_feed import Broadcast
 from race import telemetry
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -2950,6 +2951,17 @@ def queued_path(user):
     return os.path.join(QUEUE_DIR, user + ".py")
 
 
+def saved_race_script(user):
+    """Return the editor's latest saved race script and whether it awaits deployment."""
+    for path, queued in ((queued_path(user), True), (bot_path(user), False)):
+        try:
+            with open(path) as f:
+                return f.read(), queued
+        except FileNotFoundError:
+            continue
+    return None, False
+
+
 def queue_script(user, code):
     """Uploaded during a session: kept (latest wins) until uploads open again, then deployed (apply_queued)."""
     archive_script(user, code)
@@ -2971,10 +2983,14 @@ def apply_queued():
         if not fn.endswith(".py") or user not in ACCOUNTS or benched(user):
             continue                   # a benched player's queued script waits until they verify
         qp = os.path.join(QUEUE_DIR, fn)
-        with open(qp) as f:
-            code = f.read()
-        os.remove(qp)                  # once only, even if deploying it fails
-        deploy_script(user, code)
+        # Keep the handoff from queued to live atomic for script submissions.
+        with SCRIPT_SAVES.setdefault(user, threading.Lock()):
+            if not os.path.exists(qp):
+                continue
+            with open(qp) as f:
+                code = f.read()
+            os.remove(qp)              # once only, even if deploying it fails
+            deploy_script(user, code)
         event("reload", "%s: the script queued during the session is now live" % user)
         done.append(user)
     return done
@@ -3522,20 +3538,23 @@ TT_ON = os.environ.get("PITWALL_TIMETRIAL", "1") == "1"   # PITWALL_TIMETRIAL=0:
 TT_DIR = os.path.join(DATA_DIR, "timetrial")
 TT_TIMEOUT = float(os.environ.get("PITWALL_TIMETRIAL_TIMEOUT", "600"))   # wall-clock seconds one run may take
 TT_QUEUE_MAX = 20
-TT_JOBS = collections.deque()   # (user, type) waiting their turn
-TT_STATE = {"running": None}    # (user, type) on track now
+TT_JOBS = collections.deque()   # (user, type, broadcast id) waiting their turn
+TT_FEEDS = {}                   # queued, active and 24 recent runs, oldest first
+TT_STATE = {"running": None}    # (user, type, broadcast id) on track now
 TT_LAST = {}                    # user -> their last run's result
 TT_LOCK = threading.Lock()
 TT_WAKE = threading.Event()
 
 
-def tt_child(*args):
+def tt_child(*args, feed=None):
     """Run `python -m race.timetrial <args>` with the time trial's data dir; -> its last stdout line as JSON."""
     env = {k: v for k, v in os.environ.items()
            if k == "PITWALL_TRACK_SECRET" or not any(x in k for x in ("TOKEN", "SECRET", "LAUNCH_AT", "NONSTOP", "GRID_START", "QUALI", "DIST_FIX", "DEMO", "WEBHOOK"))}
     env.update(PITWALL_DATA=TT_DIR, PITWALL_PRACTICE="0", PITWALL_SUPPORT="0", PITWALL_CARS="1",
                PITWALL_ACCOUNTS_FILE=ACCOUNTS_FILE, PITWALL_PRACTICE_SETUPS=os.path.join(DATA_DIR, "setups"),
                PITWALL_TIMETRIAL_TIMEOUT=str(TT_TIMEOUT))
+    if feed:
+        env["PITWALL_TRIAL_FEED"] = feed.directory.name
     cmd = [sys.executable, "-m", "race.timetrial"] + list(args)
     if sys.platform != "win32":
         cmd = ["nice", "-n", "10"] + cmd
@@ -3555,7 +3574,7 @@ def tt_child(*args):
 def tt_submit(user, ttype, code):
     """Queue a run of `code` on this week's `ttype` track. -> None, or why not."""
     with TT_LOCK:
-        if (TT_STATE["running"] or ("",))[0] == user or any(u == user for u, _ in TT_JOBS):
+        if (TT_STATE["running"] or ("",))[0] == user or any(job[0] == user for job in TT_JOBS):
             return "you already have a run on track or waiting"
         if len(TT_JOBS) >= TT_QUEUE_MAX:
             return "the time trial queue is full, try again in a few minutes"
@@ -3564,7 +3583,9 @@ def tt_submit(user, ttype, code):
         with open(fp + ".tmp", "w") as f:
             f.write(code)
         os.replace(fp + ".tmp", fp)
-        TT_JOBS.append((user, ttype))
+        watch = secrets.token_hex(12)
+        TT_FEEDS[watch] = Broadcast(user, ttype)
+        TT_JOBS.append((user, ttype, watch))
     TT_WAKE.set()
     return None
 
@@ -3582,17 +3603,25 @@ def tt_worker():
                 with TT_LOCK:
                     if not TT_JOBS:
                         break
-                    user, ttype = TT_STATE["running"] = TT_JOBS.popleft()
+                    user, ttype, watch = TT_STATE["running"] = TT_JOBS.popleft()
+                    feed = TT_FEEDS[watch]
+                    feed.status = "running"
                 week = TT.week_of(time.time())
-                res = tt_child("run", week, ttype, user, os.path.join(TT_DIR, "bots", user + ".py"))
+                res = tt_child("run", week, ttype, user, os.path.join(TT_DIR, "bots", user + ".py"), feed=feed)
                 if isinstance(res.get("time"), (int, float)):
-                    res["pb"] = TT.record(TT_DIR, week, ttype, user, res["time"])
+                    res["pb"] = TT.record(TT_DIR, week, ttype, user, res["time"], ghost=res.pop("ghost", None))
                 with TT_LOCK:
-                    TT_LAST[user] = dict(res, type=ttype, week=week, at=time.time())
+                    feed.status = "finished"
+                    TT_LAST[user] = dict(res, type=ttype, week=week, at=time.time(), watch=watch)
+                    finished = [key for key, item in TT_FEEDS.items() if item.status == "finished"]
+                    for key in finished[:-24]:
+                        del TT_FEEDS[key]
                     TT_STATE["running"] = None
         except Exception:
             traceback.print_exc()
             with TT_LOCK:
+                if TT_STATE["running"]:
+                    TT_FEEDS[TT_STATE["running"][2]].status = "finished"
                 TT_STATE["running"] = None
 
 
@@ -3602,17 +3631,25 @@ def tt_view(user, week=None):
     week = week if week and TT.WEEK_RE.match(week) else TT.week_of(now)
     board = TT.load_board(TT_DIR, week)
     with TT_LOCK:
-        queue = [u for u, _ in TT_JOBS]
+        queue = [job[0] for job in TT_JOBS]
+        recent = [{"watch": key, "team": item.team, "type": item.kind}
+                  for key, item in reversed(TT_FEEDS.items()) if item.status == "finished"][:3]
         running = TT_STATE["running"]
         last = TT_LAST.get(user) if user else None
+        watch = next((job[2] for job in TT_JOBS if job[0] == user), None)
+        if running and running[0] == user:
+            watch = running[2]
+        elif not watch and last and last.get("watch") in TT_FEEDS:
+            watch = last["watch"]
     info = [TT.track_info(TT_DIR, week, t) for t in TT.TYPES]
     if week == TT.week_of(now) and None in info:
         TT_WAKE.set()   # a new week: the worker builds its tracks
     out = {"week": week, "current": TT.week_of(now), "resets_at": TT.resets_at(now), "laps": TT.LAPS,
-           "tracks": [dict(i or {}, type=t, board=TT.ranked(board, t)) for t, i in zip(TT.TYPES, info)],
-           "running": {"team": running[0], "type": running[1]} if running else None, "queue": len(queue)}
+           "tracks": [dict(i or {}, type=t, **TT.leaderboard(board, t)) for t, i in zip(TT.TYPES, info)],
+           "recent": recent, "queue": len(queue),
+           "running": {"team": running[0], "type": running[1], "watch": running[2]} if running else None}
     if user:
-        out["me"] = {"running": bool(running and running[0] == user),
+        out["me"] = {"watch": watch, "running": bool(running and running[0] == user),
                      "queued": queue.index(user) + 1 if user in queue else None, "last": last}
     return out
 
@@ -3879,6 +3916,18 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self._send(404, {"error": "No telemetry for this race"})
             return self._send(200, data)
+        if path == "/api/timetrial/watch" and TT_ON and not SUPPORT and not PRACTICE:
+            q = parse_qs(urlparse(self.path).query)
+            with TT_LOCK:
+                feed = TT_FEEDS.get(q.get("id", [""])[0])
+            if feed is None:
+                return self._send(404, {"error": "This Time Trial broadcast has expired."})
+            chunk = q.get("chunk", ["0"])[0]
+            if not re.fullmatch(r"[0-9]{1,4}", chunk):
+                return self._send(400, {"error": "Invalid broadcast chunk"})
+            data = feed.read(int(chunk))
+            data["color"] = (ACCOUNTS.get(feed.team) or {}).get("color") or "#ff405b"
+            return self._send(200, data)
         if path == "/api/timetrial" and not SUPPORT and not PRACTICE:
             if not TT_ON:
                 return self._send(404, {"error": "the time trial is closed"})
@@ -3969,7 +4018,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"running": code is not None, "code": code, "car": car, "until": until_t,
                                     "cars": len(practice_running()), "max": PRACTICE_MAX,
                                     "track": (load_json(os.path.join(PRACTICE_DIR, PRACTICE_TRACK), {}) or {}).get("name") or "Classic",
-                                    "has_race_bot": os.path.exists(bot_path(user))})
+                                    "has_race_bot": os.path.exists(queued_path(user)) or os.path.exists(bot_path(user))})
         q = parse_qs(urlparse(self.path).query)
         d = SIM.director
         if path == "/api/schedule":   # today's races: types only; a track itself is only public once revealed
@@ -4123,7 +4172,7 @@ class Handler(BaseHTTPRequestHandler):
             user = session_user(self)
             return self._send(200, {"user": user, "admin": bool(user and ACCOUNTS.get(user, {}).get("admin")),
                                     "verified": verified(user) if user else False, "benched": benched(user) if user else False,
-                                    "has_bot": bool(user and os.path.exists(bot_path(user))),
+                                    "has_bot": bool(user and (os.path.exists(queued_path(user)) or os.path.exists(bot_path(user)))),
                                     "livery": (ACCOUNTS.get(user) or {}).get("livery") if user else None})
         if path == "/api/markets":
             return self._send(200, mk_list(session_user(self)))
@@ -4186,10 +4235,9 @@ class Handler(BaseHTTPRequestHandler):
                 with open(os.path.join(directory, version), encoding="utf-8") as f:
                     return self._send(200, {"code": f.read()})
             if path == "/api/my/bot":
-                fp, qp = bot_path(user), queued_path(user)
-                queued = open(qp).read() if os.path.exists(qp) else None
-                code = open(fp).read() if os.path.exists(fp) else None
-                return self._send(200, {"code": queued or code, "queued": queued is not None})
+                with SCRIPT_SAVES.setdefault(user, threading.Lock()):
+                    code, queued = saved_race_script(user)
+                return self._send(200, {"code": code, "queued": queued})
             out = {}
             for car in SIM.team(user):
                 w = car.worker
@@ -4541,11 +4589,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/practice/bot":   # {code} (or nothing: run my race script): put my car on the practice track
             code = data.get("code")
             if code is None:
-                fp = bot_path(user)
-                if not os.path.exists(fp):
-                    return self._send(400, {"error": "you have no race script yet: paste one in"})
-                with open(fp) as f:
-                    code = f.read()
+                code, _ = saved_race_script(user)
+                if code is None:
+                    return self._send(400, {"error": "Open My script and deploy a race script first."})
             if not isinstance(code, str) or not code.strip():
                 return self._send(400, {"error": "empty script"})
             if len(code) > MAX_CODE:
@@ -4584,11 +4630,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "type must be one of: %s" % ", ".join(TT.TYPES)})
             code = data.get("code")
             if code is None:
-                fp = bot_path(user)
-                if not os.path.exists(fp):
-                    return self._send(400, {"error": "you have no race script yet: paste one in"})
-                with open(fp) as f:
-                    code = f.read()
+                code, _ = saved_race_script(user)
+                if code is None:
+                    return self._send(400, {"error": "Open My script and deploy a race script first."})
             if not isinstance(code, str) or not code.strip():
                 return self._send(400, {"error": "empty script"})
             if len(code) > MAX_CODE:

@@ -257,8 +257,8 @@ export function buildNova(m, color, liv) {
 function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
   for (const part of PARTS) for (const { geo, name, src } of P[part] || []) {
-    const mesh = new THREE.Mesh(geo, matFor(name, src, m.mats, part));
-    mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
+    const mesh = new THREE.Mesh(geo, m.ghostMaterial || matFor(name, src, m.mats, part));
+    mesh.castShadow = !m.ghostMaterial && i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
     if (/^(DRV_|HLM_)/.test(name)) mesh.userData.driver = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
     m.parts[part].add(mesh); m.lodMeshes[i].push(mesh);

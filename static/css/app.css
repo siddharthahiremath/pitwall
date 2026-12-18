@@ -613,3 +613,9 @@ body.hud-off .bc.is-finish .bc__finish { display: none; }
 .telemetry button.best[data-lap] { color: #ce9aff; }
 .telemetry button[aria-pressed]:hover, .telemetry button[aria-pressed="true"] { background: var(--line-2); outline: 1px solid var(--text-2); outline-offset: -1px; }
 @media (max-width: 800px) { .tel-grid { grid-template-columns: 1fr; } .tel-list { max-height: 240px; } }
+
+.tt-ghost svg { display: block; width: 100%; background: var(--ink-2); border-radius: var(--r-3); }
+.tt-ghost .card__foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; }
+.tt-ghost b { color: #8bf2ff; }
+
+.tt-streams { flex-wrap: wrap; }

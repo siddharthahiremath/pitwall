@@ -136,7 +136,7 @@ function frame(now) {
 
   // engines: the car on screen plus the loudest others; off in the garage between sessions
   const s = S.latest, ph = phase(s);
-  const session = ph === "quali" || ph === "grid" || ph === "race";
+  const session = ph === "quali" || ph === "grid" || ph === "race" || ph === "tt";
   const running = cars.filter((c) => session || (ph === "results" && (c.v || 0) > 1));
   if (A.fleet) A.fleet.update(running, L, dt, now / 1000, S.selected);
   const byId = new Map(running.map((c) => [c.id, c]));
@@ -155,7 +155,7 @@ function frame(now) {
   A.score.setLevel(musicLevel(s, serverNow()), ph === "results" && live.phase !== ph);
   live.phase = ph;
   const rain = s && s.weather ? Math.min(1, s.weather.rain || 0) : 0;
-  A.amb.set(ph === "race" ? 0.09 : ph === "grid" ? 0.1 : ph === "quali" ? 0.05 : 0.02, rain * 0.16);
+  A.amb.set(ph === "race" || ph === "tt" ? 0.09 : ph === "grid" ? 0.1 : ph === "quali" ? 0.05 : 0.02, rain * 0.16);
 }
 
 /** The camera in 3D; in the 2D map, a spot just above the car on screen. Three.js coords: (x, up, -y). */
@@ -195,7 +195,7 @@ function carCues(cars, L, t) {
     live.prev.set(c.id, { st: c.st });
   }
   const sel = cars.find((c) => c.id === S.selected), q = live.selPrev;
-  if (sel && q && q.id === sel.id && S.latest && phase(S.latest) === "race") {
+  if (sel && q && q.id === sel.id && S.latest && ["race", "tt"].includes(phase(S.latest))) {
     const kw = sel.ers || 0;
     if (sel.drsOpen && !q.drs) SFX.drs(A, t);
     if (kw > 110 && q.kw <= 110 && cool("boost", 4)) SFX.boost(A, t);

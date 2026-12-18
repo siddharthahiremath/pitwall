@@ -77,19 +77,32 @@ def load_board(tt_dir, week):
         return {}
 
 
-def record(tt_dir, week, ttype, owner, lap, at=None):
+def record(tt_dir, week, ttype, owner, lap, at=None, ghost=None):
     """Keep `lap` if it is the team's best on this track this week. -> True when it improved."""
     b = load_board(tt_dir, week)
     row = b.setdefault(ttype, {}).get(owner)
     if row and row.get("time") is not None and row["time"] <= lap:
         return False
     b[ttype][owner] = {"time": round(lap, 3), "at": at if at is not None else time.time()}
+    # Keep only the winning trace, atomically with the times. Ties go to the first setter.
+    leader = ranked(b, ttype)[0]["team"]
+    if leader == owner:
+        for entry in b[ttype].values():
+            entry.pop("ghost", None)
+        if ghost:
+            b[ttype][owner]["ghost"] = ghost
     p = board_path(tt_dir, week)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p + ".tmp", "w") as f:
         json.dump(b, f)
     os.replace(p + ".tmp", p)
     return True
+
+
+def leaderboard(board, ttype):
+    rows = ranked(board, ttype)
+    ghost = board[ttype][rows[0]["team"]].get("ghost") if rows else None
+    return {"board": rows, "ghost": ghost}
 
 
 def ranked(board, ttype):
@@ -114,15 +127,42 @@ def run(week, ttype, owner, script):
     sim.__init__()
     sim.adaptive = os.environ.get("PITWALL_ADAPTIVE", "1") != "0"
     sim.timing = Timing(S.L)
+    recorder = None
+    directory = os.environ.get("PITWALL_TRIAL_FEED")
+    if directory:
+        from race.trial_feed import Recorder
+        # Freeze the reference lap before this attempt can replace it.
+        ref = leaderboard(load_board(S.DATA_DIR, week), ttype)
+        # Lap-only recordings have no out lap or cumulative race distance.
+        if ref["ghost"] and len(ref["ghost"][0]) < 7:
+            ref["ghost"] = None
+        recorder = Recorder(directory, S.save_json, {
+            "track": S.GEOM, "name": S.WORLD.meta.get("name"), "laps": LAPS,
+            "ghost": ref["ghost"], "leader": ref["board"][0] if ref["ghost"] else None,
+        })
     car = S.Car(1, owner, 1, script, 0, "#fff")
-    car.laps, car.best_lap, car.last_lap = 0, None, None
+    car.laps, car.best_lap, car.last_lap, car.dist = 0, None, None, 0.0
+    car.compound = "soft"
     sim.cars[car.name] = car
     car.worker.start()
     dt_ = 1.0 / S.PHYS_HZ
     deadline = time.time() + float(os.environ.get("PITWALL_TIMETRIAL_TIMEOUT", "600"))
     laps, bad, next_setup = [], True, 0.0
+    trace = []
+    sample_steps = max(1, round(S.PHYS_HZ / 5))
+    ticks = steps = 0
+
+    def capture():
+        # One continuous clock from the box, including the out lap and deleted laps.
+        # [time, x, y, distance since launch, heading, timed laps completed, speed]
+        trace.append([round(sim.t, 3), round(car.x, 3), round(car.y, 3), round(car.dist, 1),
+                      round(car.h, 4), len(laps), round(car.speed, 2)])
+        if recorder:
+            recorder.add(sim, laps, round(ticks * dt_, 3) if flying else None, bad)
+
     mark, flying, seen = car.lap_start, False, car.laps
     try:
+        capture()
         while sim.t < LAP_MAX_S * (LAPS + 1) and len(laps) < LAPS and time.time() < deadline:
             sim.step(dt_)
             h = car.worker.host
@@ -136,15 +176,28 @@ def run(week, ttype, owner, script):
                 S.practice_setups()
             if car.status != "track" or abs(car.lat) > TRACK_LIMIT:   # quali rules: off track or in the pits
                 bad = True
-            if car.lap_start != mark:   # crossed the line
+            crossed = car.lap_start != mark
+            if crossed:
                 if mark is not None and flying:   # a lap that began at speed on track (not the out lap)
                     ok = car.laps > seen and car.last_lap is not None and not bad
                     laps.append(round(car.last_lap, 3) if ok else None)
+                ticks = 0
                 mark, flying, seen, bad = car.lap_start, car.flying, car.laps, False
+            elif flying:
+                ticks += 1
+            steps += 1
+            if crossed or steps % sample_steps == 0:
+                capture()
+        if trace[-1][0] < round(sim.t, 3):
+            capture()
+        if recorder:
+            recorder.flush()
         valid = [t for t in laps if t is not None]
         err = car.worker.error
         out = {"time": min(valid) if valid else None, "laps": laps, "track": S.WORLD.meta.get("name")}
-        if not valid:
+        if valid:
+            out["ghost"] = trace
+        else:
             out["error"] = ("bot error: %s" % err.strip().splitlines()[-1][:200]) if err else \
                 "no valid lap (every lap went off track or the car never finished one)"
         return out

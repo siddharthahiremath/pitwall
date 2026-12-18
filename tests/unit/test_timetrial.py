@@ -39,6 +39,7 @@ def test_one_queued_run_per_team(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "TT_DIR", str(tmp_path))
     monkeypatch.setattr(S, "TT_JOBS", type(S.TT_JOBS)())
     monkeypatch.setattr(S, "TT_STATE", {"running": None})
+    monkeypatch.setattr(S, "TT_FEEDS", {})
     monkeypatch.setattr(S, "TT_QUEUE_MAX", 2)
     assert S.tt_submit("alice", "power", "def drive(s):\n    return {}\n") is None
     assert "already" in S.tt_submit("alice", "flowing", "x = 1\n")
@@ -53,9 +54,60 @@ def test_one_queued_run_per_team(tmp_path, monkeypatch):
 @pytest.mark.process
 def test_a_run_drives_the_weeks_track_alone_and_times_valid_laps(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "TT_DIR", str(tmp_path))
-    res = S.tt_child("run", "2026-W51", "flowing", "tester", os.path.join(ROOT, "examples", "template.py"))
+    from race.trial_feed import Broadcast
+    feed = Broadcast("tester", "flowing")
+    TT.record(tmp_path, "2026-W51", "flowing", "other", 90, ghost=[[0, 1, 2, 0, 0, 0, 0], [360, 2, 1, 15000, 0, 3, 80]])
+    res = S.tt_child("run", "2026-W51", "flowing", "tester", os.path.join(ROOT, "examples", "template.py"), feed=feed)
     assert res.get("error") is None, res
     assert len(res["laps"]) == TT.LAPS and res["time"] == min(t for t in res["laps"] if t is not None)
     assert 40 < res["time"] < 120
     info = TT.track_info(str(tmp_path), "2026-W51", "flowing")
     assert info["name"] == res["track"] and len(info["outline"]) > 50
+    feed.status = "finished"
+    part = feed.read(0)
+    assert part["header"]["track"]["centerline"] and part["header"]["leader"]["team"] == "other"
+    frames = list(part["frames"])
+    while not part.get("done"):
+        part = feed.read(part["next"])
+        frames.extend(part["frames"])
+    assert frames[0]["tyre"] == "soft"
+    assert frames[0]["lt"] is None and frames[-1]["times"] == res["laps"]
+    assert all(a["t"] < b["t"] for a, b in zip(frames, frames[1:]))
+    assert sum(f["lt"] == 0 for f in frames) >= TT.LAPS
+    assert not {"setup", "code", "log"}.intersection(frames[0])
+    ghost = res["ghost"]
+    assert ghost[0][0] == 0 and ghost[-1][0] == frames[-1]["t"]
+    assert ghost[-1][0] > sum(t for t in res["laps"] if t is not None)
+    assert {point[5] for point in ghost} == set(range(TT.LAPS + 1))
+    assert [point[:4] for point in ghost] == [[f["t"], f["x"], f["y"], f["dist"]] for f in frames]
+    assert len(ghost) > 100 and all(a[0] < b[0] for a, b in zip(ghost, ghost[1:]))
+
+
+def test_only_record_holder_has_a_ghost(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "TT_DIR", str(tmp_path))
+    week = "2026-W01"
+    first = [[0, 1, 2], [60, 2, 3]]
+    faster = [[0, 2, 3], [59, 1, 2]]
+    TT.record(tmp_path, week, "power", "alice", 60, at=1, ghost=first)
+    TT.record(tmp_path, week, "power", "bob", 60, at=2, ghost=[[0, 0, 0]])
+    assert S.tt_view(None, week)["tracks"][0]["ghost"] == first
+    TT.record(tmp_path, week, "power", "bob", 59, at=3, ghost=faster)
+    track = S.tt_view(None, week)["tracks"][0]
+    assert track["ghost"] == faster and track["board"][0]["team"] == "bob"
+    assert "ghost" not in TT.load_board(tmp_path, week)["power"]["alice"]
+    assert S.tt_view(None, "2026-W02")["tracks"][0]["ghost"] is None
+
+
+def test_saved_race_script_prefers_queued_upload(tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "QUEUE_DIR", str(tmp_path / "queued"))
+    monkeypatch.setattr(S, "BOT_DIR", str(tmp_path / "bots"))
+    (tmp_path / "queued").mkdir()
+    (tmp_path / "bots").mkdir()
+    queued = tmp_path / "queued/alice.py"
+    queued.write_text("new")
+    assert S.saved_race_script("alice") == ("new", True)
+    assert S.saved_race_script("bob") == (None, False)
+    (tmp_path / "bots/alice.py").write_text("live")
+    assert S.saved_race_script("alice") == ("new", True)
+    queued.unlink()
+    assert S.saved_race_script("alice") == ("live", False)

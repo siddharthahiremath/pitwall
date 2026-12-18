@@ -1117,8 +1117,9 @@ function contactShadow(m) {   // soft dark footprint: grounds the car at every d
 }
 function simpleCar(m, color) {   // placeholder until the model streams in
   const g = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.7, 1.9), std({ color, roughness: 0.5 }));
-  g.position.y = 0.4; g.castShadow = true; m.g.add(g);
-  m.wheels = []; m.body = g; m.brake = null; if (!m.shadow) contactShadow(m);
+  if (m.ghostMaterial) g.material = m.ghostMaterial;
+  g.position.y = 0.4; g.castShadow = !m.ghostMaterial; m.g.add(g);
+  m.wheels = []; m.body = g; m.brake = null; if (!m.shadow && !m.ghostMaterial) contactShadow(m);
 }
 function newCar(c) {
   const g = new THREE.Group();
@@ -1128,6 +1129,9 @@ function newCar(c) {
   label.scale.set(0.11, 0.0248, 1); label.position.set(0, 2.4, 0); label.renderOrder = 10; label.center.set(0.5, 0);
   g.add(label);
   const m = { g, label, lc, spin: 0, tag: "", color: c.color || "#888", dirty: true };
+  if (c.referenceCar) m.ghostMaterial = new THREE.MeshBasicMaterial({
+    color: c.color, transparent: true, opacity: 0.32, depthWrite: false,
+  });
   scene.add(g);
   return m;
 }
@@ -1176,7 +1180,7 @@ function syncCars(cars, dt) {
   }
   for (const [id, m] of v3.cars) if (!seen.has(id)) {
     // The rest of the field is still present on the server. Reuse its painted models after the lap.
-    if (cars[0]?.victory) m.g.visible = false;
+    if (cars[0]?.victory || m.ghostMaterial) m.g.visible = false;
     else { scene.remove(m.g); v3.cars.delete(id); }
   }
 }

@@ -19,6 +19,8 @@ if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
 route("/telemetry", () => import("./ui/pages/telemetry.js"), { name: "telemetry" });
+route("/timetrial/watch", () => import("./ui/trial-view.js"), { name: "live" });
+if (/^\/timetrial\/watch\/?$/.test(location.pathname)) S.feed = "/timetrial/watch";
 route("/timetrial", () => import("./ui/pages/timetrial.js"), { name: "timetrial" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
@@ -71,6 +73,12 @@ function paintRaceBar() {
   if (!s) { raceBar.hidden = S.conn !== "offline"; raceBar.innerHTML = S.conn === "offline" ? `<div><span class="dot dot--alert"></span>Server offline</div>` : ""; return; }
   const ph = phase(s), r = s.race || {}, now = serverNow();
   const parts = [];
+  if (S.feed === "/timetrial/watch") {
+    raceBar.hidden = false;
+    const title = `<div><span class="big">${esc(s.track_name || "Time trial")}</span></div>`;
+    if (raceBar._h !== title) raceBar.innerHTML = raceBar._h = title;
+    return;
+  }
   if (S.feed === "/practice") {   // the practice track
     const html = `<div><span class="big">Practice</span></div><div class="hide-sm"><span class="muted">${esc(s.track_name || "Classic")} ·</span>${s.cars.length} car${s.cars.length === 1 ? "" : "s"}<span class="muted">· not scored</span></div>`;
     raceBar.hidden = false;

@@ -3,7 +3,7 @@
 const routes = [];
 let outlet = null, current = null, curPath = null;
 // /practice and /race-b stream a different server feed than every other page: crossing between feeds is a full page load
-const feedOf = (p) => /^\/f3\/?$/.test(p) ? "/f3" : /^\/practice\/?$/.test(p) ? "/practice" : /^\/race-b\/?$/.test(p) ? "/race-b" : "";
+const feedOf = (p) => /^\/timetrial\/watch\/?$/.test(p) ? "/timetrial/watch" : /^\/f3\/?$/.test(p) ? "/f3" : /^\/practice\/?$/.test(p) ? "/practice" : /^\/race-b\/?$/.test(p) ? "/race-b" : "";
 const bootFeed = feedOf(location.pathname);
 
 export function route(pattern, load, opts = {}) {

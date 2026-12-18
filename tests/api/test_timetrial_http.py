@@ -18,3 +18,22 @@ def test_timetrial_api(server):
     code, view = post(base, "/api/timetrial/run", {"type": "power", "code": "def drive(state): return {}"}, tok)
     assert code == 200, view
     assert view["me"]["queued"] == 1 or view["me"]["running"]
+    # A guest can watch a shared run without being logged into the driver's account.
+    watch = get(base, "/api/timetrial/watch?id=" + view["me"]["watch"])
+    assert watch["team"] == "timer" and watch["type"] == "power"
+    assert "code" not in watch
+
+
+def test_run_saved_race_script(server):
+    from pathlib import Path
+
+    base, tmp = server
+    code, account = post(base, "/api/signup", {"user": "driver", "password": "correct horse 45"})
+    assert code == 200, account
+    token = account["token"]
+    script = "def drive(state): return {'throttle': 0.75}"
+    code, saved = post(base, "/api/my/bot", {"code": script}, token)
+    assert code == 200, saved
+    code, view = post(base, "/api/timetrial/run", {"type": "flowing"}, token)
+    assert code == 200, view
+    assert (Path(tmp) / "timetrial/bots/driver.py").read_text() == script
