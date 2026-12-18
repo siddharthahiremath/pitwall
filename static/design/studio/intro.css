@@ -1,0 +1,101 @@
+@font-face { font-family:Geist;src:url('./vendor/geist.woff2') format('woff2');font-weight:100 900;font-display:swap }
+@font-face { font-family:Plex;src:url('./vendor/plex.woff2') format('woff2');font-weight:500;font-display:swap }
+:root { color-scheme:light;--wa-font-family-body:Geist,Arial,sans-serif;--wa-font-family-heading:var(--wa-font-family-body);--wa-color-focus:#ff3819;--red:#f93718;--active:#c62b13;--edgePad:clamp(20px,5vw,125px) }
+::selection { color:#101011;background:#ffcec1 }
+:focus-visible { outline-color:var(--active) }
+body { caret-color:var(--active);font-family:Geist,Arial,sans-serif;--ink:#101011;--dim:#66676b;--mono:Plex,ui-monospace,monospace }
+wa-button { font-family:inherit }
+wa-button::part(button) { font-family:Geist,Arial,sans-serif;font-weight:550;letter-spacing:-.025em;transition:background .16s,transform .16s;font-size:16px }
+wa-button::part(button):active { transform:scale(.97) }
+wa-button:not(:defined) { display:inline-flex;align-items:center;gap:10px }
+#signin::part(button),[data-account] wa-button::part(button) { color:var(--ink);padding:0;background:none;border:none }
+#signin svg { width:15px;height:15px;transition:transform .18s }
+#signin:hover svg { transform:translate(2px,-2px) }
+#signin:hover::part(button) { color:var(--active) }
+#username { max-width:12ch;overflow:hidden;text-overflow:ellipsis }
+wa-dropdown::part(menu) { border-radius:8px;box-shadow:0 8px 25px #0001 }
+wa-dropdown-item { font-size:16px }
+header { position:relative;z-index:4;padding:0 var(--edgePad) }
+[data-route=home] header { border:none }
+.logo { font-weight:725;letter-spacing:-.04em }
+header nav { gap:clamp(16px,2vw,38px) }
+header nav a { padding:0;font-weight:500;color:#5a5a60 }
+header nav a:hover,header nav a[aria-current] { color:var(--ink) }
+header nav a[aria-current]::after { content:"";background:var(--red);height:2px;position:absolute;bottom:1px;width:100%;animation:enter .15s }
+.tools [data-action=garage]:hover { color:var(--active);background:none }
+.tools { gap:clamp(12px,2vw,32px) }
+[data-route=home] .tools [data-action=garage] { display:none }
+#home { min-height:calc(100svh - var(--bar));display:grid;grid-template-rows:1fr auto;padding:0 var(--edgePad);overflow:hidden }
+.intro { display:grid;grid-template-columns:40% 60%;align-items:center;padding:5vh 0 7vh }
+.copy h1 { margin:0 0 24px -.055em;font-size:clamp(52px,6.6vw,6rem);line-height:1;letter-spacing:-.04em;font-weight:600;white-space:nowrap }
+.copy h1 span { color:var(--red) }
+.copy p { margin:0;font-size:clamp(17px,1.36vw,21px);max-width:min(22em,88%);text-wrap:pretty;color:#58595e;letter-spacing:-.022em;font-weight:420;line-height:1.52 }
+.actions { display:flex;gap:clamp(16px,2.2vw,50px);align-items:center;margin-top:32px }
+#join::part(button),#join:not(:defined) { background:#101011;color:white;font-size:16px;border:0;border-radius:7px;height:52px;padding-inline:22px;gap:16px }
+#join:hover::part(button) { background:#292929 }
+#join svg { transition:transform .18s }
+#join:hover svg { transform:translateX(4px) }
+.actions a { font-size:16px;font-weight:550;white-space:nowrap }
+.actions a:hover svg,.now:hover strong,#guide:hover { color:var(--active) }
+#nova { display:block;pointer-events:none;width:110%;justify-self:center;aspect-ratio:200/106 }
+#home footer { display:flex;align-items:center;border-top:1px solid var(--edge);justify-content:space-between;height:88px;gap:12px }
+.now { display:flex;gap:16px }
+.flagMark { width:35px;height:20px;background:conic-gradient(#111 25%,white 0 50%,#111 0 75%,white 0) 0 0/10px 10px;transform:skewX(-14deg) }
+.now:hover .flagMark { background-position:20px 0;transition:background-position .3s }
+.now strong { font-weight:580 }
+#ticker { color:var(--dim);font-size:14px;letter-spacing:0 }
+#guide { font-weight:500 }
+#guide:hover { background:none }
+#guide svg { width:16px;height:16px }
+#auth label { margin:20px 0 0 }
+#auth .primary { margin-top:16px }
+#auth [role=alert] { color:#ba2411 }
+#auth .swap { text-decoration:underline;text-underline-offset:3px }
+#auth .swap:hover { background:none;color:var(--active) }
+.guide pre { font:14px/1.6 var(--mono);padding:15px 0;border-block:1px solid var(--edge) }
+#guide,.actions a,#auth .swap { min-height:44px }
+@media(max-width:1040px) {
+  .actions { gap:20px }
+  #join::part(button) { gap:8px;padding-inline:16px }
+}
+@media(max-width:970px) {
+  header nav { gap:16px }
+  .intro { grid-template-columns:42% 58% }
+  .copy p { max-width:90% }
+}
+@media(min-width:791px) and (max-width:870px) {
+  #join svg { display:none }
+  .actions { gap:16px }
+}
+@media(max-width:790px) {
+  header nav { gap:0 }
+  header nav a[aria-current]::after { bottom:5px;width:38px }
+  header .tools button,#signin::part(button),[data-account] wa-button::part(button) { font-size:15px }
+  [data-route=home] { padding:0 }
+  [data-route=home] nav { display:none }
+  .intro { grid-template-columns:100%;padding:5vh 0;gap:28px;align-content:center }
+  .copy h1 { font-size:clamp(53px,12vw,78px);margin:0 0 16px -.04em }
+  .copy p { font-size:16px;max-width:25em }
+  .actions { margin-top:22px;gap:22px }
+  #join::part(button),#join:not(:defined) { height:50px;padding-inline:18px;gap:10px }
+  #nova { width:min(110%,600px) }
+  #home footer { height:76px;font-size:15px }
+  .flagMark { width:24px;height:16px;background-size:8px 8px }
+  .now { gap:9px }
+  #ticker { display:none }
+}
+@media(max-width:490px) {
+  #username { max-width:8ch }
+  header { gap:12px }
+}
+@media(max-width:385px) {
+  :root { --edgePad:18px }
+  .copy h1 { font-size:13.5vw }
+  .actions a { font-size:15px;gap:5px }
+  #join::part(button) { font-size:15px;padding-inline:13px }
+  .actions { gap:14px }
+}
+@media(max-width:360px) {
+  .tools:has([data-account]:not([hidden])) [data-action=garage] { display:none }
+  #join svg,.flagMark { display:none }
+}

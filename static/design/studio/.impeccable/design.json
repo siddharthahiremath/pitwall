@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T06:40:44Z",
+  "title": "Design System: Pitwall Studio",
+  "extensions": {
+    "colorMeta": {
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#fff",
+        "tonalRamp": [
+          "oklch(15% 0.0 0)",
+          "oklch(26% 0.0 0)",
+          "oklch(38% 0.0 0)",
+          "oklch(49% 0.0 0)",
+          "oklch(61% 0 0)",
+          "oklch(72% 0.0 0)",
+          "oklch(84% 0.0 0)",
+          "oklch(95% 0.0 0)"
+        ]
+      },
+      "ink": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "#101011",
+        "tonalRamp": [
+          "oklch(15% 0.0005 285)",
+          "oklch(26% 0.001 285)",
+          "oklch(38% 0.0014 285)",
+          "oklch(49% 0.0018 285)",
+          "oklch(61% 0.002 285)",
+          "oklch(72% 0.0014 285)",
+          "oklch(84% 0.0008 285)",
+          "oklch(95% 0.0002 285)"
+        ]
+      },
+      "dim": {
+        "role": "neutral",
+        "displayName": "Dim",
+        "canonical": "#66676b",
+        "tonalRamp": [
+          "oklch(15% 0.0017 277)",
+          "oklch(26% 0.0034 277)",
+          "oklch(38% 0.0049 277)",
+          "oklch(49% 0.0064 277)",
+          "oklch(61% 0.007 277)",
+          "oklch(72% 0.005 277)",
+          "oklch(84% 0.0029 277)",
+          "oklch(95% 0.0007 277)"
+        ]
+      },
+      "edge": {
+        "role": "neutral",
+        "displayName": "Edge",
+        "canonical": "#e7e8ea",
+        "tonalRamp": [
+          "oklch(15% 0.001 265)",
+          "oklch(26% 0.0019 265)",
+          "oklch(38% 0.0028 265)",
+          "oklch(49% 0.0037 265)",
+          "oklch(61% 0.004 265)",
+          "oklch(72% 0.0029 265)",
+          "oklch(84% 0.0017 265)",
+          "oklch(95% 0.0004 265)"
+        ]
+      },
+      "wash": {
+        "role": "neutral",
+        "displayName": "Wash",
+        "canonical": "#f4f5f6",
+        "tonalRamp": [
+          "oklch(15% 0.0007 251)",
+          "oklch(26% 0.0014 251)",
+          "oklch(38% 0.0021 251)",
+          "oklch(49% 0.0028 251)",
+          "oklch(61% 0.003 251)",
+          "oklch(72% 0.0022 251)",
+          "oklch(84% 0.0013 251)",
+          "oklch(95% 0.0003 251)"
+        ]
+      },
+      "red": {
+        "role": "primary",
+        "displayName": "Red",
+        "canonical": "#f93718",
+        "tonalRamp": [
+          "oklch(15% 0.0504 31)",
+          "oklch(26% 0.1008 31)",
+          "oklch(38% 0.147 31)",
+          "oklch(49% 0.1932 31)",
+          "oklch(61% 0.21 31)",
+          "oklch(72% 0.1512 31)",
+          "oklch(84% 0.0882 31)",
+          "oklch(95% 0.021 31)"
+        ]
+      },
+      "active": {
+        "role": "primary",
+        "displayName": "Active",
+        "canonical": "#c62b13",
+        "tonalRamp": [
+          "oklch(15% 0.0408 31)",
+          "oklch(26% 0.0816 31)",
+          "oklch(38% 0.119 31)",
+          "oklch(49% 0.1564 31)",
+          "oklch(61% 0.17 31)",
+          "oklch(72% 0.1224 31)",
+          "oklch(84% 0.0714 31)",
+          "oklch(95% 0.017 31)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Landing headline"
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Season page heading"
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section heading"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Working text and data"
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Column labels and captions"
+      },
+      "editor": {
+        "displayName": "Editor",
+        "purpose": "Python and line numbers"
+      }
+    },
+    "shadows": [
+      {
+        "name": "session",
+        "value": "0 4px 24px #0002",
+        "purpose": "Division picker"
+      },
+      {
+        "name": "account",
+        "value": "0 8px 25px #0001",
+        "purpose": "Account menu"
+      }
+    ],
+    "motion": [
+      {
+        "name": "turn",
+        "value": "24s",
+        "purpose": "Automatic NOVA rotation"
+      },
+      {
+        "name": "lap",
+        "value": "11s linear infinite",
+        "purpose": "Circuit preview marker"
+      },
+      {
+        "name": "slide",
+        "value": ".19s cubic-bezier(.16,.85,.25,1)",
+        "purpose": "Sheet entry"
+      },
+      {
+        "name": "enter",
+        "value": ".16s",
+        "purpose": "Row and notice entry"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "camera-selector",
+        "value": "1070px"
+      },
+      {
+        "name": "markets",
+        "value": "1000px"
+      },
+      {
+        "name": "stack",
+        "value": "790px"
+      },
+      {
+        "name": "mobile-camera",
+        "value": "690px"
+      },
+      {
+        "name": "compact",
+        "value": "560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Start a team",
+      "kind": "button",
+      "refersTo": "join",
+      "description": "Landing action.",
+      "html": "<button class=\"ds-start\">Start a team<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" fill=\"none\" stroke-width=\"1.8\" aria-hidden=\"true\"><path d=\"M3 12h18m-7-7 7 7-7 7\"/></svg></button>",
+      "css": ".ds-start{font:470 16px/1.4 Geist,Arial,sans-serif;letter-spacing:-.02em;color:#101011;font-variant-numeric:tabular-nums;border:none;background:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:color .12s,background .12s,transform .14s;background:#101011;color:white;font-weight:550;letter-spacing:-.025em;border-radius:7px;height:52px;padding:0 22px;gap:16px}.ds-start:hover{background:#292929}.ds-start svg{transition:transform .18s}.ds-start:hover svg{transform:translateX(4px)}.ds-start:active{transform:scale(.97)}.ds-start:focus-visible{outline:3px solid var(--active,#c62b13);outline-offset:-2px}"
+    },
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "primary",
+      "description": "Submit an account form.",
+      "html": "<button class=\"ds-primary\">Log in</button>",
+      "css": ".ds-primary{font:470 16px/1.4 Geist,Arial,sans-serif;letter-spacing:-.02em;color:#101011;font-variant-numeric:tabular-nums;border:none;background:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:color .12s,background .12s,transform .14s;background:#101011;color:#fff;font-weight:600;height:48px;padding:0 17px;border-radius:8px;width:100%}.ds-primary:hover{background:#333}.ds-primary:active{transform:scale(.97)}.ds-primary:focus-visible{outline:3px solid var(--active,#c62b13);outline-offset:-2px}"
+    },
+    {
+      "name": "Username",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Account text field.",
+      "html": "<label class=\"ds-user\">Username<input autocomplete=\"username\" maxlength=\"16\" required></label>",
+      "css": ".ds-user{font:470 16px/1.4 Geist,Arial,sans-serif;letter-spacing:-.02em;color:#101011;font-variant-numeric:tabular-nums;color:#66676b;font-weight:500}.ds-user input{font:470 16px/1.4 Geist,Arial,sans-serif;letter-spacing:-.02em;color:#101011;font-variant-numeric:tabular-nums;display:block;box-sizing:border-box;width:100%;background:#fff;border:1px solid #babcc1;padding:14px;border-radius:8px;margin:8px 0;caret-color:var(--active,#c62b13)}.ds-user input:is(:hover,:active){cursor:text}.ds-user input:focus-visible{outline:3px solid var(--active,#c62b13);outline-offset:-2px}"
+    },
+    {
+      "name": "Main navigation",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "Current route marked in red.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Main\"><a href=\"#race\" aria-current=\"page\">Race</a><a href=\"#schedule\">Schedule</a><a href=\"#standings\">Standings</a><a href=\"#markets\">Markets</a></nav>",
+      "css": ".ds-nav{display:flex;gap:clamp(16px,2vw,38px);height:72px;background:#fff;border-bottom:1px solid #e7e8ea}.ds-nav a{font:470 16px/1.4 Geist,Arial,sans-serif;letter-spacing:-.02em;color:#101011;font-variant-numeric:tabular-nums;border:none;background:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:color .12s,background .12s,transform .14s;position:relative;color:#5a5a60;font-weight:500;text-decoration:none}.ds-nav a:is(:hover,[aria-current]){color:#101011}.ds-nav a[aria-current]:after{content:\"\";position:absolute;inset:auto 0 1px;height:2px;background:var(--red,#f93718)}.ds-nav a:active{transform:scale(.97)}.ds-nav a:focus-visible{outline:3px solid var(--active,#c62b13);outline-offset:-2px}"
+    },
+    {
+      "name": "Timing row",
+      "kind": "button",
+      "refersTo": "driver-selected",
+      "description": "Selected driver, interval and tyre.",
+      "html": "<button class=\"ds-driver\" aria-pressed=\"true\"><span>1</span><strong>sid <small>#1</small></strong><span>Leader</span><b title=\"soft\">S</b></button>",
+      "css": ".ds-driver{font:470 16px/1.4 Geist,Arial,sans-serif;letter-spacing:-.02em;color:#101011;font-variant-numeric:tabular-nums;border:none;background:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:color .12s,background .12s,transform .14s;display:grid;grid-template-columns:28px 1fr 68px 32px;gap:8px;padding:0 16px;width:100%;height:clamp(44px,calc((100dvh - 188px)/16),68px);border-top:1px solid #e7e8ea}.ds-driver:is(:hover,:active,[aria-pressed=true]){background:#f4f5f6}.ds-driver[aria-pressed=true]{box-shadow:inset 3px 0 #ff4057}.ds-driver strong{display:flex;align-items:center;gap:9px;font-weight:550}.ds-driver strong:before{content:\"\";width:3px;height:16px;background:#ff4057}.ds-driver small{font-weight:500;font-size:14px;color:#66676b}.ds-driver span{font-size:15px;text-align:right}.ds-driver span:first-child{color:#66676b;text-align:center}.ds-driver b{display:grid;place-items:center;justify-self:end;width:25px;height:25px;border:2px solid #f74a50;border-radius:50%;font-size:14px;box-sizing:border-box}.ds-driver:focus-visible{outline:3px solid var(--active,#c62b13);outline-offset:-2px}"
+    },
+    {
+      "name": "Chart history",
+      "kind": "custom",
+      "refersTo": "chart-range",
+      "description": "Select a lap range below win probability.",
+      "html": "<div class=\"ds-range\" role=\"group\" aria-label=\"Chart history\"><button aria-pressed=\"true\">Full race</button><button aria-pressed=\"false\">Last 10 laps</button><button aria-pressed=\"false\">Last 5 laps</button></div>",
+      "css": ".ds-range{display:flex;gap:24px}.ds-range button{font:470 16px/1.4 Geist,Arial,sans-serif;letter-spacing:-.02em;color:#101011;font-variant-numeric:tabular-nums;border:none;background:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:color .12s,background .12s,transform .14s;height:42px;font-size:15px;color:#66676b;position:relative}.ds-range [aria-pressed=true]{font-weight:600;color:#101011}.ds-range [aria-pressed=true]:after{content:\"\";position:absolute;inset:auto 0 0;height:2px;background:var(--red,#f93718)}.ds-range button:hover{color:var(--active,#c62b13)}.ds-range button:active{transform:scale(.97)}.ds-range button:focus-visible{outline:3px solid var(--active,#c62b13);outline-offset:-2px}"
+    },
+    {
+      "name": "Circuit drawing",
+      "kind": "custom",
+      "refersTo": "circuit",
+      "description": "Sector preview for Invercairn.",
+      "html": "<svg class=\"ds-track\" role=\"img\" aria-label=\"Invercairn\" viewBox=\"0 0 440 260\"><defs><path id=\"ds-route\" pathLength=\"100\" d=\"M242.3,237.0L247.2,237.0L252.2,237.0L257.1,237.0L262.1,237.0L267.1,237.0L272.0,237.0L277.0,237.0L282.0,237.0L286.9,236.8L291.9,236.8L296.8,236.7L301.8,236.5L306.8,236.2L311.7,235.9L316.7,235.3L321.6,234.5L326.5,233.4L331.1,232.0L335.8,230.0L340.1,227.7L344.1,224.9L347.9,221.6L351.3,218.1L354.4,214.2L357.2,210.0L359.5,205.7L361.5,201.2L363.1,196.4L364.1,191.6L364.5,186.6L364.1,181.6L362.9,176.8L361.0,172.3L358.6,168.0L355.8,163.8L352.8,159.8L349.7,155.9L346.9,151.9L344.1,147.7L341.8,143.3L340.1,138.7L339.2,133.9L339.0,128.9L339.6,124.0L340.9,119.1L342.4,114.5L344.1,109.8L346.0,105.2L347.9,100.7L349.6,95.9L351.0,91.2L351.9,86.3L352.4,81.3L352.2,76.5L351.6,71.5L350.2,66.7L348.5,62.1L346.3,57.6L344.0,53.2L341.2,49.1L338.4,45.0L335.3,41.1L331.9,37.6L328.3,34.0L324.6,30.9L320.4,28.1L315.9,25.9L311.3,24.2L306.5,23.3L301.5,23.0L296.5,23.0L291.6,23.6L286.6,24.4L281.8,25.3L277.0,26.6L272.2,27.8L267.4,29.0L262.6,30.4L257.9,31.8L253.1,33.2L248.3,34.8L243.6,36.2L238.8,37.7L234.2,39.1L229.4,40.7L224.7,42.1L219.9,43.6L215.3,45.2L210.5,46.9L205.8,48.6L201.3,50.4L196.8,52.5L192.3,54.6L188.0,57.1L183.9,59.9L180.1,63.0L176.3,66.4L173.1,70.1L170.1,74.0L167.4,78.2L164.9,82.5L162.5,86.9L160.4,91.4L158.2,95.7L156.0,100.2L153.9,104.7L151.5,109.1L149.1,113.4L146.3,117.6L143.2,121.5L139.8,125.0L136.0,128.3L132.0,131.2L127.8,133.7L123.3,135.9L118.7,137.8L114.0,139.5L109.4,141.0L104.5,142.6L99.9,144.1L95.2,145.7L90.6,147.4L86.1,149.5L81.9,152.3L78.5,155.9L76.3,160.2L75.5,165.2L76.0,170.2L77.1,175.0L78.8,179.6L80.5,184.3L82.7,188.8L84.9,193.3L87.0,197.6L89.5,202.0L92.1,206.3L94.8,210.5L97.7,214.4L100.8,218.2L104.4,221.8L108.1,225.1L112.1,227.9L116.5,230.2L121.1,232.0L125.9,233.6L130.8,234.7L135.6,235.4L140.5,235.9L145.5,236.4L150.4,236.5L155.4,236.7L160.4,236.8L165.3,236.8L170.3,237.0L175.3,237.0L180.2,237.0L185.2,237.0L190.1,237.0L195.1,237.0L200.1,237.0L205.0,237.0L210.0,237.0L215.0,237.0L219.9,237.0L224.9,237.0L229.8,237.0L234.8,237.0L239.8,237.0Z\"/></defs><use href=\"#ds-route\" stroke=\"#ededef\" stroke-width=\"18\"/><use href=\"#ds-route\" class=\"ds-line\"/><use href=\"#ds-route\" class=\"ds-mid\"/><use href=\"#ds-route\" class=\"ds-final\"/><use href=\"#ds-route\" class=\"ds-run\"/></svg>",
+      "css": ".ds-track{width:100%;height:clamp(220px,32vh,420px);fill:none;stroke-width:8;stroke-linecap:round;stroke-linejoin:round;background:radial-gradient(circle,#cacbd0 .8px,transparent 1px) center/16px 16px #fff}.ds-line{stroke:#101011}.ds-mid,.ds-final{stroke-dasharray:33.33 66.67}.ds-mid{stroke:#767884;stroke-dashoffset:-33.33}.ds-final{stroke:var(--red,#f93718);stroke-dashoffset:-66.66}.ds-run{stroke:white;stroke-width:5;stroke-dasharray:.45 99.55;animation:ds-lap 11s linear infinite}@keyframes ds-lap{to{stroke-dashoffset:-100}}@media(prefers-reduced-motion:reduce){.ds-run{animation:none}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Race Timing Sheet",
+    "overview": "Keep the circuit in sight while the order changes. White space and thin rules connect the broadcast, timing rows and telemetry. The eye can follow a team from its mark beside a driver to its line on a graph.\n\nOn the landing page the car itself supplies the movement. Plex characters draw NOVA in black and red on a 200 × 106 grid. It turns automatically once every 24 seconds, with no camera controls. Reduced motion holds the first frame.",
+    "keyCharacteristics": [
+      "One white surface with ruled rows",
+      "Tabular figures and readable labels",
+      "Circuit geometry and team colours"
+    ],
+    "rules": [
+      {
+        "name": "The Team Colour Rule",
+        "body": "Match the driver stripe, speed trace, standings bar and probability line to the same team colour. Keep the name visible alongside the mark.",
+        "section": "colors"
+      },
+      {
+        "name": "The Flat Surface Rule",
+        "body": "Separate adjacent data with a 1px rule. Keep shadows for floating controls and text over the broadcast.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep keyboard focus visible with a 3px outline.",
+      "Do preserve track previews when the schedule stacks."
+    ],
+    "donts": [
+      "Don't enclose timing, season results or graphs in cards.",
+      "Don't use emoji for controls or shrink labels below 14px."
+    ]
+  }
+}

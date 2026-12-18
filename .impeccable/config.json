@@ -1,0 +1,13 @@
+{
+  "hook": {
+    "enabled": true,
+    "limits": {
+      "maxFindings": 5,
+      "maxChars": 8000
+    }
+  },
+  "buildPath": "code",
+  "projectRoots": [
+    "static/design/studio"
+  ]
+}
