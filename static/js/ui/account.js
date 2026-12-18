@@ -134,6 +134,11 @@ export async function openVerify() {
   const on = await googleButton(m.el.querySelector("[data-g]"), async (credential) => {
     try {
       await api("/api/my/verify/google", { credential });
+      const url = new URL(location.href);
+      if (S.auth.admin && url.searchParams.has("testVerification")) {
+        url.searchParams.delete("testVerification");
+        history.replaceState(history.state, "", url);
+      }
       const was = S.auth.benched; S.auth.verified = true; S.auth.benched = false; emit("auth", S.auth); m.close(); toast(was ? "Verified ✓ Your team is back from the next qualifying" : "Verified ✓ Your account is linked to Google");
     } catch (x) { err.hidden = false; err.textContent = x.message; }
   }).catch((x) => { err.hidden = false; err.textContent = x.message; return true; });

@@ -105,6 +105,9 @@ setInterval(paintRaceBar, 1000);
 // account
 const acct = bar.querySelector("#acct");
 let googleOn = false;
+// An admin can exercise the ordinary linking flow without losing race controls.
+const testVerification = () => S.auth.admin && new URLSearchParams(location.search).get("testVerification") === "1";
+const showVerified = () => S.auth.verified && !testVerification();
 function paintAcct() {
   if (!S.auth.user) {
     acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="login">Log in</button><button class="btn btn--primary btn--sm" data-a="signup">Sign up</button>`;
@@ -115,7 +118,7 @@ function paintAcct() {
     <div class="menu__list glass" hidden role="menu">
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">My team</a>
-      ${S.auth.verified ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}
+      ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : googleOn ? `<button role="menuitem" data-a="verify">Verify with Google</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
       <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
@@ -153,13 +156,13 @@ const ready = start().then(refreshMe);
 ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
-let verifyBy = null;
+let verifyBy = null, testDismissed = false;
 const vb = document.createElement("div");
 vb.className = "verify-strip glass"; vb.hidden = true; vb.setAttribute("role", "status");
 document.body.append(vb);
 function paintVerify() {
   const snoozed = Number(local.get("pw_verify_snooze") || 0) > Date.now();
-  const show = !!(googleOn && verifyBy && S.auth.user && !S.auth.verified && (!snoozed || S.auth.benched));
+  const show = !!(googleOn && verifyBy && S.auth.user && !showVerified() && (testVerification() ? !testDismissed : !snoozed || S.auth.benched));
   vb.hidden = !show;
   if (!show) return;
   const d = new Date(verifyBy);
@@ -175,7 +178,11 @@ function paintVerify() {
 }
 vb.addEventListener("click", (e) => {
   if (e.target.closest("[data-v]")) return openVerify();
-  if (e.target.closest("[data-x]")) { local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3)); paintVerify(); }
+  if (e.target.closest("[data-x]")) {
+    if (testVerification()) testDismissed = true;
+    else local.set("pw_verify_snooze", String(Date.now() + 12 * 3600e3));
+    paintVerify();
+  }
 });
 on("auth", paintVerify);
 if (new URLSearchParams(location.search).has("signup")) {
