@@ -4,7 +4,7 @@
   python3 manage.py init                      create the default accounts (edit PLAYERS below first)
   python3 manage.py add NAME [--admin]        add one account
   python3 manage.py passwd NAME               reset a password
-  python3 manage.py list
+  python3 manage.py list [--emails]         show verified addresses only when requested
 
 Passwords are generated randomly, stored only as salted PBKDF2 hashes in data/accounts.json,
 and printed once into data/ACCOUNTS.local.txt for you to hand out. data/ is never committed.
@@ -41,9 +41,17 @@ def write_out(lines):
 
 
 def main():
-    os.makedirs(os.path.join(DATA_DIR, "bots"), exist_ok=True)
     acc = load_json(ACCOUNTS_FILE, {})
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
+    if cmd == "list":
+        for name, account in sorted(acc.items()):
+            if "--emails" in sys.argv[2:]:
+                status = "pending" if account.get("google") else "unlinked"
+                print(name, account.get("google_email") or status, sep="\t")
+            else:
+                print(name, "(admin)" if account.get("admin") else "")
+        return
+    os.makedirs(os.path.join(DATA_DIR, "bots"), exist_ok=True)
     lines = []
     if cmd == "init":
         for name, admin, color in PLAYERS:
@@ -63,9 +71,6 @@ def main():
         if name not in acc:
             sys.exit("no such account")
         lines.append("%-8s %s   (reset)" % (name, set_pw(acc, name)))
-    for name, a in acc.items():
-        if cmd == "list":
-            print(name, "(admin)" if a.get("admin") else "")
     save_json(ACCOUNTS_FILE, acc)
     if lines:
         write_out(lines)

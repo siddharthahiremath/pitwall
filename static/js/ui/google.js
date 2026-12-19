@@ -1,6 +1,6 @@
 // Sign in with Google (Google Identity Services): verifies accounts, one Google account per Pitwall account.
 // The server says whether it's on (/api/auth/config); the button hands us an ID token ("credential") that the
-// server checks with Google. We never see a password, and the server keeps only a hash of the Google account id.
+// server checks with Google. We never see a password, and the server stores the verified email and hashed Google account ID.
 import { api } from "../net.js";
 
 let cfg = null, gis = null;

@@ -1,5 +1,6 @@
 """Sign in with Google: sign-up, log-in, verifying an old account, one Google account per Pitwall account, unverified
 accounts can't send coins, and trusted players (drdre) are verified for good and can't be kicked."""
+import hashlib
 import json
 import os
 import shutil
@@ -24,7 +25,6 @@ def tok(sub):
 
 
 def pw_account(salt, pw, created):
-    import hashlib
     return {"admin": False, "color": None, "salt": salt, "created": created,
             "hash": hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200_000).hex()}
 
@@ -32,13 +32,16 @@ def pw_account(salt, pw, created):
 class FakeGoogle(BaseHTTPRequestHandler):
     """tokeninfo stand-in: tok(sub) is a valid sign-in by Google account <sub>; tok('bad') is rejected;
     tok('other-<sub>') is a valid token made for some other site."""
+    emails = {}
+
     def do_GET(self):
         tok = parse_qs(urlparse(self.path).query).get("id_token", [""])[0]
         sub = tok.split(".")[1] if tok.count(".") == 2 else "bad"
         if sub == "bad":
             self.send_response(400); self.end_headers(); self.wfile.write(b'{"error":"invalid_token"}'); return
         aud = "someone-else" if sub.startswith("other-") else CLIENT
-        body = json.dumps({"aud": aud, "iss": "https://accounts.google.com", "sub": sub, "email_verified": "true",
+        body = json.dumps({"aud": aud, "iss": "https://accounts.google.com", "sub": sub, "email_verified": sub != "unverified",
+                           "email": None if sub == "missing" else self.emails.get(sub, sub + "@example.com"),
                            "exp": str(int(time.time()) + 600)}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
 
@@ -62,7 +65,9 @@ def _server(**extra):
     tmp = tempfile.mkdtemp()
     old = time.time() - 30 * 86400   # accounts from before Google sign-in: password only, unverified
     with open(os.path.join(tmp, "accounts.json"), "w") as f:
-        json.dump({"oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
+        legacy = pw_account("ef" * 16, "legacy password", old)
+        legacy.update(google=hashlib.sha256(b"pitwall-google:555").hexdigest()[:32], verified_at=old)
+        json.dump({"legacy": legacy, "oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
     port = free_port()
     env = dict(os.environ, PITWALL_DATA=tmp, PORT=str(port), PITWALL_CARS="3", PITWALL_NO_PREGEN="1", PITWALL_SAME_ORIGIN="1",
                PITWALL_PRACTICE="0", PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_F3_PORT=str(free_port()), PITWALL_GOOGLE_CLIENT_ID=CLIENT, PITWALL_EXPORT_TOKEN="admintok",
@@ -91,17 +96,37 @@ def admin_post(base, path, body):
     return post(base, path, body, token="admintok")
 
 
-def test_google_signup_login_and_one_account_each(server):
+def stored_email(server, user):
+    with open(os.path.join(server[1], "accounts.json")) as f:
+        return json.load(f)[user]["google_email"]
+
+
+def test_google_login_backfills_legacy_email(server):
+    code, result = post(server[0], "/api/login/google", {"credential": tok("555")})
+    assert code == 200 and result["user"] == "legacy"
+    assert stored_email(server, "legacy") == "555@example.com"
+    assert "@example.com" not in json.dumps(result)
+
+
+def test_google_signup_login_and_one_account_each(server, monkeypatch):
     base, _ = server
     assert get(base, "/api/auth/config") == {"google_client_id": CLIENT, "google_signup_only": True, "verify_by": "2026-12-18T15:42:00Z"}
     code, r = post(base, "/api/signup", {"user": "pwonly", "password": "correct horse 42"})
     assert code == 403 and "Google" in r["error"]                       # password-only sign-ups are closed
     code, r = post(base, "/api/signup/google", {"user": "gina", "credential": tok("111")})
     assert code == 200 and r["user"] == "gina" and r["verified"], r
-    assert get(base, "/api/me") is not None
+    assert "@example.com" not in json.dumps(r)
+    assert stored_email(server, "gina") == "111@example.com"
+    assert post(base, "/api/login/google", {"credential": tok("missing")})[0] == 400
+    assert post(base, "/api/signup/google", {"user": "unverified", "credential": tok("unverified")})[0] == 400
+    assert "@example.com" not in json.dumps(me(base, r["token"]))
+    assert "@example.com" not in json.dumps(get(base, "/api/team/gina"))
     code, r = post(base, "/api/signup/google", {"user": "gina2", "credential": tok("111")})
     assert code == 409                                                  # same Google account: no second Pitwall account
-    code, r = post(base, "/api/login/google", {"credential": tok("111")})
+    monkeypatch.setitem(FakeGoogle.emails, "111", "changed@example.com")
+    code, r = post(base, "/api/login/google", {"credential": tok("111"), "email": "fake@example.com"})
+    assert stored_email(server, "gina") == "changed@example.com"
+    assert "@example.com" not in json.dumps(r)
     assert code == 200 and r["user"] == "gina"
     code, r = post(base, "/api/login/google", {"credential": tok("222")})
     assert code == 404 and r.get("need_signup")
@@ -130,6 +155,7 @@ def test_unverified_cant_send_and_verifying_fixes_it(server):
     assert code == 409                                                  # gina's Google account can't verify oldie too
     code, j = post(base, "/api/my/verify/google", {"credential": tok("333")}, token=r["token"])
     assert code == 200 and j["verified"]
+    assert stored_email(server, "oldie") == "333@example.com"
     code, j = post(base, "/api/my/verify/google", {"credential": tok("444")}, token=r["token"])
     assert code == 409                                                  # already verified with a different one
     code, j = post(base, "/api/wallet/transfer", {"to": "drdre", "coins": 5}, token=r["token"])
@@ -140,7 +166,7 @@ def test_unverified_cant_send_and_verifying_fixes_it(server):
 def test_trusted_player_is_verified_and_cant_be_kicked(server):
     base, tmp = server
     r = login(base, "drdre", "dre password 1")
-    assert r["verified"] is True                                        # never linked Google, verified anyway
+    assert r["verified"] is True and r["google_email_status"] == "unlinked"
     code, j = post(base, "/api/wallet/transfer", {"to": "oldie", "coins": 5}, token=r["token"])
     assert code == 200, j                                               # no Google, age, reset or cap guards for drdre
     code, j = admin_post(base, "/api/admin/kick", {"user": "drdre"})
@@ -167,3 +193,43 @@ def test_unverified_are_benched_after_the_deadline(past_deadline):
     assert me(base, r["token"])["benched"] is False                      # verifying lifts it
     code, j = post(base, "/api/my/bot", {"code": "def drive(s):\n    return {}\n"}, token=r["token"])
     assert code == 200, j
+
+
+def test_existing_session_can_confirm_only_its_linked_account(past_deadline):
+    base, tmp = past_deadline
+    session = login(base, "legacy", "legacy password")
+    token = session["token"]
+    assert session["google_email_status"] == "pending"
+    assert me(base, token)["google_email_status"] == "pending"
+    assert get(base, "/api/me")["google_email_status"] is None
+
+    def account():
+        with open(os.path.join(tmp, "accounts.json")) as f:
+            return json.load(f)["legacy"]
+
+    before = account()
+    assert post(base, "/api/my/verify/google", {"credential": tok("another")}, token)[0] == 409
+    assert account() == before
+    code, result = post(base, "/api/my/verify/google", {"credential": tok("555")}, token)
+    assert code == 200 and result == {"ok": True, "verified": True}
+    assert account() == dict(before, google_email="555@example.com")
+    state = me(base, token)
+    assert state["user"] == "legacy" and state["verified"] and state["google_email_status"] == "saved"
+    assert "@example.com" not in json.dumps(state)
+
+
+def test_email_listing_is_explicit_and_read_only(tmp_path):
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps({"linked": {"google": "id1", "google_email": "player@example.com"},
+                                    "legacy": {"google": "id2"}, "password": {"admin": True}}))
+    before = accounts.stat()
+    env = dict(os.environ, PITWALL_DATA=str(tmp_path), PITWALL_ACCOUNTS_FILE=str(accounts))
+
+    def listing(*args):
+        return subprocess.check_output([sys.executable, "manage.py", "list", *args], cwd=ROOT, env=env, text=True)
+
+    assert "@" not in listing()
+    assert listing("--emails").splitlines() == [
+        "legacy\tpending", "linked\tplayer@example.com", "password\tunlinked"]
+    assert accounts.stat().st_ino == before.st_ino
+    assert accounts.stat().st_mtime_ns == before.st_mtime_ns

@@ -118,6 +118,12 @@ The [live race benchmark](benchmarks/README.md) measures page load times and bro
 Files: `server.py` (physics, collisions, lidar, pit autopilot, HTTP/SSE API), `runner.py` + `botview.py` (per-bot
 process and its view of the world), `track.py` (circuit geometry), `static/` (the web UI), `sandbox.sb` (bot sandbox profile).
 
+## Google account emails
+
+Pitwall saves the verified email returned by Google when a player signs up, signs in with Google or links a Google account. A returning player with a linked account can choose **Confirm email** in the account menu and select the same Google account without signing out. Dismissing the reminder leaves racing and verification unchanged.
+
+On the server, run `python3 manage.py list --emails` with the same `PITWALL_DATA` or `PITWALL_ACCOUNTS_FILE` as the race service. The private list shows a username and address, `pending` for linked players who have yet to confirm, or `unlinked` for accounts without Google. The default list omits emails. Keep the output out of shared logs and Git.
+
 ## Hosting on Railway (always on)
 
 The repo has a `Dockerfile` and `railway.json`. On Railway: create a service from this repo (or `railway up`),

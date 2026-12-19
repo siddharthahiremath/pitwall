@@ -668,6 +668,7 @@ a.rc:hover { border-color: var(--line-3); }
   padding: 10px 10px 10px 16px; border-radius: var(--r-3); border: 1px solid var(--ink-3); background: var(--glass-strong); box-shadow: var(--shadow-glass);
   font-size: var(--fs-14); max-width: min(720px, calc(100vw - 24px)); }
 .verify-strip[hidden] { display: none; }
+.verify-strip:has([data-dismiss-email]) { width: max-content; }
 @media (max-width: 640px) { .verify-strip { bottom: 12px; flex-wrap: wrap; } }
 
 /* Race HUD layout editor. Keep the live panels visible while adjusting them. */
@@ -782,7 +783,7 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
 .auth-form p, .first-drive p { margin: 0; }
 .auth-form .input { font-size: var(--fs-16); width: 100%; }
 .auth-form [data-g] { display: flex; justify-content: center; min-height: 44px; }
-.auth-form [data-gor], .auth-form [data-gnote] { text-align: center; font-size: var(--fs-13); }
+.auth-form [data-gor], .auth-form [data-gnote], .auth-form [data-email-note] { text-align: center; font-size: var(--fs-13); }
 .auth-form [data-gnote]:empty { display: none; }
 .first-drive fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .first-drive legend { padding: 0; font-size: var(--fs-16); font-weight: var(--fw-bold); }

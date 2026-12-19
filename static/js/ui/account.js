@@ -13,6 +13,7 @@ export async function refreshMe() {
     const me = await api("/api/me");
     if (!me.user) { S.auth.token = null; local.set("pw_token", null); }
     S.auth.user = me.user || null; S.auth.admin = !!me.admin; S.auth.verified = !!me.verified; S.auth.benched = !!me.benched;
+    S.auth.googleEmailStatus = me.google_email_status;
   } catch { /* offline: keep the token */ }
   emit("auth", S.auth);
 }
@@ -28,7 +29,7 @@ export function openLogin(signup = false) {
     <p class="muted" data-su>Pick a strategy and watch your car on track. No coding required.</p>
     <label class="field">Username<input class="input" name="user" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="16" required>
       <span data-su>Start with a letter. Use 3–16 letters, numbers or underscores.</span></label>
-    <div data-gwrap hidden><div data-g></div>
+    <div data-gwrap hidden><p class="muted" data-email-note>When you use Google, Pitwall saves your verified email privately.</p><div data-g></div>
       <p class="muted" data-gnote></p>
       <p class="muted" data-gor>or use your Pitwall password</p></div>
     <label class="field" data-pw>Password<input class="input" name="pass" type="password" required><span data-su>At least 8 characters</span></label>
@@ -62,7 +63,7 @@ export function openLogin(signup = false) {
   set(signup);
   f.user.focus();
   const done = (j, created = false) => {
-    S.auth = { token: j.token, user: j.user, admin: !!j.admin, verified: !!j.verified };
+    S.auth = { token: j.token, user: j.user, admin: !!j.admin, verified: !!j.verified, googleEmailStatus: j.google_email_status };
     local.set("pw_token", j.token);
     m.close(); emit("auth", S.auth);
     if (created) {
@@ -123,18 +124,28 @@ export function openLogin(signup = false) {
 /** Verify an existing account by linking a Google account (one Pitwall account per Google account). */
 export async function openVerify() {
   if (!S.auth.user) return openLogin(false);
-  const m = modal(`<div class="acct">
-    <div class="modal__h"><h2>Verify your account</h2></div>
-    <p class="muted" style="margin:0;font-size:14px">Link a Google account to <b>${esc(S.auth.user)}</b>. Each Google account can verify one Pitwall account, which keeps alts out. Verified players can send coins and log in with Google. We keep only an anonymous id, not your email.</p>
-    <div data-g style="display:flex;justify-content:center;min-height:44px;margin:14px 0 4px"></div>
+  const confirming = S.auth.googleEmailStatus === "pending";
+  const title = confirming ? "Confirm your email" : "Verify your account";
+  const account = `<b>${esc(S.auth.user)}</b>`;
+  const instructions = confirming
+    ? `Choose the Google account already linked to ${account}. Your team and login will stay the same.`
+    : `Link a Google account to ${account} to sign in with Google and send coins. Each Google account can verify one team.`;
+  const m = modal(`<div class="auth-form">
+    <div class="modal__h"><h2>${title}</h2></div>
+    <p class="muted" style="margin:0;font-size:14px">${instructions} Pitwall stores your verified Google email privately.</p>
+    <div data-g></div>
     <p class="err" hidden></p>
-    <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Close</button></div></div>`, { label: "Verify your account" });
+    <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Close</button></div></div>`, { label: title });
   const err = m.el.querySelector(".err");
   m.el.querySelector("[data-close]").addEventListener("click", m.close);
   const on = await googleButton(m.el.querySelector("[data-g]"), async (credential) => {
     try {
       await api("/api/my/verify/google", { credential });
-      const was = S.auth.benched; S.auth.verified = true; S.auth.benched = false; emit("auth", S.auth); m.close(); toast(was ? "Verified ✓ Your team is back from the next qualifying" : "Verified ✓ Your account is linked to Google");
+      const was = S.auth.benched;
+      S.auth.verified = true; S.auth.benched = false; S.auth.googleEmailStatus = "saved";
+      emit("auth", S.auth); m.close();
+      if (confirming) return toast("Email confirmed");
+      toast(was ? "Verified ✓ Your team is back from the next qualifying" : "Verified ✓ Your account is linked to Google");
     } catch (x) { err.hidden = false; err.textContent = x.message; }
   }).catch((x) => { err.hidden = false; err.textContent = x.message; return true; });
   if (!on) { err.hidden = false; err.textContent = "Google sign-in isn't switched on yet."; }
