@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy Pitwall main when the race server can restart
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/pitwall-deploy.py
+TimeoutStartSec=10min
