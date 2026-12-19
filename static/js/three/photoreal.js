@@ -205,15 +205,19 @@ function leafCardTexture(R, N = 512) {
 }
 // Spruce / fir bough: a stem, closely spaced branchlets, and herringbone needles swept towards each branchlet's tip.
 // Root at the bottom of the canvas, tip at the top.
-function frondTexture(R, W = 256, H = 512) {
+function frondTexture(R, open = false) {
+  const W = 256, H = 512;
   const c = mk(W, H), x = c.getContext("2d", { willReadFrequently: true });
   x.lineCap = "round";
   const mid = W / 2;
   x.strokeStyle = "rgb(60,46,32)"; x.lineWidth = 3.4; x.beginPath(); x.moveTo(mid, H); x.lineTo(mid, 4); x.stroke();
-  for (let y = H - 14; y > 10; y -= 6) {
+  for (let y = H - 14; y > 10; y -= open ? 12 + R() * 12 : 6) {
     const t = 1 - y / H, prof = Math.pow(Math.sin(Math.min(1, t * 1.05 + 0.04) * Math.PI), 0.6), bl = W * 0.47 * prof * (0.88 + R() * 0.24);
     for (const sd of [-1, 1]) {
-      const ex = mid + sd * bl, ey = y - bl * 0.5, dx = ex - mid, dy = ey - y, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+      // Leave sky between sprays of needles, even when many boughs overlap.
+      const ex = mid + sd * bl * (open ? 0.58 + R() * 0.42 : 1);
+      const ey = y - bl * (open ? 0.23 + R() * 0.57 : 0.5);
+      const dx = ex - mid, dy = ey - y, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
       x.strokeStyle = "rgb(46,52,30)"; x.lineWidth = 1.7; x.beginPath(); x.moveTo(mid, y); x.lineTo(ex, ey); x.stroke();
       const m = Math.max(5, (L / 2.4) | 0);
       for (let k = 0; k < m; k++) {
@@ -231,7 +235,7 @@ function frondTexture(R, W = 256, H = 512) {
 
 // a card (quad) pushed into shared attribute arrays. centre p, normal n, roll about n, half-size s, uv rect, shading k (0 deep .. 1 outer)
 const _t = new THREE.Vector3(), _b = new THREE.Vector3(), _u = new THREE.Vector3();
-function pushCard(g, p, nrm, roll, sx, sy, shade, vnor, uvr = [0, 0, 1, 1], tipFirst = false) {
+export function pushCard(g, p, nrm, roll, sx, sy, shade, vnor, uvr = [0, 0, 1, 1]) {
   _u.set(Math.abs(nrm.y) > 0.9 ? 1 : 0, Math.abs(nrm.y) > 0.9 ? 0 : 1, 0);
   _t.crossVectors(_u, nrm).normalize(); _b.crossVectors(nrm, _t);
   const c = Math.cos(roll), s = Math.sin(roll);
@@ -246,8 +250,8 @@ function pushCard(g, p, nrm, roll, sx, sy, shade, vnor, uvr = [0, 0, 1, 1], tipF
   }
   g.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
 }
-const newGeo = () => ({ pos: [], nor: [], uv: [], col: [], exp: [], idx: [] });
-function finishGeo(g) {
+export const newGeo = () => ({ pos: [], nor: [], uv: [], col: [], exp: [], idx: [] });
+export function finishGeo(g) {
   const bg = new THREE.BufferGeometry();
   bg.setAttribute("position", new THREE.Float32BufferAttribute(g.pos, 3));
   bg.setAttribute("normal", new THREE.Float32BufferAttribute(g.nor, 3));
@@ -359,16 +363,19 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ scene, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1 }) {
-  const R = rng(99), leaf = leafCardTexture(R), frond = frondTexture(R);
-  const geos = {
+export function buildTrees({ scene, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
+  const R = rng(99), leaf = leafCardTexture(R), frond = frondTexture(R, !!treeModels);
+  const models = treeModels?.(mobile);
+  const geos = !models && {
     broad: [broadleafGeo(R, mobile ? 26 : 70, 0.34), broadleafGeo(R, 40, 0.42)],
     conif: [coniferGeo(R, mobile ? 8 : 13, 1.0), coniferGeo(R, 6, 1.12)],
   };
   const matBroad = foliageMaterial(leaf, time, { trans: 0.32 }), matConif = foliageMaterial(frond, time, { trans: 0.06 });
+  // Mip filtering averages the gaps into the finer foliage at a distance.
+  if (models) matBroad.alphaTest = matConif.alphaTest = 0.32;
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 0.95, side: THREE.DoubleSide, color: 0xdad2c8 });
   barkMat.map.repeat.set(2, 1.4);
-  const trunkG = trunkGeo(R);
+  const trunkG = !models && trunkGeo(R);
 
   // placement: identical woodland layout to the stylised viewer (same seeded stream), so A/B comparisons line up
   const N = Math.round(count * density), pts = [];
@@ -387,21 +394,28 @@ export function buildTrees({ scene, span, cx, cy, W, clearOf, rnd, count, time, 
   const CH = span / 4, chunks = new Map();
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
-  const near = [];
+  const near = [], variant = rng(567);
   for (const list of chunks.values()) {
     const kinds = [[], []];
     for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
     kinds.forEach((arr, kind) => {
       if (!arr.length) return;
-      const [hiG, loG] = kind ? geos.conif : geos.broad, mat = kind ? matConif : matBroad;
-      const hi = new THREE.InstancedMesh(hiG, mat, arr.length), lo = new THREE.InstancedMesh(loG, mat, arr.length), tr = new THREE.InstancedMesh(trunkG, barkMat, arr.length);
+      const model = models && models[kind][Math.floor(variant() * models[kind].length)];
+      const [hiG, loG] = model ? [model.near, model.far] : kind ? geos.conif : geos.broad;
+      const mat = kind ? matConif : matBroad;
+      const hi = new THREE.InstancedMesh(hiG, mat, arr.length), lo = new THREE.InstancedMesh(loG, mat, arr.length);
+      const tr = new THREE.InstancedMesh(model ? model.wood : trunkG, barkMat, arr.length);
       arr.forEach(([x, y], i) => {
         const s = kind ? 7 + R() * 9 : 6 + R() * 8, trunkH = kind ? s * 0.2 : s * (0.24 + R() * 0.16), rot = R() * Math.PI * 2;
         q.setFromAxisAngle(up, rot);
         const sy = kind ? s * 1.55 : s * 0.92, sxz = kind ? s * 0.78 : s * (0.9 + R() * 0.25);
-        m4.compose(ps.set(x, trunkH * (kind ? 0.5 : 0.75), -y), q, sc.set(sxz, sy, sxz));
+        if (model) {
+          const height = sy * (kind ? 1 : 1.18), width = sxz * (0.76 + variant() * 0.49);
+          m4.compose(ps.set(x, 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
+        } else m4.compose(ps.set(x, trunkH * (kind ? 0.5 : 0.75), -y), q, sc.set(sxz, sy, sxz));
         hi.setMatrixAt(i, m4); lo.setMatrixAt(i, m4);
-        m4.compose(ps.set(x, 0, -y), q, sc.set(s * (kind ? 0.026 : 0.03), trunkH + s * (kind ? 0.5 : 0.3), s * (kind ? 0.026 : 0.03))); tr.setMatrixAt(i, m4);
+        if (!model) m4.compose(ps.set(x, 0, -y), q, sc.set(s * (kind ? 0.026 : 0.03), trunkH + s * (kind ? 0.5 : 0.3), s * (kind ? 0.026 : 0.03)));
+        tr.setMatrixAt(i, m4);
         // colour: the texture carries the real green; this only shifts hue/brightness tree to tree (and tints a few autumn-dry)
         const dry = R() < 0.07;
         if (kind) col.setRGB(0.8 + R() * 0.3, 0.9 + R() * 0.25, 0.85 + R() * 0.25);
@@ -471,6 +485,9 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
 // texture under and beyond them (fragment shader) are always the same colour
 const GRASS_MACRO = `
 uniform sampler2D uTF; uniform vec4 uTFbox; uniform float uTFedge;
+// Half coverage is the paved edge. Keep full-height blades until the
+// last few centimetres of grass so the raised road doesn't hide them.
+float vergeHeight(float cover) { return 1.0 - smoothstep(0.34, 0.53, cover); }
 // The ground near a real circuit is not one lawn. Cars running wide wear the first couple of metres past the run-off
 // to dry, thin grass, and the verges are mowed in passes alongside the track, the mower going one way on one stripe
 // and back on the next. Each stripe's grass is bent along the pass, so it shows its sheen looking one way along the
@@ -487,7 +504,7 @@ vec3 grassTrack(vec2 wp) {
   float look = mix(dot(v, vec2(-0.57, 0.82)) * altF, dot(v, tf.yz) * altT, nearT);
   float wear = 0.0;
   if (tf.x < 900.0) {
-    float de = tf.x - uTFedge;                                                     // metres past the edge of the run-off
+    float de = tf.x - uTFedge;                                                     // metres past the white line
     float reach = 0.4 + 3.6 * smoothstep(0.3, 0.75, vn(wp * 0.07 + 3.0));          // how far cars ran wide here: some places hardly, some a lot
     wear = (1.0 - smoothstep(0.0, reach, de + 0.6 * (vn(wp * 1.3) - 0.5))) * smoothstep(0.38, 0.62, fbm(wp * 0.45 + 2.0));
   }
@@ -553,21 +570,22 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024 } 
 export function grassMaterial() {
   const { map, normal, mean } = grassTextures();
   const bladeU = { value: 0 };   // 1 once the blade field exists: the ground under it is then the dark undergrowth
+  const centerU = { value: new THREE.Vector3() };
   const maskU = { value: null }, maskCU = { value: new THREE.Vector3(1e9, 1e9, 112) };   // the blades' cover mask, so only ground that has blades on it darkens
   const tfU = { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };   // trackField(), set once the track is laid
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
     normal, tile: GRASS_TILE, bumpNear: 1.1, bumpFar: 0.0,
-    uniforms: { uBlade: bladeU, uMaskG: maskU, uMaskCG: maskCU, ...tfU }, defs: "\nuniform float uBlade; uniform sampler2D uMaskG; uniform vec3 uMaskCG;" + GRASS_MACRO,
+    uniforms: { uBlade: bladeU, uCenter: centerU, uMaskG: maskU, uMaskCG: maskCU, ...tfU }, defs: "\nuniform float uBlade; uniform sampler2D uMaskG; uniform vec3 uMaskCG, uCenter;" + GRASS_MACRO,
     albedo: `
       g *= grassMacro(wp, dcam);
-      float under = uBlade * (1.0 - smoothstep(9.0, 24.0, dcam));
+      float under = uBlade * (1.0 - smoothstep(9.0, 24.0, length(wp - uCenter.xz)));
       if (under > 0.0) {
         vec2 mq = vec2((wp.x - uMaskCG.x) / uMaskCG.z + 0.5, 0.5 - (wp.y - uMaskCG.y) / uMaskCG.z);
         float cov = (mq.x < 0.0 || mq.x > 1.0 || mq.y < 0.0 || mq.y > 1.0) ? 1.0 : textureLod(uMaskG, mq, 0.0).r;
-        g *= mix(1.0, 0.6, under * (1.0 - smoothstep(0.05, 0.6, cov)));   // same falloff as the blades' height
+        g *= mix(1.0, 0.6, under * vergeHeight(cov));
       }`,
   });
-  m.userData.mean = mean; m.userData.bladeU = bladeU; m.userData.maskU = maskU; m.userData.maskCU = maskCU; m.userData.tfU = tfU;
+  m.userData.mean = mean; m.userData.bladeU = bladeU; m.userData.centerU = centerU; m.userData.maskU = maskU; m.userData.maskCU = maskCU; m.userData.tfU = tfU;
   return m;
 }
 // What a real circuit surface has that a tiling texture cannot: it was laid in passes (a joint between lanes, staggered
@@ -587,14 +605,15 @@ float crackAt(vec2 p, float cs, float freq) {
   float w = max(0.006, fwidth(across) * 0.9);
   return step(freq, h) * env * (1.0 - smoothstep(0.0, w, abs(across))) * (0.006 / w);
 }`;
-export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0 } = {}) {
+export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflection } = {}) {
   const { map, normal } = asphaltTextures();
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
     normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex, bumpScale: "(1.0 - 0.7 * puddle)", tile2: 1.37,   // the second, rotated layer of the anti-tiling blend: nearly the same scale, so stones stay stones (grass can afford a coarse one)
    
-    post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);   // micro-rough stone shadows itself, so it mirrors far less sky than a smooth surface would; standing water does mirror it",
-    uniforms: { uWetA: wetU, uTrackLen: { value: trackLen } }, defs: ASPHALT_DEFS,
+    post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
+    uniforms: { uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
+    defs: ASPHALT_DEFS + (reflection?.defs || ""),
     albedo: `
       g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.95, 1.05, fbm(wp * 0.3));
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
@@ -635,7 +654,11 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0 } = {}) {
       g *= 1.0 - 0.5 * marb * (1.0 - smoothstep(5.0, 16.0, dcam));
       float ck = clamp(crackAt(wp, 7.0, 0.78) + 0.6 * crackAt(wp * 1.37 + 40.0, 3.1, 0.86), 0.0, 1.0) * (1.0 - smoothstep(10.0, 30.0, dcam));
       g *= 1.0 - 0.6 * ck;
-      float puddle = uWetA * smoothstep(0.55, 0.69, fbm(wp * 0.33 + 11.0)) * (0.5 + 0.5 * offLine);   // standing water in the low spots
+      // Wetness raises the waterline in fixed depressions. As the surface
+      // dries the pools retreat to their centres, first on the racing line.
+      float basin = fbm(wp * 0.33 + 11.0);
+      float waterline = 0.615 - 0.19 * uWetA + 0.055 * (1.0 - offLine);
+      float puddle = smoothstep(0.06, 0.27, uWetA) * smoothstep(waterline, waterline + 0.063, basin);
       g *= 1.0 - 0.25 * puddle;`,
     rough: `roughnessFactor *= (1.0 - 0.3 * rb.r) * mix(0.9, 1.08, fbm(wp * 0.6));
       roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);`,
@@ -652,21 +675,21 @@ export function gravelMaterial() {
 }
 
 // ---------------------------------------------------------- blade grass
-// Real blades near the camera, in the manner of cortiz2894/stylized-components' GrassField (MIT): every blade is a
+// Real blades near the action, in the manner of cortiz2894/stylized-components' GrassField (MIT): every blade is a
 // 3-segment tapered strip drawn as one opaque instanced batch with the wind done in the vertex shader (height-squared
 // mask, so roots stay put), lit with a nearly-upward normal so a field of randomly rotated strips does not shimmer,
 // shaded base-dark to tip-light, with sunlight transmitted through the tips when the camera looks into the sun and
 // the shadow sampled once per blade. That demo covers one small meadow with a fixed 53k blades; a circuit is
-// kilometres of ground, so here the blades live in two camera-following rings instead:
+// kilometres of ground, so here the blades live in rings following the action:
 //   - blades have no CPU-side position: each keeps a fixed spot in a periodic lattice, and the vertex shader wraps it
-//     to the lattice cell nearest the camera, so the field slides over the world with zero per-frame work
+//     to the lattice cell nearest the subject, keeping the blades anchored in world space
 //   - a dense near ring and a coarse far ring crossfade by random thinning; blade size grows with distance so the
 //     coverage the eye sees stays constant, and the ground texture (same colour function) takes over past ~45 m
-//   - blades must stay off the road: the meshes that cover the grass (asphalt, kerbs, runoff, gravel, pit lane) are
-//     rendered top-down around the camera into a small mask that is blurred, and each blade shrinks towards it
+//   - blades must stay off the road: the meshes that cover the grass (asphalt, runoff, gravel, pit lane) are
+//     rendered top-down around the subject into a small mask that is blurred, and each blade shrinks towards it
 const BLADE_VS_DEFS = `
 attribute vec4 aInst;
-uniform vec3 uCam; uniform vec3 uFwd; uniform float uTimeG;
+uniform vec3 uCenter; uniform vec2 uCarDir; uniform float uTimeG;
 uniform float uRingS; uniform vec2 uFadeIn; uniform vec2 uFadeOut; uniform vec2 uSize;
 uniform sampler2D uMask; uniform vec3 uMaskC;
 uniform vec2 uWindDir; uniform float uWind; uniform vec3 uMean; uniform vec2 uGain;
@@ -679,16 +702,18 @@ vec3 bladeMid = vec3(0.0, -500.0, 0.0);
 vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
 {
   float hE = hash11(aInst.z * 311.0 + aInst.w * 517.0);
-  vec2 rel = aInst.xy - uCam.xz; rel -= uRingS * floor(rel / uRingS + 0.5);   // the lattice cell nearest the camera
+  vec2 rel = aInst.xy - uCenter.xz; rel -= uRingS * floor(rel / uRingS + 0.5);
   float hd = length(rel);
   float keep = smoothstep(uFadeIn.x, uFadeIn.y, hd) * (1.0 - smoothstep(uFadeOut.x, uFadeOut.y, hd));
-  bool vis = hE < keep;
-  if (vis && hd > 3.0) vis = dot(rel / hd, uFwd.xy) > uFwd.z;   // outside the view cone: skip before any real work
+  vec2 bxz = uCenter.xz + rel;
+  // When the lens is far away, the ring centre and camera are different.
+  // Cull in camera space, with room for the tips to bend into the frame.
+  vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, 0.2, bxz.y, 1.0);
+  bool vis = hE < keep && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
   if (vis) {
-    vec2 bxz = uCam.xz + rel;
     vec2 muv = vec2((bxz.x - uMaskC.x) / uMaskC.z + 0.5, 0.5 - (bxz.y - uMaskC.y) / uMaskC.z);
     float cov = (muv.x < 0.0 || muv.x > 1.0 || muv.y < 0.0 || muv.y > 1.0) ? 1.0 : textureLod(uMask, muv, 0.0).r;
-    float shrink = 1.0 - smoothstep(0.05, 0.6, cov);   // shorter towards the road, gone at its edge
+    float shrink = vergeHeight(cov);
     if (shrink > 0.04) {
       float hA = hash11(aInst.z * 971.0), hB = hash11(aInst.z * 971.0 + 17.3), hC = hash11(aInst.w * 733.0 + 3.7), hD = hash11(aInst.w * 733.0 + 41.1);
       float bw = mix(0.036, 0.062, hB) * uSize.x, bh = mix(0.14, 0.34, hA) * uSize.y * shrink;
@@ -702,7 +727,14 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
       float gust = 0.5 + 0.5 * sin(ph * 0.09 - uTimeG * 0.8);
       float wv = sin(ph * 0.8 + uTimeG * 2.2 + hA * 1.5) * 0.5 + sin(ph * 2.1 + uTimeG * 3.5) * 0.22;
       off.xz += uWindDir * (wv * (0.4 + 0.6 * gust) + 0.3 * gust) * uWind * bh * t * t;
-      transformed = vec3(bxz.x, 0.0, bxz.y) + off;
+      // Press tips below the followed car's floor between the axles.
+      // Test the wind-bent position so nearby grass can still touch the tyres.
+      if (hd < 2.4 && dot(uCarDir, uCarDir) > 0.5) {
+        vec2 local = vec2(dot(rel + off.xz, uCarDir), dot(rel + off.xz, vec2(-uCarDir.y, uCarDir.x)));
+        float outside = max(abs(local.x + 0.25) - 1.48, abs(local.y) - 0.95);
+        off.y = mix(min(off.y, 0.06), off.y, smoothstep(0.0, 0.1, outside));
+      }
+      transformed = vec3(bxz.x, -0.03, bxz.y) + off;   // roots at the ground plane, visible from wheel height
       bladeMid = vec3(bxz.x, 0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
       vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
@@ -740,13 +772,15 @@ function bladeTiles(shape, S, rho, density, seed) {
   return out;
 }
 const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/m2. w/h: blade size multipliers (coverage stays constant as the blades thin out)
+  // Fine shoots between the larger blades in the foreground of onboard shots.
+  { S: 12, rho: 420, seg: 2, w: 0.52, h: 0.78, fadeIn: [-2, -1], fadeOut: [3.5, 5.8], seed: 303 },
   { S: 40, rho: 150, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [11, 17.5], seed: 101 },
   { S: 96, rho: 28, seg: 2, w: 2.1, h: 1.35, fadeIn: [8.5, 17.5], fadeOut: [30, 44], seed: 202 },
 ];
 const MASK_N = 1024, MASK_SIZE = 112;
-export function buildGrass({ scene, renderer, cover, time, density = 1, ground }) {
+export function buildGrass({ scene, renderer, cover, time, density = 1, ground, width = 1, height = 1 }) {
   const U = {
-    uCam: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3(0, 0, -2) }, uTimeG: time,
+    uCenter: ground.userData.centerU, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
     uMask: ground.userData.maskU, uMaskC: ground.userData.maskCU, ...ground.userData.tfU,
     uWindDir: { value: new THREE.Vector2(0.8, 0.6) }, uWind: { value: 0.55 },
     uMean: { value: new THREE.Vector3(...ground.userData.mean) }, uGain: { value: new THREE.Vector2(1.46, 1.9) }, uWet: { value: 0 },
@@ -771,7 +805,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground }
     uniforms: { tIn: { value: null }, dir: { value: new THREE.Vector2() } },
     vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
     fragmentShader: `uniform sampler2D tIn; uniform vec2 dir; varying vec2 vUv;
-      void main() { float s = 0.0, w = 0.0; for (int i = -4; i <= 4; i++) { float k = 5.0 - abs(float(i)); s += k * texture2D(tIn, vUv + dir * float(i) * 2.2).r; w += k; } gl_FragColor = vec4(vec3(s / w), 1.0); }`,
+      void main() { float s = 0.0, w = 0.0; for (int i = -2; i <= 2; i++) { float k = 3.0 - abs(float(i)); s += k * texture2D(tIn, vUv + dir * float(i)).r; w += k; } gl_FragColor = vec4(vec3(s / w), 1.0); }`,
     depthTest: false, depthWrite: false,
   });
   const quad = new FullScreenQuad(blurMat), texel = MASK_SIZE / MASK_N, _cc = new THREE.Color();
@@ -792,7 +826,7 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground }
   for (const r of GRASS_RINGS) {
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w, r.h) } });
+      Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader
         .replace("#include <common>", "#include <common>\n" + BLADE_VS_DEFS + GLSL_NOISE + GRASS_MACRO)
         .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
@@ -831,21 +865,16 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground }
   }
   scene.add(group);
   ground.userData.bladeU.value = 1;
-  const _d = new THREE.Vector3(), mc = { x: 1e9, z: 1e9 }, _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _box = new THREE.Box3(), _lo = new THREE.Vector3(), _hi = new THREE.Vector3();
+  const mc = { x: 1e9, z: 1e9 }, _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _box = new THREE.Box3(), _lo = new THREE.Vector3(), _hi = new THREE.Vector3();
   let shown = 0;
-  function update(camera) {
-    const cp = camera.position;
+  function update(camera, focus, heading) {
+    const cp = focus || camera.position;
+    if (heading == null) U.uCarDir.value.set(0, 0);
+    else U.uCarDir.value.set(Math.cos(heading), -Math.sin(heading));
     if (Math.hypot(cp.x - mc.x, cp.z - mc.z) > 8) { mc.x = Math.round(cp.x / texel) * texel; mc.z = Math.round(cp.z / texel) * texel; renderMask(mc.x, mc.z); }
-    U.uCam.value.copy(cp);
-    camera.getWorldDirection(_d);
-    const horiz = Math.hypot(_d.x, _d.z);
-    if (horiz < 0.3) U.uFwd.value.set(0, 0, -2);   // looking (nearly) straight down: everything near is in view
-    else {   // a horizontal view cone, widened for pitch (a downward camera sees ground well to the side of its heading)
-      const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect, half = Math.min(2.6, Math.atan(tanH / Math.max(0.25, horiz)) + 0.25);
-      U.uFwd.value.set(_d.x / horiz, _d.z / horiz, Math.cos(half));
-    }
+    U.uCenter.value.copy(cp);
     // submit only the tiles that can be seen: inside the ring's distance range and the view frustum. A tile can sit across the
-    // lattice seam (its blades then wrap to both sides of the camera), so both copies are tried.
+    // lattice seam (its blades then wrap to both sides of the ring), so both copies are tried.
     camera.updateMatrixWorld(); _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pv);
     shown = 0;
     for (const m of tiles) {
@@ -875,10 +904,12 @@ export function buildGrass({ scene, renderer, cover, time, density = 1, ground }
 // Reprojects every pixel's world position through the previous frame's view-projection and blurs along the screen-space
 // difference, so a tracking shot streaks the verge and the barrier. The camera's own pan would also smear the car it is
 // following (which is sharp in a real panned photograph), so a screen-space ellipse around the followed car is exempt.
-// Needs the depth pre-pass view3d.js renders for it (renderMotionBlur()).
-export function makeMotionBlur() {
+// Hyper combines lens focus with the shutter samples and reads the scene depth directly.
+export function makeMotionBlur(lens = false) {
   return new ShaderPass({
+    defines: lens ? { LENS: 1 } : {},
     uniforms: {
+      aperture: { value: new THREE.Vector2() },
       tDiffuse: { value: null }, tDepth: { value: null },
       invVP: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() },
       cameraNear: { value: 0.1 }, cameraFar: { value: 9000 }, strength: { value: 0.7 }, maxLen: { value: 0.045 }, jitter: { value: 0 },
@@ -887,13 +918,21 @@ export function makeMotionBlur() {
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `
       uniform sampler2D tDiffuse, tDepth; uniform mat4 invVP, prevVP; uniform float cameraNear, cameraFar, strength, maxLen, jitter, carDepth, hasCar;
-      uniform vec2 carUv, carR; varying vec2 vUv;
+      uniform vec2 carUv, carR, aperture; varying vec2 vUv;
       float unpackDepth(vec4 v){ const vec4 bitSh = vec4(1.0/16777216.0, 1.0/65536.0, 1.0/256.0, 1.0); return dot(v, bitSh); }
       float linearDepth(float z){ float ndc = z * 2.0 - 1.0; return (2.0 * cameraNear * cameraFar) / (cameraFar + cameraNear - ndc * (cameraFar - cameraNear)); }
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + jitter) * 43758.5453); }
       void main(){
         vec4 c = texture2D(tDiffuse, vUv);
-        float z = min(unpackDepth(texture2D(tDepth, vUv)), 0.99999);
+        #ifdef LENS
+          float z = texture2D(tDepth, vUv).r;
+          float depth = linearDepth(z);
+          // Allow the whole 5.6 m car to stay sharp through a corner.
+          float error = max(0.0, abs(depth - carDepth) - 2.8) / max(depth, 0.1);
+          vec2 disk = aperture * min(error, 0.012 / max(0.00001, aperture.y));
+        #else
+          float z = min(unpackDepth(texture2D(tDepth, vUv)), 0.99999);
+        #endif
         vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
         vec4 pc = prevVP * world; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
         vec2 v = (vUv - prevUv) * strength;
@@ -903,11 +942,27 @@ export function makeMotionBlur() {
           v *= 1.0 - inside * zm;
         }
         float len = length(v);
-        if (len < 0.0003) { gl_FragColor = c; return; }
+        #ifdef LENS
+          if (len < 0.0003 && disk.y < 0.00045) { gl_FragColor = c; return; }
+        #else
+          if (len < 0.0003) { gl_FragColor = c; return; }
+        #endif
         if (len > maxLen) v *= maxLen / len;
         vec3 acc = c.rgb; float wsum = 1.0;
         float j = h(vUv * 1731.0) - 0.5;
-        for (int i = 1; i <= 10; i++) { float t = (float(i) + j) / 10.0 - 0.5; acc += texture2D(tDiffuse, vUv + v * t).rgb; wsum += 1.0; }
+        for (int i = 1; i <= 10; i++) {
+          float t = (float(i) + j) / 10.0 - 0.5;
+          vec2 uv = vUv + v * t;
+          #ifdef LENS
+            // Golden-angle disk samples. Reject nearer objects across a depth
+            // edge to keep the car's silhouette from bleeding into the background.
+            float angle = float(i) * 2.39996;
+            uv += disk * sqrt(float(i) * 0.1) * vec2(cos(angle), sin(angle));
+            float sampleZ = linearDepth(texture2D(tDepth, uv).r);
+            if (sampleZ < depth * 0.92 - 0.5) continue;
+          #endif
+          acc += texture2D(tDiffuse, uv).rgb; wsum += 1.0;
+        }
         gl_FragColor = vec4(acc / wsum, c.a);
       }`,
   });

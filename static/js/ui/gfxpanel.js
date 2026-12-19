@@ -1,4 +1,4 @@
-// The graphics settings button and its panel: a quality preset slider (Potato, Low, Medium, High, Ultra, Photo), then
+// The graphics settings button and its panel: a quality preset slider (Potato through Hyper), then
 // resolution, shadows, ambient occlusion and bloom on top of it (js/graphics.js), independent of the Auto/High/Low stream-quality button beside it (js/quality.js controls what the
 // feed itself sends; this only controls how the 3D view draws it). Used by js/ui/broadcast.js (camera bar).
 import { prefs, setGraphicsPref, resetGraphics, onGraphics, PRESETS, preset, setPreset, customised } from "../graphics.js";
@@ -40,7 +40,7 @@ export function toggleGfxPanel(anchor, host) {
     <div class="gfx__ticks muted" aria-hidden="true">${PRESETS.map((p) => `<span>${p.name}</span>`).join("")}</div>
     <label class="slider"><span>Resolution</span><input type="range" min="50" max="150" step="10" data-res value="${res}" style="--fill:${(res - 50) / 100 * 100}%" aria-label="Resolution"><b data-resv>${res}%</b></label>
     ${TOGGLES.map(([k, n]) => `<div class="gfx__row"><span>${n}</span><label class="sw"><input type="checkbox" data-k="${k}"${prefs[k] ? " checked" : ""} aria-label="${n}"><i></i></label></div>`).join("")}
-    <p class="snd__hint muted">Lower presets, a lower resolution or effects turned off draw a lighter picture on a slower machine. Photo is the heaviest and reloads the 3D view. This is separate from stream quality (next to it), which controls how much the feed itself sends.</p>`;
+    <p class="snd__hint muted">Hyper adds camera focus and wet track reflections. It needs a powerful GPU. Switching to or from Photo or Hyper reloads the view. Stream quality stays the same.</p>`;
   host.append(el);
   anchor.setAttribute("aria-expanded", "true");
   const resInput = el.querySelector("[data-res]"), resVal = el.querySelector("[data-resv]");

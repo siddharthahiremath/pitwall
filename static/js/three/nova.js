@@ -86,6 +86,8 @@ function mergePlain(list, keepRe, isBody, coarse) {
   const keep = [], groups = new Map();
   for (const it of list) {
     const m = it.src;
+    // Keep the close-up slicks separate only when the preset supplies a tread material.
+    if (!coarse && PAINT.slick && it.name === "F1_Rubber") { keep.push(it); continue; }
     if ((keepRe.test(it.name) && (isBody || it.name !== "F1_Interior")) || !m || !m.color) { keep.push(it); continue; }
     const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48, key = `${metal}|${rough}`;
     const g = new THREE.BufferGeometry();
@@ -267,7 +269,8 @@ export function buildNova(m, color, liv) {
 function addLod(m, i) {
   const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
   for (const part of PARTS) for (const { geo, name, src } of P[part] || []) {
-    const mesh = new THREE.Mesh(geo, matFor(name, src, m.mats, part));
+    const slick = name === "F1_Rubber" && part.startsWith("spin_") && PAINT.slick;
+    const mesh = new THREE.Mesh(geo, slick || matFor(name, src, m.mats, part));
     mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
     if (/^(DRV_|HLM_)/.test(name)) mesh.userData.driver = true;
     if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
