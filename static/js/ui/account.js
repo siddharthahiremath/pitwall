@@ -28,7 +28,7 @@ export function openLogin(signup = false) {
     <p class="muted" data-su>Pick a strategy and watch your car on track. No coding required.</p>
     <label class="field">Username<input class="input" name="user" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="16" required>
       <span data-su>Start with a letter. Use 3–16 letters, numbers or underscores.</span></label>
-    <div data-gwrap hidden><div data-g></div>
+    <div data-gwrap hidden><p class="muted" data-email-note>When you use Google, Pitwall saves your verified email privately.</p><div data-g></div>
       <p class="muted" data-gnote></p>
       <p class="muted" data-gor>or use your Pitwall password</p></div>
     <label class="field" data-pw>Password<input class="input" name="pass" type="password" required><span data-su>At least 8 characters</span></label>
@@ -125,7 +125,7 @@ export async function openVerify() {
   if (!S.auth.user) return openLogin(false);
   const m = modal(`<div class="acct">
     <div class="modal__h"><h2>Verify your account</h2></div>
-    <p class="muted" style="margin:0;font-size:14px">Link a Google account to <b>${esc(S.auth.user)}</b>. Each Google account can verify one Pitwall account, which keeps alts out. Verified players can send coins and log in with Google. We keep only an anonymous id, not your email.</p>
+    <p class="muted" style="margin:0;font-size:14px">Link a Google account to <b>${esc(S.auth.user)}</b>. Each Google account can verify one Pitwall account, which keeps alts out. Verified players can send coins and log in with Google. Pitwall stores your verified Google email privately.</p>
     <div data-g style="display:flex;justify-content:center;min-height:44px;margin:14px 0 4px"></div>
     <p class="err" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Close</button></div></div>`, { label: "Verify your account" });

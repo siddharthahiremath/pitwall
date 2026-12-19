@@ -670,7 +670,7 @@ async function pollMyBot() {
 function openLogin(signup = false) {
   const m = C.modal(`<form class="acct" novalidate>
     <div class="modal__h"><h2></h2></div>
-    <div data-gwrap hidden><div class="gsi" data-g style="display:flex;justify-content:center;min-height:44px"></div>
+    <div data-gwrap hidden><p class="muted">When you use Google, Pitwall saves your verified email privately.</p><div class="gsi" data-g style="display:flex;justify-content:center;min-height:44px"></div>
       <p class="muted" data-gnote style="margin:6px 0 0;font-size:13px;text-align:center"></p>
       <p class="muted" data-gor style="margin:10px 0 0;font-size:12px;text-align:center">or with your username and password</p></div>
     <label class="field">Username<input class="input" name="user" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="16" required></label>
@@ -742,7 +742,7 @@ async function openVerify() {
   if (!S.user) return openLogin(false);
   const m = C.modal(`<div class="acct">
     <div class="modal__h"><h2>Verify your account</h2></div>
-    <p class="muted" style="margin:0;font-size:14px">Link a Google account to <b>${esc(S.user)}</b>. Each Google account can verify one Pitwall account, which keeps alts out, and you can log in with Google afterwards. We keep only an anonymous id, not your email.</p>
+    <p class="muted" style="margin:0;font-size:14px">Link a Google account to <b>${esc(S.user)}</b>. Each Google account can verify one Pitwall account, which keeps alts out, and you can log in with Google afterwards. Pitwall stores your verified Google email privately.</p>
     <div data-g style="display:flex;justify-content:center;min-height:44px;margin:14px 0 4px"></div>
     <p class="err" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Close</button></div></div>`, { label: "Verify your account" });

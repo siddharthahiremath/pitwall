@@ -2461,13 +2461,13 @@ def bench_sweep():
 
 
 def google_gid(sub):
-    """What we keep of a Google account: a hash of its stable id (no email, no name)."""
+    """Stable account lookup key, independent of email changes."""
     return hashlib.sha256(("pitwall-google:" + sub).encode()).hexdigest()[:32]
 
 
 def google_identity(credential):
     """A Google Identity Services ID token (the 'credential' the Sign in with Google button hands the page) -> its
-    gid. Google's tokeninfo endpoint checks the signature and expiry; we check it was made for our client ID, by
+    hashed ID and verified email. Google's tokeninfo endpoint checks the signature and expiry; we check it was made for our client ID, by
     Google, for a verified email. Raises ValueError with a message for the player."""
     if not GOOGLE_CLIENT_ID:
         raise ValueError("Google sign-in isn't switched on yet")
@@ -2491,7 +2491,10 @@ def google_identity(credential):
             raise ValueError("that Google sign-in expired, try again")
     except (TypeError, ValueError) as e:
         raise ValueError(str(e) if "expired" in str(e) else "bad Google credential")
-    return google_gid(str(info["sub"]))
+    email = info.get("email")
+    if not isinstance(email, str) or not email.strip():
+        raise ValueError("Google did not provide an email address")
+    return google_gid(str(info["sub"])), email.strip()
 
 
 def google_owner(gid):
@@ -4464,10 +4467,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "race_id": (dd.slot or {}).get("race_id")})
         if path == "/api/login/google":   # {credential}: log in to the account this Google account verifies
             try:
-                gid = google_identity(data.get("credential"))
+                gid, email = google_identity(data.get("credential"))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
-            owner = google_owner(gid)
+            with ACC_LOCK:
+                owner = google_owner(gid)
+                if owner and ACCOUNTS[owner].get("google_email") != email:
+                    ACCOUNTS[owner]["google_email"] = email
+                    save_json(ACCOUNTS_FILE, ACCOUNTS)
             if not owner:
                 return self._send(404, {"error": "no Pitwall account uses that Google account yet", "need_signup": True})
             return self._send(200, new_session(owner))
@@ -4480,7 +4487,7 @@ class Handler(BaseHTTPRequestHandler):
             gid = None
             if with_google:
                 try:
-                    gid = google_identity(data.get("credential"))
+                    gid, email = google_identity(data.get("credential"))
                 except ValueError as e:
                     return self._send(400, {"error": str(e)})
                 if google_owner(gid):
@@ -4511,7 +4518,7 @@ class Handler(BaseHTTPRequestHandler):
                 ACCOUNTS[user] = {"admin": False, "color": None, "salt": salt, "hash": h, "created": round(now),
                                  "ip": ANALYTICS.ip_hash(ip)}   # salted, like the analytics: for spotting alts
                 if gid:
-                    ACCOUNTS[user].update(google=gid, verified_at=round(now))
+                    ACCOUNTS[user].update(google=gid, google_email=email, verified_at=round(now))
                 save_json(ACCOUNTS_FILE, ACCOUNTS)
             SIGNUPS[ip] = recent + [now]
             event("info", "%s signed up%s" % (user, " (verified with Google)" if gid else ""))
@@ -4638,7 +4645,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "trade": rec, "wallet": MARKETS.portfolio(user)})
         if path == "/api/my/verify/google":   # {credential}: link a Google account, which verifies this account
             try:
-                gid = google_identity(data.get("credential"))
+                gid, email = google_identity(data.get("credential"))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
             with ACC_LOCK:
@@ -4647,7 +4654,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "that Google account already verifies another Pitwall account (one account per person)"})
                 if (ACCOUNTS.get(user) or {}).get("google") not in (None, gid):
                     return self._send(409, {"error": "this account is already verified with a different Google account"})
-                ACCOUNTS[user].update(google=gid, verified_at=ACCOUNTS[user].get("verified_at") or round(time.time()))
+                ACCOUNTS[user].update(google=gid, google_email=email, verified_at=ACCOUNTS[user].get("verified_at") or round(time.time()))
                 save_json(ACCOUNTS_FILE, ACCOUNTS)
             event("info", "%s verified their account" % user)
             if not SIM.team(user) and os.path.exists(bot_path(user)) and not os.path.exists(queued_path(user)):
