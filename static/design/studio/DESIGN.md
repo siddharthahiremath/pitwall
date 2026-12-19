@@ -135,8 +135,9 @@ Keep tables and plots square. Round form controls and filled buttons slightly. U
 
 ## Components
 
-- **Actions.** Start a team uses a taller black button with a moving arrow. Watch race pairs text with a play triangle. Sheet actions fill the available width and lighten on hover.
+- **Actions.** The main landing action uses a taller black button with a moving arrow. On localhost, Race your own bot starts the sprint. Watch race pairs text with a play triangle. Sheet actions fill the available width and lighten on hover.
 - **Navigation.** A 2px red line marks the current route, camera or chart range. A selector replaces camera tabs at 791–1070px and up to 690px.
+- **Local sprint.** Keep the overhead replay and its timing together. Label both cars through the pass. Pair the first result with one suggested change, then show the difference from the previous run. Stack tuning below the track on mobile.
 - **Timing.** Align position, driver, gap and tyre in four columns. The selected row adds a 3px inset team stripe. Keep the same alignment as positions change.
 - **Circuit preview.** Reuse the schedule outline at full size on a 16px dot grid. A white marker completes a lap in 11 seconds when motion is enabled.
 - **Markets.** Pair the scrubbable probability graph with a labelled legend. Dim other lines when a team is highlighted. Keep the graph when narrow screens lose the row sparklines.

@@ -1,10 +1,10 @@
 import { bindSliders, watchMode } from './controls.js';
-import { account } from './entry.js';
+import { account, localPreview, sprintKey } from './entry.js';
 import { showroom } from './showroom.js';
 import { attachSound, setSoundView, hushSound, setPref, prefs as audio } from '../../js/sound/index.js';
 import { prefs as graphics, setPreset } from '../../js/graphics.js';
 import { FixtureRace } from '../../js/fixture-race.js';
-import { S, ingest, setTrack, select, selectedCar, on } from '../../js/store.js';
+import { S, local, ingest, setTrack, select, selectedCar, on } from '../../js/store.js';
 import { v3ready } from '../../js/three/boot.js';
 import { icon } from './artwork.js';
 import { circuit } from './circuit.js';
@@ -55,6 +55,7 @@ $('nav').innerHTML = Object.entries({
   schedule: 'Schedule',
   standings: 'Standings',
   markets: 'Markets',
+  ...(localPreview ? { sprint: 'Sprint' } : {}),
 })
   .map(([id, label]) => `<a href="#${id}">${label}</a>`)
   .join('');
@@ -462,7 +463,26 @@ function tick(now) {
     paintLap();
   }
 }
-await account(sheet, notify);
+const signup = await account(sheet, notify);
+if (localPreview) {
+  document.body.classList.add('local-studio');
+  $('.copy h1').innerHTML = 'Can your bot<br>win the race<span>?</span>';
+  $('.copy p').textContent =
+    'Every car is driven by someone’s Python code. Start with a working bot and tune it to beat the blue car. No signup needed.';
+  $('#join').firstChild.textContent = 'Race your own bot ';
+  if (S.auth.user && (!location.hash || location.hash === '#sprint')) {
+    const key = sprintKey(S.auth.user);
+    if (!local.get(key)) {
+      try {
+        const { restoreDriver } = await import('./sprint.js');
+        await restoreDriver(S.auth.user);
+      } catch {
+        notify('Local driver unavailable. Open Sprint to retry.');
+      }
+    }
+    if (!location.hash && local.get(key)) history.replaceState(null, '', '#sprint');
+  }
+}
 requestAnimationFrame(tick);
 const watch = watchMode($('.screen'), () => {
   dock();
@@ -474,7 +494,13 @@ $('#guide').onclick = () =>
   sheet(
     'How it works',
     `
-  <div class="guide"><h3>01 &nbsp; Build your bot</h3>
+  <div class="guide">${
+    localPreview
+      ? `
+  <h3>Race a Python bot</h3><p>Your red car starts 44 metres behind the blue car. Try a different setup or passing distance and race again. Each sprint replays a run from the Python simulator.</p>
+  <h3>Keep your driver</h3><p>Save your bot to a local account to run it on the local track. Return to Sprint to check its laps. The other Studio races use sample data.</p>
+  <a class="primary" href="#sprint">Race your own bot</a>`
+      : `<h3>01 &nbsp; Build your bot</h3>
   <p>One Python function controls both cars. Use the built-in driver for speed and braking, or take over the controls yourself.</p>
   <pre>API = 3
 
@@ -482,7 +508,8 @@ def drive(state):
     return {"line": 1.0}</pre>
   <h3>02 &nbsp; Watch a race</h3><p>Select a driver in Timing, switch cameras or open the circuit map. Follow lap times and tyre wear to see how a strategy plays out.</p>
   <h3>03 &nbsp; Try a setup</h3><p>This preview simulates races. The garage saves your script and setup in this browser without deploying them.</p>
-  <button class="primary" data-action="garage">Open garage</button></div>`,
+  <button class="primary" data-action="garage">Open garage</button>`
+  }</div>`,
   );
 
 function route() {
@@ -511,9 +538,19 @@ function route() {
   document.title = 'Pitwall — ' + link.textContent;
   if (race && !camera) switchCamera(requested);
   else if (camera && camera !== 'map') view?.set3d(race);
+  $('#page > .sprint')?.remove();
   if (home) document.title = 'Pitwall — Race your code';
   else if (race) paint();
-  else {
+  else if (link.hash === '#sprint') {
+    const root = document.createElement('div');
+    root.className = 'sprint';
+    $('#page').replaceChildren(root);
+    import('./sprint.js')
+      .then(({ sprint }) => sprint(root, track, signup, notify))
+      .catch(() => {
+        root.textContent = 'Sprint could not load. Refresh to try again.';
+      });
+  } else {
     pages.show(link.hash.slice(1));
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
       $('#page').animate(

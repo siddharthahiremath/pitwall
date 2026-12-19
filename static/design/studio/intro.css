@@ -99,3 +99,82 @@ header nav a[aria-current]::after { content:"";background:var(--red);height:2px;
   .tools:has([data-account]:not([hidden])) [data-action=garage] { display:none }
   #join svg,.flagMark { display:none }
 }
+
+/* Local Studio sprint */
+.local-studio .copy h1 { font-size:clamp(48px,5.8vw,92px) }
+.local-studio .actions { width:max-content;max-width:115%;flex-wrap:wrap;row-gap:12px }
+.local-studio #join { white-space:nowrap }
+.sprint-head,.sprint-live { display:flex;align-items:center;gap:20px }
+.sprint-head { justify-content:space-between;align-items:baseline;margin-bottom:clamp(18px,3vh,38px) }
+.sprint-head h1 { letter-spacing:-.04em }
+.sprint-head h1 span { color:var(--red) }
+.sprint-head>span { color:var(--dim) }
+.sprint-grid { display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,30%);gap:clamp(26px,4vw,76px);border-top:1px solid var(--edge);padding-top:22px }
+.sprint-grid section { min-width:0 }
+.sprint canvas { display:block;width:100%;height:clamp(285px,min(35vw,46vh),510px) }
+.sprint-live { border-bottom:1px solid var(--edge);height:58px }
+.sprint-live button { min-height:44px;justify-content:flex-start;width:94px }
+.sprint-live button:hover,.sprint summary:hover,.sprint a:hover { color:var(--active);background:none }
+.sprint-live b { margin-left:auto }
+.sprint h2 { letter-spacing:-.035em }
+.sprint-result { padding-top:22px }
+.sprint-result p { margin:8px 0 0 }
+.sprint [data-local] { display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:24px;border-bottom:1px solid var(--edge) }
+.sprint [data-local] span { color:var(--dim) }
+.sprint [data-local] a { min-height:44px;font-weight:600;margin-left:auto }
+.sprint [data-error] { color:var(--active) }
+.sprint fieldset { margin:24px 0 0;padding:0;border:0;min-width:0 }
+.sprint legend { padding:0;margin:0 0 10px;font-weight:600 }
+.sprint fieldset div { display:grid;grid-template-columns:repeat(3,1fr) }
+.sprint label { position:relative;cursor:pointer }
+.sprint input { position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer }
+.sprint label span { display:grid;place-items:center;min-height:46px;border:1px solid #d4d5d8;margin-right:-1px }
+.sprint label:first-child span { border-radius:7px 0 0 7px }
+.sprint label:last-child span { border-radius:0 7px 7px 0;margin:0 }
+.sprint label:hover span { color:var(--ink);background:var(--wash) }
+.sprint input:checked+span { color:var(--ink);background:var(--wash);border-color:var(--ink);position:relative;pointer-events:none;font-weight:650 }
+.sprint input:focus-visible+span { outline:3px solid var(--active);outline-offset:-3px }
+.sprint fieldset p,.sprint [data-message] { font-size:15px;line-height:1.45;margin:9px 0 0;min-height:2.9em }
+.sprint form button { min-height:48px;width:100%;margin-top:18px }
+.sprint [data-save] { margin-top:10px;border:1px solid #c7c8cb;border-radius:8px;font-weight:600 }
+.sprint [data-save]:disabled { opacity:.6;cursor:wait }
+.sprint [data-message]:empty { display:none }
+.sprint details { margin-top:20px;border-top:1px solid var(--edge) }
+.sprint summary { padding:16px 0;cursor:pointer }
+.sprint details p { margin:0 }
+.sprint pre { font:14px/1.7 var(--mono);letter-spacing:0;overflow:auto;background:var(--wash);padding:14px }
+@media(min-width:791px) and (max-width:1020px) {
+  .local-studio header { gap:16px;padding-inline:18px }
+  .local-studio header nav { gap:12px }
+  .local-studio .tools [data-action=garage] svg,.local-studio #join svg { display:none }
+  .local-studio .actions { gap:14px }
+  .local-studio #join::part(button) { padding-inline:12px }
+  .sprint-live { gap:12px;font-size:14px }
+}
+@media(max-width:790px) {
+  .local-studio .copy h1 { font-size:clamp(43px,11.6vw,74px) }
+  .local-studio .actions { max-width:100%;gap:12px }
+  .local-studio header nav a { flex:auto }
+  .sprint-grid { grid-template-columns:100%;gap:22px;padding:0;border:0 }
+  .sprint [data-local] { display:grid;gap:4px }
+  .sprint [data-local] a { margin:0;justify-self:start }
+  .sprint-head { display:block;margin-bottom:16px }
+  .sprint-head h1 { font-size:clamp(28px,7.8vw,44px);margin-bottom:6px }
+  .sprint canvas { height:clamp(190px,59vw,340px) }
+  .sprint-live { gap:12px;font-size:14px;height:46px;justify-content:space-between }
+  .sprint-live b,.sprint-live button { width:auto;margin:0 }
+  .sprint-result { padding-top:16px }
+  .sprint h2 { font-size:22px }
+  .sprint-grid section+section { padding-top:20px;border-top:1px solid var(--edge) }
+  .sprint fieldset { margin-top:18px }
+  .sprint fieldset p { min-height:0 }
+}
+@media(max-width:418px) {
+  .local-studio #join svg,.sprint-live svg { display:none }
+  .local-studio #join::part(button) { padding-inline:12px }
+  .local-studio .actions a { gap:4px;font-size:15px }
+}
+@media(max-width:356px) {
+  .sprint-live { gap:5px }
+  .sprint-live [data-distance] { display:none }
+}

@@ -6,7 +6,15 @@ Run the existing server from the repository root to preview with an isolated loc
 PITWALL_DATA="$(mktemp -d)" PITWALL_V2=0 HOST=127.0.0.1 PORT=4173 python3 server.py
 ```
 
-Open http://localhost:4173/design/studio/ to see the guest landing page. Signed-in users go directly to the race. On localhost, Studio uses the local server for account requests. On hosted builds, account requests follow the site's API configuration. Race data is simulated. Market predictions and garage drafts stay in the browser under separate keys for each account and for guests.
+Open http://localhost:4173/design/studio/ to see the guest landing page. Signed-in users with a saved sprint return to Sprint. Other signed-in users go directly to the race. On localhost, Studio uses the local server for account requests. On hosted builds, account requests follow the site's API configuration. The main Studio broadcast uses sample data. Market predictions and garage drafts stay in the browser under separate keys for each account and for guests.
+
+## Local guest sprint
+
+On localhost or 127.0.0.1, choose **Race your own bot** to start a [600 m sprint](http://localhost:4173/design/studio/#sprint). The red car starts 44 m behind. Try Speed after the first finish, then change the passing distance. Each choice plays a recorded run of the Python starter against the same rival. Reduced motion shows the finish immediately, with optional replay.
+
+**Save driver & compete** creates a local account and enters the chosen starter on the local race server. Existing scripts and garage drafts stay intact. Sprint shows current position, lap count and best lap from that server. Keep the same data directory across restarts to retain accounts. The endless local server above runs the driving logic with default car physics. A race weekend with the director enabled also applies the bot’s setup. Further sprint experiments and garage drafts stay separate from the entered bot.
+
+Run `python3 -m tools_web.bake_sprint` from the repository root to regenerate the nine runs after starter or physics changes. It runs trusted repository code only. Run `node tools_web/check_sprint.cjs` with Chrome and playwright-core installed to check guest racing, signup and return on an isolated server.
 
 ## Trying the preview
 

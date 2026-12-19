@@ -4,8 +4,11 @@ import { authConfig, googleButton } from '../../js/ui/google.js';
 
 const $ = (s) => document.querySelector(s);
 
+export const localPreview = ['localhost', '127.0.0.1'].includes(location.hostname);
+
+export const sprintKey = (user) => 'studio-sprint-v1:' + (user || '');
+
 export async function account(sheet, notify) {
-  const localPreview = ['localhost', '127.0.0.1'].includes(location.hostname);
   S.api = localPreview ? '' : await resolveApi();
   if (S.auth.token) {
     try {
@@ -21,25 +24,36 @@ export async function account(sheet, notify) {
     $('#username').textContent = S.auth.user || '';
     $('#signin').hidden = !!S.auth.user;
   }
-  function done(result) {
+  async function done(result, create, onSave) {
     if (!result.token || !result.user) throw Error('Account server unavailable');
     S.auth.user = result.user;
     local.set('pw_token', (S.auth.token = result.token));
-    history.replaceState(null, '', '#race');
+    if (onSave) {
+      try {
+        await onSave(result.user, create);
+      } catch (e) {
+        // Authentication succeeded. Keep the draft and offer entry again after reload.
+        local.set('studio-entry-error:' + result.user, e.message);
+      }
+    }
+    const destination = onSave ? '#sprint' : localPreview ? location.pathname + location.search : '#race';
+    history.replaceState(null, '', destination);
     location.reload();
   }
-  function signUp(create) {
+  function signUp(create, onSave) {
+    const saving = create && onSave;
     sheet(
-      create ? 'Start a team' : 'Log in',
+      saving ? 'Save your driver' : create ? 'Start a team' : 'Log in',
       `
       <form id="auth">
+        ${saving ? '<p>Create a local team to enter this driver. Come back to Sprint to see its laps and best time.</p>' : ''}
         <p>${localPreview ? 'This preview uses separate local accounts. Use a test password.' : create ? 'Your username will be your team name.' : 'Welcome back to Pitwall.'}</p>
-        <label>Username<input name="user" required autocomplete="username" pattern="[A-Za-z][A-Za-z0-9_]{2,15}" title="3–16 letters, numbers or underscores, starting with a letter" maxlength="16" autocapitalize="off" spellcheck="false"></label>
+        <label>Username<input name="user" required autocomplete="username" pattern="[A-Za-z][A-Za-z0-9_]{2,15}" title="3–16 letters, numbers or underscores, starting with a letter" maxlength="16" autocapitalize="off" spellcheck="false">${saving ? '<small>3–16 letters, numbers or underscores. Start with a letter.</small>' : ''}</label>
         <div id="google"></div>
         <div id="password">
-          <label>Password<input name="password" type="password" maxlength="128" required ${create ? 'minlength="8"' : ''} autocomplete="${create ? 'new' : 'current'}-password"></label>
+          <label>Password${saving ? ' (at least 8 characters)' : ''}<input name="password" type="password" maxlength="128" required ${create ? 'minlength="8"' : ''} autocomplete="${create ? 'new' : 'current'}-password"></label>
           ${create ? '<label>Confirm password<input name="confirm" type="password" maxlength="128" required autocomplete="new-password"></label>' : ''}
-          <button class="primary">${create ? 'Create team' : 'Log in'}</button>
+          <button class="primary">${saving ? 'Create account & race' : create ? 'Create team' : 'Log in'}</button>
         </div>
         <p role="alert"></p>
         <button class="swap" type="button">${create ? 'Already racing? Log in' : 'New to Pitwall? Start a team'}</button>
@@ -49,19 +63,22 @@ export async function account(sheet, notify) {
       error = form.querySelector('[role=alert]');
     const showError = (e) => (error.textContent = e.message);
     form.elements.user.focus();
-    form.querySelector('.swap').onclick = () => signUp(!create);
+    form.querySelector('.swap').onclick = () => signUp(!create, onSave);
     async function submit(credentials) {
       if (form.inert) return;
       form.inert = true;
       error.textContent = '';
+      const action = form.querySelector('.primary');
+      if (saving && action) action.textContent = 'Saving your driver…';
       try {
         const path = create ? '/api/signup' : '/api/login';
         const result = await api(path + (credentials.credential ? '/google' : ''), credentials);
-        if (form.isConnected && $('dialog').open) done(result);
+        if (form.isConnected && $('dialog').open) await done(result, create, onSave);
       } catch (e) {
         showError(e);
       } finally {
         form.inert = false;
+        if (saving && action) action.textContent = 'Create account & race';
       }
     }
     form.onsubmit = (e) => {
@@ -85,7 +102,10 @@ export async function account(sheet, notify) {
       .catch(showError);
   }
   $('#signin').onclick = () => signUp(false);
-  $('#join').onclick = () => signUp(true);
+  $('#join').onclick = () => {
+    if (localPreview) location.hash = 'sprint';
+    else signUp(true);
+  };
   $('[data-account]').addEventListener('wa-select', async (e) => {
     if (e.detail.item.value === 'garage') return $('[data-action=garage]').click();
     try {
@@ -98,4 +118,5 @@ export async function account(sheet, notify) {
     location.reload();
   });
   sync();
+  return signUp;
 }
