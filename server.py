@@ -60,6 +60,7 @@ MIN_SPEED, MAX_SPEED = 0.1, 50.0   # admin sim-speed range
 SLOTS_FILE = os.path.join(DATA_DIR, "slots.json")   # each car's permanent (random) pit box
 BANNED_FILE = os.path.join(DATA_DIR, "banned.json")   # names removed by race control (alts): can't be signed up again
 TRUSTED_FILE = os.path.join(DATA_DIR, "trusted.json")  # names race control vouches for: verified for good, see trusted()
+SUSPENDED = {"trueadam"}  # Block access and racing without deleting player data.
 ALWAYS_TRUSTED = {"drdre"}   # Siddhartha's call (Dec 11 2026): a real player, verified permanently whatever the checks say
 # Sign in with Google (Dec 2026): one Google account verifies one Pitwall account, which stops alts. The OAuth "Web
 # client" ID from Google Cloud Console; empty = Google sign-in off and everything works as before.
@@ -1708,6 +1709,8 @@ class Sim:
         """Give a player their cars (all running the same script). Only adds the ones they don't have yet,
         each in a free pit box, so existing cars keep racing untouched."""
         added = []
+        if suspended(owner):
+            return added
         if self.director is not None and not self.director.can_join(owner) and not self.team(owner):
             self.director.pending[owner] = path   # new teams join at the next qualifying
             return added
@@ -2437,6 +2440,10 @@ FAILS = {}
 SIGNUPS = {}   # ip -> recent sign-up times
 
 
+def suspended(user):
+    return user in SUSPENDED and not ACCOUNTS.get(user, {}).get("admin") and not trusted(user)
+
+
 def trusted(user):
     """Players race control vouches for: always verified, never kicked or banned by name, and none of the anti-alt
     guards (transfer limits, the copied-script check) apply to them. ALWAYS_TRUSTED plus DATA_DIR/trusted.json."""
@@ -2462,6 +2469,8 @@ def benched(user, now=None):
     """Past the verify-by deadline, an unverified account is benched (Siddhartha's call, Dec 11): its cars sit out
     every session from the next qualifying and it can't deploy, trade or send coins. Nothing is deleted:
     verifying with Google lifts it, and the team rejoins at the next qualifying."""
+    if suspended(user):
+        return True
     dl = verify_deadline()
     return bool(GOOGLE_CLIENT_ID and dl and (now or time.time()) >= dl and user in ACCOUNTS and not verified(user))
 
@@ -4518,7 +4527,7 @@ class Handler(BaseHTTPRequestHandler):
             fails = [t for t in FAILS.get(user, []) if now - t < 60]
             if len(fails) >= 8:
                 return self._send(429, {"error": "too many attempts, wait a minute"})
-            if not check_pw(user, str(data.get("password", ""))):
+            if suspended(user) or not check_pw(user, str(data.get("password", ""))):
                 FAILS[user] = fails + [now]
                 return self._send(401, {"error": "wrong username or password"})
             return self._send(200, new_session(user))
@@ -4607,6 +4616,8 @@ class Handler(BaseHTTPRequestHandler):
             owner = google_owner(gid)
             if not owner:
                 return self._send(404, {"error": "no Pitwall account uses that Google account yet", "need_signup": True})
+            if suspended(owner):
+                return self._send(403, {"error": "account suspended"})
             return self._send(200, new_session(owner))
         if path in ("/api/signup", "/api/signup/google"):   # google: {user, credential}, the account is verified from the start
             user = str(data.get("user", "")).strip().lower()
@@ -4624,7 +4635,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "that Google account already has a Pitwall account: log in with Google instead"})
             elif GOOGLE_CLIENT_ID and GOOGLE_SIGNUP_ONLY:
                 return self._send(403, {"error": "new accounts sign up with Google (one account per person)"})
-            if user in set(load_json(BANNED_FILE, [])) and not trusted(user):
+            if suspended(user) or (user in set(load_json(BANNED_FILE, [])) and not trusted(user)):
                 return self._send(403, {"error": "that username isn't available"})
             recent = [t for t in SIGNUPS.get(ip, []) if now - t < 3600]
             if len(recent) >= 5:
@@ -5357,7 +5368,7 @@ def main():
             SIM.director.pregen(d)
     if not ACCOUNTS:
         print("No accounts yet. Run:  python3 manage.py init", flush=True)
-    SESSIONS.update({k: v for k, v in load_json(SESSIONS_FILE, {}).items() if v in ACCOUNTS})
+    SESSIONS.update({k: v for k, v in load_json(SESSIONS_FILE, {}).items() if v in ACCOUNTS and not suspended(v)})
     threading.Thread(target=SIM.run, daemon=True).start()
     MARKETS.load(users=list(ACCOUNTS), legacy_bets=BETS_FILE)
     if SIM.director is not None:
