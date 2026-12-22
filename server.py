@@ -43,6 +43,7 @@ from race import setup as SETUP
 from race import weather as WX
 from botapi.controls import decision_fields, parse_v2
 from race import dynamics as DYN
+from race import blame as BLAME
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PITWALL_DATA") or os.path.join(ROOT, "data")   # never committed: accounts, sessions, scripts, stats
@@ -179,6 +180,9 @@ V2 = {
     "pit_limit_from_u": 90.0, "pit_limit_to_end_m": 40.0, "pit_speed_tolerance": 0.3,
     "pit_speeding_penalty_s": 15.0, "pit_speeding_bad_kmh": 10.0, "pit_speeding_bad_penalty_s": 25.0, "pit_max_speed": 60.0,
     "track_limits_penalty_s": 5.0,   # all four wheels past the white line in a race (every car, v1 too)
+    # causing a collision in a race (race/blame.py, every car): s per m/s of impact, times how much more to blame
+    # the car was than the other one (100% = all of it, 50/50 = nothing). Under the minimum it is rubbing: no penalty
+    "collision_penalty_s_per_ms": 1.0, "collision_penalty_min_s": 3.0, "collision_penalty_max_s": 30.0,
     "legacy_pit_speed": 12.0, "legacy_stop_s": 9.0, "legacy_repair_per_damage_s": 8.0, "legacy_clear_s": 4.0,
 }
 PIT_EXIT_GHOST_S = 2.0   # cars rejoining from the pit lane can't be hit (or hit anyone) for this long
@@ -727,6 +731,9 @@ class Car:
         self.off_track = False   # all four wheels past the white line right now
         self.tl_armed = True     # the next four-wheels-off counts
         self.tl_on_t = 0.0       # s with a wheel back on track since the last penalty
+        self.hist = collections.deque(maxlen=int(BLAME.WINDOW_S * PHYS_HZ) + 2)   # race: its last half second, one
+                                 # race/blame.py sample per physics step
+        self.hit = None          # the last contact incident this car was in (Sim.contact)
         self.service_left = 0.0  # v2 pit stop: crew still working
         self.serviced = False
         self.ers_cmd = 0.0       # API v2 inputs (used as the features land)
@@ -1000,13 +1007,14 @@ class Car:
             event("pit", "%s has served the penalty: the crew goes to work" % self.name, car=self.id)
         return True
 
-    def log_violation(self, kind, pen):
-        """Remember where on the map a penalty was given (race only, last 100 per car)."""
+    def log_violation(self, kind, pen, at=None):
+        """Remember where on the map a penalty was given (race only, last 100 per car). at: (s, x, y) if not here."""
         if SIM.rules != "race" or SIM.phase != "race":
             return
         t0 = SIM.director.race_t0 if SIM.director is not None else None
+        s, x, y = at or (self.s, self.x, self.y)
         self.viol_log.append({"kind": kind, "pen": pen, "lap": self.laps + 1, "t": round(SIM.t - (t0 or 0.0), 1),
-                              "s": round(self.s), "x": round(self.x, 1), "y": round(self.y, 1)})
+                              "s": round(s), "x": round(x, 1), "y": round(y, 1)})
         del self.viol_log[:-100]
 
     def owed_note(self):
@@ -1517,12 +1525,12 @@ def set_world(new_track=None):
     return t
 
 
-VREF = DRS_MASK = None
+VREF = VSLOW = DRS_MASK = None
 
 
 def _track_profiles(t):
     """Reference speed (safety car pace) and DRS straights for the current track."""
-    global VREF, DRS_MASK
+    global VREF, VSLOW, DRS_MASK
     n, k = t.n, np.abs(np.array(t.k, dtype=float))
     mu, g, kd = P["mu"] * 0.9, P["g"], P["k_down"]
     den = k - mu * kd
@@ -1533,6 +1541,13 @@ def _track_profiles(t):
         for i in range(n - 1, -1, -1):
             v[i] = min(v[i], math.sqrt(v[(i + 1) % n] ** 2 + 2 * 30.0 * ds))
     VREF = v.tolist()
+    # the slowest speed that needs no excuse (race/blame.py): 60% of that pace through a corner (rain, dead tyres),
+    # braked for early and gently. Nothing on a straight: slowing there is the car's own choice.
+    slow = np.where(v < 89.9, 0.6 * v, 1e9)
+    for _ in range(2):
+        for i in range(n - 1, -1, -1):
+            slow[i] = min(slow[i], math.sqrt(slow[(i + 1) % n] ** 2 + 2 * 10.0 * ds))
+    VSLOW = slow.tolist()
     look = max(1, int(round(150.0 / ds)))
     straight = np.array([k[(i + np.arange(look)) % n].max() < 1 / 700 for i in range(n)])
     mask = np.zeros(n, bool)
@@ -1606,6 +1621,15 @@ TL_TYRE_HALF = 0.2       # half a tyre's width
 TL_WHEEL_X = P["wheelbase"] / 2
 TL_WHEEL_Y = P["width"] / 2 - TL_TYRE_HALF
 TL_REARM_S = 1.0
+# Contact: two cars touching is one incident until they have stayed apart for CONTACT_GAP_S; its penalty is given
+# then, or after CONTACT_MAX_S if they are still at it. A car pushed this much (m/s, added up over the incident)
+# isn't driving itself for KNOCK_S: what it then hits, or the track limits it then breaks, is on whoever hit it.
+# A car is rejoining for REJOIN_S after it had all four wheels off (or left the pit lane): it has to avoid.
+CONTACT_GAP_S = 1.0
+CONTACT_MAX_S = 2.0
+REJOIN_S = 2.0
+KNOCK_S = 2.0
+KNOCK_DV = 3.0
 
 # ---------------- simulation ----------------
 class Sim:
@@ -1634,6 +1658,7 @@ class Sim:
         self.sc_last_end_lap = -99
         self.drs_from_lap = 0       # no DRS before this leader lap (start, after a safety car)
         self.spins = []             # (t, s) recent spins for the safety car rule
+        self.contacts = {}          # (car id, car id) -> contact incident still open (see contact / settle)
         self.clock = time.time      # wall clock for starts/holds; tests swap in a fake one
         self.rng = random.Random()  # box shuffles, quali order: seedable for reproducible tests
 
@@ -1662,6 +1687,8 @@ class Sim:
         c.tyre_laps0 = 0
         c.last_lap = c.best_lap = None
         c.lap_log, c.viol_log = [], []
+        c.hist.clear()
+        c.hit = None
         c.lap_start = None
         c.pit_stops = 0
         c.collisions = 0
@@ -2131,6 +2158,13 @@ class Sim:
 
             # car-car collisions
             solid = [c for c in cars if c.status == "track"]
+            judged = self.rules == "race" and self.phase == "race"
+            if judged:
+                for c in solid:
+                    i = c.idx
+                    nx, ny = track.nx[i], track.ny[i]
+                    c.hist.append((self.t, c.x, c.y, c.h, nx, ny, c.vx * ny - c.vy * nx, c.vx * nx + c.vy * ny,
+                                   c.s, c.lat, c.off_track or c.tl_on_t < REJOIN_S, VSLOW[i], VREF[i] < 89.9))
             for i in range(len(solid)):
                 a = solid[i]
                 for j in range(i + 1, len(solid)):
@@ -2143,6 +2177,8 @@ class Sim:
                     if a.ghost or b.ghost:
                         continue
                     dv = resolve_pair(a, b, *r)
+                    if judged:
+                        self.contact(a, b, dv, r[2])
                     if dv >= 15.0 and self.rules == "race":
                         self.incident("heavy contact, %s and %s" % (a.name, b.name))
                     if dv > 3.0:
@@ -2151,6 +2187,8 @@ class Sim:
                         self.sparks.append({"x": r[2][0], "y": r[2][1], "p": min(1, dv / 20)})
                         if dv > 6:
                             event("crash", "Contact: %s × %s (%.0f km/h)" % (a.name, b.name, dv * 3.6), a=a.id, b=b.id)
+            if self.contacts:
+                self.settle()
             # ghosts become solid once clear of everyone
             for c in solid:
                 if c.exit_ghost > 0:
@@ -2196,6 +2234,68 @@ class Sim:
             if self.director is not None:
                 self.director.on_step()
 
+    def knocked(self, c):
+        """The incident that hit `c` hard in the last KNOCK_S, unless `c` itself is to blame for it: until then what
+        the car does is not its own doing."""
+        k = c.hit
+        return k if k and self.t - k["t"] < KNOCK_S and k["push"] >= KNOCK_DV and k["payer"] is not c else None
+
+    def contact(self, a, b, dv, at):
+        """Race: cars a and b are touching. Who is to blame is settled at the first touch (race/blame.py); the impact
+        is the hardest hit of the incident (grinding on doesn't add to it) and settle() hands out the penalty."""
+        inc = self.contacts.get((a.id, b.id))
+        if inc is None:
+            if dv <= 0:
+                return
+            near = [c for c in self.cars.values() if c.status == "track" and c is not a and c is not b]
+
+            def queued(c):   # slowing for a car right in front of it is no brake test
+                return self.sc_on or any(0 < (o.s - c.s) % L < 6.0 + 0.8 * c.speed and abs(o.lat - c.lat) < 2.5 for o in near)
+            share, why = BLAME.judge(a.hist, b.hist, L, (P["length"], P["width"]), queued(a), queued(b))
+            who = a if share > 0.5 else b if share < 0.5 else None
+            k = self.knocked(who) if who else None   # punted into this one: it goes to whoever is to blame for that
+            inc = self.contacts[(a.id, b.id)] = {
+                "a": a, "b": b, "t0": self.t, "t": self.t, "dv": 0.0, "push": 0.0, "paid": False, "share": share,
+                "why": why, "at": (a.s, at[0], at[1]), "payer": k["payer"] if k else who}
+            for c in (a, b):
+                if not self.knocked(c):
+                    c.hit = inc
+        inc["t"] = self.t
+        inc["dv"] = max(inc["dv"], dv)
+        inc["push"] += dv
+
+    def settle(self):
+        """Contact incidents that are over (the cars have parted, or CONTACT_MAX_S have gone by): the car to blame
+        gets a time penalty in proportion to the impact and to how much more to blame it was than the other car
+        (50/50 is a racing incident)."""
+        if self.rules != "race" or self.phase != "race":
+            self.contacts.clear()
+            return
+        done = self.director.finish if self.director is not None else {}
+        for key, inc in list(self.contacts.items()):
+            apart = self.t - inc["t"] >= CONTACT_GAP_S
+            if apart:
+                del self.contacts[key]
+            if inc["paid"] or not (apart or self.t - inc["t0"] >= CONTACT_MAX_S):
+                continue
+            inc["paid"] = True
+            a, b, p, share = inc["a"], inc["b"], inc["payer"], inc["share"]
+            who, other = (a, b) if share >= 0.5 else (b, a)
+            hit = "%.0f km/h, %s %d%% to blame: %s" % (inc["dv"] * 3.6, who.name, round(100 * max(share, 1 - share)), inc["why"])
+            pen = round(min(V2["collision_penalty_max_s"], V2["collision_penalty_s_per_ms"] * abs(2 * share - 1) * inc["dv"]), 1)
+            if p is None or pen < V2["collision_penalty_min_s"] or p.name in done or self.cars.get(p.name) is not p:
+                if inc["dv"] > 6:
+                    event("info", "Contact: %s × %s (%s): racing incident, no penalty" % (a.name, b.name, hit), a=a.id, b=b.id)
+                continue
+            if p is who:
+                text = "%s: caused a collision with %s (%s)" % (p.name, other.name, hit)
+            else:
+                text = "%s: caused a collision between %s and %s (%.0f km/h) by hitting %s just before" % (
+                    p.name, a.name, b.name, inc["dv"] * 3.6, who.name)
+            p.penalty += pen
+            p.log_violation("causing a collision", pen, inc["at"])
+            event("penalty", "%s, +%.1f s%s" % (text, pen, p.owed_note()), car=p.id)
+
     def track_limits(self, cars, dt):
         """All four wheels past the white line during a race: +5 s, once per excursion."""
         done = self.director.finish if self.director is not None else {}
@@ -2212,6 +2312,10 @@ class Sim:
             c.tl_on_t = 0.0
             if c.tl_armed and self.rules == "race" and self.phase == "race" and c.name not in done:
                 c.tl_armed = False
+                k = self.knocked(c)
+                if k and k["payer"]:   # pushed off by a car that is to blame for the hit
+                    event("info", "%s: off the track after being hit, no track limits penalty" % c.name, car=c.id)
+                    continue
                 c.track_limits += 1
                 pen = V2["track_limits_penalty_s"]
                 c.penalty += pen
