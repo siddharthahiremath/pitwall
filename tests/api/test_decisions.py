@@ -47,6 +47,9 @@ def drive(state):
     assert d["line"] == -2.5 and d["target_speed"] == 45 and d["ers"] == .5
     assert d["braking_distance"] == 25 and d["target_car"] == 3
     assert "risk" not in d and "extra" not in d and "steer" in d
+    assert d["frames"][-1] == {k: v for k, v in d.items() if k != "frames"}
+    assert all(a["t"] < b["t"] for a, b in zip(d["frames"], d["frames"][1:]))
+    assert 0 <= d["brake"] <= 1 and "drs" in d and "pit" in d
     assert read(other) == {} and read(owner, "") == {}
     assert "private test" not in json.dumps(get(base, "/practice/api/snapshot"))
     with pytest.raises(urllib.error.HTTPError) as denied:

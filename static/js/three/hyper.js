@@ -143,9 +143,9 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         float cosIn = clamp(dot(-incident, surface), 0.0, 1.0);
         float cosOut = clamp(dot(-transmitted, surface), 0.0, 1.0);
         float fresnel = waterReflectance(cosIn, cosOut);
-        float depthMix = smoothstep(0.0, 0.035, poolDepth);
+        float depthMix = smoothstep(0.0, 0.014, poolDepth);
         float wetFilm = uWetA * (0.38 + 0.26 * rr + 0.12 * (basin - 0.5));
-        float film = roadStrength * fade * mix(wetFilm, 1.0, puddle);
+        float film = roadStrength * fade * mix(wetFilm + 0.12 * damp, 1.0, puddle);
         // The swept centre exposes darker aggregate. Foam at the edges
         // scatters the reflected sky, fading as the tracks fill back in.
         // Tyres also clear the thin film between pools, leaving a subtler
@@ -162,7 +162,7 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         // The mirrored camera already includes the sky. Suppress the
         // leftover bright probe along the transition from film to pool.
         float shoulder = 4.0 * puddle * (1.0 - puddle);
-        exposed *= 1.0 - 0.65 * shoulder * roadStrength;
+        exposed *= 1.0 - 0.38 * shoulder * roadStrength;
         reflectedLight.directSpecular *= exposed;
         reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular * exposed, image * fresnel, film);
         reflectedLight.indirectSpecular += vec3(0.12,0.14,0.16) * crest * roadStrength * uWetA;

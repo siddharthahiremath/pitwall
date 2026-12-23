@@ -1,8 +1,10 @@
 // Sample-rate independent stereo renderer. Phases are in turns, distances in
 // metres. The main thread and the worklet import the same packet definition.
+import { smoothPipe, sharpPipe } from "./exhaust.js";
+
 export const FIELDS = ["rpm","thr","gear","v","ers","slide","surf","lim","brk",
   "dist","hh","pan","front","vr","detail","prio","seed","slot","still",
-  "pitch","rear","mount","wet","boxed","load"];
+  "pitch","rear","mount","wet","boxed","load","plank","puddle"];
 export const STRIDE=FIELDS.length, MAX_SLOTS=32;
 export const F=Object.fromEntries(FIELDS.map((k,i)=>[k,i]));
 const TAU=Math.PI*2;
@@ -15,19 +17,26 @@ const smooth=(seconds,rate)=>1-Math.exp(-1/(seconds*rate));
 // Two responses of a hot exhaust port to a firing. A long, rounded pulse
 // dominates off throttle. The short pressure front adds upper orders under load.
 // Tables are built once, then sampled with a different gain and timing per burn.
-function pressure(bright) {
+function pressure(weights, bright) {
   const a=new Float32Array(2049);
   for(let i=0;i<2048;i++) {
     const phase=TAU*i/2048;
     for(let k=1;k<=14;k++) {
       const weight=Math.exp(-(k-1)*(bright?0.22:0.65))/Math.sqrt(k);
-      a[i]+=weight*Math.sin(k*phase+0.24*k+0.031*k*k);
+      a[i]+=weights[k-1]*weight*Math.sin(k*phase+0.24*k+0.031*k*k);
     }
   }
   a[2048]=a[0];
   return a;
 }
-const open=pressure(true), closed=pressure(false);
+// Precompute once for the entire field. Blend adjacent firing rates without
+// changing crank phase or running one convolution per car.
+const open=sharpPipe.map(w=>pressure(w,true)), closed=smoothPipe.map(w=>pressure(w,false));
+function readPulse(bank,row,blend,k,f) {
+  const a=bank[row], b=bank[row+1];
+  const lo=a[k]+(a[k+1]-a[k])*f, hi=b[k]+(b[k+1]-b[k])*f;
+  return lo+(hi-lo)*blend;
+}
 
 // A damped, constant-peak bandpass. Coefficients update once per block.
 class Resonance {
@@ -50,18 +59,22 @@ class Motor {
   constructor(rate,seed) {
     this.rate=rate;
     this.seed=seed;
-    this.rng=seed|1;
+    this.rng=seed || 1;
     this.phase=this.random()*0.5+0.5;
     this.cylinder=0;
     this.burn=1;
     this.scatter=0;
     this.bias=0.5+this.random()*0.5;
-    this.fire=Float32Array.from([1.16,0.86,1.05,0.77,1.12,0.89],v=>v+this.random()*0.09);
+    this.fire=Float32Array.from([1.065,0.94,1.035,0.93,1.06,0.97],v=>v+this.random()*0.045);
     this.pipe=new Resonance();
     this.pipe.tune(1580+this.bias*890,1.35,rate);
     this.chest=new Resonance();
     this.chest.tune(120+this.bias*74,1.28,rate);
     this.scrub=new Resonance();
+    this.squeal=this.squealPhase=this.kerb=this.scrape=this.splash=this.spray=0;
+    this.splashDecay=Math.exp(-1/(0.105*rate));
+    this.gust=0;
+    this.gustRate=pole(8,rate);
     this.rateRpm=smooth(0.016,rate);
     this.rateGain=smooth(0.013,rate);
     this.hiss=pole(4700,rate);
@@ -88,6 +101,8 @@ class Motor {
       this.lift=0.19;
       this.surge=this.spool;
     }
+    if (cut) this.splash=0;
+    else if (a[offset+F.puddle]>0 && !p[F.puddle]) this.splash=a[offset+F.puddle];
     for(let j=0;j<STRIDE;j++) p[j]=a[offset+j];
     if(!this.rpm || cut) {
       this.rpm=p[F.rpm]*p[F.pitch];
@@ -126,7 +141,15 @@ class Motor {
     const whine=(own?0.097:0.022)*(0.44+0.56*load)*Math.min(1,speed/12);
     const motorGain=0.028*Math.min(1,Math.abs(kw)/120);
     const pitchMesh=(14.7+0.62*p[F.gear])/60;
-    const limiter=p[F.lim] || (p[F.rpm]>11965 && load>0.8);
+    // The gearbox already caps RPM. Reserve audible ignition cuts for
+    // pit speed control so long straights sustain a continuous note.
+    const limiter=p[F.lim];
+    const lock=brake>0.92 && speed>35 ? (brake-0.92)*12.5 : 0;
+    const squeal=road>1 ? 0 : Math.min(1,Math.max(p[F.slide],lock,p[F.load]*0.65-0.22))
+      * Math.min(1,speed/22)*(1-0.78*wet);
+    const squealHz=(930+this.bias*260+brake*190+speed*1.3)*pitch;
+    const spray=wet*rolling*(1+0.5*slip);
+    const kerb=road===1 ? Math.min(1,speed/22) : 0;
     const fuel=limiter ? Math.max(load,0.41) : load;
     const idle=p[F.boxed] || p[F.still];
     const hunt=idle ? 120*sin(now*(2+this.bias))+80*sin(now*6.2) : 0;
@@ -158,14 +181,15 @@ class Motor {
         }
         const cutting=limiter && this.limiter<this.period*0.42;
         this.skip=cutting && this.random()<0.75 ? 0.065 : 1;
-        this.scatter=this.random()*(0.012+0.027*(1-this.load));
-        this.burn=this.fire[this.cylinder]*(1+this.random()*(0.21+0.22*(1-this.load)));
+        this.scatter=this.random()*(0.002+0.012*(1-this.load));
+        this.burn=this.fire[this.cylinder]*(1+this.random()*(0.045+0.12*(1-this.load)));
         if(this.lift>0 && this.random()>0.944) this.detonate=0.6+0.24*this.random();
       }
       const noise=this.random();
       const x=phase*2048, k=x|0, f=x-k;
-      const hot=open[k]+(open[k+1]-open[k])*f;
-      const soft=closed[k]+(closed[k+1]-closed[k])*f;
+      const band=Math.max(0,Math.min(8.999,fireHz/100-1)), row=band|0;
+      const hot=readPulse(open,row,band-row,k,f);
+      const soft=readPulse(closed,row,band-row,k,f);
       const cycle=(this.cylinder+phase)/6;
       const ignition=this.cut>0.011?0.07:this.skip;
       const power=(0.29+this.load*0.71+blip*0.68)*ignition;
@@ -196,13 +220,27 @@ class Motor {
         const transmission=whine*(sin(this.mesh+0.055*sin(this.wheel*5))+0.51*sin(this.wheel*39))
           +0.057*this.spool*sin(this.turbo)+motorGain*sin(cycle*24);
         const scrub=this.scrub.tick(noise)*(1+0.27*sin(this.wheel*3));
-        const tread=rolling*((1.16+wet*1.2)*this.low+(0.17+wet*0.92)*rush+slip*scrub*4);
-        const buffeting=own ? flow*flow*(this.bass*6+this.low*1.87)*(helmet?0.53:1) : 0;
-        let verge=0;
-        if(road===1) verge=rolling*(1.77*sin(this.wheel*4)+this.low*4);
-        else if(road>1) verge=rolling*(rush*0.83+this.low*4+(road===3 && noise>0.958?1.6:0));
+        // Tyre resonance builds under steering load, then sings on a lock or slide.
+        this.squeal+=(squeal-this.squeal)*this.rateGain;
+        this.squealPhase+=squealHz*(1+0.06*this.low+0.026*sin(this.wheel))*dt;
+        this.squealPhase-=Math.floor(this.squealPhase);
+        const skid=this.squeal*(0.29*sin(this.squealPhase)+0.09*sin(2*this.squealPhase)+scrub*2.6);
+        const tread=rolling*(1.16*this.low+0.17*rush+slip*scrub*3)+skid;
+        // Continuous wet tread and a short, heavier fan on puddle entry.
+        this.spray+=(spray-this.spray)*this.rateGain;
+        const water=this.spray*(1.4*this.low+1.13*rush+this.splash*(6*this.low+3.4*rush));
+        this.splash*=this.splashDecay;
+        this.gust+=(noise-this.gust)*this.gustRate;
+        const buffeting=own ? flow*flow*(this.bass*6+this.low*1.65+0.27*rush)
+          *(1+Math.min(1,Math.abs(this.gust)*22))*(helmet?0.39:wheelCam?1.16:0.86) : 0;
+        this.kerb+=(kerb-this.kerb)*this.rateGain;
+        this.scrape+=(p[F.plank]-this.scrape)*this.rateGain;
+        const rib=sin(this.wheel*4);
+        let verge=this.kerb*(0.92*rib+this.low*3.6+Math.max(0,rib-0.7)*rush*3);
+        verge+=this.scrape*(rush*1.15+0.46*(noise-this.mid)+0.12*sin(this.wheel*73));
+        if(road>1) verge+=rolling*(rush*0.83+this.low*4+(road===3 && noise>0.958?1.6:0));
         raw+=this.detail*(vent*rasp+chest*(0.39+power*0.68)+crack+clunk+
-          transmission+tread+buffeting+verge);
+          transmission+tread+water+buffeting+verge);
       }
       if(this.cut>0) this.cut-=dt;
       if(this.blip>0) this.blip-=dt;

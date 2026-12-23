@@ -75,7 +75,7 @@ export class BroadcastMusic {
     this.finish = false;
   }
 
-  update(s, now, length, volume) {
+  update(s, now, length, volume, onboard = false) {
     const cue = anthemCue(s, length);
     const key = cue && s.race.race_id + "/" + cue.owner;
     if (this.finish && (!cue?.play || key !== this.candidate.key)) this.reset(0.15);
@@ -94,7 +94,11 @@ export class BroadcastMusic {
     const remaining = r?.phase === "results" ? r.results_at + r.results_s - now : Infinity;
     const fade = remaining < 3 ? Math.max(0, remaining / 3) : 1;
     const level = cue?.play ? 5 : musicLevel(s, now);
-    const gain = LEVELS[level] * fade;
+    // Give the onboard engine and rain more room. Keep the podium and
+    // winner's anthem at the user's chosen level, even after a camera cut.
+    const rain = Math.round((s?.weather?.rain || 0) * 10) / 10;
+    const room = level === 5 ? 1 : (onboard ? 0.68 : 1) * (1 - 0.22 * rain);
+    const gain = LEVELS[level] * fade * room;
     if (gain !== this.gain) {
       this.gain = gain;
       this.out.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.4);

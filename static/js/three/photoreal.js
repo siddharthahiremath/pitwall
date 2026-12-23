@@ -1,5 +1,7 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
 import { surfaceMaps, weathering } from "./surfaces.js";
+import { POOL } from "./waves.js";
+import { drainage, puddleField, puddleGLSL } from "./puddles.js";
 import { layeredTrees } from "./canopy.js";
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
@@ -518,34 +520,54 @@ vec3 grassMacroLite(vec2 wp, float dcam) {
 // track, as a half-float texture over the circuit's bounding box (grassTrack() above reads it). Built once on the CPU
 // by stamping each centre-line point's neighbourhood, about 50 ms for a 5 km lap.
 const NO_FIELD = (() => { const t = new THREE.DataTexture(new Uint16Array([THREE.DataUtils.toHalfFloat(999), 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType); t.needsUpdate = true; return t; })();
-export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024 } = {}) {
+export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024, line } = {}) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const [x, y] of cl) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, -y); z1 = Math.max(z1, -y); }
   x0 -= R; z0 -= R; const size = Math.max(x1 - x0, z1 - z0) + R, px = size / N;
   const dist = new Float32Array(N * N).fill(R * 4), dirx = new Float32Array(N * N), dirz = new Float32Array(N * N).fill(1);
+  // The fourth channel is free. Store the slowly varying drainage here so
+  // runoff, pit and racing surfaces agree even across their mesh seams.
+  const data = new Uint16Array(N * N * 4), H = THREE.DataUtils.toHalfFloat;
   const rp = Math.ceil(R / px);
   for (let i = 0; i < cl.length; i++) {
     const wx = cl[i][0], wz = -cl[i][1], tx = Math.cos(heading[i]), tz = -Math.sin(heading[i]);   // sim (x, y) -> world (x, -y)
+    // Approximate the racing line between stations, including across the lap seam.
+    const next = (i + 1) % cl.length, prev = (i + cl.length - 1) % cl.length;
+    const span = Math.hypot(cl[next][0] - cl[prev][0], cl[next][1] - cl[prev][1]);
+    const slope = line && span > 0 ? (line[next] - line[prev]) / span : 0;
     const ci = Math.round((wx - x0) / px), cj = Math.round((wz - z0) / px);
     for (let j = Math.max(0, cj - rp); j <= Math.min(N - 1, cj + rp); j++) {
       const dz = z0 + (j + 0.5) * px - wz;
       for (let k = Math.max(0, ci - rp); k <= Math.min(N - 1, ci + rp); k++) {
         const dx = x0 + (k + 0.5) * px - wx, d = Math.hypot(dx, dz), o = j * N + k;
-        if (d < dist[o]) { dist[o] = d; dirx[o] = tx; dirz[o] = tz; }
+        if (d < dist[o]) {
+          dist[o] = d; dirx[o] = tx; dirz[o] = tz;
+          if (d < edge + 6) {
+            const lane = (line?.[i] ?? 0) + slope * (dx*tx + dz*tz);
+            data[o*4+3] = H(drainage(dx*tz - dz*tx, edge, lane));
+          }
+        }
       }
     }
   }
-  const data = new Uint16Array(N * N * 4), H = THREE.DataUtils.toHalfFloat;
-  for (let o = 0; o < N * N; o++) { data[o * 4] = H(dist[o] >= R * 4 ? 999 : dist[o]); data[o * 4 + 1] = H(dirx[o]); data[o * 4 + 2] = H(dirz[o]); }
+  // Reuse the distance buffer for the CPU copy after packing the texture.
+  for (let o = 0; o < N * N; o++) {
+    data[o*4] = H(dist[o] >= R*4 ? 999 : dist[o]);
+    data[o*4+1] = H(dirx[o]); data[o*4+2] = H(dirz[o]);
+    dist[o] = data[o*4+3] ? THREE.DataUtils.fromHalfFloat(data[o*4+3]) : 0;
+  }
   const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat, THREE.HalfFloatType);   // row j = world z0 + j px: matches the shader's (wp - box.xy) / box.zw
   tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
   const u = grassMat.userData.tfU;
   u.uTF.value = tex; u.uTFbox.value.set(x0, z0, size, size); u.uTFedge.value = edge;
-  return tex;
+  return puddleField(dist, N, x0, z0, px);
+}
+function trackUniforms() {
+  return { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };
 }
 export function grassMaterial(night = false) {
   const { map, normal, mean } = surfaceMaps("sod");
-  const tfU = { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };   // trackField(), set once the track is laid
+  const tfU = trackUniforms();
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
     normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
@@ -584,54 +606,7 @@ float crackAt(vec2 p, float cs, float freq) {
   float w = max(0.006, fwidth(across) * 0.9);
   return step(freq, h) * env * (1.0 - smoothstep(0.0, w, abs(across))) * (0.006 / w);
 }`;
-const fract = x => x - Math.floor(x);
-function puddleHash(x, y) {
-  let px = fract(x * 123.34), py = fract(y * 456.21);
-  const d = px * (px + 45.32) + py * (py + 45.32);
-  px += d; py += d;
-  return fract(px * py);
-}
-// Match the GPU's single precision at each stage of h21. At circuit-scale
-// coordinates double-precision fract() otherwise places spray in dry patches.
-function shaderHash(x, y) {
-  const f = Math.fround;
-  let px = fract(f(x * f(123.34))), py = fract(f(y * f(456.21)));
-  const d = f(f(px * f(px + f(45.32))) + f(py * f(py + f(45.32))));
-  return fract(f(f(px + d) * f(py + d)));
-}
-function puddleNoise(x, y, hash) {
-  const ix = Math.floor(x), iy = Math.floor(y);
-  const sx = fract(x), sy = fract(y);
-  const fx = sx * sx * (3 - 2 * sx), fy = sy * sy * (3 - 2 * sy);
-  const a = hash(ix, iy), b = hash(ix + 1, iy);
-  const c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
-  return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
-}
-function puddleFbm(x, y, hash) {
-  let amplitude = 0.5, sum = 0;
-  for (let i = 0; i < 4; i++) {
-    sum += amplitude * puddleNoise(x, y, hash);
-    x = x * 2.03 + 17.1; y = y * 2.03 + 17.1;
-    amplitude *= 0.5;
-  }
-  return sum;
-}
-function smooth01(a, b, x) {
-  const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-export function basinAt(x, z) {
-  return puddleFbm(x * 0.33 + 11, z * 0.33 + 11, shaderHash);
-}
-// CPU mirror of the asphalt shader's basin mask so wheel splashes match visible puddles.
-export function puddleAt(x, z, wet, offLine = 0.5, matchShader = false) {
-  const moisture = THREE.MathUtils.clamp(wet, 0, 1);
-  const amount = smooth01(0.06, 0.27, moisture);
-  const basin = matchShader ? basinAt(x, z) : puddleFbm(x * 0.33 + 11, z * 0.33 + 11, puddleHash);
-  const waterline = 0.615 - 0.19 * moisture + 0.055 * (1 - offLine);
-  return amount * smooth01(waterline, waterline + 0.063, basin);
-}
-export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflection } = {}) {
+export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflection, field = trackUniforms() } = {}) {
   const { map, normal } = surfaceMaps(trackLen ? "circuit" : "lane");
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const paving=lanes && rubberTex.isDataTexture;
@@ -640,8 +615,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
     bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
-    uniforms: { surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
-    defs: ASPHALT_DEFS + (reflection?.defs || ""),
+    uniforms: { uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
+    defs: ASPHALT_DEFS + puddleGLSL + (reflection?.defs || ""),
     albedo: `
       // Mottling between the size of individual stones and whole paving
       // passes remains readable under a short shutter at racing speed.
@@ -718,21 +693,22 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       g *= 1.0 - 0.67 * marb * (1.0 - smoothstep(8.0, 23.0, dcam));
       float ck = clamp(crackAt(wp, 7.0, 0.78) + 0.6 * crackAt(wp * 1.37 + 40.0, 3.1, 0.86), 0.0, 1.0) * (1.0 - smoothstep(10.0, 30.0, dcam));
       g *= 1.0 - 0.6 * ck;
-      // Wetness raises the waterline in fixed depressions. As the surface
-      // dries the pools retreat to their centres, first on the racing line.
-      float basin = fbm(wp * 0.33 + 11.0);
-      float waterline = 0.615 - 0.19 * uWetA + 0.055 * (1.0 - offLine);
-      float puddle = smoothstep(0.06, 0.27, uWetA) * smoothstep(waterline, waterline + 0.063, basin);
-      ${reflection ? `// Water depth in metres. Keep the damp shoulder outside the waterline.
-      // A sloping shelf leading into a deeper centre. Keep the original
-      // footprint so the tyre simulation still intersects the same pools.
-      float poolDepth = 0.18 * smoothstep(0.0, 0.23, basin - waterline) * puddle;
-      float bank = smoothstep(-0.043, 0.0, basin - waterline) * (1.0 - puddle)
-        * smoothstep(0.08, 0.35, uWetA);
-      g *= 1.0 - 0.29 * bank - 0.08 * puddle;` : "g *= 1.0 - 0.25 * puddle;"}`,
+      // The physical waterline stays fixed in world space. Only the pixel
+      // coverage broadens as the camera recedes or looks along the surface.
+      float basin = uWetA > ${POOL.start} ? roadBasin(wp) : 0.0;
+      float head = basin - (${POOL.sill} - ${POOL.rise} * uWetA);
+      float aa = min(0.16, max(0.65 * fwidth(head), 0.08 * length(fwidth(wp))));
+      float fill = smoothstep(${POOL.start}, ${POOL.full}, uWetA);
+      float puddle = fill * smoothstep(-aa, ${POOL.shore} + aa, head);
+      float damp = fill * smoothstep(-0.095 - aa, 0.05 + aa, head);
+      // Refraction takes derivatives of depth. Keep it independent of
+      // screen-space filtering so the bed slope has no nested derivatives.
+      float poolDepth = 0.035 * fill * smoothstep(0.0, ${POOL.deep}, head)
+        * smoothstep(0.0, ${POOL.shore}, head);
+      g *= 1.0 - 0.20 * damp + 0.055 * puddle;`,
     rough: `roughnessFactor+=0.21*binder;
       roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
-      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.28, puddle);
+      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.78, damp) * mix(1.0, 0.36, puddle);
       ${paving ? "roughnessFactor*=mix(0.742,1.075,age)*(1.0-0.152*polish-0.159*seam+0.11*(lay-0.5));" : ""}`,
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame

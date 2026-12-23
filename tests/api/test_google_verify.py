@@ -67,7 +67,8 @@ def _server(**extra):
     with open(os.path.join(tmp, "accounts.json"), "w") as f:
         legacy = pw_account("ef" * 16, "legacy password", old)
         legacy.update(google=hashlib.sha256(b"pitwall-google:555").hexdigest()[:32], verified_at=old)
-        json.dump({"legacy": legacy, "oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
+        json.dump({"sshd": pw_account("12" * 16, "sshd password", 1798000000),
+                   "legacy": legacy, "oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
     port = free_port()
     env = dict(os.environ, PITWALL_DATA=tmp, PORT=str(port), PITWALL_CARS="3", PITWALL_NO_PREGEN="1", PITWALL_SAME_ORIGIN="1",
                PITWALL_PRACTICE="0", PITWALL_SUPPORT_PORT=str(free_port()), PITWALL_F3_PORT=str(free_port()), PITWALL_GOOGLE_CLIENT_ID=CLIENT, PITWALL_EXPORT_TOKEN="admintok",
@@ -177,6 +178,13 @@ def test_trusted_player_is_verified_and_cant_be_kicked(server):
 def me(base, token):
     req = urllib.request.Request(base + "/api/me", headers={"Authorization": "Bearer " + token})
     return json.loads(urllib.request.urlopen(req, timeout=5).read())
+
+
+def test_sshd_verified_without_google(past_deadline):
+    base, _ = past_deadline
+    r = login(base, "sshd", "sshd password")
+    assert r["verified"] is True and r["google_email_status"] == "unlinked"
+    assert me(base, r["token"])["benched"] is False
 
 
 def test_unverified_are_benched_after_the_deadline(past_deadline):

@@ -1,3 +1,16 @@
+// One fill curve for the wave grid, tyre pickup and the asphalt shader.
+// Basin values are dimensionless, with larger values in lower ground.
+export const POOL = { start: 0.06, full: 0.27, sill: 0.63, rise: 0.245, shore: 0.078, deep: 0.23 };
+function ramp(x) {
+  const u = Math.max(0, Math.min(1, x));
+  return u*u*(3-2*u);
+}
+const waterline = wet => POOL.sill - POOL.rise * wet;
+const fill = wet => ramp((wet - POOL.start) / (POOL.full - POOL.start));
+export function poolCoverage(basin, wet) {
+  return fill(wet) * ramp((basin - waterline(wet)) / POOL.shore);
+}
+
 // Local, world-anchored wave equation. Scroll by whole cells so old waves
 // remain where the tyre hit, even when the chase camera moves or turns.
 export class Waves {
@@ -39,20 +52,20 @@ export class Waves {
   setWater(sampleBasin, wet) {
     // During a stop the grid can sit over the same asphalt for hundreds
     // of frames. Only the impulses and the wave equation keep changing.
+    if (this.sampler !== sampleBasin) this.reset();
     if (this.sampler === sampleBasin && this.waterX === this.x && this.waterZ === this.z && this.level === wet) return;
     this.sampler=sampleBasin;
     this.waterX=this.x;
     this.waterZ=this.z;
     this.level=wet;
     const { n, spacing, basin, depth, height, last } = this;
-    const waterline = 0.615 - 0.19 * wet + 0.055 * 0.5;
-    const fill = Math.min(1, Math.max(0, (wet - 0.06) / 0.21));
+    const level = waterline(wet), amount = fill(wet);
     for (let row = 0; row < n; row++) {
       for (let col = 0; col < n; col++) {
         const i = row * n + col;
         if (basin[i] < 0) basin[i] = sampleBasin((this.x + col) * spacing, (this.z + row) * spacing);
-        const d = Math.max(0, Math.min(1, (basin[i] - waterline) / 0.23));
-        depth[i] = d * d * (3 - 2 * d) * fill * fill * (3 - 2 * fill);
+        const head = basin[i] - level;
+        depth[i] = amount * ramp(head / POOL.shore) * ramp(head / POOL.deep);
         if (depth[i] <= 0.0001) height[i] = last[i] = 0;
       }
     }

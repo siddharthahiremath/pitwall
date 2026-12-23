@@ -212,7 +212,7 @@ function onBinary(buf, sock) {
     if (type === 5) {   // lean map record: no steering, battery/ERS come with the state
       c = Object.assign({}, base, {
         x: dv.getInt16(o + 2, true) / 10, y: dv.getInt16(o + 4, true) / 10, h: dv.getUint16(o + 6, true) / 65536 * 2 * Math.PI,
-        v: dv.getInt16(o + 8, true) / 100, thr: dv.getInt8(o + 10) / 127, brk: dv.getUint8(o + 11) / 255, str: 0, pos: cars.length + 1 });
+        v: dv.getInt16(o + 8, true) / 100, thr: dv.getInt8(o + 10) / 127, brk: dv.getUint8(o + 11) / 255, str: 0, noSteering: true, pos: cars.length + 1 });
       f = dv.getUint8(o + 12);
     } else {
       c = Object.assign({}, base, {

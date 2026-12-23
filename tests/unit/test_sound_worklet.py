@@ -165,3 +165,51 @@ for(const sr of [44100,48000,96000]) {
 console.log(JSON.stringify(true));
 """
     assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())
+
+
+def test_sustained_revs_and_road_effects():
+    from pathlib import Path
+    js = r"""
+import assert from "node:assert/strict";
+const { packField, makeFieldState } = await import(process.argv[1]);
+const { RaceMix, F } = await import(new URL("./engine.js", process.argv[1]));
+const { plankContact, plankSparks } = await import(new URL("../road-contact.js", process.argv[1]));
+const car = {id:7, x:9, y:0, h:0, v:95, thr:1, st:"track", surf:"asphalt"};
+const L = {x:9,y:1,z:0,fx:1,fy:0,fz:0,ux:0,uy:1,uz:0,mount:1};
+const frame=(c,l=L)=>({t:"f",...packField(makeFieldState(),[c],l,1/30,0,c.id)});
+const scrape=plankContact(car);
+assert.ok(scrape>0 && scrape<=1);
+assert.equal(frame(car).a[F.plank],Math.fround(scrape));
+for(const patch of [{inPit:true},{st:"boxed"},{surf:"grass"},{v:30}])
+  assert.equal(plankContact({...car,...patch}),0);
+let count=0;
+plankSparks(car,1/30,(x,y,vx,vy,life)=>{
+  assert.ok(x<car.x && vx>0 && vx<car.v && life>0 && life<=0.4);
+  count++;
+});
+assert.ok(count>0 && count<=7);
+
+// 13 ms RMS windows resolve the old 14 Hz ignition cuts. Compare the
+// 90th and 10th percentiles after the filters have settled.
+const mix=new RaceMix(48000), levels=[];
+const steady=frame({...car,x:0});
+for(let i=0;i<180;i++) {
+  const t=i/75, left=new Float32Array(640);
+  mix.receive(steady,t);
+  mix.render(left,new Float32Array(640),null,t);
+  if(i>=30) levels.push(left.reduce((sum,x)=>sum+x*x,0));
+}
+levels.sort((a,b)=>a-b);
+const spread=10*Math.log10(levels[135]/levels[15]);
+
+const wet={...L,wet:0.9,puddles:new Map([[car.id,0.8]])};
+const slide=frame({...car,slide:true,surf:"kerb"},wet);
+mix.receive(slide,2.4);
+const motor=mix.voices[0];
+assert.ok(motor.splash>0.79);
+mix.render(new Float32Array(4800),new Float32Array(4800),null,2.4);
+mix.receive(slide,2.5);
+assert.ok(motor.splash<0.4 && motor.squeal>0 && motor.kerb>0 && motor.spray>0);
+console.log(JSON.stringify({spread}));
+"""
+    assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())["spread"] < 3

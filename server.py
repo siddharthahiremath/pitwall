@@ -534,6 +534,8 @@ class Worker:
         self.latest = None      # latest controls dict
         self.decision = None
         self.decision_at = 0.
+        self.inspect_until = 0.
+        self.applied = collections.deque(maxlen=CTRL_HZ // 2 + 1)
         self.error = None
         self.log = []
         self.ms = 0.0
@@ -545,6 +547,7 @@ class Worker:
 
     def start(self):
         """(Re)start this car's bot. The player's process restarts on the next control tick, with all their cars."""
+        self.applied.clear()
         key = (self.car.owner, self.car.path)
         with HOSTS_LOCK:
             if self.host and self.host.key != key:
@@ -570,23 +573,32 @@ class Worker:
         with HOSTS_LOCK:
             self._leave()
 
+    def record_applied(self, t, intent, received):
+        """Called under SIM.lock after parsing and assists, before the next physics step."""
+        car = self.car
+        if not received:
+            return
+        if self.applied and (t <= self.applied[-1][0]["t"] or t - self.applied[-1][0]["t"] > .15):
+            self.applied.clear()
+        sample = decision_fields(intent)
+        sample.update(t=round(t, 4), steer=car.steer, throttle=car.throttle, brake=car.brake,
+                      pit=car.pit_req, drs=round(car.drs_cmd * 100, 2))
+        if car.api >= 2:
+            sample["ers"] = car.ers_cmd
+        self.applied.append((sample, received))
+
     def inspect_decision(self):
+        # Only retain short private histories while an owner is inspecting.
+        now = time.monotonic()
         with self.lock:
+            if now > self.inspect_until:
+                self.applied.clear()
+            self.inspect_until = now + 2
             if (not self.alive or self.error or self.latest is None
-                    or time.monotonic() - self.decision_at > 1):
+                    or not self.applied or now - self.applied[-1][1] > 1):
                 return None
-            out = decision_fields(self.decision)
-            keys = ("steer", "throttle", "brake", "ers", "drs", "pit")
-            controls = {k: self.latest[k] for k in keys if k in self.latest}
-            if self.car.api >= 2:
-                controls, _ = parse_v2(controls)
-            else:
-                controls = {k: clamp(num(v), -1, 1) for k, v in controls.items()
-                            if k in ("steer", "throttle", "brake")}
-                controls["drs"] = clamp(num(self.latest.get("drs")), 0, 100)
-                controls["pit"] = bool(self.latest.get("pit"))
-            out.update(controls)
-            return out
+            frames = [sample for sample, received in self.applied if now - received <= 1]
+            return dict(frames[-1], frames=frames)
 
     def result(self, msg):
         with self.lock:
@@ -1657,6 +1669,8 @@ class Sim:
         return slot
 
     def _reset_car(self, c):
+        if isinstance(c.worker, Worker):
+            c.worker.applied.clear()
         self.timing.forget(c.id)   # laps restart at 0: the old crossings would block its timing (no gaps, no DRS)
         c.laps = 0
         c.tyre_laps0 = 0
@@ -2066,8 +2080,17 @@ class Sim:
                     with w.lock:
                         c = w.latest
                         err = w.error
+                        inspecting = isinstance(w, Worker) and w.inspect_until > 0
+                        if inspecting:
+                            intent, received = w.decision, w.decision_at
                     if c is not None or err:
                         self.apply_controls(car, c if not err else None)
+                        if inspecting:
+                            if err or time.monotonic() > w.inspect_until:
+                                w.applied.clear()
+                                w.inspect_until = 0.
+                            else:
+                                w.record_applied(self.t, intent, received)
                     w.check_hang()
                     if w.ready():
                         ready.append(w)
@@ -2445,9 +2468,11 @@ def trusted(user):
 
 
 def verified(user):
-    """A verified account: linked to a Google account (one per Pitwall account), trusted, or an admin."""
+    """A verified account: linked to a Google account (one per Pitwall account), trusted, an admin, or manually verified."""
     acc = ACCOUNTS.get(user) or {}
-    return bool(acc) and (bool(acc.get("google")) or bool(acc.get("admin")) or trusted(user))
+    # Only the existing sshd account, even if the name is later reused.
+    manual = user == "sshd" and acc.get("created", 0) < 1798002707
+    return bool(acc) and (manual or bool(acc.get("google")) or bool(acc.get("admin")) or trusted(user))
 
 
 def verify_deadline():
@@ -4033,8 +4058,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _decisions(self, owner):
         with SIM.lock:
-            team = list(SIM.team(owner))
-        return self._send(200, {"cars": {str(c.id): c.worker.inspect_decision() for c in team}})
+            cars = {str(c.id): c.worker.inspect_decision() for c in SIM.team(owner)}
+        return self._send(200, {"cars": cars})
 
     def do_GET(self):
         path = urlparse(self.path).path

@@ -8,7 +8,7 @@ export { terrain } from "./terrain.js";
 export { gravelBed, disturbGravel } from "./gravel.js";
 export { lightBoxes } from "./circuit-light.js";
 export { catchFence, tyreStack } from "./catch-fence.js";
-export { circuitWear, edgePaint } from "./racing-surface.js";
+export { circuitWear, edgePaint, racingLine } from "./racing-surface.js";
 export { planVenues, sitePoint } from "./venues.js";
 export { paddock } from "./paddock.js";
 export { startingGrid, gantry } from "./starting-grid.js";

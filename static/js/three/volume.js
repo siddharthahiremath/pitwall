@@ -184,7 +184,7 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
         const speed = c.v || 0;
         // The tyre samples the same basin mask as the reflective road.
         // Record the water carried away at emission, even on a dry exit.
-        const film = water ? 0.78+0.67*water(x,z,wet,0.5,true) : 1;
+        const film = water ? 0.78+0.67*water(x,z,wet) : 1;
         const head = { x,z, time: now, strength: THREE.MathUtils.smoothstep(speed,9,58)*wet*film };
         let path = paths.get(c.id);
         if (!path && speed < 10) continue;
@@ -374,7 +374,7 @@ export function tyreJets(scene, time, mobile, wheels) {
       if (!(c.v>12)) continue;
       const dx = Math.cos(c.h), dz = -Math.sin(c.h);
       const pickup = (axle,side) => water(c.x+dx*axle[0]-side*dz*axle[2],
-        -c.y+dz*axle[0]+side*dx*axle[2],wet,0.5,true);
+        -c.y+dz*axle[0]+side*dx*axle[2],wet);
       const state = [c.x,-c.y,c.v*dx,c.v*dz,pickup(wheels.F,-1),pickup(wheels.F,1),
         pickup(wheels.R,-1),pickup(wheels.R,1)];
       let path = history.get(c.id);

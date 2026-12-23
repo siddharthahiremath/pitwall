@@ -8,7 +8,7 @@ import { BroadcastMusic } from "./music.js";
 import { consent } from "../consent.js";
 
 const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
-const DEFAULTS = { on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0 };
+const DEFAULTS = { on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.32 };
 export const prefs = (() => {
   try { return Object.assign({}, DEFAULTS, JSON.parse(local.get("pw_sound") || "{}")); } catch { return { ...DEFAULTS }; }
 })();
@@ -134,7 +134,7 @@ function frame(now) {
     // Team anthems load from YouTube or the team's own host: only with the visitor's OK (consent.js).
     // No profile = no anthem, so the house victory track plays instead.
     live.music ??= new BroadcastMusic(A, live.host, (owner) => (consent.media ? live.getProfile(owner) : Promise.resolve({})));
-    live.music.update(s, serverNow(), S.track?.length, prefs.master * prefs.music);
+    live.music.update(s, serverNow(), S.track?.length, prefs.master * prefs.music, !!live.L?.mount);
   }
   const time=renderTime(now);
   if (time<live.time-0.5) { live.prev.clear(); live.stops.clear(); live.L=null; }
@@ -184,6 +184,7 @@ function listener(cars) {
   }
   const p = live.L;
   L.mount=cam ? mounts[live.v3.audioShot] || 0 : 0;
+  L.puddles=cam ? live.v3.puddles : null;
   L.wet=S.latest?.weather?.wetness || 0;
   L.pitSpeed=S.track?.pit?.speed_limit;
   L.halfWidth=S.track?.half_width;

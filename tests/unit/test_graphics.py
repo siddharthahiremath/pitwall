@@ -79,14 +79,16 @@ def test_broadcast(tmp_path):
     shutil.copy(static / "fixtures/pit-replay.json", tmp_path)
     for module in ("broadcast", "frame-budget", "cycle", "circuit-light", "local-light", "aero", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",
                    "wear", "paddock", "starting-grid", "ride", "rollhoop", "cockpit", "bodywork", "racing-surface", "catch-fence", "barriers", "gravel", "terrain",
-                   "shadow-geometry", "irradiance", "surfaces", "canopy", "rig-batches"):
+                   "shadow-geometry", "irradiance", "surfaces", "canopy", "rig-batches", "photoreal", "puddles", "waves"):
         shutil.copy(static / "js/three" / (module + ".js"), rendering)
     # Use the same module as the browser's import map, without npm.
     shutil.copy(static / "vendor/three/build/three.module.min.js", tmp_path)
     shutil.copy(static / "vendor/three/examples/jsm/utils/BufferGeometryUtils.js", tmp_path)
+    for module in ("ShaderPass.js", "Pass.js"):
+        shutil.copy(static / "vendor/three/examples/jsm/postprocessing" / module, tmp_path)
     (tmp_path / "package.json").write_text(json.dumps({
         "type": "module", "name": "three",
-        "exports": {".": "./three.module.min.js", "./addons/utils/*": "./*"},
+        "exports": {".": "./three.module.min.js", "./addons/utils/*": "./*", "./addons/postprocessing/*": "./*"},
     }))
     shutil.copy(static.parent / "tests/broadcast.mjs", rendering)
     subprocess.run(["node", "broadcast.mjs"], cwd=rendering, check=True)

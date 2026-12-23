@@ -64,7 +64,22 @@ export function makeShared(ctx) {
       data[i]=(mid-low)*(0.24+impact);
     }
   });
-  return {reverb,atmosphere,rain};
+  // Separate stereo impacts on the cockpit and camera housing. A different
+  // loop length keeps nearby taps from repeating with the distant rain.
+  const drops=stereo(ctx,5.17,(data,sr)=>{
+    for(let j=0;j<430;j++) {
+      const start=Math.floor(Math.random()*data.length);
+      const size=Math.random(), pitch=950+3700*(1-size);
+      const decay=Math.exp(-1/(sr*(0.002+0.006*size)));
+      let amp=0.14+size*0.36;
+      for(let i=0;i<sr*0.035;i++) {
+        const t=i/sr;
+        data[(start+i)%data.length]+=amp*(noise()*0.62+Math.sin(6.283185*pitch*t*(1+9*t)));
+        amp*=decay;
+      }
+    }
+  });
+  return {reverb,atmosphere,rain,drops};
 }
 
 export class Ambience {
@@ -79,6 +94,7 @@ export class Ambience {
     };
     this.crowd=bed(A.sh.atmosphere);
     this.rain=bed(A.sh.rain);
+    this.drops=bed(A.sh.drops);
     this.cheer=0;
   }
   set(stands,weather,mount,speed) {
@@ -87,7 +103,9 @@ export class Ambience {
     const gust=0.86+0.1*Math.sin(t*1.1)+0.04*Math.sin(t*2.3);
     this.crowd.setTargetAtTime((0.012+0.085*stands+this.cheer)*shelter*gust,t,0.19);
     this.cheer*=0.95;
-    this.rain.setTargetAtTime(Math.sqrt(weather)*(0.16+0.09*speed/90)*gust*shelter,t,0.34);
+    const exposure=mount ? Math.min(1,speed/90) : 0;
+    this.rain.setTargetAtTime(Math.sqrt(weather)*(0.24+0.15*exposure)*gust*shelter,t,0.34);
+    this.drops.setTargetAtTime(weather*(mount ? 0.24+0.15*exposure : 0.13),t,0.12);
   }
 }
 

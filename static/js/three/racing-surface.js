@@ -60,9 +60,9 @@ function pavingPlan(length,seed) {
 // R: polished line, G: lateral scrub, B: fluid stains, A: surface age.
 // One filtered texture replaces the fixed circuit bake. The datums are at
 // texel centres. U wraps at the timing line and V spans -10..10 metres.
-export function circuitWear(track,low=false) {
+export function circuitWear(track,low=false,line=racingLine(track)) {
   const {length, s, curvature} = track;
-  const line=racingLine(track), n=line.length;
+  const n=line.length;
   const w=low?2048:4096, h=low?128:256;
   const pixels=new Uint8Array(w*h*4);
   const lane=new Float32Array(w), load=new Float32Array(w);

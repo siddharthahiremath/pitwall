@@ -10,6 +10,8 @@ import { rigidParts } from "./rig-batches.js";
 import { catchFence, tyreStack } from "./catch-fence.js";
 import { barrierPlan } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
+import { setTrackField } from "./photoreal.js";
+import { Waves, poolCoverage } from "./waves.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
 import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
@@ -31,6 +33,42 @@ import { carrierStep, equipment, jackSwing, stopPlan, wheelWork } from "./pit-cr
 import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
+
+{
+  // A straight with the racing line offset to the left. Compare the same
+  // world positions to a neutral field to isolate drainage from noise.
+  const cl=Array.from({length:17},(_,i)=>[4*i-32,0]);
+  const makeField=(half,line)=>{
+    const tfU={uTF:{},uTFbox:{value:new Vector4()},uTFedge:{}};
+    const water=setTrackField({userData:{tfU}},cl,cl.map(()=>0),half,{R:32,N:128,line:cl.map(()=>line)});
+    tfU.uTF.value.dispose();
+    return water;
+  };
+  const water=makeField(7.5,2), neutral=makeField(24,18);
+  const delta=z=>water.basinAt(0,z)-neutral.basinAt(0,z);
+  assert.ok(delta(-2)<-0.03 && delta(2)>-0.005,"the swept path follows the racing line");
+  assert.ok(delta(-6.5)>0.05 && delta(6.5)>0.05,"both kerbs collect water");
+  let full=0, shallow=0, dry=0;
+  for(let i=-600;i<=600;i++) {
+    const x=i*0.05, z=4*Math.sin(x);
+    const sample=wet=>water.puddleAt(x,z,wet);
+    assert.equal(sample(0),0);
+    const mid=sample(0.5);
+    assert.ok(sample(0.25)<=mid && mid<=sample(0.85));
+    assert.equal(mid,poolCoverage(water.basinAt(x,z),0.5));
+    assert.ok(Math.abs(mid-water.puddleAt(x+0.001,z,0.5))<0.05);
+    if(mid===0) dry++;
+    else if(mid===1) full++;
+    else shallow++;
+  }
+  assert.ok(full && shallow && dry,"distinct pools, soft shores and exposed asphalt");
+  const waves=new Waves(32);
+  waves.setWater(water.basinAt,1);
+  assert.ok(waves.depth.some(d=>d>0));
+  waves.setWater(()=>0,1);
+  assert.ok(waves.depth.every(d=>d===0),"a new track invalidates cached basins");
+}
+
 {
   const bounds={minx:-75,maxx:75,miny:-75,maxy:75,span:150};
   const layout={centerline:[[0,0]],half_width:7.5};

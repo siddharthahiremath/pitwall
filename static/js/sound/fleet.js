@@ -1,5 +1,6 @@
 // Send one compact telemetry packet per frame. Camera velocities and
 // propagation use the same metre scale as the 3D scene.
+import { plankContact } from "../road-contact.js";
 import { gearbox, pickVoices, RPM_IDLE, SOUND_SPEED } from "./model.js";
 import { F, FIELDS, MAX_SLOTS, STRIDE, RaceMix } from "./engine.js";
 export { FIELDS, STRIDE, MAX_SLOTS };
@@ -90,13 +91,15 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
     const edge=Math.abs(c.lat || 0)+0.91-(L.halfWidth ?? Infinity);
     a[o + F.surf] = pit ? 0 : c.surf || c.surface ? SURF[c.surf || c.surface] || 0 :
       edge<=0 ? 0 : edge<=(L.kerb || 0) ? 1 : 2;
+    a[o + F.plank] = pit ? 0 : plankContact(c, a[o + F.surf] === 1);
+    a[o + F.puddle] = clamp01(L.puddles?.get(c.id) || 0);
     a[o + F.lim] = pit && !boxed && Math.abs(v-(L.pitSpeed || 22.2))<1.2 ? 1 : 0; a[o + F.brk] = clamp01(c.brk || 0);
     a[o + F.dist] = d; a[o + F.hh] = Math.max(0, L.y) * 0.55;
     a[o + F.pan] = Math.max(-1, Math.min(1, ux * rx + uy * ry + uz * rz));
     a[o + F.front] = ux * L.fx + uy * L.fy + uz * L.fz;
     a[o + F.vr] = Math.max(-160, Math.min(160, vr));
     a[o + F.detail] = detail;
-    a[o + F.prio] = own ? 1 : L.mount ? 0.34 : c.id===selected ? 1 : 0.79;
+    a[o + F.prio] = own ? 1 : L.mount ? 0.23 : c.id===selected ? 1 : 0.79;
     a[o + F.pitch] = Math.min(1.54,Math.max(0.58,pitch));
     a[o + F.mount] = mount;
     a[o + F.rear] = mount ? (mount===4 ? 1 : 0.28) : 0.5+0.5*(hx*ux+hz*uz);
