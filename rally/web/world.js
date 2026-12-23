@@ -82,6 +82,13 @@ export class World {
     // drag orbits around the car being watched (any camera; it goes back to that camera ~12 s after the last
     // drag), the wheel zooms, a click on a car picks it (onPick). The "orbit" camera keeps the orbit for good.
     this.orbit = { yaw: 0, pitch: 0.45, dist: 16 };
+    this.free = { position: null, yaw: 0, pitch: 0.2, speed: 20 };
+    this.freeKeys = new Set();
+    addEventListener("keydown", (e) => {
+      if (!e.repeat) this.freeKeys.add(e.key.toLowerCase());
+    });
+    addEventListener("keyup", (e) => this.freeKeys.delete(e.key.toLowerCase()));
+    addEventListener("blur", () => this.freeKeys.clear());
     this.manualUntil = 0;
     this.onPick = null;
     this.bindOrbit(canvas);
@@ -585,15 +592,25 @@ export class World {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
       if (drag.moved < 6) return;
+      if (this.camMode === "free") {
+        this.free.yaw += dx * 0.006;
+        this.free.pitch = Math.max(-1.5, Math.min(1.5, this.free.pitch - dy * 0.005));
+        return;
+      }
       this.takeOrbit();
-      this.orbit.yaw -= dx * 0.006;
-      this.orbit.pitch = Math.max(0.04, Math.min(1.5, this.orbit.pitch + dy * 0.005));
+      this.orbit.yaw += dx * 0.006;
+      this.orbit.pitch = Math.max(0.04, Math.min(1.5, this.orbit.pitch - dy * 0.005));
     });
     const up = (e) => { if (drag && drag.moved < 6 && e.type === "pointerup") this.pick(e, canvas); drag = null; };
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
+      if (this.camMode === "free") {
+        const factor = Math.exp(e.deltaY * 0.0012);
+        this.free.speed = Math.max(2, Math.min(600, this.free.speed * (factor > 1 ? 1.15 : 1 / 1.15)));
+        return;
+      }
       this.takeOrbit();
       this.orbit.dist = Math.max(4, Math.min(600, this.orbit.dist * Math.exp(e.deltaY * 0.0012)));
     }, { passive: false });
@@ -631,6 +648,13 @@ export class World {
     this.camMode = mode;
     this.manualUntil = 0;
     if (mode === "orbit") this.orbit = { yaw: this.focus ? this.focus.group.rotation.z + Math.PI * 1.25 : 0, pitch: 0.45, dist: 18 };
+    if (mode === "free") {
+      if (!this.free.position) this.free.position = this.camera.position.clone();
+      else this.free.position.copy(this.camera.position);
+      const d = this.camera.getWorldDirection(new THREE.Vector3());
+      this.free.yaw = Math.atan2(d.y, d.x);
+      this.free.pitch = Math.max(-1.5, Math.min(1.5, Math.asin(Math.max(-1, Math.min(1, d.z)))));
+    }
     this.tv = null;
     this.camera.fov = 62;
     this.camera.updateProjectionMatrix();
@@ -671,7 +695,28 @@ export class World {
       const fwd = new THREE.Vector3(1, 0, 0).applyQuaternion(g.quaternion);
       const flat = new THREE.Vector3(fwd.x, fwd.y, 0).normalize();
       const k = 1 - Math.exp(-dt * 6);
-      if (this.orbiting()) {
+      if (this.camMode === "free") {
+        if (!this.free.position) this.free.position = cam.position.clone();
+        const cp = Math.cos(this.free.pitch);
+        const forward = new THREE.Vector3(Math.cos(this.free.yaw) * cp, Math.sin(this.free.yaw) * cp, Math.sin(this.free.pitch));
+        const right = new THREE.Vector3(-Math.sin(this.free.yaw), Math.cos(this.free.yaw), 0);
+        const move = new THREE.Vector3();
+        if (this.freeKeys.has("w") || this.freeKeys.has("arrowup")) move.add(forward);
+        if (this.freeKeys.has("s") || this.freeKeys.has("arrowdown")) move.sub(forward);
+        if (this.freeKeys.has("d") || this.freeKeys.has("arrowright")) move.add(right);
+        if (this.freeKeys.has("a") || this.freeKeys.has("arrowleft")) move.sub(right);
+        if (this.freeKeys.has("e") || this.freeKeys.has(" ")) move.z += 1;
+        if (this.freeKeys.has("q") || this.freeKeys.has("shift")) move.z -= 1;
+        if (move.lengthSq()) move.normalize().multiplyScalar(this.free.speed * dt);
+        this.free.position.add(move);
+        cam.position.copy(this.free.position);
+        cam.up.set(0, 0, 1);
+        cam.lookAt(this.free.position.clone().add(forward));
+        cam.fov = 62;
+        cam.updateProjectionMatrix();
+        this.camPos.copy(cam.position);
+        this.camLook.copy(this.free.position).add(forward);
+      } else if (this.orbiting()) {
         const o = this.orbit, cp = Math.cos(o.pitch);
         const want = new THREE.Vector3(P.x + Math.cos(o.yaw) * cp * o.dist, P.y + Math.sin(o.yaw) * cp * o.dist, P.z + 0.6 + Math.sin(o.pitch) * o.dist);
         cam.position.copy(this.clearGround(want));

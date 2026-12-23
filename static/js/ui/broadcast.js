@@ -26,7 +26,7 @@ import { onGraphics, sceneMode } from "../graphics.js";
 import { paintGfxBtn, toggleGfxPanel, closeGfxPanel } from "./gfxpanel.js";
 
 const MOBILE = matchMedia("(max-width: 1024px)");
-const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["map", "Map"]];
+const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["orbit", "Orbit"], ["free", "Free cam"], ["map", "Map"]];
 if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
   CAMS.splice(3,0,["tcam", "T-cam"],["rear", "Rear"]);
 }
@@ -1052,13 +1052,13 @@ export async function mount(el) {
     }
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
     if (e.key === "Escape" && camBar.classList.contains("is-open")) { closeView(); viewBtn.focus(); return; }
-    const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
+    const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "6": "orbit", "7": "free", "m": "map" }[e.key];
     if (k) setCamMode(k, true);
     if (e.key === "h" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleHud();
     if (e.key === "t" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggleTower();
     if (e.key === "l") toggleLock();
     if (e.key === "x" && v3) v3.xray = !v3.xray;   // X-ray: see through the followed car's bodywork to the power unit
-    if (e.key === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleSound(); act("sound", { on: soundState().on, key: true }); }
+    if (e.key === "s" && !e.ctrlKey && !e.metaKey && !e.altKey && window.v3?.cam !== "free") { toggleSound(); act("sound", { on: soundState().on, key: true }); }
   };
   window.addEventListener("keydown", onKey);
   subs.push(onSound(() => { paintSoundBtn(sndBtn); paintMobileTop(); }));

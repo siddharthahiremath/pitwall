@@ -66,6 +66,7 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 ## Watching in Broadcast mode
 
 Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
+Use **Orbit** to rotate around the selected car or **Free cam** to fly the 3D camera. In Free cam, drag to look, use **WASD** or the arrow keys to move, **E/Q** or **Space/Shift** to rise and descend, and the mouse wheel to change speed.
 
 The server clock synchronizes a full day and night every 20 minutes. The sun rises five minutes into the cycle and sets at minute 15. Clouds, shadows and floodlights follow the sun. The live feed supplies rain and surface wetness. Old weather and lighting links and saved display settings cannot change them.
 
