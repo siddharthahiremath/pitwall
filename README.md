@@ -74,6 +74,7 @@ open dist/Pitwall.app
 
 - **Updates.** Every commit on `main` deploys to the site. The app checks GitHub every five minutes and reloads when one changes `static/`. It waits until the session you're watching ends and until you've closed any dialog, script editor or unsaved input.
 - **Menu bar.** The checkered flag shows the current session or the minutes to the next qualifying. Its menu can alert you 5 minutes before qualifying and 1 minute before lights out. Closing the window unloads the page and keeps the menu bar item. Quit with ⌘Q.
+- **Sharing.** `./macos/build_dmg.sh` packs the built app into `dist/Pitwall.dmg`, an installer window with a shortcut to Applications.
 - **Local server.** Run `open dist/Pitwall.app --args -site http://localhost:4174`.
 
 The app keeps its own login, separate from your browser's. It is ad-hoc signed, not notarized, so macOS blocks a downloaded copy until you choose **Open Anyway** in System Settings > Privacy & Security.
