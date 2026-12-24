@@ -138,6 +138,7 @@ const joints=`
 
 export function bodySurface(shader, wear, print) {
   shader.uniforms.chassisPrint = {value:print};
+  shader.uniforms.raceNumbers = {value:!!print?.userData?.raceNumbers};
   shader.uniforms.transfer = {value:transferMap()};
   shader.uniforms.stint = wear;
   shader.vertexShader="varying vec3 bodyPoint;\n"+shader.vertexShader
@@ -146,11 +147,24 @@ export function bodySurface(shader, wear, print) {
     uniform sampler2D transfer;
     uniform vec4 stint;
     uniform sampler2D chassisPrint;
+    uniform bool raceNumbers;
     varying vec3 bodyPoint;
   ` + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
     #include <roughnessmap_fragment>
     vec3 panel = vLivP;
     vec3 pn = normalize(vLivN);
+    // Reuse the helmet glyph on both flanks and the nose. Coordinates
+    // are in the same car frame as the projected team sheet.
+    if (raceNumbers) {
+      bool nose = panel.x>0.0;
+      vec2 delta = nose ? vec2(-panel.z, panel.x-266.0/180.0)*325.0
+                        : vec2(sign(panel.z)*(panel.x+143.0/180.0),109.0/180.0-panel.y)*497.0;
+      float facing = nose ? pn.y : abs(pn.z);
+      if (abs(delta.x)<80.0 && abs(delta.y)<42.0 && facing>0.24) {
+        vec4 digit=texture2D(chassisPrint,(vec2(112.0,188.0)+delta)/vec2(512.0,256.0));
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*(1.0-digit.a)+digit.rgb,smoothstep(0.24,0.65,facing));
+      }
+    }
     ${haloTrim}
     vec2 skin = vec2(p.x+0.18*p.y+0.17*p.z,p.y-0.86*abs(p.z)+0.21*p.x);
     float footprint = max(0.00001,length(fwidth(p)));

@@ -1,7 +1,7 @@
 """PITWALL Grand Prix livery designs: the editable source of a baked livery PNG.
 
 The livery designer (static/livery.html, static/js/livery_gp.js) works like the rally designer: pictures, shapes and text are
-DECALS projected onto the 3-D car. On Save it bakes the car's paint plus every decal into the usual 1024 x 1024 livery PNG
+DECALS projected onto the 3-D car. On Save it bakes the car's paint plus every decal into a livery PNG up to 2048 x 2048
 (POST /api/my/livery, see server.py clean_png), which is all the race and every viewer ever load. So that a player can reopen
 the designer and keep editing, the design that made the PNG is stored beside it as one small JSON file, validated here
 (stdlib only; the routes call nothing else).

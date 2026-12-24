@@ -1,5 +1,5 @@
-// Liveries: one 1024 x 1024 PNG painted onto the car body by projection (kept from the first car, so existing liveries still fit the NOVA model).
-// Three views on the image, all at 180 px per metre (the server only checks the size, 1024² or 512²):
+// Liveries: one square PNG painted onto the car body by projection (kept from the first car, so existing liveries still fit the NOVA model).
+// The projection uses logical 1024 px coordinates at 180 px per metre, independent of texture size.
 //   right side, nose pointing right    rows  40-274
 //   left side, nose pointing left      rows 314-548
 //   top, nose right, car's left at top rows 590-1004
@@ -11,6 +11,11 @@ import { novaStatic, novaPreviewMats, liveryFit } from "./nova.js";
 
 // car frame: x forward, y up, z to the car's right (metres)
 export const LIV = { size: 1024, sc: 180, ox: 21, x0: -2.8, x1: 2.65, y0: -0.05, y1: 1.25, z0: -1.15, z1: 1.15, right: 40, left: 314, top: 590 };
+
+// The designer and downloaded outline use twice the pixel density.
+// Projection coordinates stay normalised for every existing upload.
+export const HD_SHEET = { ...LIV };
+for (const key of ["size","sc","ox","right","left","top"]) HD_SHEET[key] *= 2;
 
 const n = (v) => v.toFixed(4);
 export const liveryGLSL = `
@@ -44,7 +49,7 @@ export function liveryMaterial(params, tex) {
 }
 
 export function prepTexture(t) {
-  t.flipY = false; t.premultiplyAlpha = true; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
+  t.flipY = false; t.premultiplyAlpha = true; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true;
   return t;
 }
 
@@ -64,6 +69,7 @@ const isBody = (p) => p.name === "F1_Livery" || p.name.startsWith("LIVW_");   //
 
 /** The template PNG (as a canvas): outlines of the paintable body in each view, labels in the margins. */
 export async function buildTemplate() {
+  const LIV = HD_SHEET;
   const parts = (await carModel()).filter(isBody);
   const S = LIV.size, W = (LIV.x1 - LIV.x0) * LIV.sc;
   const R = new THREE.WebGLRenderer({ antialias: false, alpha: true, preserveDrawingBuffer: true });
@@ -102,12 +108,12 @@ export async function buildTemplate() {
     if (edge) { const i = (y * S + x) * 4; d[i] = 24; d[i + 1] = 28; d[i + 2] = 34; d[i + 3] = 255; }
   }
   ox.putImageData(img, 0, 0);
-  ox.fillStyle = "rgba(24,28,34,0.75)"; ox.font = "600 17px system-ui, -apple-system, Segoe UI, sans-serif"; ox.textBaseline = "alphabetic";
+  ox.fillStyle = "rgba(24,28,34,0.75)"; ox.font = "600 30px system-ui, -apple-system, Segoe UI, sans-serif"; ox.textBaseline = "alphabetic";
   ox.fillText("RIGHT SIDE   nose →", LIV.ox, LIV.right - 12);
   ox.fillText("LEFT SIDE   ← nose", LIV.ox, LIV.left - 12);
   ox.fillText("TOP   nose →   (the car's left side is at the top)", LIV.ox, LIV.top - 14);
-  ox.font = "500 12px system-ui, -apple-system, Segoe UI, sans-serif";
-  ox.fillText("PITWALL livery · paint inside the outlines · transparent = your team colour · 1024 × 1024 PNG, up to 256 KB", LIV.ox, S - 6);
+  ox.font = "500 22px system-ui, -apple-system, Segoe UI, sans-serif";
+  ox.fillText("PITWALL livery · paint inside the outlines · transparent = your team colour · 2048 × 2048 PNG, up to 256 KB", LIV.ox, S - 10);
   return out;
 }
 
