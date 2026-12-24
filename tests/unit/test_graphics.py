@@ -74,11 +74,11 @@ def test_broadcast(tmp_path):
     rendering.mkdir()
     (tmp_path / "sound").mkdir()
     shutil.copy(static / "js/sound/model.js", tmp_path / "sound")
-    for module in ("pit-replay", "pit-service", "store", "pace", "fmt"):
+    for module in ("runoff", "pit-replay", "pit-service", "store", "pace", "fmt"):
         shutil.copy(static / "js" / (module + ".js"), tmp_path)
     shutil.copy(static / "fixtures/pit-replay.json", tmp_path)
     for module in ("broadcast", "frame-budget", "cycle", "circuit-light", "local-light", "aero", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",
-                   "wear", "paddock", "starting-grid", "ride", "rollhoop", "cockpit", "bodywork", "racing-surface", "catch-fence", "barriers", "gravel", "terrain",
+                   "wear", "paddock", "starting-grid", "ride", "rollhoop", "cockpit", "bodywork", "racing-surface", "catch-fence", "barriers", "runoff", "gravel", "terrain",
                    "shadow-geometry", "irradiance", "surfaces", "canopy", "rig-batches", "photoreal", "puddles", "waves"):
         shutil.copy(static / "js/three" / (module + ".js"), rendering)
     # Use the same module as the browser's import map, without npm.
