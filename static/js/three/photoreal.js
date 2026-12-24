@@ -99,15 +99,16 @@ function leafCardTexture(R, scale = 1) {
 // Root at the bottom of the canvas, tip at the top.
 function frondTexture(R, open = false) {
   const W = 256, H = 512;
-  const c = mk(W, H), x = c.getContext("2d", { willReadFrequently: true });
+  const c = mk(W*2, H*2), x = c.getContext("2d", { willReadFrequently: true });
+  x.scale(2,2);
   x.lineCap = "round";
   const mid = W / 2;
   x.strokeStyle = "rgb(60,46,32)"; x.lineWidth = 3.4; x.beginPath(); x.moveTo(mid, H); x.lineTo(mid, 4); x.stroke();
-  for (let y = H - 14; y > 10; y -= open ? 12 + R() * 12 : 6) {
+  for (let y = H - 14; y > 10; y -= open ? 7 + R() * 9 : 6) {
     const t = 1 - y / H, prof = Math.pow(Math.sin(Math.min(1, t * 1.05 + 0.04) * Math.PI), 0.6), bl = W * 0.47 * prof * (0.88 + R() * 0.24);
     for (const sd of [-1, 1]) {
       // Leave sky between sprays of needles, even when many boughs overlap.
-      const ex = mid + sd * bl * (open ? 0.58 + R() * 0.42 : 1);
+      const ex = mid + sd * bl * (open ? 0.69 + R() * 0.31 : 1);
       const ey = y - bl * (open ? 0.23 + R() * 0.57 : 0.5);
       const dx = ex - mid, dy = ey - y, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
       x.strokeStyle = "rgb(46,52,30)"; x.lineWidth = 1.7; x.beginPath(); x.moveTo(mid, y); x.lineTo(ex, ey); x.stroke();
@@ -115,8 +116,8 @@ function frondTexture(R, open = false) {
       for (let k = 0; k < m; k++) {
         const f = (k + R() * 0.8) / m, bx = mid + dx * f, by = y + dy * f;
         for (const sg of [-1, 1]) {
-          const ang = sg * (0.8 + R() * 0.55), ca = Math.cos(ang), sa = Math.sin(ang), nl = (8 + R() * 6) * (1 - f * 0.45);
-          x.strokeStyle = `hsl(${104 + R() * 30},${28 + R() * 16}%,${11 + R() * 16 + (1 - f) * 4}%)`; x.lineWidth = 1.25;
+          const ang = sg * (0.8 + R() * 0.55), ca = Math.cos(ang), sa = Math.sin(ang), nl = (10 + R() * 7) * (1 - f * 0.45);
+          x.strokeStyle = `hsl(${104 + R() * 30},${28 + R() * 16}%,${14 + R() * 17 + f * 4}%)`; x.lineWidth = 1.62;
           x.beginPath(); x.moveTo(bx, by); x.lineTo(bx + (ux * ca - uy * sa) * nl, by + (ux * sa + uy * ca) * nl); x.stroke();
         }
       }
@@ -226,6 +227,25 @@ function trunkGeo(R) {
   return g;
 }
 
+// The broadcast HDR target has one sample per pixel. Alpha-to-coverage
+// cannot resolve silhouettes there. Blend only the filtered leaf edge
+// after the opaque scenery, keeping depth writes for the solid interior.
+function softenLeaves(material) {
+  material.alphaToCoverage=false;
+  material.transparent=true;
+  material.forceSinglePass=true;
+  const compile=material.onBeforeCompile;
+  material.onBeforeCompile=function(shader, renderer) {
+    compile.call(this,shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace("#include <alphatest_fragment>",`
+      float width=clamp(fwidth(diffuseColor.a)*0.54,0.115,0.29);
+      float coverage=smoothstep(alphaTest-width,alphaTest+width,diffuseColor.a);
+      if(coverage<0.12) discard;
+      diffuseColor.a=coverage;
+    `);
+  };
+}
+
 function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
   const m = new THREE.MeshStandardMaterial({
     map, vertexColors: true, roughness: 0.78, metalness: 0, side: THREE.DoubleSide,
@@ -255,7 +275,12 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
         #if NUM_DIR_LIGHTS > 0
         { vec3 Vv = normalize(vViewPosition); float tr = pow(clamp(-dot(Vv, directionalLights[0].direction), 0.0, 1.0), 2.5);
           reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * trans * smoothstep(0.35, 0.9, vExp) * vec3(1.0, 1.0, 0.45); }
-        #endif`);
+        #endif
+        // Narrow sun glints on the flat sprays read as white sheets.
+        // Keep a subdued waxy sheen and scatter light between needles.
+        reflectedLight.indirectSpecular*=0.24;
+        reflectedLight.directSpecular*=0.14;
+        reflectedLight.indirectDiffuse*=1.18;`);
   };
   return m;
 }
@@ -263,16 +288,21 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
 export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
-  const R = rng(99), leaf = leafCardTexture(rng(142), treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
+  const R = rng(99), leaf = leafCardTexture(rng(142), 2), frond = frondTexture(rng(624), !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
     broad: [broadleafGeo(R, mobile ? 26 : 70, 0.34), broadleafGeo(R, 40, 0.42)],
     conif: [coniferGeo(R, mobile ? 8 : 13, 1.0), coniferGeo(R, 6, 1.12)],
   };
-  const matBroad = foliageMaterial(leaf, time, { trans: 0.32 }), matConif = foliageMaterial(frond, time, { trans: 0.06 });
+  const matBroad = foliageMaterial(leaf, time, { trans: 0.32 }), matConif = foliageMaterial(frond, time, { trans: 0.14 });
   // Mip filtering averages the gaps into the finer foliage at a distance.
-  if (models) matBroad.alphaTest = matConif.alphaTest = 0.32;
-  const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 0.95, side: THREE.DoubleSide, color: 0xdad2c8 });
+  if (models) {
+    matBroad.alphaTest = 0.30;
+    matConif.alphaTest = 0.28;
+    softenLeaves(matBroad);
+    softenLeaves(matConif);
+  }
+  const barkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 0.95, side: THREE.DoubleSide, color: 0xb9b3ac });
   barkMat.map.repeat.set(2, 1.4);
   const trunkG = !models && trunkGeo(R);
 
@@ -296,21 +326,27 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
   const near = [], variant = rng(567), undergrowth = rng(781);
-  const specimens=crowns && models ? layeredTrees(time) : null, species=rng(211);
+  const specimens=crowns && models ? layeredTrees(time, softenLeaves) : null, species=rng(211);
   for (const list of chunks.values()) {
-    const kinds = [[], []];
+    const kinds = [[], [], [], []];
     for (const p of list) {
       // Nearby trees tend to share a habitat, with mixed stands where
       // the two ranges overlap. Keep the same number of instances.
       const stand=0.5*Math.sin(p[0]*0.027+p[1]*0.018)+0.5*Math.cos(p[1]*0.041);
-      kinds[R() < 0.30+0.29*stand ? 1 : 0].push(p);
+      // Keep real forked trunks and individual boughs along the circuit.
+      // The six-slice atlas is reserved for the distant tree line.
+      const roadside = specimens && !clearOf(p[0],p[1],W+54);
+      const conifer = R() < 0.30+0.29*stand;
+      kinds[(roadside ? 2 : 0)+(conifer ? 1 : 0)].push(p);
     }
-    kinds.forEach((arr, kind) => {
+    kinds.forEach((arr, group) => {
       if (!arr.length) return;
+      const kind = group%2;
       const model = models && models[kind][Math.floor(variant() * models[kind].length)];
       const [hiG, loG] = model ? [model.near, model.far] : kind ? geos.conif : geos.broad;
       const mat = kind ? matConif : matBroad;
       const hi = new THREE.InstancedMesh(hiG, mat, arr.length), lo = new THREE.InstancedMesh(loG, mat, arr.length);
+      hi.renderOrder=lo.renderOrder=-1;
       const tr = new THREE.InstancedMesh(model ? model.wood : trunkG, barkMat, arr.length);
       const stem = model?.stem && new THREE.InstancedMesh(model.stem,barkMat,arr.length);
       if(stem) stem.instanceMatrix=tr.instanceMatrix;
@@ -363,6 +399,7 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
           shrubs.setMatrixAt(i,m4);
           shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
         }
+        shrubs.renderOrder=-1;
         shrubs.receiveShadow=true;
         shrubs.computeBoundingSphere();
         shrubs.userData.noAO=true;
@@ -377,7 +414,7 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
       }
       // Keep a mix of fully modelled branches and layered groves. The
       // original meshes also provide a complete fallback during download.
-      const layers=specimens && species()<(kind?0.82:0.71) ? specimens(hi,kind) : null;
+      const layers=specimens && group<2 && species()<(kind?0.82:0.71) ? specimens(hi,kind) : null;
       if(layers)scene.add(layers);
       near.push({ hi, lo, tr, stem, shrubs, model, layers, c: hi.boundingSphere.center, r: hi.boundingSphere.radius });
     });

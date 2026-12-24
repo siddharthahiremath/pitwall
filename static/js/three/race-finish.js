@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear } from "./wear.js";
-import { LIV, prepTexture } from "./livery.js";
+import { LIV, HD_SHEET, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
@@ -15,13 +15,13 @@ export { mirrors } from "./cockpit.js";
 // Keep one high-resolution sheet per team. Driver numbers come from the
 // separate helmet print, so team-mates can share the full mip chain.
 const teamSheets = new Map();
-export function raceTrim(car, mobile) {
+export function raceTrim(car) {
   const name = String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
   const color = car.color || "#888888";
-  const key = JSON.stringify([name,color,mobile]);
+  const key = JSON.stringify([name,color]);
   let entry = teamSheets.get(key);
   if (!entry) {
-    const texture = paintTeam(name,color,mobile ? 768 : 2048);
+    const texture = paintTeam(name,color,HD_SHEET.size);
     entry = { texture, users:0 };
     teamSheets.set(key,entry);
     texture.userData.release = () => {
@@ -220,9 +220,9 @@ function paintTeam(name,color,size) {
 
 // One print sheet per rig. The two strips at the top wrap around the
 // halo and DRS flap. The bottom holds the driver's helmet and safety marks.
-function chassisPrint(car, mobile) {
+function chassisPrint(car) {
   const canvas=document.createElement("canvas");
-  const scale=mobile ? 1 : 2;
+  const scale=2;
   canvas.width=512*scale;
   canvas.height=256*scale;
   const ctx=canvas.getContext("2d");
@@ -580,7 +580,7 @@ const unlitPanels = {
   bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
 };
 
-export function detailRig(m, car, wet, noise, lights, hyper, time, mobile) {
+export function detailRig(m, car, wet, noise, lights, hyper, time) {
   const mats = m.mats;
   const design=bodyDesign(car);
   m.shape=lights ? (geo,name,lod)=>aeroSurface(geo,name,design,lod) : geo=>bodyGeometry(geo,design);
@@ -601,7 +601,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, mobile) {
   m.tread = {value:0};
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
-  m.print=chassisPrint(car,mobile);
+  m.print=chassisPrint(car);
   m.print.userData.raceNumbers=!!m.trim;
   m.probe=lights ? lightProbe() : null;
   layer(mats.livery,"satin",shader=>{

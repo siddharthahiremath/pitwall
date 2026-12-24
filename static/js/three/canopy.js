@@ -83,7 +83,7 @@ function tint(shader,pine,time) {
       reflectedLight.directSpecular*=0.31;`);
 }
 
-export function layeredTrees(time) {
+export function layeredTrees(time, configureMaterial) {
   const picture=new THREE.TextureLoader().load(
     new URL("../../assets/surfaces/canopy.webp",import.meta.url).href);
   picture.colorSpace=THREE.SRGBColorSpace;
@@ -96,6 +96,7 @@ export function layeredTrees(time) {
     const geometry=crownGeometry(pine), reflected=crownGeometry(pine,true);
     geometry.addEventListener("dispose",()=>reflected.dispose());
     mat.onBeforeCompile=depth.onBeforeCompile=shader=>tint(shader,pine,time);
+    configureMaterial(mat);
     mat.customProgramCacheKey=depth.customProgramCacheKey=()=>"layers-"+Number(pine);
     mat.addEventListener("dispose",()=>depth.dispose());
     return {geometry,reflected,mat,depth};
@@ -103,6 +104,7 @@ export function layeredTrees(time) {
   return (source,kind)=>{
     const {geometry,reflected,mat,depth}=kinds[kind];
     const batch=new THREE.InstancedMesh(geometry,mat,source.count);
+    batch.renderOrder=-1;
     batch.instanceMatrix=source.instanceMatrix;
     batch.instanceColor=source.instanceColor;
     batch.computeBoundingSphere();

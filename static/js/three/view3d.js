@@ -1795,10 +1795,10 @@ function secondaryCars(active,onboard) {
 function buildCarMeshes(m, c) {
   discardCarParts(m);
   if (finish) {
-    m.trim = m.livTex ? null : finish.raceTrim(c,MOBILE);
+    m.trim = m.livTex ? null : finish.raceTrim(c);
   }
   buildNova(m, m.color, m.livTex || m.trim, finish &&
-    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME, MOBILE)));
+    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME)));
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
 let blobTex = null;

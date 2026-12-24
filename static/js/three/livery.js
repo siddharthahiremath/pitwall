@@ -57,7 +57,19 @@ const texCache = new Map();
 /** Texture for a livery URL (cached; resolves null if it won't load, and the car keeps its plain colour). */
 export function liveryTexture(url) {
   if (!texCache.has(url)) {
-    texCache.set(url, new Promise((res) => new THREE.TextureLoader().load(url, (t) => res(prepTexture(t)), undefined, () => res(null))));
+    texCache.set(url, new Promise((res) => new THREE.TextureLoader().load(url, (t) => {
+      // Legacy PNGs keep their artwork and transparency. Filter the
+      // original once before generating the same 2K mip chain as team paint.
+      if (t.image.width < HD_SHEET.size) {
+        const sheet = document.createElement("canvas");
+        sheet.width = sheet.height = HD_SHEET.size;
+        const ctx = sheet.getContext("2d");
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(t.image, 0, 0, sheet.width, sheet.height);
+        t.image = sheet;
+      }
+      res(prepTexture(t));
+    }, undefined, () => res(null))));
   }
   return texCache.get(url);
 }
