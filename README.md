@@ -96,7 +96,7 @@ python3 -m pytest tests/unit/test_graphics.py
 ## Playing
 
 1. Open the race site and click **Sign up**. Pick a username and follow the sign-in prompt. Returning players can use **Log in**.
-2. Choose a car setup and when to pull out for a pass. Click **Start my team & watch** to follow one car in live practice and enter your team for the next available qualifying session. The generated Python bot is yours to edit. Practice and race scripts are saved separately.
+2. Choose a car setup and when to pull out for a pass. Click **Send it** to follow one car in live practice and enter your team for the next available qualifying session. The generated Python bot is yours to edit. Practice and race scripts are saved separately.
 3. To code directly, choose **Write my own script** instead. **My script** opens the first-lap setup if you have no race script yet. Otherwise it opens your saved race bot. Edit it, then hit **Deploy** (or ⌘S), or use **Upload .py**. A new team joins the next available qualifying session. Every deploy after that hot-swaps the code on all of
    them, in qualifying and mid-race too; laps, positions, tyres, battery and API v2 memory carry over. The new
    script first loads in its own sandbox and drives one tick of the live race: if it fails to load, crashes,
