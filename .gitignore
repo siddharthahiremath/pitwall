@@ -1,4 +1,5 @@
 data/
+dist/
 .vercel/
 static/.vercel/
 __pycache__/

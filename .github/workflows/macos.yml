@@ -1,0 +1,54 @@
+name: macOS app
+
+on:
+  push:
+    paths: ["macos/**", ".github/workflows/macos.yml"]
+  pull_request:
+    paths: ["macos/**", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./macos/build_app.sh
+      - name: Check both architectures and that it launches
+        run: |
+          lipo dist/Pitwall.app/Contents/MacOS/Pitwall -verify_arch arm64 x86_64
+          open dist/Pitwall.app
+          sleep 15
+          pgrep -f dist/Pitwall.app/Contents/MacOS/Pitwall
+      - name: Zip
+        run: ditto -c -k --keepParent dist/Pitwall.app Pitwall-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-mac
+          path: Pitwall-mac.zip
+          if-no-files-found: error
+
+  release:
+    # every app change on main replaces the zip on the "macos-latest" prerelease, like android-latest
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pitwall-mac
+      - name: Publish to the macos-latest prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view macos-latest >/dev/null 2>&1 || gh release create macos-latest --prerelease \
+            --title "macOS app (latest build)" --target "$GITHUB_SHA" --notes "Built from main."
+          gh release upload macos-latest Pitwall-mac.zip --clobber
+          gh release edit macos-latest --target "$GITHUB_SHA" --notes "Pitwall for macOS 13 or later, from ${GITHUB_SHA::7}. Not notarized by Apple: after the first launch is blocked, choose Open Anyway in System Settings > Privacy & Security."

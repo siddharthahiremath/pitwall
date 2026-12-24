@@ -63,6 +63,21 @@ Run `python3 -m tools_web.bake_demo` to refresh the recordings after changing th
 
 Only the local preview uses Node at startup to load the nine built-in Python starters. Guest practice accepts preset names only. Guest cars expire 30 minutes after the last change. Normal servers keep the signup flow below.
 
+## macOS app
+
+A small native window onto the [live site](https://pitwalls.vercel.app/), so it shows the same races, accounts and pages as the browser. Build it on a Mac with Xcode Command Line Tools installed.
+
+```sh
+./macos/build_app.sh
+open dist/Pitwall.app
+```
+
+- **Updates.** Every commit on `main` deploys to the site. The app checks GitHub every five minutes and reloads when one changes `static/`. It waits until the session you're watching ends and until you've closed any dialog, script editor or unsaved input.
+- **Menu bar.** The checkered flag shows the current session or the minutes to the next qualifying. Its menu can alert you 5 minutes before qualifying and 1 minute before lights out. Closing the window unloads the page and keeps the menu bar item. Quit with ⌘Q.
+- **Local server.** Run `open dist/Pitwall.app --args -site http://localhost:4174`.
+
+The app keeps its own login, separate from your browser's. It is ad-hoc signed, not notarized, so macOS blocks a downloaded copy until you choose **Open Anyway** in System Settings > Privacy & Security.
+
 ## Watching in Broadcast mode
 
 Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
