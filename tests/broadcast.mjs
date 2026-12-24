@@ -12,7 +12,8 @@ import { barrierPlan } from "./barriers.js";
 import { planRunoff, runoffEdge } from "../runoff.js";
 import { runoffGeometry } from "./runoff.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
-import { setTrackField } from "./photoreal.js";
+import { grassShoots, meadowPlants } from "./grass-shoots.js";
+import { rng, setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
@@ -36,6 +37,25 @@ import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
 
+{
+  for (const make of [grassShoots,meadowPlants]) {
+    const {pos,normal,leaf,index}=make(rng(42));
+    assert.deepEqual(pos.array,make(rng(42)).pos.array,"plants stay fixed on replay");
+    assert.notDeepEqual(pos.array,make(rng(43)).pos.array,"different venues vary the growth");
+    assert.equal(normal.count,pos.count);
+    assert.equal(leaf.count,pos.count);
+    assert.ok(index.array.every(i=>i<pos.count));
+    for(let i=0;i<pos.count;i++) {
+      assert.ok(Math.abs(new Vector3().fromBufferAttribute(normal,i).length()-1)<1e-5);
+      assert.ok(leaf.getX(i)>=0 && leaf.getX(i)<=1,"wind weight in range");
+      if(leaf.getX(i)===0) assert.equal(pos.getY(i),0,"roots sit on the turf");
+    }
+    for(let i=0;i<index.count;i+=3) {
+      const [a,b,c]=[0,1,2].map(k=>new Vector3().fromBufferAttribute(pos,index.getX(i+k)));
+      assert.ok(b.sub(a).cross(c.sub(a)).length()>1e-9,"no collapsed faces");
+    }
+  }
+}
 {
   // A straight with the racing line offset to the left. Compare the same
   // world positions to a neutral field to isolate drainage from noise.

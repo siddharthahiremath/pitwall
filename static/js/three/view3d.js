@@ -692,7 +692,7 @@ function buildCircuit() {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
     v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
-      seed: T.scenery_seed, clumps: !!broadcast, width: broadcast ? 0.286 : hyper ? 0.58 : 1, height: broadcast ? 0.206 : hyper ? 0.48 : 1 });
+      runoffEdges: runoff.edges, seed: T.scenery_seed, clumps: !!broadcast, width: broadcast ? 0.286 : hyper ? 0.58 : 1, height: broadcast ? 0.206 : hyper ? 0.48 : 1 });
     // A car running wide can straddle the verge. Blades between its
     // wheels still belong to the ground, including in the wheel camera.
     for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);

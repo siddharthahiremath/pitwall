@@ -46,7 +46,7 @@ export function runoffGeometry(track) {
     geometry.computeVertexNormals();
     return geometry;
   }
-  return { paved: build(asphalt,false), gravel: build(stones,true), palette };
+  return { paved: build(asphalt,false), gravel: build(stones,true), palette, edges: stones.map(band=>band.outer) };
 }
 
 export function apronMaterial(palette, kerb) {
