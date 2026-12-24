@@ -74,6 +74,9 @@ open dist/Pitwall.app
 
 - **Updates.** Every commit on `main` deploys to the site. The app checks GitHub every five minutes and reloads when one changes `static/`. It waits until the session you're watching ends and until you've closed any dialog, script editor or unsaved input.
 - **Menu bar.** The checkered flag shows the current session or the minutes to the next qualifying. Its menu can alert you 5 minutes before qualifying and 1 minute before lights out. Closing the window unloads the page and keeps the menu bar item. Quit with ⌘Q.
+- **Ultra graphics.** The app adds a level to the race view's **Graphics** menu. It rebuilds a sharp Retina picture from several smaller frames, shades the scene by how much sky each surface can see, and adds sun shadows beyond the site's 44 m on Medium. It builds on Medium, or on High with 10 or more processor cores.
+- **Photo mode.** The camera button, or ⇧⌘P, freezes the race. Drag to look around, scroll to zoom and click to focus. The app then averages 192 exposures over the lens, the shutter, the sun and the sky, and saves a full-size PNG.
+- **How the graphics attach.** `macos/graphics` runs inside the live page and uses the renderer the site exposes as `window.v3`. If a site update removes something it needs, those two controls disappear and the site runs as usual.
 - **Sharing.** `./macos/build_dmg.sh` packs the built app into `dist/Pitwall.dmg`, an installer window with a shortcut to Applications.
 - **Local server.** Run `open dist/Pitwall.app --args -site http://localhost:4174`.
 

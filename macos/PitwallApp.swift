@@ -24,6 +24,7 @@ final class Browser: NSObject, ObservableObject {
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
         config.applicationNameForUserAgent = "PitwallMac/1.0"
+        Self.graphics.forEach(config.userContentController.addUserScript)
         page = WKWebView(frame: .zero, configuration: config)
         super.init()
         page.underPageBackgroundColor = ink
@@ -34,6 +35,29 @@ final class Browser: NSObject, ObservableObject {
         page.load(URLRequest(url: site))
         Task { await keepCurrent() }
     }
+
+    /// The Ultra level and photo mode (macos/graphics), added to the site's own pages and nowhere else.
+    private static var graphics: [WKUserScript] {
+        func file(_ name: String) -> String? {
+            Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "graphics")
+                .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        }
+        guard let boot = file("boot"), let ultra = file("ultra"),
+              let module = try? String(decoding: JSONEncoder().encode(ultra), as: UTF8.self) else { return [] }
+        let host = site.port.map { "\(site.host ?? ""):\($0)" } ?? site.host ?? ""
+        let here = "location.protocol === '\(site.scheme ?? "https"):' && location.host === '\(host)'"
+        // A module can use the site's import map. A user script on its own can't.
+        let load = "document.head.append(Object.assign(document.createElement('script'), { type: 'module', textContent: \(module) }))"
+        #if arch(arm64)
+        let cores = ProcessInfo.processInfo.processorCount   // the page is told 8 at most
+        #else
+        let cores = 8   // Intel Macs have more processor cores than their graphics can keep up with
+        #endif
+        return [("if (\(here)) { \(boot); window.pitwallMac.cores = \(cores) }", .atDocumentStart), ("if (\(here)) \(load);", .atDocumentEnd)]
+            .map { WKUserScript(source: $0, injectionTime: $1, forMainFrameOnly: true) }
+    }
+
+    func takePhoto() { page.evaluateJavaScript("window.pitwallMac?.photo?.()") }
 
     func reload() {
         error = nil
@@ -370,6 +394,8 @@ struct PitwallApp: App {
                 Button("Actual Size") { browser.page.pageZoom = 1 }.keyboardShortcut("0")
                 Button("Zoom In") { browser.zoom(by: 1.1) }.keyboardShortcut("+")
                 Button("Zoom Out") { browser.zoom(by: 1 / 1.1) }.keyboardShortcut("-")
+                Divider()
+                Button("Photo Mode") { browser.takePhoto() }.keyboardShortcut("p", modifiers: [.command, .shift])
                 Divider()
             }
         }

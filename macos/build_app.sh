@@ -21,6 +21,7 @@ CONTENTS="$WORK/Pitwall.app/Contents"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$ROOT/macos/Info.plist" "$CONTENTS/Info.plist"
 cp "$ROOT/macos/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+cp -R "$ROOT/macos/graphics" "$CONTENTS/Resources/graphics"
 for arch in arm64 x86_64; do
   swiftc -parse-as-library -O -target "$arch-apple-macosx13.0" -o "$WORK/$arch" "$ROOT"/macos/*.swift &
 done
