@@ -45,7 +45,7 @@ export function groundBounceMesh(color = [0.13, 0.15, 0.075]) {
 }
 
 // ---------------------------------------------------------- foliage
-// Leaf-cluster card: ~260 leaves painted back-to-front (deep leaves dark, outer ones light) on a transparent ground.
+// Foliage cutouts retain the nearest leaf colour in transparent mip texels.
 function toDataTexture(canvas, bleed) {
   const N = canvas.width, H = canvas.height, d = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, N, H).data.slice();
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 6) { d[i] = bleed[0]; d[i + 1] = bleed[1]; d[i + 2] = bleed[2]; }   // no black fringes in the mip chain
@@ -58,18 +58,39 @@ function leafCardTexture(R, scale = 1) {
   const N = 512, c = mk(N * scale), x = c.getContext("2d", { willReadFrequently: true });
   x.scale(scale, scale);
   x.lineCap = "round";
-  x.strokeStyle = "rgba(54,40,26,0.9)"; x.lineWidth = 4;   // a twig or two, mostly hidden
-  for (let i = 0; i < 3; i++) { x.beginPath(); x.moveTo(N / 2 + (R() - 0.5) * 80, N * 0.94); x.quadraticCurveTo(N / 2 + (R() - 0.5) * 160, N / 2, N / 2 + (R() - 0.5) * 300, N * (0.2 + R() * 0.3)); x.stroke(); }
-  const L = 300;
-  for (let i = 0; i < L; i++) {
-    const t = i / L, a = R() * Math.PI * 2, r = Math.pow(R(), 0.62) * 0.455 * N, px = N / 2 + Math.cos(a) * r, py = N / 2 + Math.sin(a) * r;
-    const ang = R() * Math.PI * 2, len = 18 + R() * 16, wid = len * (0.4 + R() * 0.14);
-    const hue = 82 + R() * 26, sat = 36 + R() * 20, lit = 12 + t * 26 + R() * 7;
-    x.save(); x.translate(px, py); x.rotate(ang);
-    x.fillStyle = `hsl(${hue},${sat}%,${lit}%)`;
-    x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(len * 0.5, -wid, len, 0); x.quadraticCurveTo(len * 0.5, wid, 0, 0); x.fill();
-    x.strokeStyle = `hsla(${hue + 8},${sat - 8}%,${Math.min(70, lit + 14)}%,0.5)`; x.lineWidth = 1;
-    x.beginPath(); x.moveTo(0, 0); x.lineTo(len * 0.92, 0); x.stroke();
+  // Draw connected sprays rather than a round cloud of detached leaves.
+  // Each branch forks into alternating pairs, with lighter new growth
+  // towards its tip. Leave narrow gaps for sky and backlighting.
+  x.translate(N/2,N/2);
+  for (let i=0;i<19;i++) {
+    x.save();
+    x.rotate(i*2.4+R()*0.32);
+    const reach=126+R()*89, bend=(R()-0.5)*67;
+    const hue=76+R()*24, light=14+R()*11;
+    x.strokeStyle="#493824"; x.lineWidth=3;
+    x.beginPath(); x.moveTo(0,0); x.quadraticCurveTo(reach/2,0,reach,bend); x.stroke();
+    for (let j=0;j<9;j++) {
+      const t=0.15+0.1*j, root=reach*t, offset=bend*t*t;
+      const sign=j%2 ? 1 : -1;
+      const dx=18+R()*30, dy=sign*(18+R()*32)*(1.2-t*0.62);
+      x.strokeStyle="#59472b"; x.lineWidth=1.5;
+      x.beginPath(); x.moveTo(root,offset); x.lineTo(root+dx,offset+dy); x.stroke();
+      for (let k=0;k<3;k++) {
+        const a=0.34+k*0.29, len=20+R()*18, w=len*(0.29+R()*0.21);
+        const lit=light+9*t+R()*8;
+        x.save(); x.translate(root+dx*a,offset+dy*a);
+        x.rotate(Math.atan2(dy,dx)+(k-1)*0.92+0.38*R());
+        x.fillStyle=`hsl(${hue},38%,${lit}%)`;
+        x.beginPath(); x.moveTo(0,0);
+        x.bezierCurveTo(len*0.3,-w,len*0.78,-w*0.44,len,-w*0.18);
+        x.quadraticCurveTo(len*0.54,w*1.23,0,0); x.fill();
+        x.fillStyle=`hsl(${hue-6},42%,${lit+6}%)`;
+        x.beginPath(); x.moveTo(0,0);
+        x.bezierCurveTo(len*0.3,-w,len*0.78,-w*0.44,len,-w*0.18);
+        x.quadraticCurveTo(len*0.5,-w*0.25,0,0); x.fill();
+        x.restore();
+      }
+    }
     x.restore();
   }
   return toDataTexture(c, [56, 84, 30]);
@@ -216,8 +237,15 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
       .replace("#include <common>", "#include <common>\nuniform float time; attribute float aExp; varying float vExp;")
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         vExp = aExp;
-        float sw = sin(time * 1.6 + (instanceMatrix[3].x + instanceMatrix[3].z) * 0.045 + position.y * 5.0 + position.x * 7.0);
-        transformed.x += sw * 0.012 * (position.y + 0.2); transformed.z += sw * 0.009 * (position.y + 0.2);`);
+        vec2 site=instanceMatrix[3].xz;
+        float phase=dot(site,vec2(0.097,0.082))+time*1.46;
+        float sway=sin(phase)+0.32*sin(2.7*phase+position.y*2.5);
+        float flutter=sin(phase*3.1+position.x*15.0+position.z*7.0);
+        // Project one wind direction into the random yaw of each tree.
+        vec3 wind=vec3(0.86,0.0,0.51);
+        vec2 local=vec2(dot(normalize(instanceMatrix[0].xyz),wind),
+                        dot(normalize(instanceMatrix[2].xyz),wind));
+        transformed.xz+=local*(0.012*sway*position.y*position.y+0.004*flutter*aExp);`);
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying float vExp; uniform float trans;")
       // volume shading: the crown's smooth bent normals must not be flipped on back-facing cards
@@ -235,7 +263,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
 export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
-  const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
+  const R = rng(99), leaf = leafCardTexture(rng(142), treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
     broad: [broadleafGeo(R, mobile ? 26 : 70, 0.34), broadleafGeo(R, 40, 0.42)],
@@ -271,7 +299,12 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
   const specimens=crowns && models ? layeredTrees(time) : null, species=rng(211);
   for (const list of chunks.values()) {
     const kinds = [[], []];
-    for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
+    for (const p of list) {
+      // Nearby trees tend to share a habitat, with mixed stands where
+      // the two ranges overlap. Keep the same number of instances.
+      const stand=0.5*Math.sin(p[0]*0.027+p[1]*0.018)+0.5*Math.cos(p[1]*0.041);
+      kinds[R() < 0.30+0.29*stand ? 1 : 0].push(p);
+    }
     kinds.forEach((arr, kind) => {
       if (!arr.length) return;
       const model = models && models[kind][Math.floor(variant() * models[kind].length)];
@@ -303,6 +336,12 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         if (kind) col.setRGB(0.8 + R() * 0.3, 0.9 + R() * 0.25, 0.85 + R() * 0.25);
         else if (dry) col.setRGB(1.5 + R() * 0.3, 1.1 + R() * 0.2, 0.55);
         else col.setRGB(0.85 + R() * 0.45, 0.95 + R() * 0.3, 0.7 + R() * 0.3);
+        // Cool established evergreens and warm new deciduous leaves
+        // vary across each hillside as well as between individual trees.
+        const warmth=0.5+0.25*Math.sin(x*0.057)+0.25*Math.cos(y*0.073);
+        col.r*=kind ? 0.69+0.23*warmth : 0.84+0.43*warmth;
+        col.g*=kind ? 0.81+0.15*warmth : 0.85+0.21*warmth;
+        col.b*=kind ? 1.09 : 1.22-0.47*warmth;
         hi.setColorAt(i, col); lo.setColorAt(i, col);
       });
       for (const im of [hi, lo, tr]) im.computeBoundingSphere();
@@ -316,10 +355,11 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         shrubs=new THREE.InstancedMesh(loG,mat,count);
         for(let i=0;i<count;i++) {
           const [x,y]=arr[Math.floor(i*arr.length/count)];
-          const h=2.7+undergrowth()*4.4, spread=5.2+undergrowth()*6;
+          const h=1.5+undergrowth()*3.8, spread=3.1+undergrowth()*4.8;
           q.setFromAxisAngle(up,undergrowth()*6.28);
-          const ground=elevation?.(x,y) || 0;
-          m4.compose(ps.set(x+undergrowth()*7-3.5,ground-h*0.24,-y+undergrowth()*7-3.5),q,sc.set(spread,h,spread*0.78));
+          const bx=x+undergrowth()*7-3.5, by=y+undergrowth()*7-3.5;
+          const ground=elevation?.(bx,by) || 0;
+          m4.compose(ps.set(bx,ground-h*0.28,-by),q,sc.set(spread,h,spread*0.78));
           shrubs.setMatrixAt(i,m4);
           shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
         }
