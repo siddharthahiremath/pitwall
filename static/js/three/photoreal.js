@@ -427,12 +427,7 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
       .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + post)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         { // The height and colour maps must sample exactly the same stones.
-          // The scan uses OpenGL tangent space. Rotate the second gradient
-          // back into world XZ before blending the two sets of slopes.
           vec2 nm = (measured.rg*2.0-1.0);
-          ${rubber?.isDataTexture ? `
-          vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0);
-          nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
           float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
           vec3 nW = normalize(vec3(nm.x * kb, 1.0, nm.y * kb));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz); }`);
@@ -638,7 +633,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
   const paving=lanes && rubberTex.isDataTexture;
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
     normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex,
-    bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
+    bumpScale: "(1.0-0.78*puddle)*aggregate", tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
     uniforms: { uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
@@ -652,15 +647,37 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       float patina=texture2D(surfaceAge,wp/30.0+warp).r;
       float other=texture2D(surfaceAge,q/47.3+warp*0.73).r;
       float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
-      g*=1.0+0.48*binder;
       ${paving ? `
       // Fresh binder hides the chips. Traffic polishes the wheel tracks
       // while the edges retain more pale aggregate and an open texture.
       float age=rb.a;
       float polish=clamp(1.18*rb.r+0.81*rb.g,0.0,1.0);
       float aggregate=clamp(0.71+0.47*age-0.46*polish+0.21*(mixGrade-0.5),0.25,1.13);
-      g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
-      ` : ""}
+      ` : "float aggregate = 0.92;"}
+      // Keep the scan's millimetre chips. A second, lower frequency band
+      // represents clusters of exposed stone in the binder. These are
+      // still visible when a grazing pixel spans dozens of tiny facets.
+      vec3 baseStone = textureLod(map,vec2(0.5),11.0).rgb;
+      // The pit lane scan has half the resolution of the main road.
+      vec2 patchUv = wp/${trackLen ? "9.8" : "4.9"} + warp*0.31;
+      float meanGreen = max(0.001,baseStone.g);
+      float pockets = clamp(texture2D(map,patchUv).g/meanGreen-1.0,-0.52,0.68);
+      float resolved = 1.0-smoothstep(0.004,0.046,length(fwidth(wp)));
+      float grit = aggregate*(1.0-0.65*uWetA);
+      float chip = clamp(g.g/meanGreen-1.0,-0.5,0.8);
+      g = mix(baseStone,g,aggregate);
+      g *= 1.0+grit*(0.37*chip+(0.54-0.40*resolved)*pockets);
+      g *= 1.0+0.48*binder;
+
+      // Both orientations contribute the same stones to colour, slope
+      // and gloss. A broader relief breaks up the skylight on rolled
+      // sections. Water fills the low spots and softens the relief.
+      vec3 facets = texture2D(nrmTex,coarseUv).rgb;
+      vec2 slope = mix(measured.rg-0.5,(facets.rg-0.5)*grainRotation,blendStone);
+      vec2 bed = texture2D(nrmTex,patchUv).rg-0.5;
+      measured.rg = 0.5 + slope*(1.0+1.13*grit) + bed*0.68*grit;
+      float roughDelta = mix(measured.b,facets.b,blendStone)-0.50196;
+      microRoughness = grit*clamp(1.85*roughDelta-0.12*chip-0.09*pockets,-0.095,0.095);
       g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.26*(1.0-smoothstep(0.08,0.48,length(fwidth(wp))));
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
