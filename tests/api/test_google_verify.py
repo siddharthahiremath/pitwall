@@ -1,5 +1,6 @@
 """Sign in with Google: sign-up, log-in, verifying an old account, one Google account per Pitwall account, unverified
 accounts can't send coins, and trusted players (drdre) are verified for good and can't be kicked."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -59,7 +60,7 @@ def past_deadline():
     yield from _server(PITWALL_VERIFY_BY="2026-01-01T00:00:00Z")
 
 
-def _server(**extra):
+def _server(seed_count=4, **extra):
     g = ThreadingHTTPServer(("127.0.0.1", 0), FakeGoogle)
     threading.Thread(target=g.serve_forever, daemon=True).start()
     tmp = tempfile.mkdtemp()
@@ -67,7 +68,8 @@ def _server(**extra):
     with open(os.path.join(tmp, "accounts.json"), "w") as f:
         legacy = pw_account("ef" * 16, "legacy password", old)
         legacy.update(google=hashlib.sha256(b"pitwall-google:555").hexdigest()[:32], verified_at=old)
-        json.dump({"sshd": pw_account("12" * 16, "sshd password", 1798000000),
+        existing = {"seed%d" % i: dict(legacy, google="seed%d" % i) for i in range(4, seed_count)}
+        json.dump({**existing, "sshd": pw_account("12" * 16, "sshd password", 1798000000),
                    "legacy": legacy, "oldie": pw_account("ab" * 16, "correct horse 42", old), "drdre": pw_account("cd" * 16, "dre password 1", old)}, f)
     port = free_port()
     env = dict(os.environ, PITWALL_DATA=tmp, PORT=str(port), PITWALL_CARS="3", PITWALL_NO_PREGEN="1", PITWALL_SAME_ORIGIN="1",
@@ -241,3 +243,26 @@ def test_email_listing_is_explicit_and_read_only(tmp_path):
         "legacy\tpending", "linked\tplayer@example.com", "password\tunlinked"]
     assert accounts.stat().st_ino == before.st_ino
     assert accounts.stat().st_mtime_ns == before.st_mtime_ns
+
+
+@pytest.mark.parametrize("count", [42, 999])
+def test_signup_independent_of_pit_boxes(count):
+    with contextmanager(_server)(seed_count=count, PITWALL_GOOGLE_SIGNUP_ONLY="0") as (base, _):
+        endpoint = base + "/api/admin/analytics?summary=accounts"
+        def summary():
+            req = urllib.request.Request(endpoint, headers={"Authorization": "Bearer admintok"})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return json.load(response)
+
+        with pytest.raises(urllib.error.HTTPError) as err:
+            get(base, "/api/admin/analytics?summary=accounts")
+        assert err.value.code == 404
+        assert summary() == {"accounts": count, "pit_boxes": 42}
+        google = {"agree": True, "user": "rookie", "credential": tok("rookie")}
+        status, account = post(base, "/api/signup/google", google)
+        assert status == 200 and account["verified"]
+        assert post(base, "/api/signup/google", dict(google, user="duplicate"))[0] == 409
+        assert post(base, "/api/signup", {"agree": True, "user": "another", "password": "correct horse 42"})[0] == 200
+        assert summary() == {"accounts": count + 2, "pit_boxes": 42}
+        assert post(base, "/api/my/bot", {"code": "def drive(s): return {}"}, account["token"])[0] == 200
+        assert me(base, account["token"])["user"] == "rookie"

@@ -56,7 +56,8 @@ class Director:
         self.finish_laps = {}       # car name -> laps when it took the flag
         self.fastest = (None, 1e9)  # (car name, lap time)
         self.last_results = None
-        self.pending = {}           # owner -> script path: joins at the next qualifying
+        self.pending = {}           # owner -> script path, awaiting a qualifying place
+        self.waiting = set()        # overflow teams sitting out the current session
         self.levels = {}            # owner -> division (1, 2, 3) this weekend
         self.hold_until = None      # latest qualifying start while waiting for division results
         self.called = None          # race_id whose qualifying called the F2 and F3 races still running
@@ -442,13 +443,47 @@ class Director:
             if getattr(w, "host", None) is None and hasattr(w, "run_setup"):   # in-process test workers
                 w.run_setup(ctx)
 
+    def prepare_entries(self, split):
+        """Called under the simulation lock before qualifying. Never displace a live race car."""
+        from race.divisions import select_entries
+        S, sim = self.S, self.S.SIM
+        if not self.pending:
+            return
+        active = {c.owner: c.path for c in sim.cars.values()}
+        pending = {owner: path for owner, path in self.pending.items()
+                   if owner not in active and os.path.isfile(path) and not S.benched(owner)}
+        self.pending.clear()
+        self.waiting.clear()
+        entrants = {**active, **pending}
+        limit = S.track.max_boxes
+        if len(entrants) <= limit:
+            for owner, path in pending.items():
+                sim.add_team(owner, path)
+            return
+
+        # Resolve promotions before rotating F3. allocate() is idempotent per race ID.
+        if split:
+            self.allot(sorted(entrants))
+        path = os.path.join(self.store.dir, "entries.json")
+        rotation = select_entries(S.load_json(path, {}), self.slot["race_id"], entrants,
+                                  self.levels if split else {}, limit)
+        S.save_json(path, rotation)
+        self.waiting = set(rotation["waiting"])
+        self.pending.update((name, entrants[name]) for name in rotation["waiting"])
+        for car in list(sim.cars.values()):
+            if car.owner in self.waiting:
+                sim.cars.pop(car.name)
+                car.worker.stop()
+        for owner in rotation["selected"]:
+            if owner not in active:
+                sim.add_team(owner, entrants[owner])
+        S.event("info", "%d teams entered qualifying, %d waiting for a pit box" %
+                (len(rotation["selected"]), len(self.waiting)))
+
     def start_quali(self):
         S, sim = self.S, self.S.SIM
         if self.parked:
             self.wake_bots()
-        for owner, path in list(self.pending.items()):
-            self.pending.pop(owner)
-            sim.add_team(owner, path)
         bench = getattr(S, "bench_sweep", None)   # accounts not verified by the deadline sit this one out (server.py)
         if bench is not None:
             try:
@@ -457,6 +492,11 @@ class Director:
                 S.traceback.print_exc()
         out, away = [], []
         with sim.lock:
+            # Divisions exist: each one qualifies alone, here only F1. Without them this session seeds all three.
+            known = S.load_json(os.path.join(self.store.dir, "divisions.json"), {}).get("teams") \
+                if getattr(self, "divisions", False) else None
+            self.split_quali = bool(known) and getattr(self, "on_quali", None) is not None
+            self.prepare_entries(self.split_quali)
             self.phase = "quali"
             self.t_phase = sim.clock()
             self.quali, self.lap_bad, self.quali_end = {}, {}, None
@@ -474,14 +514,10 @@ class Director:
             sim.start_at = 0.0
             self.garage = {}
             self.line_up_quali()
-            # Divisions exist: each one qualifies alone, here only F1. Without them this session seeds all three.
-            known = S.load_json(os.path.join(self.store.dir, "divisions.json"), {}).get("teams") \
-                if getattr(self, "divisions", False) else None
-            self.split_quali = bool(known) and getattr(self, "on_quali", None) is not None
             if self.split_quali:
                 teams = sorted({c.owner for c in sim.cars.values()} | {c.owner for c in self.garage.values()})
                 self.allot(teams)
-                out = [name for name in teams if self.levels[name] != 1]
+                out = [name for name in teams if self.levels.get(name, 3) != 1]
                 for c in list(sim.cars.values()):
                     if c.owner in out:
                         self.garage[c.name] = sim.cars.pop(c.name)

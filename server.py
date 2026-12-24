@@ -1655,7 +1655,7 @@ class Sim:
         used = {c.slot for c in self.cars.values()}
         if self.director is not None:
             used |= {c.slot for c in self.director.garage.values()}
-        if name and SLOTS.get(name) is not None and SLOTS[name] not in used and SLOTS[name] < track.max_boxes:
+        if name and SLOTS.get(name) is not None and SLOTS[name] not in used and 0 <= SLOTS[name] < track.max_boxes:
             return SLOTS[name]
         reserved = {v for k, v in SLOTS.items() if k != name and k.endswith("#1")}   # a team's box is its #1 car's
         free = [i for i in range(track.max_boxes) if i not in used and i not in reserved] or \
@@ -1723,13 +1723,20 @@ class Sim:
         """Give a player their cars (all running the same script). Only adds the ones they don't have yet,
         each in a free pit box, so existing cars keep racing untouched."""
         added = []
-        if self.director is not None and not self.director.can_join(owner) and not self.team(owner):
-            self.director.pending[owner] = path   # new teams join at the next qualifying
-            return added
         with self.lock:
             have = {c.num for c in self.team(owner)}
             if self.director is not None:   # the #2/#3 cars parked in the garage during qualifying still exist
                 have |= {c.num for c in self.director.garage.values() if c.owner == owner}
+            if self.director is not None and not have:
+                used = {c.slot for c in self.cars.values()} | {c.slot for c in self.director.garage.values()}
+                full = len(used) >= track.max_boxes
+                if full or not self.director.can_join(owner):
+                    self.director.pending[owner] = path
+                    if full:
+                        self.director.waiting.add(owner)
+                    return added
+                self.director.pending.pop(owner, None)
+                self.director.waiting.discard(owner)
             color = ACCOUNTS.get(owner, {}).get("color")
             if not color:   # a new team: the colour most unlike every team's, kept on the account for good
                 used = {c.color for c in self.cars.values() if c.owner != owner}
@@ -1751,7 +1758,8 @@ class Sim:
                 else:
                     live = LIVE.get(name)
                     slot = SLOTS.get(name, live.get("slot") if live else None)
-                    if slot is None or slot in {c.slot for c in self.cars.values()}:
+                    if (slot is None or not 0 <= slot < track.max_boxes or slot in {c.slot for c in self.cars.values()}
+                            or (self.director is not None and any(c.slot == slot for c in self.director.garage.values()))):
                         slot = self.free_slot(name)
                     elif name not in SLOTS:
                         SLOTS[name] = slot
@@ -2503,6 +2511,7 @@ def bench_sweep():
             if d is not None:
                 team += [d.garage.pop(n) for n in [n for n, c in d.garage.items() if c.owner == user]]
                 d.pending.pop(user, None)
+                d.waiting.discard(user)
             for c in team:
                 SIM.cars.pop(c.name, None)
                 SLOTS.pop(c.name, None)
@@ -3016,6 +3025,7 @@ def kick_player(user, note=None):
         if d is not None:     # the #2 cars waiting in the garage (qualifying, or a team that didn't qualify)
             team += [d.garage.pop(n) for n in [n for n, c in d.garage.items() if c.owner == user]]
             d.pending.pop(user, None)
+            d.waiting.discard(user)
         for c in team:
             SIM.cars.pop(c.name, None)
             SLOTS.pop(c.name, None)
@@ -3146,7 +3156,8 @@ def apply_queued():
             code = f.read()
         os.remove(qp)                  # once only, even if deploying it fails
         deploy_script(user, code)
-        event("reload", "%s: the script queued during the session is now live" % user)
+        if SIM.team(user):
+            event("reload", "%s: the script queued during the session is now live" % user)
         done.append(user)
     return done
 
@@ -3473,10 +3484,14 @@ def scan_bots():
     while True:
         try:
             apply_queued()
-            for name in ACCOUNTS:
-                path = bot_path(name)
-                if not os.path.exists(path):
+            for fn in os.listdir(BOT_DIR):
+                name = fn[:-3]
+                if not fn.endswith(".py") or name not in ACCOUNTS or benched(name):
                     continue
+                d = SIM.director
+                if d is not None and name in d.pending:
+                    continue  # the director retries at qualifying, without polling every waiting script
+                path = bot_path(name)
                 team = SIM.team(name)
                 if len(team) < CARS_PER_PLAYER:
                     SIM.add_team(name, path)
@@ -4296,6 +4311,8 @@ class Handler(BaseHTTPRequestHandler):
             if not want or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + want):
                 return self._send(404, {"error": "not found"})
             q = parse_qs(urlparse(self.path).query)
+            if q.get("summary") == ["accounts"]:
+                return self._send(200, {"accounts": len(ACCOUNTS), "pit_boxes": track.max_boxes})
             day = q.get("day", [""])[0]
             if not day:
                 return self._send(200, {"days": ANALYTICS.days()})
@@ -4429,7 +4446,8 @@ class Handler(BaseHTTPRequestHandler):
                 fp, qp = bot_path(user), queued_path(user)
                 queued = open(qp).read() if os.path.exists(qp) else None
                 code = open(fp).read() if os.path.exists(fp) else None
-                return self._send(200, {"code": queued or code, "queued": queued is not None})
+                waiting = bool(SIM.director and user in SIM.director.waiting)
+                return self._send(200, {"code": queued or code, "queued": queued is not None, "waiting": waiting})
             out = {}
             for car in SIM.team(user):
                 w = car.worker
@@ -4772,9 +4790,6 @@ class Handler(BaseHTTPRequestHandler):
             with ACC_LOCK:
                 if user in ACCOUNTS:
                     return self._send(409, {"error": "that username is taken"})
-                cap = track.max_boxes   # one pit box per team (qualifying decides who races)
-                if len(ACCOUNTS) >= cap:
-                    return self._send(403, {"error": "the grid is full (%d players), ask sid" % cap})
                 if gid and google_owner(gid):
                     return self._send(409, {"error": "that Google account already has a Pitwall account: log in with Google instead"})
                 ACCOUNTS[user] = {"admin": False, "color": None, "salt": salt, "hash": h, "created": round(now),
@@ -4908,6 +4923,8 @@ class Handler(BaseHTTPRequestHandler):
                 queue_script(user, code)   # a new team: its cars join at the next qualifying
                 return self._send(200, {"ok": True, "queued": True})
             deploy_script(user, code)
+            if d is not None and user in d.pending:
+                return self._send(200, {"ok": True, "queued": True})
             return self._send(200, {"ok": True})
 
     def _player_action(self, path, user, data):

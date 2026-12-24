@@ -230,7 +230,7 @@ function paintVerify() {
   const when = d.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const left = Math.max(0, Math.ceil((d - Date.now()) / 86400000));
   if (S.auth.benched || d <= Date.now()) {
-    vb.innerHTML = `<span><b>Your team is benched until you verify with Google.</b> <span class="muted">Your cars, script and coins are safe; verify and you're back from the next qualifying.</span></span>
+    vb.innerHTML = `<span><b>Your team is benched until you verify with Google.</b> <span class="muted">Your cars, script and coins are safe; verify to rejoin qualifying.</span></span>
     <button class="btn btn--primary btn--sm" data-v>Verify now</button>`;
     return;
   }

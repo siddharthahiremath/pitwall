@@ -40,7 +40,7 @@ export function openLogin(signup = false) {
     <p class="muted"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
   const f = m.el.querySelector("form");
   if (S.demo) f.querySelector("p[data-su]").textContent = "Create a team to keep your demo settings. You can review them before joining practice and qualifying.";
-  else if (S.guest) f.querySelector("p[data-su]").textContent = "Keep this Python driver and enter the next qualifying session. Check My team for race results.";
+  else if (S.guest) f.querySelector("p[data-su]").textContent = "Keep this Python driver and enter the next available qualifying session. Check My team for race results.";
   let gOn = false, gOnly = false, cred = null;   // Google sign-in on; sign-ups Google-only; a credential waiting for a username
   let busy = false, opened = false;
   const set = (on) => {
@@ -162,7 +162,7 @@ export async function openVerify() {
       S.auth.verified = true; S.auth.benched = false; S.auth.googleEmailStatus = "saved";
       emit("auth", S.auth); m.close();
       if (confirming) return toast("Email confirmed");
-      toast(was ? "Verified ✓ Your team is back from the next qualifying" : "Verified ✓ Your account is linked to Google");
+      toast(was ? "Verified ✓ Your team is eligible for qualifying again" : "Verified ✓ Your account is linked to Google");
     } catch (x) { err.hidden = false; err.textContent = x.message; }
   }).catch((x) => { err.hidden = false; err.textContent = x.message; return true; });
   if (!on) { err.hidden = false; err.textContent = "Google sign-in isn't switched on yet."; }
@@ -176,17 +176,19 @@ export async function logout() {
 
 export async function openScript({ editor = false } = {}) {
   if (!S.auth.user) return openLogin(false);
-  let code, queued = false;
+  let code, queued = false, waiting = false;
   try {
     const mine = await api("/api/my/bot");
     // A player who closed setup can resume from My script, even after logging back in.
     if (!editor && mine.code == null) return openFirstDrive(() => openScript({ editor: true }));
     queued = !!mine.queued;
+    waiting = !!mine.waiting;
     code = mine.code || (await api("/api/template")).code;
   } catch (e) { return toastErr(e); }
   scriptEditor({
     title: `bots/${S.auth.user}.py`, code, label: "Script editor", deployLabel: "Deploy ⌘S", setup: true,
-    note: queued ? "This version is queued: your team joins at the next qualifying." : "Deploy any time, mid-race too: a new script takes over your running cars on the next tick, and one that fails to load is turned away while your old one keeps driving.",
+    note: waiting ? "Script saved. All pit boxes are in use. Your team will enter automatically as places rotate. You can still practice."
+      : queued ? "Script queued for the next available qualifying session." : "Deploy any time, mid-race too: a new script takes over your running cars on the next tick, and one that fails to load is turned away while your old one keeps driving.",
     deploy: (src) => api("/api/my/bot", { code: src }).then((r) => (r && r.queued ? "queued" : r && r.swapped ? "swapped" : "deployed")),
     log: () => {
       const st = S.myStatus && S.myStatus.cars ? Object.values(S.myStatus.cars) : [];
@@ -276,7 +278,7 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
   };
   const run = async (src = ed.value, name = "your script") => {
     status.textContent = "saving…";
-    try { const what = await deploy(src); status.textContent = what + " " + new Date().toLocaleTimeString(); err.hidden = true; toast(what === "queued" ? `Queued ${name}: your team joins at the next qualifying` : what === "swapped" ? `Swapped ${name} into your cars, live` : `${what === "deployed" ? "Deployed" : "Running"} ${name}`); }
+    try { const what = await deploy(src); status.textContent = what + " " + new Date().toLocaleTimeString(); err.hidden = true; toast(what === "queued" ? `Queued ${name}: your team enters the next available qualifying session` : what === "swapped" ? `Swapped ${name} into your cars, live` : `${what === "deployed" ? "Deployed" : "Running"} ${name}`); }
     catch (x) { status.textContent = ""; err.hidden = false; err.textContent = x.message; }
   };
   ed.addEventListener("keydown", (e) => {

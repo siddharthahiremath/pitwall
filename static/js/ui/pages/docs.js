@@ -8,10 +8,11 @@ const doc = (el, title, lede, body) => page(el, `<div class="doc">
 
 export function rules(el) {
   doc(el, "Race rules", "Write a Python bot, race it against everyone else's. Races run back to back all day, a new championship every month.", `
-  <div class="cta card card--pad"><b>Take your first lap</b><span class="muted">Choose a strategy and watch your car in practice now. Your team joins at the next qualifying.</span><div class="row"><a class="btn btn--primary" href="/?signup" data-external>Start racing</a><a class="btn" href="/docs/api/v3">Read the API</a></div></div>
+  <div class="cta card card--pad"><b>Take your first lap</b><span class="muted">Choose a strategy and watch your car in practice now. Your team enters the next available qualifying session.</span><div class="row"><a class="btn btn--primary" href="/?signup" data-external>Start racing</a><a class="btn" href="/docs/api/v3">Read the API</a></div></div>
   <h2>Race your own work</h2>
   <p>Do not send or exchange bot scripts or trained models, including in private messages. Discuss ideas and help each other debug. Keep your racing code and weights your own. Official starter bots are available to everyone.</p>
   <h2>F1, F2 and F3</h2>
+  <p>You can sign up even when all 42 pit boxes are in use. At qualifying, F1 and F2 teams keep their places after promotions and relegations. The remaining teams take turns in queue order. Your saved race script enters automatically when a place opens. Practice runs separately.</p>
   <p>The first qualifying session seeds F1 with the fastest 11 teams, F2 with the next 11 and F3 with the rest. New teams then start in F3. Your division carries over between races. <b>One classified top-three finish by either car promotes your whole team one division</b> at the next qualifying after results are in, as long as that car would have been classified in the division above: when that race's winner took the flag, it must have covered 90% of the distance at its own race pace. Two podiums still earn one move. If a division fills, teams with the lowest best-car finishes move down to make room. Each division scores separately.</p>
   <h2>The race day</h2>
   <p>All times are Pacific. Races run back to back with no breaks: about a minute after one race's results, the next qualifying starts. Start times on the schedule are estimates and move as races finish.</p>
@@ -24,7 +25,7 @@ export function rules(el) {
   </tbody></table>
   <h2>Deploying mid-race</h2>
   <p>You can deploy a new script at any time, in qualifying and in the race. It loads in a fresh sandbox next to your running bot and drives one tick of the live race. If both work, it takes over all your cars on the next control tick: they keep their position, speed, tyres, battery, damage, penalties and pit stops, and API v2 bots keep <code>state["mem"]</code> and <code>state["team"]</code>. Nothing is reset and nobody goes back to the box.</p>
-  <p>If the new script fails to load, crashes on that first tick, or takes over 8 seconds, the deploy is turned away with the error and your old script keeps driving. Your setup stays locked until the race ends, so a new <code>setup(ctx)</code> runs before the next qualifying. A team without cars yet joins at the next qualifying.</p>
+  <p>If the new script fails to load, crashes on that first tick, or takes over 8 seconds, the deploy is turned away with the error and your old script keeps driving. Your setup stays locked until the race ends, so a new <code>setup(ctx)</code> runs before the next qualifying. New teams join the next available qualifying session.</p>
   <h2>Tracks</h2>
   <p>The morning schedule shows each race's track type: <b>power</b>, <b>technical</b>, <b>street</b>, <b>flowing</b> or <b>mixed</b>, plus the original <b>Classic</b> once a day. Every generated track is 3.8–5.6 km with a long main straight and at least one more DRS straight on the faster types. The exact layout is secret until the race before it starts, so nobody can tune for it far in advance.</p>
   <h2>Points</h2>

@@ -71,3 +71,23 @@ def allocate(directory, rid, ranked, capacity, previous):
     state = dict(race_id=rid, teams=teams, pending=pending[-12:], changes=changes)
     _write(os.path.join(directory, "divisions.json"), state)
     return state
+
+
+def select_entries(previous, race_id, owners, levels, boxes):
+    """Keep promoted divisions on track and rotate the remaining boxes in queue order.
+
+    Remember both groups so reloading the same qualifying session cannot advance
+    the queue. New entrants join behind teams that already missed a session.
+    """
+    selected = previous.get("selected", [])
+    waiting = previous.get("waiting", [])
+    eligible = dict.fromkeys(owners)
+    if previous.get("race_id") == race_id:
+        order = dict.fromkeys([*selected, *waiting, *eligible])
+    else:
+        protected = [name for name in eligible if levels.get(name) in (1, 2)]
+        returning = set(selected)
+        newcomers = [name for name in eligible if name not in returning]
+        order = dict.fromkeys([*protected, *waiting, *newcomers, *selected])
+    order = [name for name in order if name in eligible]
+    return {"race_id": race_id, "selected": order[:boxes], "waiting": order[boxes:]}
