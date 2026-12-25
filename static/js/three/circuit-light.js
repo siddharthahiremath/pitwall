@@ -58,11 +58,16 @@ export const circuitGLSL=`
   float sunTransmission(vec3 p) {
     if (cloudPlane.z<=0.001) return 1.0;
     vec2 uv=cloudPlane.xy+p.xz*(vec2(1.2,1.68)/640.0);
-    // The two largest octaves resolve on the ground. Integrate the rest
-    // over the solar disc so fast pans don't flicker through noisy specks.
-    float thick=0.52*skyNoise(uv)+0.26*skyNoise(mat2(1.68,1.17,-1.17,1.68)*uv+vec2(13.51,7.76));
-    float shadow=smoothstep(0.41,0.65,thick+0.105*cloudPlane.w);
-    return 1.0-cloudPlane.z*0.49*shadow;
+    // Project the same cloud edges as the visible deck. Average the
+    // last octave over the solar disc instead of casting a hard edge.
+    mat2 drift=mat2(1.68,1.17,-1.17,1.68);
+    float thick=0.52*skyNoise(uv);
+    uv=drift*uv+vec2(13.51,7.76);
+    thick+=0.26*skyNoise(uv);
+    uv=drift*uv+vec2(13.51,7.76);
+    thick+=0.13*skyNoise(uv)+0.065*skyNoise(drift*uv+vec2(13.51,7.76));
+    float shadow=smoothstep(0.465,0.617,thick+0.17*cloudPlane.w);
+    return 1.0-cloudPlane.z*0.73*shadow;
   }
 
   // Integrate a run of short overhead strips and a softer row inside

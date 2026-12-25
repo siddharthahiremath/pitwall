@@ -1,7 +1,7 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
 import { reliefGLSL } from "./relief.js";
 import { wetRoadSurface } from "./wet-road.js";
-import { surfaceMaps, weathering } from "./surfaces.js";
+import { surfaceMaps, weathering, materialNoise as GLSL_NOISE } from "./surfaces.js";
 import { POOL } from "./waves.js";
 import { drainage, puddleField, puddleGLSL } from "./puddles.js";
 import { layeredTrees } from "./canopy.js";
@@ -301,10 +301,10 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         if (!model) m4.compose(ps.set(x, 0, -y), q, sc.set(s * (kind ? 0.026 : 0.03), trunkH + s * (kind ? 0.5 : 0.3), s * (kind ? 0.026 : 0.03)));
         tr.setMatrixAt(i, m4);
         // colour: the texture carries the real green; this only shifts hue/brightness tree to tree (and tints a few autumn-dry)
-        const dry = R() < 0.07;
-        if (kind) col.setRGB(0.8 + R() * 0.3, 0.9 + R() * 0.25, 0.85 + R() * 0.25);
-        else if (dry) col.setRGB(1.5 + R() * 0.3, 1.1 + R() * 0.2, 0.55);
-        else col.setRGB(0.85 + R() * 0.45, 0.95 + R() * 0.3, 0.7 + R() * 0.3);
+        const dry = R() < 0.14+0.085*Math.cos(x*0.022-y*0.043);
+        if (kind) col.setRGB(0.79 + R() * 0.3, 0.75 + R() * 0.25, 0.85 + R() * 0.25);
+        else if (dry) col.setRGB(1.63 + R() * 0.3, 0.95 + R() * 0.2, 0.59);
+        else col.setRGB(0.91 + R() * 0.45, 0.79 + R() * 0.3, 0.75 + R() * 0.3);
         hi.setColorAt(i, col); lo.setColorAt(i, col);
       });
       for (const im of [hi, lo, tr]) im.computeBoundingSphere();
@@ -382,11 +382,6 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
 }
 
 // ---------------------------------------------------------- ground materials (world-space sampled: no visible tiling)
-const GLSL_NOISE = `
-float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }`;
 const f1 = (v) => v.toFixed(3);
 function hashStr(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubber = null, rough = "", uniforms = null, defs = "", bumpScale = "1.0", post = "", tile2 = 3.7 }) {
@@ -452,6 +447,7 @@ float vergeHeight(float cover) { return 1.0 - smoothstep(0.34, 0.53, cover); }
 // and back on the next. Each stripe's grass is bent along the pass, so it shows its sheen looking one way along the
 // track and its shaded side looking the other: a stripe swaps between light and dark as the camera turns around.
 // uTF (trackField) holds the distance to the centre line and the track's direction, both in world xz.
+uniform float drySeason;
 vec3 grassTrack(vec2 wp) {
   vec2 tuv = (wp - uTFbox.xy) / uTFbox.zw;
   vec4 tf = (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0) ? vec4(999.0, 1.0, 0.0, 0.0) : textureLod(uTF, tuv, 0.0);
@@ -480,10 +476,15 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // the blades, across the mowing passes and into the distant field.
     float roots=vn(wp*0.23);
     float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(0.38,0.87,sod);
-    g*=mix(vec3(0.673,0.824,0.97),vec3(1.24,0.978,0.71),dry);
-    g*=0.91+0.157*roots+0.064*tk.x;
-    return mix(g,vec3(1.19,0.68,0.76)*g,tk.y);
+    float dry=smoothstep(0.27,0.81,sod+0.115*tk.z+0.22*(drySeason-0.5));
+    g*=mix(vec3(0.73,0.93,0.56),vec3(1.87,0.95,0.54),dry);
+    g*=0.86+0.17*roots+0.12*tk.x;
+    // Apply bleaching to the sampled albedo and the blade colour, so
+    // straw and sandy track margins agree on either side of a LOD cut.
+    vec3 straw=mix(vec3(1.05,1.00,0.58),vec3(1.48,0.96,0.48),dry);
+    float dust=(0.04+0.45*smoothstep(0.19,0.78,drySeason)+0.19*dry)*(0.73+0.27*tk.z);
+    g=mix(g,straw*dot(g,vec3(0.21,0.72,0.07)),dust);
+    return mix(g,vec3(1.22,0.63,0.81)*g,tk.y);
   #else
     return grassWorn(g, tk.y, wp);
   #endif
@@ -497,20 +498,18 @@ float tussocks(vec2 wp, float dcam) {
     return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
   #endif
 }
-vec3 grassMacro(vec2 wp, float dcam) {
-  vec3 g = vec3(1.0);
+vec3 grassMacro(vec3 g, vec2 wp, float dcam) {
   float m1 = fbm(wp * 0.006), m2 = fbm(wp * 0.04 + 5.0), m3 = fbm(wp * 0.45 + 9.0);
   g *= mix(0.78, 1.2, m1) * mix(0.88, 1.12, m2) * mix(0.93, 1.07, m3);
   // tufts and clumps at 4 / 12 / 35 cm: what the eye reads as "grass" between 5 and 60 m, where the blade texture itself has mipped away
   g *= tussocks(wp,dcam);
-  g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm(wp * 0.0027 + 3.0)));          // sun-dried patches
+  g *= mix(vec3(1.0),vec3(1.64,1.12,0.64),smoothstep(0.28,0.71,fbm(wp*0.007+3.0)+0.32*(m2-0.5)));
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
   return grassField(g, tk, wp);
 }
 float fbm2(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 2; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s * 1.25; }
-vec3 grassMacroLite(vec2 wp, float dcam) {
-  vec3 g = vec3(1.0);
+vec3 grassMacroLite(vec3 g, vec2 wp, float dcam) {
   g *= mix(0.78, 1.2, fbm2(wp * 0.006)) * mix(0.88, 1.12, fbm2(wp * 0.04 + 5.0));
   g *= tussocks(wp,dcam);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm2(wp * 0.0027 + 3.0)));
@@ -567,14 +566,15 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024, l
 function trackUniforms() {
   return { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };
 }
-export function grassMaterial(night = false) {
+export function grassMaterial(night = false, seed = 0) {
   const { map, normal, mean } = surfaceMaps("sod");
   const tfU = trackUniforms();
+  tfU.drySeason={value:((seed>>>20)&255)/255};
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
     normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
     albedo: `
-      g *= grassMacro(wp, dcam);
+      g = grassMacro(g, wp, dcam);
       // Self-shadowing belongs to the turf, never a dark disc moving
       // with the subject. Track the same clumps as the blade shader.
       vec2 viewDir = (wp-cameraPosition.xz) / max(0.01,dcam);
@@ -608,7 +608,7 @@ float crackAt(vec2 p, float cs, float freq) {
   float w = max(0.006, fwidth(across) * 0.9);
   return step(freq, h) * env * (1.0 - smoothstep(0.0, w, abs(across))) * (0.006 / w);
 }`;
-export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflection, field = trackUniforms() } = {}) {
+export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength = 0, reflection, field = trackUniforms() } = {}) {
   const { map, normal } = surfaceMaps(trackLen ? "circuit" : "lane");
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const paving=lanes && rubberTex.isDataTexture;
@@ -618,7 +618,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
     bumpScale: wet.bumpScale, tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
-    uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
+    uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
     defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + puddleGLSL + wet.defs + (reflection?.defs || ""),
     albedo: `
       // Mottling between individual crushed stones and whole paving passes
@@ -630,11 +630,14 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       float patina=texture2D(surfaceAge,wp/30.0+warp).r;
       float other=texture2D(surfaceAge,q/47.3+warp*0.73).r;
       float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
-      g*=1.0+0.30*binder;
+      // Dry mineral aggregate reflects considerably more sky than fresh
+      // binder. The wash darkens as the pores take on water.
+      g*=mix(vec3(1.0),vec3(1.90,1.85,1.78),1.0-smoothstep(0.0,0.72,uWetA));
+      g*=1.0+0.25*binder;
       // Subtle anti-aliased crushed-stone aggregate grain (mineral chips
       // catching light vs dark bitumen pores) that stays crisp up close
       // and fades smoothly before Nyquist to avoid shimmer in motion.
-      float stoneVis = 1.0 - smoothstep(0.012, 0.095, foot);
+      float stoneVis = 1.0 - smoothstep(0.014, 0.068, foot);
       float coarseChip = vn(wp * 24.0 + 0.35 * warp);
       float fineChip = vn(q * 62.0 + vec2(3.1, 7.4));
       float stoneGlint = smoothstep(0.66, 0.94, fineChip * 0.65 + coarseChip * 0.35) * stoneVis;
@@ -649,24 +652,39 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       aggregateBump=clamp(0.78+0.24*age-0.16*polish+0.12*(mixGrade-0.5),0.62,1.14);
       g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
       ` : ""}
-      g *= mix(0.90, 1.09, fbm(wp * 0.02)) * mix(0.94, 1.06, fbm(wp * 0.3));
-      g *= 1.0+(mixGrade-0.5)*0.22*(1.0-smoothstep(0.07,0.46,foot));
-      g *= 1.0 + stoneVis * ((coarseChip - 0.5) * 0.11 + (fineChip - 0.5) * 0.09);
-      g = mix(g, g * vec3(1.12, 1.11, 1.08), stoneGlint * 0.24);
+      g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.88, 1.12, fbm(wp * 0.3));
+      g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
+      // Gravel flecks and tar pores have opposite tails. Keep the fine
+      // layer below Nyquist while the coarser grit survives a pan.
+      float pore=1.0-smoothstep(0.14,0.39,coarseChip);
+      float gritFade=1.0-smoothstep(0.027,0.115,foot);
+      // Stone colour is independent of the angle of the sun. Sample
+      // the finer mineral inclusions with the anisotropic footprint
+      // of the pixel so that grazing views can still resolve the grit.
+      float speckle=texture2D(surfaceAge,wp/5.37+warp*0.11).g-0.5;
+      g *= max(0.08, 1.0 + gritFade*((coarseChip-0.5)*0.22-0.11*pore+0.014)
+               + stoneVis*(fineChip-0.5)*1.07 + speckle*0.57);
+      g *= 1.0 + vec3(0.59,0.56,0.51)*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
       float wander=vn(vec2(sTr*0.14,2.5))-0.5;
       float lf = (lat + 7.5 + 0.075*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
-      g *= 1.0 + (lh - 0.5) * 0.032;
+      g *= 1.0 + (lh - 0.5) * 0.14;
       float jd = min(fract(lf), 1.0 - fract(lf)) * 3.75;                                          // metres to the nearest lengthways joint
       float seamWear = mix(0.32, 1.0, vn(vec2(sTr * 0.16, ln * 4.3)));
-      seam = (1.0 - smoothstep(0.0, max(0.024, fwidth(lat) * 1.35), jd)) * seamWear;
+      float jointWidth=max(0.050,1.18*fwidth(lat));
+      seam = (1.0-smoothstep(0.0,jointWidth,jd))*seamWear*(0.050/jointWidth);
       ${paving ? `
       seam *= 1.0 - 0.45 * polish;
       float lay=vn(vec2(sTr*0.012,lat*1.64+0.19*wander));
       float streak=vn(vec2(sTr*0.075,lat*6.41+0.32*wander));
-      g*=1.0+0.072*(lay-0.5)+0.054*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      // Warm stone in a worn pass and cool polished binder in a wheel
+      // path reflect different parts of the sky. Keep these patches
+      // aligned with the paver, even around a hairpin.
+      float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.23*(age-polish),0.0,1.0);
+      g*=mix(vec3(0.938,0.967,1.042),vec3(1.061,1.014,0.95),fines);
+      g*=1.0+0.14*(lay-0.5)+0.11*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
       float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
       g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.05;
@@ -679,11 +697,11 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
         rpatch = 1.0 - smoothstep(-0.05, 0.05, pd);
         seam = max(seam, (1.0 - smoothstep(0.0, 0.07, abs(pd))) * 0.65);                           // sealed edge
       }
-      g *= 1.0 - (0.15-0.06*binder)*rpatch;
+      g *= 1.0 - (0.27-0.11*binder)*rpatch;
       edgeZ = smoothstep(4.8, 7.2, abs(lat));                                                     // dust blown to the edges
       ${paving ? `
       float renewed=clamp(1.0-age+0.15*binder,0.0,1.0);
-      g*=mix(0.90,1.09,age)*mix(vec3(0.962,0.976,1.018),vec3(1.032,1.006,0.972),age);
+      g*=mix(0.55,1.38,age)*mix(vec3(0.947,0.976,1.035),vec3(1.042,1.006,0.966),age);
       g*=1.0-0.042*renewed*polish;
       ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));
@@ -692,7 +710,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       ` : `
       g *= mix(0.86, 1.09, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
       g = mix(g, g * vec3(1.09, 1.04, 0.94), 0.45 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
-      g *= 1.0 - 0.13 * seam * (1.0 - smoothstep(0.032,0.22,foot));
+      g *= 1.0 - 0.41 * seam * (1.0 - smoothstep(0.062,0.36,foot));
       // Natural rubbered groove: multi-scale longitudinal tyre filaments
       // and soft feathering so the racing line never reads as a painted strip.
       float rr = rb.r * mix(0.84, 1.14, vn(wp * 2.4));
@@ -701,20 +719,46 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       // a tyre. Use the recorded brake marks as the centre of each wash.
       float treadFade=1.0-smoothstep(0.027,0.24,fwidth(lat));
       float drag=vn(vec2(lat*17.0+mixGrade,sTr*0.74));
-      float scuff=rb.g*(0.58+0.48*treadFade*(drag-0.5));
+      float scuff=rb.g*(0.92+0.75*treadFade*(drag-0.5));
       float stain=rb.b*smoothstep(0.10,0.68,mixGrade+0.28*drag);
       g *= mix(vec3(1.0),vec3(0.62,0.59,0.56),stain*0.72);
       float bleed=1.0-smoothstep(0.0,0.21,abs(seam-0.52));
       g *= 1.0+0.032*bleed;
-      float rubberDark = clamp(0.27*rr + 0.25*scuff, 0.0, 0.44);
+      // Distinguish the broad rubber wash from sharp lockups. Denser
+      // deposits leave less aggregate visible at the centre of a track.
+      float rubberDark = clamp(0.62*rr + 1.18*scuff, 0.0, 0.81);
       g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.968, 0.978, 1.008), clamp(rubberDark * 2.1, 0.0, 1.0));
       float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
       float dustNoise = mix(0.45, 1.0, fbm(wp * 0.38 + 7.0));
       g = mix(g, g * vec3(1.12, 1.085, 1.03), (edgeZ * 0.85 + 0.11) * offLine * dustNoise);        // subtle off-line dust and grit
       float marb = smoothstep(0.82, 0.94, vn(wp * 36.0)) * smoothstep(0.42, 0.82, fbm(wp * 0.8)) * offLine * (0.22 + 0.78 * edgeZ);   // rubber crumbs
-      g *= 1.0 - 0.44 * marb * (1.0 - smoothstep(7.0, 22.0, dcam));
-      float ck = clamp(crackAt(wp, 7.0, 0.80) + 0.55 * crackAt(wp * 1.37 + 40.0, 3.1, 0.88), 0.0, 1.0) * (1.0 - smoothstep(9.0, 28.0, dcam));
+      g *= 1.0 - 0.76 * marb * (1.0 - smoothstep(0.018,0.072,foot));
+      float ck = clamp(crackAt(wp, 7.0, 0.80) + 0.55 * crackAt(wp * 1.37 + 40.0, 3.1, 0.88), 0.0, 1.0) * (1.0 - smoothstep(0.014,0.06,foot));
       g *= 1.0 - 0.46 * ck;
+      ${pitLength ? `
+      // The pit path runs down the fast lane. Leave the garage side
+      // clear for the box markings. Paint below the water and lighting
+      // passes so the merge stays legible in wet reflections.
+      float along=vMapUv.x, across=vMapUv.y;
+      float endDist=min(along,uTrackLen-along);
+      float lineFoot=clamp(0.5*fwidth(across),0.003,0.18);
+      float hatch=abs(fract((endDist-across*1.25)/4.6)-0.5);
+      float slopeAA=clamp(fwidth(hatch),0.006,0.1);
+      float shoulder=smoothstep(2.48-lineFoot,2.48+lineFoot,across)
+        *(1.0-smoothstep(5.66-lineFoot,5.66+lineFoot,across));
+      float stripe=(1.0-smoothstep(0.058-slopeAA,0.058+slopeAA,hatch))*shoulder;
+      float divider=abs(abs(across)-2.48);
+      float paint=1.0-smoothstep(0.079-lineFoot,0.079+lineFoot,min(divider,abs(across-5.66)));
+      float merge=smoothstep(12.0,25.0,endDist);
+      float strip=1.0-smoothstep(0.13-lineFoot,0.13+lineFoot,abs(across+2.82));
+      float chip=vn(vMapUv*vec2(9.0,23.0));
+      float scoured=abs(abs(across+0.14*sin(0.081*along))-0.79);
+      float pathWear=1.0-smoothstep(0.09,0.44,scoured);
+      g*=1.0-0.26*pathWear*(0.48+0.88*chip)-0.13*shoulder;
+      float ink=merge*(0.67+0.29*chip);
+      g=mix(g,vec3(0.018,0.235,0.41),strip*ink);
+      g=mix(g,vec3(0.7,0.69,0.64),ink*max(stripe,paint));
+      ` : ""}
       // The physical waterline stays fixed in world space. Only the pixel
       // coverage broadens as the camera recedes or looks along the surface.
       ${lanes && field.traffic ? `
@@ -872,7 +916,7 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
       bladeMid = vec3(bxz.x, grade+0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
       vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
-      vGcol = uMean * grassMacroLite(bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
+      vGcol = grassMacroLite(uMean, bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
     }
   }
 }

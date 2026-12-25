@@ -179,8 +179,11 @@ export async function mount(el) {
   if (!lazy3d) tellFeed();
   // Share repeatable camera previews without changing live viewer defaults.
   const watchQuery = new URLSearchParams(location.search);
-  const directorReplay = watchQuery.get("broadcast") === "director";
-  const previewCam = watchQuery.has("fixtures") && CAMS.find(([key])=>key===watchQuery.get("camera"))?.[0];
+  const directorReplay = !demo && watchQuery.get("broadcast") === "director";
+  // A local Director clip has no live stream. A saved low-bandwidth
+  // preference should not open the track map in place of this replay.
+  const previewCam = directorReplay ? "auto" :
+    watchQuery.has("fixtures") && CAMS.find(([key])=>key===watchQuery.get("camera"))?.[0];
   const cameraReady = previewCam ? setCamMode(previewCam,true) : setCamMode(lazy3d ? "map" : demo ? "chase" : "auto");
   paintQuality(qBtn);
 

@@ -1,6 +1,6 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds } from "./circuit-light.js";
 import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, reflectionFrame } from "./local-light.js";
@@ -12,9 +12,11 @@ import { barrierPlan } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
 import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
-import { circuitWear, racingLine } from "./racing-surface.js";
+import { circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
-import { adapt, directorShot, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
+import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
+import { vergeBlocks, vergeInfill } from "./night-circuit.js";
+import { SensorPass } from "./sensor.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
@@ -318,6 +320,22 @@ assert.ok(replay.some(s=>s.pitReplay.shot==="pitwide" && s.pitReplay.id===15));
 const racing=decodeReplay({...archive,stops:undefined,events:archive.stops});
 assert.deepEqual(racing.flatMap(s=>s.events),archive.stops);
 assert.ok(racing.every(s=>!s.pitReplay && s.cars.length===22 && s.race.lap>=1));
+{
+  const {road,length}=pitRibbon([[0,0],[50,0],[50,40]]);
+  assert.equal(length,90);
+  assert.equal(road.index.count,12,"open lane has no closing strip");
+  const {position,uv,normal}=road.attributes;
+  assert.deepEqual([position.getX(0),position.getZ(0)],[0,-6]);
+  assert.deepEqual([position.getX(4),position.getZ(4)],[44,-40]);
+  assert.deepEqual([...uv.array],[0,6,0,-10,50,6,50,-10,90,6,90,-10]);
+  for(let i=0;i<normal.count;i++) assert.ok(normal.getY(i)>0.99);
+  road.dispose();
+}
+const dryClip=JSON.parse(readFileSync(new URL("../director-replay.json",import.meta.url)));
+const directed=decodeReplay(dryClip);
+assert.ok(directed.at(-1).t-directed[0].t>=55);
+assert.ok(directed.every(s=>!s.pitReplay && s.cars.length===22 && !s.weather.rain && !s.weather.wetness));
+assert.deepEqual(directed.flatMap(s=>s.events),dryClip.events);
 assert.ok(replay.every((s,i)=>!i || s.t>replay[i-1].t));
 const service=stopPlan(archive.stops.find(e=>e.car===15));
 assert.deepEqual(service,{seconds:2.7,t:13307.66,tyres:4,compound:"inter"});
@@ -484,6 +502,22 @@ const pack=Array.from({length:5},(_,id)=>({c:{id,x:110+id,y:20,h:0}}));
 poses.update(pack,car);
 assert.deepEqual(poses.uniforms.carNow.value.map(p=>p.x),[90,110,111,112]);
 assert.equal(pack[0].c.id,0);
+{
+  const cars=new Map();
+  for(const c of [car,...pack.map(entry=>entry.c)]) {
+    const g=new Object3D();
+    g.position.set(c.x,0,-c.y);
+    const shadow={visible:c.id!==2,material:{map:"patch",opacity:0.75}};
+    cars.set(c.id,{g,lod:c.id===1 ? 2 : 0,shadow});
+  }
+  poses.projectFootprints(cars);
+  assert.deepEqual(poses.uniforms.footprintOpacity.value.toArray(),[0.75,0.75,0,0]);
+  assert.equal(poses.uniforms.groundFrame.value[1].elements[12],-110);
+  assert.deepEqual([...cars.values()].map(m=>m.shadow.visible),[false,false,true,false,true,true]);
+  poses.restoreFootprints();
+  assert.deepEqual([...cars.values()].map(m=>m.shadow.visible),[true,true,true,false,true,true]);
+  assert.equal(poses.uniforms.footprintOpacity.value.lengthSq(),0);
+}
 car.x=91;
 poses.update([pack[2],{c:car},pack[0],pack[1]],car);
 assert.deepEqual(poses.uniforms.carThen.value.map(p=>p.x),[90,112,110,111]);
@@ -562,6 +596,24 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
 }
 
 const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
+{
+  const day={value:1}, sensor=new SensorPass(day), camera=new PerspectiveCamera();
+  const head=new Vector3(30,5,20);
+  const sun={x:0,y:0,z:-1,cover:0.3,direct:1};
+  const read=()=>[sensor.trim,...sensor.uniforms.balance.value.toArray()];
+  sensor.update(1/60,true,head,sun,camera);
+  const reference=read();
+  assert.ok(reference.every(Number.isFinite));
+  assert.ok(sensor.meter.uniforms.cut.value);
+  sensor.update(1/30,false,head,sun,camera);
+  assert.deepEqual(read(),reference,"white balance and lens do not drift with cadence");
+  assert.ok(!sensor.meter.uniforms.cut.value);
+  day.value=0;
+  sensor.update(0.6,true,head,{...sun,direct:0},camera);
+  assert.equal(sensor.trim,1,"keep the original night exposure");
+  assert.equal(sensor.meter.uniforms.interval.value,0.12);
+  sensor.dispose();
+}
 const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
 const pos = new Vector3(10,0,0);
 const frame = shot({id:1,x:10,y:0},[],pos,1.7,0.033);
@@ -580,6 +632,99 @@ const raised = trackside({...track, curvature:[0,0.01]},(cl,i)=>cl[i],[[[[47,-2]
 const bend = raised({id:2,x:37,y:0},[],new Vector3(37,0,0),1.7,1/30);
 assert.equal(bend.station.x,50,"a high camera can clear its own fence");
 assert.ok(bend.station.y>4.2);
+
+{
+  const offset=(line,i,d)=>[line[i][0],d];
+  const car={id:9,x:50,y:0,h:0,v:68};
+  const position=new Vector3(50,0,0);
+  const shoot=camera=>camera(car,[car],position,16/9,1/60,false,true);
+  const operator=trackside(track,offset,[],()=>true);
+  const mast=shoot(operator);
+  assert.ok(mast.station.y>10 && mast.station.z < -track.wall);
+  assert.equal(mast.base.x,50);
+  assert.ok(!shoot(operator).cut,"a pan stays on its head");
+  const crossing=new Mesh(new BoxGeometry(4,3,4));
+  crossing.position.copy(mast.station).lerp(position,0.33);
+  crossing.updateMatrixWorld();
+  const structures=[crossing];
+  const backup=trackside(track,offset,[],()=>true,{structures});
+  const view=shoot(backup);
+  assert.deepEqual(view.base,mast.base,"a bridge does not change the surveyed station");
+  assert.ok(view.station.y<2 && view.station.z>-track.wall,"camera looks under the crossing");
+  structures.length=0;
+  const follow=shoot(backup);
+  assert.equal(follow.station,view.station,"stay with the clear remote until the cut");
+  assert.ok(!follow.cut);
+  const lamps=[{pos:crossing.position}];
+  assert.deepEqual(shoot(trackside(track,offset,[],()=>true,{banks:lamps})).station,view.station);
+  const post={pos:crossing.position.clone().setY(18)};
+  assert.deepEqual(shoot(trackside(track,offset,[],()=>true,{banks:[post]})).station,view.station,
+    "the bank clears the line of sight but its support pole blocks the shot");
+  post.pos.z=8;
+  assert.deepEqual(shoot(trackside(track,offset,[],()=>true,{banks:[post]})).station,mast.station,
+    "a pole behind the car must not trigger a cut");
+  const manual=operator(car,[car],position,16/9,1/60,true,false);
+  assert.equal(manual.station,manual.base);
+  const restored=shoot(operator);
+  assert.ok(restored.cut);
+  assert.equal(restored.station,mast.station,"returning to the Director must unlock the mast");
+  const gallery=trackside(track,offset,[],()=>true,{stands:[{x:50,y:56}]});
+  const terrace=shoot(gallery);
+  assert.deepEqual(terrace.base,mast.base);
+  assert.ok(terrace.station.z>0 && terrace.station.z<track.wall,"inside head faces the grandstand");
+  assert.equal(shoot(gallery).station,terrace.station);
+  crossing.geometry.dispose();
+  crossing.material.dispose();
+}
+
+{
+  const layout={...track,heading:[0,0]};
+  const offset=(line,i,d)=>[line[i][0],d];
+  const car={id:7,x:0,y:0,h:Math.PI/2,v:50};
+  const shoot=(runs=[],obstacles=[])=>trackside(layout,offset,runs,()=>true,{obstacles})(
+    car,[car],new Vector3(),16/9,1/60,false,true);
+  const tower=shoot();
+  assert.ok(tower.station.z<-70 && tower.station.y>20);
+  const reverse=shoot([], [8,41,5,13]);
+  assert.ok(reverse.station.z>60,"an obstructed tower can use the opposite direction");
+  const remote=shoot([], [8,41,5,13,-12,-32,5,13]);
+  assert.deepEqual(remote.base,tower.base);
+  assert.ok(remote.station.y<2,"a spectator roof obstructs the outside tower");
+  const fence=y=>[[[[1,y],[6,y]],false]];
+  assert.deepEqual(shoot(fence(23)).station,tower.station);
+  assert.deepEqual(shoot(fence(17)).station,reverse.station,
+    "the helmet clears this fence but the front wing would disappear");
+}
+
+{
+  const s=Array.from({length:190},(_,i)=>4*i);
+  const edge=s.map(x=>[x,0]);
+  const layout={s,spacing:4,left:edge,right:edge,scenery_seed:32115};
+  const gravel=s.map(x=>x>=120 && x<281);
+  const pit=([x])=>x>=340 && x<=440;
+  for(const side of [-1,1]) {
+    const blocks=vergeBlocks(layout,side,gravel,pit);
+    assert.ok(blocks.length);
+    assert.deepEqual(blocks,vergeBlocks(layout,side,gravel,pit));
+    const marked=new Uint8Array(s.length);
+    for(const [from,to] of blocks) {
+      assert.ok(Math.abs(s[to]-s[from]-45)<=layout.spacing/2);
+      for(let i=from;i<=to;i++) assert.ok(!pit(edge[i]) && !gravel[i]);
+      marked.fill(1,from,to);
+    }
+    const paved=vergeInfill({...layout,type:"street"},side,gravel,pit,marked);
+    assert.ok(paved.includes(1));
+    for(const [i,active] of paved.entries()) {
+      if(active)assert.ok(!pit(edge[i]) && !pit(edge[(i+1)%s.length]) && !gravel[i] && !marked[i]);
+    }
+    assert.ok(!vergeInfill({...layout,scenery_seed:0},side,gravel,pit,marked).includes(1));
+  }
+  for(let t=0;t<CYCLE_SECONDS;t+=31) {
+    const cover=dryClouds(t,143123);
+    assert.ok(cover>=0 && cover<=0.76);
+    assert.equal(dryClouds(t+CYCLE_SECONDS,143123),cover,"same sky on the shared solar clock");
+  }
+}
 
 const pan = trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
 for (let x=-24; x<=21; x+=3) {
@@ -1076,7 +1221,7 @@ import { trafficSurface } from "./traffic.js";
 import { solarTime } from "./cycle.js";
 import { tvOpening, tvFraming } from "./broadcast.js";
 import { transmission, RPM_IDLE } from "../sound/model.js";
-import { InstancedMesh, Mesh, PlaneGeometry, MeshBasicMaterial } from "three";
+import { InstancedMesh, PlaneGeometry, MeshBasicMaterial } from "three";
 {
   assert.equal(altitude(230,-42),0);
   assert.equal(altitude(-160,0),0);

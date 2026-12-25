@@ -221,7 +221,7 @@ export function planVenues(track, clearOf, addPt) {
     candidates.push({i,side:turn>0 ? -1 : 1,score,turn:Math.abs(turn)});
   }
   candidates.sort((a,b)=>b.score-a.score);
-  const nearby=i=>venues.some(v=>distance(s[i],s[v.i])<350);
+  const nearby=i=>venues.some(v=>distance(s[i],s[v.i])<245);
   // A second large section only fits on a sufficiently straight approach.
   // Pair the main stand with asymmetric wings and a braking-zone video tower.
   for (const c of candidates) {
@@ -245,7 +245,7 @@ export function planVenues(track, clearOf, addPt) {
   // corners have distinct skylines, eras, stand lengths, and landmarks.
   const order=CORNER_ARCHETYPES.map((arch,idx)=>({arch,k:pick()+idx*0.001}))
     .sort((a,b)=>a.k-b.k).map(e=>e.arch);
-  const limit=Math.max(3,Math.round(length/540));
+  const limit=Math.max(3,Math.round(length/370));
   let archIdx=0;
   for (const c of candidates) {
     if (venues.length>=limit) break;

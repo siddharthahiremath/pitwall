@@ -7,7 +7,9 @@
 // The standard asphalt map is baked from race telemetry. Broadcast follows the current layout.
 import { trafficSurface } from "./traffic.js";
 import { altitude, slope, contacts, contour, meadow } from "./relief.js";
+import { pitRibbon } from "./racing-surface.js";
 import { solarTime } from "./cycle.js";
+import { materialNoise as GLSL_NOISE } from "./surfaces.js";
 import { transmission } from "../sound/model.js";
 import { plankSparks } from "../road-contact.js";
 import { decisionFor, drawDecision, drawDecisionReadout } from "../ui/decisions.js";
@@ -274,12 +276,6 @@ function wallRuns(w, near) {
   if (cur.length > 1) runs.push([cur, false]);
   return runs;
 }
-// value noise / fbm for breaking up tiling on big surfaces (all on the GPU)
-const GLSL_NOISE = `
-float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }`;
 // give a material a world-space position varying (vWP) and noise functions; frag(src) is spliced after map sampling
 function worldShader(mat, frag, { instanced = false } = {}) {
   mat.onBeforeCompile = (sh) => {
@@ -394,7 +390,7 @@ function buildCircuit() {
       }
     });
   });
-  const grassMat = PHOTO ? PH.grassMaterial(!!broadcast) : worldShader(std({ map: grassTex, roughness: 0.97 }), `
+  const grassMat = PHOTO ? PH.grassMaterial(!!broadcast,T.scenery_seed) : worldShader(std({ map: grassTex, roughness: 0.97 }), `
     vec2 wp = vWP.xz;
     vec3 g = mix(texture2D(map, wp * 0.11).rgb, texture2D(map, wp * 0.017).rgb, 0.45) / max(sampledDiffuseColor.rgb, vec3(0.001));
     float meadow = fbm(wp * 0.012 + 3.0);
@@ -457,7 +453,9 @@ function buildCircuit() {
   })();
   const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE,racingLine) : new THREE.TextureLoader().load("/assets/rubber.png");
   rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
-  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { trackLen: L, reflection: v3.reflection, field }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
+  // Mixes range from recently laid bitumen to pale, weathered aggregate.
+  const tint=broadcast ? 0.63+0.99*((T.scenery_seed>>>4)&255)/255 : 1;
+  const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { tint, trackLen: L, reflection: v3.reflection, field }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
     sh.uniforms.rubber = { value: rubTex };
@@ -499,8 +497,8 @@ function buildCircuit() {
     line.rotation.x = -Math.PI / 2; line.rotation.z = h0; line.position.set(p0[0], 0.03, -p0[1]); line.receiveShadow = true; scene.add(line);
   }
 
-  // Grass runs to the paint on straights and bends. Keep the existing
-  // apron and gravel distances beyond the verge.
+  // Store the exact gravel footprint for the painted turf pass below.
+  const gravelBeds=new Map();
   {
     const tarm = !PHOTO && layer(std({ map: aspTex, color: 0xc8c8c8, roughness: 0.95 }), 1);
     const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
@@ -512,6 +510,7 @@ function buildCircuit() {
       const mask = new Uint8Array(n);
       for (let i = 0; i < n; i++) if (T.curvature[i] * sd < -0.004) for (let k = -10; k <= 30; k++) mask[(i + k + n) % n] = 1;
       const gg = strip(cl, T.s, L, sd * (hw + kerb + 2.2), sd * (W - 0.6), 0.008, 0.008, { su: 1 / 6, sv: 1 / 6, mask });
+      gravelBeds.set(sd,mask);
       v3.gravel?.add(gg);
       scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
     }
@@ -522,8 +521,9 @@ function buildCircuit() {
   const { walls, stacks } = barrierPlan(T, nearPit);
   // barriers with PITWALL boards + catch fence
   {
-    const banner = nightCircuit?.signs() || new THREE.TextureLoader().load("/assets/banner.png");
+    const banner = nightCircuit?.signs(T.scenery_seed) || new THREE.TextureLoader().load("/assets/banner.png");
     banner.colorSpace = THREE.SRGBColorSpace; banner.wrapS = THREE.RepeatWrapping; banner.anisotropy = 8;
+    nightCircuit?.vergeArt(scene,T,strip,mergeGeos,gravelBeds,pitNear(T,19),banner,GLSL_NOISE,WX.roadWet);
     const board = std({ map: banner, roughness: 0.6, side: THREE.DoubleSide });
     if (PHOTO) board.onBeforeCompile = (sh) => {   // seen from behind the wall the sponsor text would read mirrored
       if (nightCircuit) return nightCircuit.barrier(sh, GLSL_NOISE);
@@ -558,7 +558,7 @@ function buildCircuit() {
     }
     if (cables.length) scene.add(new THREE.Mesh(mergeGeos(cables),
       std({ color: 0x555e68, roughness: 0.6, metalness: 0.42, side: THREE.DoubleSide })));
-    if (nightCircuit) nightCircuit.catchFence(scene,v3.fenceRuns);
+    if (nightCircuit) nightCircuit.catchFence(scene,v3.fenceRuns,banner);
     else {
       const pg = new THREE.CylinderGeometry(0.06, 0.06, 3.1, 5);
       const pm = new THREE.InstancedMesh(pg, cap, posts.length), mt = new THREE.Matrix4();
@@ -570,13 +570,9 @@ function buildCircuit() {
   // pit lane + garages
   v3.paddock=null;
   if (T.pit && T.pit.path) {
-    const pp = T.pit.path, m = pp.length;
-    const pl = pp.map((_, i) => offset(pp, i, 6)), pr = pp.map((_, i) => offset(pp, i, -10));
-    const pos = [], idx = [];
-    for (let i = 0; i < m; i++) pos.push(pl[i][0], 0.015, -pl[i][1], pr[i][0], 0.015, -pr[i][1]);
-    for (let i = 0; i < m - 1; i++) { const a = 2 * i; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-    const pitMat = PHOTO ? PH.asphaltMaterial(null, { tint: 0.95, reflection: v3.reflection, field }) : std({ color: 0x55585e, roughness: 0.9 });
+    const pp=T.pit.path, m=pp.length;
+    const {road:g,length:pitLength}=pitRibbon(pp);
+    const pitMat = PHOTO ? PH.asphaltMaterial(null, { tint: 0.95, reflection: v3.reflection, field, pitLength }) : std({ color: 0x55585e, roughness: 0.9 });
     if (PHOTO) WX.mats.push([pitMat, 0.9, 0.76, 0.16, 0.105]);
     const pitRoad = new THREE.Mesh(g, layer(pitMat, 1));
     pitRoad.receiveShadow = true;
@@ -619,6 +615,7 @@ function buildCircuit() {
       for (const v of Object.values(im)) { v.computeBoundingSphere(); scene.add(v); }
     }
   }
+  const crossings=[],obstacles=[];
   // start gantry with five race-start lights
   {
     const p0 = cl[0], h0 = T.heading[0];
@@ -639,6 +636,7 @@ function buildCircuit() {
       }
     }
     g.position.set(p0[0], 0, -p0[1]); g.rotation.y = h0; scene.add(g);
+    crossings.push(g);
   }
   const flagSpots = [];
   const venues=nightCircuit.planVenues(T,clearOf,addPt);
@@ -675,6 +673,7 @@ function buildCircuit() {
       bridge.position.set(cl[i][0], 0, -cl[i][1]);
       bridge.rotation.y = T.heading[i];
       scene.add(bridge);
+      crossings.push(bridge);
       for (const [x, y] of ends) addPt(x, y);
       break;
     }
@@ -737,6 +736,18 @@ function buildCircuit() {
     if (broadcast) {
       v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
       broadcast.lightCircuit(T,v3.center,v3.spectatorSections,crowns,MOBILE);
+      for(let j=0;j<crowns.length;j+=4) {
+        const x=crowns[j],y=crowns[j+1];
+        obstacles.push(x,y,crowns[j+2],altitude(x,-y)+crowns[j+3]);
+      }
+      for(const section of v3.spectatorSections) {
+        const height=section.kind==="main" ? 16 : 13;
+        for(let u=-section.half+2;u<section.half;u+=5) {
+          const [x,y]=nightCircuit.sitePoint(section,u,-6);
+          obstacles.push(x,y,8,altitude(x,-y)+height);
+        }
+      }
+      for(const b of T.pit?.boxes || [])obstacles.push(b.x,b.y,11,altitude(b.x,-b.y)+10);
     }
   } else {
     const lump = (r, ox, oy, oz) => {
@@ -922,7 +933,8 @@ function buildCircuit() {
   contour(scene.children.slice(first));
   fx = v3.fx = buildFx(); buildRain();
   // TV camera positions: every ~250 m outside the wall
-  if (broadcast) v3.trackside = broadcast.trackside(T, offset, v3.fenceRuns);
+  if (broadcast) v3.trackside = broadcast.trackside(T,offset,v3.fenceRuns,clearOf,
+    {structures:crossings,banks:v3.night.banks,obstacles,stands:v3.spectatorSections});
   else for (let i = 0; i < n; i += 55) {
     const sd = T.curvature[i] > 0 ? -1 : 1, p = offset(cl, i, sd * (W + 7));
     tvCams.push(new THREE.Vector3(p[0], 6 + (i % 3) * 3, -p[1]));
@@ -1118,10 +1130,20 @@ function renderPackedDepth() {
 }
 // The angular blur on the rims, sidewall print and road use the same
 // exposure in seconds, independently of the browser presentation rate.
+function directDaylight() {
+  return WX.daylight.value*(1-0.74*(v3.sun?.cover ?? WX.cover.value));
+}
 function exposureSeconds() {
   const base=v3.mb?.shutter ?? 0.004;
-  return broadcast && !PQ.has("mblur")
-    ? base*(1.0+0.43*(v3.sun?.lamps ?? 0)+(curShot()==="tcam" ? 0.17 : 0)) : base;
+  if (!broadcast || PQ.has("mblur")) return base;
+  const shot=curShot();
+  // Low wall cameras follow the action with a longer shutter than the
+  // distant long lenses. Keep this setting steady throughout each pan.
+  // Lifting gain on an overcast afternoon still lets a long lens freeze
+  // a pass. Only the low panning head intentionally drags the shutter.
+  const action=shot==="tv" ? WX.daylight.value*(1-0.16*(v3.sun?.cover ?? WX.cover.value))
+    *(0.83+0.113*(v3.sun?.y ?? 0))*(1-0.21*(v3.pan ?? 0)) : 0;
+  return base*(1.0-action+0.43*(v3.sun?.lamps ?? 0)+(shot==="tcam" ? 0.17 : 0));
 }
 function renderMotionBlur(sel, dt) {
   const mb = v3.mb;
@@ -1135,14 +1157,14 @@ function renderMotionBlur(sel, dt) {
     last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
   u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
-  v3.sensor?.update(dt,cut);
+  v3.sensor?.update(dt,cut,v3.tvSite,v3.sun,camera);
   u.prevVP.value.copy(cut ? _vp : last.vp);
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
   else { last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.vp.copy(_vp); }
   v3.mbLast.id=sel?.id;
   v3.mbLast.shot=v3.audioShot;
-  const shutter = exposureSeconds();
+  const shutter = v3.exposure ?? exposureSeconds();
   u.strength.value = broadcast && cut ? 0 : Math.min(1.5, shutter / Math.max(0.004, dt || 0.0167));
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
@@ -1163,7 +1185,7 @@ function renderMotionBlur(sel, dt) {
     const lag=THREE.MathUtils.clamp((previous-depth)*Math.exp(-dt*18),-1.9,1.9);
     u.carDepth.value=v3.focusPull=depth+lag;
   } else v3.focusPull=null;
-  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos);
+  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos,broadcast ? directDaylight() : 0);
   v3.rainFX?.update(camera, u);
 }
 function nearestIdx(pts, x, y) { let b = 0, bd = 1e18; for (let i = 0; i < pts.length; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; b = i; } } return b; }
@@ -1256,7 +1278,7 @@ function buildRain() {
 }
 function updateWeather() {
   // Sample camera links can pin the sun for repeatable daytime views.
-  // Cloud and road conditions always come from the current snapshot.
+  // Precipitation and road conditions always come from the snapshot.
   const w=S.latest?.weather;
   const r=WX.rain=w?.rain ?? 0, wt=WX.wet=w?.wetness ?? 0;
   const gloom=Math.min(1,r*1.2);
@@ -1275,13 +1297,14 @@ function updateWeather() {
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }
   const sunTime=S.sample && PQ.get("light")==="day" ? solarTime(14*3600) : solarTime(serverNow(),PQ.get("cycle")==="fast");
-  v3.sun=v3.rig.update(sunTime,gloom,wt,scene,WX.fog0);
+  v3.sun=v3.rig.update(sunTime,gloom,wt,scene,WX.fog0,T.scenery_seed);
+  const skyCover=v3.sun.cover ?? gloom;
   WX.daylight.value=v3.sun.day;
-  WX.paintCover.value=v3.sun.day*gloom;
+  WX.paintCover.value=v3.sun.day*skyCover;
   if (broadcast && v3.temporal) {
     const u=v3.temporal.uniforms, { x,y,z,day,dusk,direct }=v3.sun;
     u.airLight.value.copy(scene.fog.color).multiplyScalar(0.47+0.13*day);
-    u.sunRay.value.set(x,y,z,direct*(1-gloom));
+    u.sunRay.value.set(x,y,z,direct*(1-skyCover));
     u.airDensity.value=0.00047+0.00023*day+0.00057*dusk+0.00042*gloom;
   }
 }
@@ -1922,7 +1945,7 @@ function sampleWheel(car,forward,right,out) {
   out.water=v3.water?.puddleAt(x,-y,WX.wet) ?? 0;
 }
 function syncCars(cars, dt, clock) {
-  const seen = new Set(), exposure = exposureSeconds();
+  const seen = new Set(), exposure = v3.exposure = exposureSeconds();
   const focus=cars.find(c=>c.id===S.selected);
   const halfView=Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
   for (const c of cars) {
@@ -2838,9 +2861,14 @@ function place(c, dt, cars) {
   let shot = c?.victory && v3.cam === "auto" ? (broadcast ? "tv" : "parade") : c ? curShot() : "orbit";
   let frame;
   if (shot === "tv" && v3.trackside) {
-    frame = v3.trackside(c,cars,pos,camera.aspect,dt,v3.audioShot!=="tv");
+    frame = v3.trackside(c,cars,pos,camera.aspect,dt,v3.audioShot!=="tv",v3.cam==="auto");
     if (!frame) shot = "tcam";
   }
+  v3.tvSite=frame?.base ?? frame?.station;
+  if (frame?.cut) {
+    const p=frame.station;
+    v3.pan=1-THREE.MathUtils.smoothstep(p.y-altitude(p.x,p.z),1.55,9.5);
+  } else if (!frame) v3.pan=0;
   // The temporary loading box is centred above the ground and has no sprung frame.
   const mount = broadcast && c && v3.cars.get(c.id);
   const body = mount?.lodMeshes && mount.body;
@@ -3148,7 +3176,10 @@ function loop(now) {
     u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on && v3.sun.direct ? v3.sun.direct * Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
     u.aspect.value = camera.aspect;
     if (broadcast) {
-      const heat=shot === "tv" ? v3.sun.direct*(1-WX.cover.value)*(1-WX.wet) : 0;
+      // Under a high sun the lens is balanced for daylight. The actual
+      // sky and the sun already cast different colours on light paint.
+      u.split.value=0.42*(1-WX.daylight.value);
+      const heat=shot === "tv" ? v3.sun.direct*(1-v3.sun.cover)*(1-WX.wet) : 0;
       v3.motion.uniforms.heat.value.set(heat,TIME.value);
       u.barrel.value = shot==="tcam" ? 0.046 : shot==="rear" ? 0.028 : shot==="cockpit" ? 0.055 : 0;
       u.sensorTime.value = TIME.value;
@@ -3194,24 +3225,14 @@ function loop(now) {
   renderMotionBlur(sel, dt);
   const trace=broadcast && TIER==="high" && v3.temporal?.enabled;
   if(trace)finish.reflectionFrame(v3.temporal);
-  // Only the main lens can put the contact patch back after motion blur.
-  // Mirrors, planar reflections and the other cars keep the original quad.
-  const subject=sel && v3.cars.get(sel.id);
-  const patch=subject?.shadow;
-  const relocate=patch?.visible && subject.lod<2 && v3.motion && v3.temporal?.enabled && v3.mb.enabled;
-  if(v3.motion) {
-    const u=v3.motion.uniforms;
-    u.footprintOpacity.value=relocate ? patch.material.opacity : 0;
-    if(relocate) {
-      u.groundFrame.value.copy(subject.g.matrixWorld).invert();
-      u.footprintMap.value=patch.material.map;
-      patch.visible=false;
-    }
-  }
+  // Only the main lens projects contact shadows after the shutter.
+  // Reflections, mirrors and distant cars keep their original quads.
+  const project=v3.motion && v3.temporal?.enabled && v3.mb.enabled;
   try {
+    if(project)v3.motion.projectFootprints(v3.cars);
     composer.render();
   } finally {
-    if(relocate)patch.visible=true;
+    if(project)v3.motion.restoreFootprints();
     if(trace)finish.reflectionFrame(null);
   }
   if (v3.temporal) camera.updateProjectionMatrix();
