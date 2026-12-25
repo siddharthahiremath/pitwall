@@ -16,11 +16,16 @@ function noise(x, z) {
 }
 
 // The crown drains towards the kerbs. The broad swept path dries first,
-// without letting individual skid marks carve holes through the water.
+// with subtle twin wheel-track clearance along the racing line without
+// letting individual skid marks carve holes through standing water.
 export function drainage(lat, halfWidth, line) {
   const edge = Math.abs(lat) - halfWidth + 0.85;
   const lane = lat - line;
-  return 0.070 * Math.exp(-0.32 * edge*edge) - 0.039 * Math.exp(-0.21 * lane*lane);
+  const tyreL = lane - 0.785, tyreR = lane + 0.785;
+  const tracks = Math.exp(-3.6 * tyreL * tyreL) + Math.exp(-3.6 * tyreR * tyreR);
+  return 0.074 * Math.exp(-0.36 * edge * edge)
+       - 0.041 * Math.exp(-0.22 * lane * lane)
+       - 0.011 * tracks;
 }
 
 // Match the linear sampling of the track field's alpha channel. The field
@@ -33,20 +38,23 @@ export function puddleField(bias, n, x0, z0, spacing) {
     const offset = i<0 || j<0 || i>=n-1 || j>=n-1 ? 0 :
       (1-b)*((1-a)*bias[k] + a*bias[k+1]) + b*((1-a)*bias[k+n] + a*bias[k+n+1]);
 
-    // Bend the contours, then rotate each octave so the banks never
-    // follow the axes of the same grid. Most of the volume is in broad
-    // hollows, with the shorter wavelengths forming small outlying pools.
-    let px = 0.146*x - 0.083*z + 0.46*(noise(x*0.29+17,z*0.29)-0.5);
-    let pz = 0.083*x + 0.146*z + 0.46*(noise(x*0.29,z*0.29+31)-0.5);
-    let basin = offset, weight = 0.525;
+    // Bend the contours with domain warping, then rotate each octave so banks
+    // never align with the world grid. Convex hollow shaping keeps median
+    // tarmac in the broken-up damp regime even in heavy rain, while true
+    // topographic hollows and kerbside gutters hold distinct pools.
+    let px = 0.146*x - 0.083*z + 0.54*(noise(x*0.29+17,z*0.29)-0.5);
+    let pz = 0.083*x + 0.146*z + 0.54*(noise(x*0.29,z*0.29+31)-0.5);
+    let raw = 0, weight = 0.515;
     for (let k=0; k<5; k++) {
-      basin += weight*noise(px,pz);
+      raw += weight*noise(px,pz);
       const next = 1.71*px - 1.36*pz + 13.2;
       pz = 1.36*px + 1.71*pz + 7.9;
       px = next;
-      weight *= 0.48;
+      weight *= 0.49;
     }
-    return Math.max(0, basin);
+    const t = Math.max(0, Math.min(1, (raw - 0.14) / 0.67));
+    const hollow = 0.06 + 0.88 * t * t;
+    return Math.max(0, offset + hollow);
   }
   const puddleAt = (x,z,wet) => wet <= POOL.start ? 0 : poolCoverage(basinAt(x,z), wet);
   return { basinAt, puddleAt };
@@ -68,14 +76,16 @@ float bedNoise(vec2 p) {
              mix(bedSample(i+ivec2(0,1)),bedSample(i+ivec2(1,1)),f.x),f.y);
 }
 float roadBasin(vec2 wp) {
-  float basin = textureLod(uTF,(wp-uTFbox.xy)/uTFbox.zw,0.0).a;
-  vec2 p = mat2(0.146,0.083,-0.083,0.146)*wp + 0.46*(
+  float offset = textureLod(uTF,(wp-uTFbox.xy)/uTFbox.zw,0.0).a;
+  vec2 p = mat2(0.146,0.083,-0.083,0.146)*wp + 0.54*(
     vec2(bedNoise(wp*0.29+vec2(17,0)),bedNoise(wp*0.29+vec2(0,31)))-0.5);
-  float weight = 0.525;
+  float raw = 0.0, weight = 0.515;
   for (int k=0; k<5; k++) {
-    basin += weight*bedNoise(p);
+    raw += weight*bedNoise(p);
     p = mat2(1.71,1.36,-1.36,1.71)*p + vec2(13.2,7.9);
-    weight *= 0.48;
+    weight *= 0.49;
   }
-  return max(0.0,basin);
+  float t = clamp((raw - 0.14) / 0.67, 0.0, 1.0);
+  float hollow = 0.06 + 0.88 * t * t;
+  return max(0.0, offset + hollow);
 }`;

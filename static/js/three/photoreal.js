@@ -1,5 +1,6 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
 import { reliefGLSL } from "./relief.js";
+import { wetRoadSurface } from "./wet-road.js";
 import { surfaceMaps, weathering } from "./surfaces.js";
 import { POOL } from "./waves.js";
 import { drainage, puddleField, puddleGLSL } from "./puddles.js";
@@ -611,13 +612,14 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
   const { map, normal } = surfaceMaps(trackLen ? "circuit" : "lane");
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const paving=lanes && rubberTex.isDataTexture;
+  const wet=wetRoadSurface({paving,normalGain:paving ? 1.24 : 1.08});
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
     normal, tile: ASPHALT_TILE, bumpNear: 0.95, bumpFar: 0.22, rubber: rubberTex,
-    bumpScale: paving ? "(1.0-0.74*puddle)*aggregateBump" : "(1.0-0.7*puddle)", tile2: 1.37,
+    bumpScale: wet.bumpScale, tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
     uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
-    defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + puddleGLSL + (reflection?.defs || ""),
+    defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + puddleGLSL + wet.defs + (reflection?.defs || ""),
     albedo: `
       // Mottling between individual crushed stones and whole paving passes
       // remains legible under a short shutter at racing speed.
@@ -731,12 +733,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       // screen-space filtering so the bed slope has no nested derivatives.
       float poolDepth = 0.035 * fill * smoothstep(0.0, ${POOL.deep}, head)
         * smoothstep(0.0, ${POOL.shore}, head);
-      g *= 1.0 - 0.20 * damp + 0.055 * puddle;`,
-    rough: `roughnessFactor+=0.08*binder;
-      roughnessFactor *= (1.0 - 0.14 * rr - 0.09 * scuff - 0.16 * stain) * mix(0.94, 1.05, fbm(wp * 0.6));
-      roughnessFactor *= (1.0 - 0.08 * rpatch + 0.06 * marb) * mix(1.0, 0.78, damp) * mix(1.0, 0.36, puddle);
-      ${paving ? "roughnessFactor*=mix(0.91,1.05,age)*(1.0-0.06*polish-0.07*seam+0.05*(lay-0.5));" : ""}
-      roughnessFactor -= 0.065 * stoneGlint * (1.0 - 0.65 * clamp(rr, 0.0, 1.0)) * (1.0 - puddle);`,
+      ${wet.albedo}`,
+    rough: wet.rough,
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
@@ -1126,6 +1124,7 @@ export function makeMotionBlur(lens = false, motion) {
     defines: motion ? { LENS: 1, MAX_EXPOSURE_TAPS: motion.maxTaps } : lens ? { LENS: 1 } : {},
     uniforms: {
       aperture: { value: new THREE.Vector2() },
+      offsets:{value:new THREE.Vector4()},
       tripod: { value: false },
       tDiffuse: { value: null }, tDepth: { value: null },
       invVP: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() },
@@ -1137,6 +1136,7 @@ export function makeMotionBlur(lens = false, motion) {
       ${motion?.glsl || ""}
       uniform sampler2D tDiffuse, tDepth; uniform mat4 invVP, prevVP; uniform float cameraNear, cameraFar, strength, maxLen, jitter, carDepth, hasCar;
       uniform vec2 carUv, carR, aperture; varying vec2 vUv;
+      uniform vec4 offsets;
       uniform bool tripod;
       ${motion?.shutter || ""}
       float unpackDepth(vec4 v){ const vec4 bitSh = vec4(1.0/16777216.0, 1.0/65536.0, 1.0/256.0, 1.0); return dot(v, bitSh); }
@@ -1146,17 +1146,18 @@ export function makeMotionBlur(lens = false, motion) {
         vec4 c = texture2D(tDiffuse, vUv);
         ${motion ? "bool car = c.a < 0.0; c.a = 1.0;" : ""}
         #ifdef LENS
-          float z = texture2D(tDepth, vUv).r;
+          float z = texture2D(tDepth, vUv-offsets.xy).r;
           float depth = linearDepth(z);
-          // Allow the whole 5.6 m car to stay sharp through a corner.
-          float error = max(0.0, abs(depth - carDepth) - 2.8) / max(depth, 0.1);
+          // Use the physical focus plane across the car, too. On a long
+          // lens the far end of a three-quarter view can drift out of focus.
+          float error = abs(depth - carDepth) / max(depth, 0.1);
           vec2 disk = aperture * min(error, 0.012 / max(0.00001, aperture.y));
         #else
           float z = min(unpackDepth(texture2D(tDepth, vUv)), 0.99999);
         #endif
-        vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
+        vec4 world = invVP * vec4((vUv-offsets.xy) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
         vec4 pc = prevVP * ${motion ? "priorSurface(world, car)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
-        vec2 v = (vUv - prevUv ${motion ? "+ jitterDelta" : ""}) * strength;
+        vec2 v = (vUv - prevUv - offsets.zw) * strength;
         ${motion ? "" : `if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
           float inside = 1.0 - smoothstep(0.85, 1.3, length((vUv - carUv) / carR));
           float zm = 1.0 - smoothstep(3.0, 9.0, abs(linearDepth(z) - carDepth));
@@ -1166,6 +1167,8 @@ export function makeMotionBlur(lens = false, motion) {
         #ifdef MAX_EXPOSURE_TAPS
           vec2 origin = refractTrack(depth, world.xyz);
           if (any(notEqual(origin, vUv))) c.rgb = texture2D(tDiffuse, origin).rgb;
+          float shade=groundTransmission(world.xyz,car);
+          if(len<0.0003 && disk.y<0.00045){gl_FragColor=vec4(shade*c.rgb,1.0);return;}
         #endif
         #ifdef LENS
           if (len < 0.0003 && disk.y < 0.00045) { gl_FragColor = c; return; }
@@ -1174,7 +1177,7 @@ export function makeMotionBlur(lens = false, motion) {
         #endif
         if (len > maxLen) v *= maxLen / len;
         #ifdef MAX_EXPOSURE_TAPS
-        gl_FragColor = vec4(expose(origin, c.rgb, car, depth, v, disk), 1.0);
+        gl_FragColor = vec4(shade*expose(origin, c.rgb, car, depth, v, disk), 1.0);
         #else
         vec3 acc = c.rgb; float wsum = 1.0;
         float j = h(vUv * 1731.0) - 0.5;

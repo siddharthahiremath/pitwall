@@ -120,6 +120,9 @@ export class ContactLight extends ShaderPass {
     this.result=u.contact;
   }
   setSize(w,h) {
+    // A resized half-resolution buffer has no usable samples, even when
+    // the full-resolution colour history survived an adaptive step.
+    this.resized=true;
     for(const target of [this.front,this.back])target.setSize(Math.ceil(w/2),Math.ceil(h/2));
   }
   prepare(camera,frame) {
@@ -127,7 +130,8 @@ export class ContactLight extends ShaderPass {
     this.uniforms.phase.value=((frame*5)%8)/8;
   }
   render(renderer,scene) {
-    this.uniforms.previous.value=this.back.texture;
+    this.uniforms.previous.value=this.resized ? null : this.back.texture;
+    this.resized=false;
     super.render(renderer,this.front,scene);
     this.result.value=this.front.texture;
     [this.front,this.back]=[this.back,this.front];

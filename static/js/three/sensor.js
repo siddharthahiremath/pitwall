@@ -36,7 +36,7 @@ const metering=`
 // highlights toward the neutral axis as photosites reach full well.
 const response=`
   varying vec2 vUv;
-  uniform sampler2D tDiffuse,iris;
+  uniform sampler2D tDiffuse,iris,resolved;
   uniform float gain,day;
   void main(){
     float exposure=gain*exp2(texture2D(iris,vec2(0.5)).r);
@@ -63,13 +63,17 @@ const response=`
     float mid=smoothstep(0.076,0.305,grey)*(1.0-smoothstep(0.54,0.88,grey));
     float contrast=2.0*smoothstep(0.198,0.558,grey)-1.0;
     vec3 graded=grey+0.01*toe+0.064*mid*contrast+0.970*(encoded-grey);
-    gl_FragColor=vec4(mix(encoded,clamp(graded,0.0,1.0),day),1.0);
+    // Carry just foreground coverage across the colour transform. Bloom
+    // can modify alpha in the lens buffer, so read the untouched resolve.
+    float subject=texture2D(resolved,vUv).a<0.0 ? 1.0 : 0.0;
+    gl_FragColor=vec4(mix(encoded,clamp(graded,0.0,1.0),day),subject);
   }`;
 
 export class SensorPass extends ShaderPass {
-  constructor(day) {
+  constructor(day,temporal) {
     super({vertexShader:CopyShader.vertexShader,fragmentShader:response,
-      uniforms:{tDiffuse:{value:null},iris:{value:null},gain:{value:1}}});
+      uniforms:{tDiffuse:{value:null},iris:{value:null},gain:{value:1},resolved:{value:null}}});
+    this.temporal=temporal;
     this.meter=new ShaderPass({vertexShader:CopyShader.vertexShader,fragmentShader:metering,
       uniforms:{tDiffuse:{value:null},prior:{value:null},interval:{value:0},cut:{value:true}}});
     this.meter.uniforms.day=this.uniforms.day=day;
@@ -83,6 +87,7 @@ export class SensorPass extends ShaderPass {
     this.meter.uniforms.cut.value=cut;
   }
   render(renderer,write,read) {
+    this.uniforms.resolved.value=this.temporal?.history.texture ?? null;
     this.uniforms.gain.value=renderer.toneMappingExposure;
     this.meter.uniforms.prior.value=this.last.texture;
     this.meter.render(renderer,this.current,read);

@@ -5,9 +5,23 @@ import { circuitGLSL, circuitLight } from "./circuit-light.js";
 import { Waves, TyreWake, RainField, Splash } from "./waves.js";
 import * as THREE from "three";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+import { skyField } from "./cycle.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 export { flyDrop } from "./waves.js";
 export { treeModels } from "./woodland.js";
+
+// The analytic sun supplies direct light. Limit the recorded sun before
+// mip generation or a single 44000-unit texel lights the entire car.
+export function streamDaylight() {
+  new RGBELoader().setDataType(THREE.HalfFloatType).load("/assets/kloofendal_38d_partly_cloudy_puresky_2k.hdr",map=>{
+    const data=map.image.data, ceiling=THREE.DataUtils.toHalfFloat(2.2);
+    for(let i=0;i<data.length;i++) if(data[i]>ceiling)data[i]=ceiling;
+    map.wrapS=THREE.RepeatWrapping;
+    map.generateMipmaps=true;
+    map.minFilter=THREE.LinearMipmapLinearFilter;
+    skyField.cloudPhoto.value=map;
+  },undefined,()=>{}); // Procedural clouds remain active offline.
+}
 
 export function roadReflection(mobile, time, maxSize = 1536) {
   // Use the Three reflector for its mirrored frustum and oblique near plane.
@@ -55,11 +69,6 @@ export function roadReflection(mobile, time, maxSize = 1536) {
       // Unpolarised Fresnel reflectance at the air/water interface.
       // The two polarisations have different responses near grazing angles.
       const float waterIOR = 1.333;
-      float waterReflectance(float cosIn, float cosOut) {
-        float rs = (cosIn - waterIOR * cosOut) / (cosIn + waterIOR * cosOut);
-        float rp = (waterIOR * cosIn - cosOut) / (waterIOR * cosIn + cosOut);
-        return 0.5 * (rs * rs + rp * rp);
-      }
       // A ring can cross either tile boundary. Its support plus centre
       // jitter stays below one tile, so only four nearby seeds contribute.
       vec2 rainRing(vec2 p, vec2 cell) {
@@ -145,9 +154,9 @@ export function roadReflection(mobile, time, maxSize = 1536) {
           * (1.0-smoothstep(0.07,0.74,abs(dot(roadPlane,vec4(vWP,1.0)))));
         float cosIn = clamp(dot(-incident, surface), 0.0, 1.0);
         float cosOut = clamp(dot(-transmitted, surface), 0.0, 1.0);
-        float fresnel = waterReflectance(cosIn, cosOut);
+        float fresnel = wetGrazingFresnel(cosIn, cosOut, material.roughness, puddle, roadRain);
         float depthMix = smoothstep(0.0, 0.014, poolDepth);
-        float wetFilm = localWet * (0.38 + 0.26 * rr + 0.12 * (basin - 0.5));
+        float wetFilm = localWet * (0.15 + 0.32 * wetPatch + 0.18 * rr)*(1.0-0.27*stoneCrown);
         float film = roadStrength * fade * mix(wetFilm + 0.12 * damp, 1.0, puddle);
         // The swept centre exposes darker aggregate. Foam at the edges
         // scatters the reflected sky, fading as the tracks fill back in.
@@ -156,7 +165,13 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         float cleared = trail.x * mix(0.74 * uWetA, 1.0 - 0.62 * depthMix, puddle);
         film *= 1.0 - 0.78 * cleared;
         throughWater *= 1.0 - 0.65 * cleared;
-        vec3 image = textureLod(roadImage, uv, mix(3.8, 0.65 * (1.0 - depthMix) + 0.08 * roadRain + min(2.0, length(wake) * 6.0 + crest * 2.0), puddle)).rgb;
+        // Aggregate protruding above shallow water breaks up the reflected
+        // image. Deep standing water retains a smoother Fresnel reflection.
+        float aggregate=mix(0.22,0.85,clamp(0.58*rr+0.42*basin,0.0,1.0));
+        float disturbed=min(2.0,length(wake)*6.0+crest*2.0);
+        float blur=mix(4.2,0.36+1.45*(1.0-depthMix)+0.72*roadRain+disturbed,puddle);
+        vec3 image=textureLod(roadImage,uv,blur).rgb;
+        film*=mix(0.65+0.26*aggregate,0.96,depthMix);
         // Replace the sky probe inside a pool so it cannot wash out a
         // darker car or building captured by the mirrored camera.
         // Suppress the broad sky reflection on the cleared rubber path.
@@ -168,9 +183,10 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         exposed *= 1.0 - 0.38 * shoulder * roadStrength;
         reflectedLight.directSpecular *= exposed;
         reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular * exposed, image * fresnel, film);
-        reflectedLight.indirectSpecular += vec3(0.12,0.14,0.16) * crest * roadStrength * uWetA;
+        vec3 scatterTint = vec3(0.04,0.046,0.055)+min(image,vec3(1.25))*0.42;
+        reflectedLight.indirectSpecular += scatterTint * 0.24 * crest * roadStrength * uWetA;
         // Broken crests scatter sky light, strongest in the fresh tyre wake.
-        reflectedLight.indirectSpecular += vec3(0.55,0.63,0.72) * film * puddle
+        reflectedLight.indirectSpecular += scatterTint * film * puddle
           * min(0.38, 1.3 * length(slope) + 0.52 * crest);
         reflectedLight.indirectDiffuse *= throughWater * (1.0 - film * fresnel);
         reflectedLight.directDiffuse *= throughWater * (1.0 - film * fresnel);

@@ -105,6 +105,13 @@ export function reflectionFrame(pass) {
   // The length of each projected row is focal length in NDC, independent
   // of the camera's world-space attitude. Convert to texture coordinates.
   const e=matrix.elements;
+  // Previous VP includes the subpixel sample offset. The resolved
+  // colour we trace against sits on the unshifted display grid.
+  const offset=pass.uniforms.offsets?.value;
+  if(offset) for(let i=0;i<16;i+=4) {
+    e[i]+=2*offset.z*e[i+3];
+    e[i+1]+=2*offset.w*e[i+3];
+  }
   scale.set(Math.hypot(e[0],e[4],e[8])/2,Math.hypot(e[1],e[5],e[9])/2);
 }
 

@@ -47,13 +47,13 @@ function pavingPlan(length,seed) {
   const plan=[];
   for(let i=0;i<count;i++) {
     const dist=(i+0.27+0.46*sample())*length/count;
-    const age=0.40+0.36*sample();
+    const age=0.41+0.35*sample();
     const repair=sample()<0.20 ? Math.floor(sample()*4) : -1;
     const stagger=Math.min(5,length/(count*8));
     const runs=Array.from({length:4},(_,pass)=>{
       const raw=pass===repair
-        ? Math.max(0.24,age-0.14-0.08*sample())
-        : Math.min(0.86,Math.max(0.32,age+(sample()-0.5)*0.075));
+        ? Math.max(0.26,age-0.13-0.07*sample())
+        : Math.min(0.84,Math.max(0.34,age+(sample()-0.5)*0.068));
       return {
         start:dist+(sample()-0.5)*stagger,
         value:Math.round(255*raw),
@@ -121,25 +121,31 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
     const off1=(0.46+0.24*Math.sin(u*3+ph1))*spread;
     const off2=-(0.50+0.26*Math.cos(u*5+ph2))*spread;
     const off3=(1.05*Math.sin(u*7+ph3)+0.32*curvSign[i])*spread;
-    const intensity=Math.min(1.16,0.26+0.42*cLoad+0.39*bLoad+0.17*eLoad)
+    const intensity=Math.min(1.12,0.20+0.44*cLoad+0.41*bLoad+0.19*eLoad)
       *(0.87+0.08*Math.sin(u*17+ph4)+0.05*Math.cos(u*31+ph5));
     const twinSharp=1.35+1.15*Math.max(cLoad,bLoad)-0.32*eLoad;
     const washWidth=0.22/(1+0.45*eLoad+0.22*(1-cLoad));
+    const outWeight=1+0.18*cLoad, inWeight=1-0.18*cLoad;
     const halfSpan=5.4;
     const start=Math.max(0,Math.floor((lane[i]+10-halfSpan)*h/20));
     const end=Math.min(h,Math.ceil((lane[i]+10+halfSpan)*h/20));
     for(let j=start;j<end;j++) {
       const across=(j+0.5)*20/h-10-lane[i];
-      const d0=Math.abs(across)-0.785;
-      const p0=76*Math.exp(-d0*d0*twinSharp)+56*Math.exp(-across*across*washWidth);
+      // Lateral load transfer concentrates rubber on the outside loaded tyre
+      // through corners while converging continuously to balanced twin tracks on straights.
+      const dOut=across+curvSign[i]*0.785, dIn=across-curvSign[i]*0.785;
+      const twin=curvSign[i]
+        ? 76*(outWeight*Math.exp(-dOut*dOut*twinSharp)+inWeight*Math.exp(-dIn*dIn*twinSharp))
+        : 76*Math.exp(-twinSharp*(Math.abs(across)-0.785)**2);
+      const p0=twin+52*Math.exp(-across*across*washWidth);
       const a1=across-off1, d1=Math.abs(a1)-0.785;
-      const p1=46*Math.exp(-d1*d1*1.45)+34*Math.exp(-a1*a1*0.24);
+      const p1=44*Math.exp(-d1*d1*1.45)+32*Math.exp(-a1*a1*0.24);
       const a2=across-off2, d2=Math.abs(a2)-0.785;
-      const p2=42*Math.exp(-d2*d2*1.35)+30*Math.exp(-a2*a2*0.22);
+      const p2=40*Math.exp(-d2*d2*1.35)+28*Math.exp(-a2*a2*0.22);
       const a3=across-off3;
-      const p3=24*Math.exp(-a3*a3*0.18);
-      const val=intensity*(0.58*p0+0.20*p1+0.15*p2+0.07*p3)*1.42;
-      pixels[index(i,j)]=Math.min(230,Math.round(val));
+      const p3=22*Math.exp(-a3*a3*0.18);
+      const val=intensity*(0.58*p0+0.20*p1+0.15*p2+0.07*p3)*1.38;
+      pixels[index(i,j)]=Math.min(216,Math.round(val));
     }
   }
   // Deposit the two wheels along the same curved route. Braking pressure
@@ -159,7 +165,7 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
         const coverage=Math.max(0,1-d/(breadth+0.07));
         const soft=coverage*coverage*(3-2*coverage);
         const p=index(i,j)+1;
-        pixels[p]=Math.min(225,pixels[p]+strength*pressure*soft);
+        pixels[p]=Math.min(212,pixels[p]+strength*pressure*soft);
       }
     }
   }
@@ -203,17 +209,36 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
     trace(i,metres,off,slip,side,28+60*random());
     if(random()<0.36) trace(i,metres,off,slip,-side,24+36*random());
   }
-  for(let m=0;m<Math.round(length/40);m++) {
-    const start=Math.floor(random()*w), off=(random()-0.5)*8.1;
-    const span=1+Math.ceil(random()*6*w/length);
-    const width=0.11+random()*0.36;
+  // Fluid, oil and clutch-dust stains: concentrate along the starting grid
+  // launch zone and heavy-load traction exits, with sparse off-line spots.
+  const gridSpan=Math.min(w,Math.round(145*w/length));
+  for(let k=0;k<gridSpan;k++) {
+    const i=(w-Math.round(120*w/length)+k+w)%w;
+    const env=Math.sin(Math.PI*k/Math.max(1,gridSpan));
+    const strength=(68+58*env)*env;
+    for(const slot of [-3.2,3.2]) {
+      const centre=slot;
+      const j0=Math.max(0,Math.floor((centre+10-0.55)*h/20));
+      const j1=Math.min(h-1,Math.ceil((centre+10+0.55)*h/20));
+      for(let j=j0;j<=j1;j++) {
+        const d=((j+0.5)*20/h-10-centre)/0.48;
+        if(Math.abs(d)<1) pixels[index(i,j)+2]=Math.max(pixels[index(i,j)+2],Math.round((1-d*d)*strength));
+      }
+    }
+  }
+  for(let m=0;m<Math.round(length/52);m++) {
+    const start=Math.floor(random()*w);
+    const load=Math.max(cornerLoad[start],exitLoad[start],brakeLoad[start]);
+    const off=(random()-0.5)*(load>0.35 ? 4.4 : 7.6);
+    const span=1+Math.ceil((1.5+random()*5.5)*w/length);
+    const width=0.12+random()*0.34;
     for(let k=0;k<span;k++) {
       const i=(start+k)%w;
-      const centre=lane[i]+off+(random()-0.5)*0.11;
-      const power=0.92-0.64*k/span;
+      const centre=lane[i]+off+(random()-0.5)*0.10;
+      const power=(0.90-0.62*k/span)*(0.72+0.38*load);
       for(let j=0;j<h;j++) {
         const d=((j+0.5)*20/h-10-centre)/(power*width);
-        if(Math.abs(d)<1) pixels[index(i,j)+2]=Math.max(pixels[index(i,j)+2],power*(1-d*d)*(88+124*random()));
+        if(Math.abs(d)<1) pixels[index(i,j)+2]=Math.max(pixels[index(i,j)+2],Math.min(210,Math.round(power*(1-d*d)*(92+118*random()))));
       }
     }
   }
@@ -265,11 +290,15 @@ export function edgePaint(half,wear,noise,wet) {
         if(border>0.095 || missing*close>0.85) discard;
         float feather=smoothstep(0.083,0.108,border);
         float chipped=mix(0.093,missing,close);
+        float paintDamp=edgeWet*smoothstep(0.18,0.84,coarse*0.58+vn(mark*vec2(0.19,3.8))*0.42);
         diffuseColor.rgb*=max(0.076,(0.86+0.19*coarse-0.29*feather)*
-          (1.0-0.82*chipped)*(1.0-min(0.86,rub)));
+          (1.0-0.82*chipped)*(1.0-min(0.84,rub)));
+        // Wet road paint darkens modestly and shifts slightly cooler in saturated
+        // patches so track borders harmonize with damp tarmac without looking glossy-flat.
+        diffuseColor.rgb*=(1.0-0.19*edgeWet-0.11*paintDamp)*mix(vec3(1.0),vec3(0.95,0.975,1.02),paintDamp*0.6);
       `)
       .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
-        roughnessFactor+=0.11*chipped-0.37*edgeWet;
+        roughnessFactor=clamp(roughnessFactor+0.12*chipped-0.20*edgeWet-0.22*paintDamp*(1.0-0.65*chipped),0.24,0.96);
       `);
   };
   return mat;

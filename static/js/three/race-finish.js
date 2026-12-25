@@ -1,6 +1,7 @@
 // Surface detail in the same car coordinates as uploaded liveries.
 import * as THREE from "three";
 import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
+import { skyField, cloudPhotoGLSL } from "./cycle.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
@@ -10,14 +11,13 @@ import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
 export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
+export { loadPanels } from "./wear.js";
 
 // Paint the template in projection space, in px at the garage template's
 // native scale. Keep the sidepod opening (x=47..72) and cooling louvres
 // (x=-149..-81 on the top view) free of lettering. Custom skins bypass this.
-export function raceTrim(car) {
+export function raceTrim(car, scale=1.5) {
   const canvas=document.createElement("canvas");
-  // The extra half-resolution gives slanted microtype a useful mip level.
-  const scale=1.5;
   canvas.width=canvas.height=LIV.size*scale;
   const ctx=canvas.getContext("2d");
   ctx.scale(scale,scale);
@@ -209,8 +209,8 @@ function chassisPrint(car,scale) {
 // allowing them to sparkle across the whole car on long lenses.
 function weatherPaint(shader, noise, lights, wear, print, probe) {
   bodySurface(shader,wear,print);
-  Object.assign(shader.uniforms,lights,probe);
-  shader.fragmentShader = noise + `
+  Object.assign(shader.uniforms,lights,probe,skyField);
+  shader.fragmentShader = noise + cloudPhotoGLSL + `
     ${probe ? nearbyGLSL : ""}
     uniform vec4 bankCenter[8];
     uniform vec2 bankAxis[8];
@@ -250,13 +250,14 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       vec3 dxP = dFdx(-vViewPosition), dyP = dFdy(-vViewPosition);
       vec3 du = cross(dyP,clearcoatNormal), dv = cross(clearcoatNormal,dxP);
       float jac = dot(dxP,du);
-      vec3 slope = sign(jac)*(dFdx(relief)*du+dFdy(relief)*dv)/max(abs(jac),1e-10);
+      vec3 slope = sign(jac)*((dFdx(relief)+engraved.x)*du+(dFdy(relief)+engraved.y)*dv)/max(abs(jac),1e-10);
       slope=clamp(slope,vec3(-0.13),vec3(0.13));
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
-      material.clearcoatRoughness = clamp(0.158+0.018*carbon+0.042*streaks+0.25*dirt+0.056*layup
+      float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
+      material.clearcoatRoughness = clamp(0.130+0.042*carbon+0.034*streaks+0.25*dirt+0.048*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.44-0.12*carbon+0.052*layup+0.28*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
+      material.clearcoat = (0.78-0.36*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -267,7 +268,19 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
         min(0.13,0.36*length(fwidth(mirrorDir))));
       float bank = bankCenter[0].w>0.0 ? panelReflection(worldPoint,mirrorDir,spread) : 0.0;
       float fresnel = 0.04+0.96*pow(1.0-clamp(-dot(viewRay,clearcoatNormal),0.0,1.0),5.0);
+      if(photoWeight>0.0 && mirrorDir.y>0.02) {
+        vec3 dome=daylightField(mirrorDir,clamp(log2(340.0*spread),1.0,7.0));
+        clearcoatSpecularIndirect=mix(clearcoatSpecularIndirect,dome*fresnel,
+          photoWeight*smoothstep(0.02,0.23,mirrorDir.y));
+      }
       ${probe ? coatReflection : ""}
+      // The lacquer reflects some of the light before it hits pigment.
+      // Diffuse fill from the lower hemisphere falls away close to the
+      // floor. Leave the clearcoat free to reflect the brighter sky.
+      float undercut=(1.0-smoothstep(0.045,0.49,bodyPoint.y))*(1.0-smoothstep(-0.45,0.68,pn.y));
+      reflectedLight.indirectDiffuse*=1.0-0.46*undercut;
+      reflectedLight.indirectSpecular*=1.0-0.32*undercut;
+      reflectedLight.directDiffuse*=1.0-0.14*material.clearcoat;
       clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
     `);
 }

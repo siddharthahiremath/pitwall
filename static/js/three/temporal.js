@@ -3,6 +3,30 @@ import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { CopyShader } from "three/addons/shaders/CopyShader.js";
 import { ContactLight, resolveLight } from "./contact-light.js";
 
+// Centred, stratified offsets in source pixels. Adjacent frames cover
+// different quadrants, including on a stationary onboard camera.
+export const samples=Array.from({length:16},(_,i)=>{
+  const reverse=(i%2)*8+((i>>1)%2)*4+((i>>2)%2)*2+(i>>3);
+  return [(reverse-7.5)/16,((i*7)%16-7.5)/16];
+});
+
+// Four bilinear lobes and a centre tap approximate a separable cubic.
+// Use this only on accepted colour history, never on the signed depth.
+const reconstruction=`
+  vec3 cubicHistory(vec2 uv,vec2 size) {
+    vec2 f=fract(uv*size-0.5);
+    vec2 w0=-0.5*f*(1.0-f)*(1.0-f),w3=-0.5*f*f*(1.0-f);
+    vec2 w12=1.0-w0-w3;
+    vec2 w2=f*(0.5+f*(2.0-1.5*f));
+    vec2 c=uv+(w2/w12-f)/size;
+    vec2 a=uv-(1.0+f)/size, b=uv+(2.0-f)/size;
+    vec3 sum=texture2D(history,c).rgb*w12.x*w12.y;
+    sum+=w12.y*(texture2D(history,vec2(a.x,c.y)).rgb*w0.x+texture2D(history,vec2(b.x,c.y)).rgb*w3.x);
+    sum+=w12.x*(texture2D(history,vec2(c.x,a.y)).rgb*w0.y+texture2D(history,vec2(c.x,b.y)).rgb*w3.y);
+    return sum/(w12.x+w12.y-w12.x*w12.y);
+  }
+`;
+
 // Resolve in linear HDR before the lens and bloom passes. Store depth in
 // history alpha so a car revealing the track cannot leave a trail behind it.
 export class TemporalPass extends ShaderPass {
@@ -11,6 +35,7 @@ export class TemporalPass extends ShaderPass {
       uniforms: {
         tDiffuse: { value: null }, tDepth: { value: null }, history: { value: null },
         pixel: { value: new THREE.Vector2() }, valid: { value: false },
+        offsets:{value:new THREE.Vector4()},
         invVP: { value: null }, prevVP: { value: null }, rain: { value: 0 }, time: { value: 0 },
         eye: { value: new THREE.Vector3() },
         airLight: { value: new THREE.Color(0,0,0) },
@@ -24,6 +49,8 @@ export class TemporalPass extends ShaderPass {
         varying vec2 vUv;
         ${spray ? "uniform sampler2D spray;" : ""}
         uniform sampler2D tDiffuse, history, tDepth;
+        uniform vec4 offsets;
+        ${motion ? reconstruction : ""}
         uniform vec2 pixel;
         uniform mat4 invVP, prevVP;
         uniform vec3 eye;
@@ -34,27 +61,32 @@ export class TemporalPass extends ShaderPass {
         uniform float rain, time, cameraNear, cameraFar;
         float meters(float z) { return cameraNear * cameraFar / mix(cameraFar, cameraNear, z); }
         void main() {
-          float z = texture2D(tDepth, vUv).r;
+          // The new frame is jittered. History lives on a fixed pixel grid,
+          // even when the source changes resolution between these frames.
+          vec2 source=vUv-offsets.xy;
+          vec2 centre=(floor(source/pixel)+0.5)*pixel;
+          vec2 dist=(centre-source)/pixel;
+          float z = texture2D(tDepth, centre).r;
           float depth = meters(z);
-          vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
+          vec4 world = invVP * vec4(source * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
           world /= world.w;
-          vec4 surface = texture2D(tDiffuse, vUv);
+          vec4 surface = texture2D(tDiffuse, centre);
           vec3 c = surface.rgb;
           vec3 original = c, lo = c, hi = c, bounce = vec3(0.0);
           for (int i = 0; i < 4; i++) {
             vec2 dir = i < 2 ? vec2(i == 0 ? 1.0 : -1.0, 0.0) : vec2(0.0, i == 2 ? 1.0 : -1.0);
-            vec3 nearColor = texture2D(tDiffuse, vUv + dir * pixel).rgb;
+            vec3 nearColor = texture2D(tDiffuse, centre + dir * pixel).rgb;
             lo = min(lo, nearColor);
             hi = max(hi, nearColor);
             ${indirect ? "" : `// Lightweight fallback for devices without the indirect pass.
-            vec2 uv = vUv + dir * pixel * clamp(240.0 / depth, 3.0, 32.0);
+            vec2 uv = centre + dir * pixel * clamp(240.0 / depth, 3.0, 32.0);
             float dz = depth - meters(texture2D(tDepth, uv).r);
             float weight = smoothstep(0.01,0.18,dz) * (1.0 - smoothstep(0.4,1.8,dz));
             bounce += weight * clamp(texture2D(tDiffuse, uv).rgb - c, 0.0, 1.0);`}
           }
           ${indirect ? `
           if(z<1.0) {
-            vec3 transfer=contactAt(vUv,depth);
+            vec3 transfer=contactAt(centre,depth);
             vec3 albedo=clamp(c,0.0,0.68);
             c+=min(transfer,0.0)*albedo+max(transfer,0.0)*sqrt(albedo);
           }` : "c += bounce * 0.035 * sqrt(max(c, vec3(0.0)));"}
@@ -88,17 +120,22 @@ export class TemporalPass extends ShaderPass {
             c = mix(c, ${spray ? "vec3(0.17,0.19,0.22)" : "vec3(0.48,0.54,0.60)"}, 1.0 - exp(-mass * length(ray) * rain * 0.00023));
           }
           ${spray ? `
-          vec4 cloud = texture2D(spray, vUv);
+          vec4 cloud = texture2D(spray, source);
           float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
           c = c*(1.0-cloud.a) + cloud.rgb*(0.965+0.07*glint);` : ""}
           vec3 lighting = c - original;
           vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
-          vec2 uv = prior.xy / prior.w * 0.5 + 0.5;
+          vec2 uv = prior.xy / prior.w * 0.5 + 0.5 + offsets.zw;
+          float error2=dot(dist,dist);
+          // At a cut or a disocclusion fall back to the spatial estimate.
+          vec3 spatial=texture2D(tDiffuse,source).rgb+lighting;
+          float trust=0.0;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
             vec4 old = texture2D(history, uv);
             float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(abs(old.a) - prior.w) / prior.w);
-            float speed = length((uv - vUv) / pixel);
-            float blend=mix(0.78,0.24,smoothstep(1.0,20.0,speed));
+            vec2 size=vec2(textureSize(history,0));
+            float speed = length((uv - vUv)*size);
+            float blend=mix(0.79,0.25,smoothstep(1.0,20.0,speed));
             ${motion ? `
             if ((old.a<0.0) != vehiclePixel) matchDepth = 0.0;
             if (vehiclePixel) {
@@ -106,7 +143,7 @@ export class TemporalPass extends ShaderPass {
               // bilinear filtering. Reconstruct just the valid taps at a
               // discontinuity so an edge can accumulate across frames.
               if (matchDepth < 0.99) {
-                vec2 pos=uv/pixel-0.5, f=fract(pos);
+                vec2 pos=uv*size-0.5, f=fract(pos);
                 ivec2 base=ivec2(floor(pos)), limit=textureSize(history,0)-1;
                 vec3 sum=vec3(0.0);
                 float coverage=0.0;
@@ -122,10 +159,22 @@ export class TemporalPass extends ShaderPass {
                 old.rgb=sum/max(coverage,0.0001);
                 matchDepth=sqrt(coverage);
               }
-              blend=mix(0.82,0.48,smoothstep(1.0,20.0,speed));
+              else if(speed>0.04) old.rgb=cubicHistory(uv,size);
+              blend=mix(0.83,0.52,smoothstep(1.0,20.0,speed));
             }` : ""}
-            c = mix(c, clamp(old.rgb, lo + lighting, hi + lighting), matchDepth*blend);
+            trust=matchDepth*blend;
+            if (surface.a<0.0) {
+              float change=length(old.rgb-c);
+              trust*=1.0-smoothstep(0.35,1.25,change);
+            }
+            // Favour samples close to this display pixel. Clip old colour
+            // along a ray so that saturated wing edges keep their hue.
+            vec3 mid=0.5*(lo+hi)+lighting, box=0.5*(hi-lo)+0.0004;
+            vec3 delta=old.rgb-mid, outside=abs(delta)/box;
+            vec3 clipped=mid+delta/max(1.0,max(max(outside.x,outside.y),outside.z));
+            c=mix(c,clipped,trust*(1.0+0.22*error2));
           }
+          c=max(vec3(0.0),mix(c,spatial,smoothstep(0.015,0.36,error2)*(1.0-smoothstep(0.12,0.71,trust))));
           // Use the sign bit of history depth to carry the motion group
           // into the lens pass without a separate mask render target.
           gl_FragColor = vec4(c, ${motion ? "vehiclePixel ? -depth : depth" : "depth"});
@@ -137,6 +186,7 @@ export class TemporalPass extends ShaderPass {
     if (indirect) this.contact = new ContactLight(this.uniforms,motion);
     this.composer = composer;
     this.lens = lens;
+    lens.uniforms.offsets=this.uniforms.offsets;
     this.needsSwap = false;
     // Own exactly one extra target. The composer resizes its original two
     // targets, even when one of them is currently serving as history.
@@ -147,16 +197,17 @@ export class TemporalPass extends ShaderPass {
   setSize(w, h) {
     this.extra.setSize(w, h);
     this.lens.setSize(w, h);
+    this.uniforms.valid.value = false;
+    this.setSourceSize(w,h);
+  }
+  setSourceSize(w,h) {
     this.contact?.setSize(w,h);
     this.uniforms.pixel.value.set(1 / w, 1 / h);
-    this.uniforms.valid.value = false;
   }
   jitter(camera) {
-    const p = this.uniforms.pixel.value, i = this.frame++ % 4;
-    const dx=[-0.25, 0.75, -0.75, 0.25][i]*p.x;
-    const dy=[-0.75, -0.25, 0.25, 0.75][i]*p.y;
-    // The shutter must not turn the stochastic pixel offset into motion.
-    this.uniforms.jitterDelta?.value.set((dx-(this.dx??dx))*0.5,(dy-(this.dy??dy))*0.5);
+    const p = this.uniforms.pixel.value, sample=samples[this.frame++ % samples.length];
+    const dx=sample[0]*2*p.x, dy=sample[1]*2*p.y;
+    this.uniforms.offsets.value.set(dx*0.5,dy*0.5,(this.dx??dx)*0.5,(this.dy??dy)*0.5);
     this.dx=dx;
     this.dy=dy;
     camera.projectionMatrix.elements[8] += dx;
