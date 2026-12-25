@@ -31,8 +31,8 @@ export function decodeReplay(data) {
   });
 }
 
-export async function playPitReplay() {
-  const response = await fetch("/fixtures/pit-replay.json");
+export async function playPitReplay(director = false) {
+  const response = await fetch(director ? "/fixtures/director-replay.json" : "/fixtures/pit-replay.json");
   if (!response.ok) throw new Error("Pitwall replay unavailable");
   const data = await response.json();
   const frames = decodeReplay(data);

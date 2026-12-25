@@ -1,0 +1,46 @@
+"use strict";
+const assert=require("node:assert/strict");
+const test=require("node:test");
+const {checkFrame,options,cameraControl}=require("./capture.cjs");
+
+test("render-only control imports both original cameras and enforces a strict match",()=>{
+  const code=n=>"export function trackside(){\n  return "+n+";\n}\nexport function tvFraming(){\n  return "+n+";\n}";
+  assert.equal(cameraControl("current\n"+code(2),"old\n"+code(1)),"current\n"+code(1));
+  assert.throws(()=>cameraControl(code(2),"unrelated"));
+  const args=["--out=new","--control=old","data.json"];
+  assert.throws(()=>options(args));
+  assert.ok(options([...args,"--match=before"]).control);
+  assert.throws(()=>options([...args,"--match=before","--compare-lenses"]));
+});
+
+const shot={
+  index:20,mode:"auto",locked:null,choice:"tv",shot:"tv",driver:7,cars:22,time:2,speed:80,
+  target:[10,30],eye:[0,1.2,20],look:[0,0,0,1],fov:30,canvas:[960,540],scene:[960,540],
+};
+
+test("the TV comparison allows different optics only at the same surveyed site",()=>{
+  const tele={...shot,site:shot.eye,eye:[0,12,41],fov:6};
+  assert.throws(()=>checkFrame(tele,shot));
+  checkFrame(tele,shot,true);
+  assert.throws(()=>checkFrame({...tele,site:[1,1.2,20]},shot,true));
+  for(const changed of [{mode:"tv"},{locked:7},{driver:8},{choice:"heli"},{time:2.1},{index:21},
+    {target:[10.01,30]},{speed:81},{scene:[800,450]},{shot:"rear"},{cars:21}])
+    assert.throws(()=>checkFrame({...tele,...changed},shot,true));
+});
+
+test("a TV change cannot reposition a different camera",()=>{
+  for(const name of ["pitcam","tcam","rear","heli","pitwide","pitfront"]){
+    const a={...shot,shot:name,choice:name};
+    checkFrame(a,a,true);
+    for(const changed of [{fov:31},{eye:[0,1.201,20]},{look:[0,.001,0,1]}])
+      assert.throws(()=>checkFrame({...a,...changed},a,true));
+  }
+});
+
+test("capture records at 20 Hz with a one-second interval by default",()=>{
+  const args=["--out=/tmp/captures","clip.json"];
+  const {width,height,fps,every,seconds}=options(args);
+  assert.deepEqual([width,height,fps,every,seconds],[960,540,20,1,55]);
+  assert.throws(()=>options(["--camera=tv",...args]));
+  assert.throws(()=>options(["--every=0.37",...args]));
+});

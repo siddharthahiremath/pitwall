@@ -1,0 +1,125 @@
+"""Offline integrity checks. Run here using the benchmark virtual environment."""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import cv2
+import numpy as np
+
+import compare
+import train
+
+
+class Verification(unittest.TestCase):
+    def setUp(self):
+        self.index = json.loads((train.HERE / "manifest.json").read_text())
+
+    def test_manifest(self):
+        train.check_manifest(self.index)
+        for key, fields in (("photos", ("track", "race", "id", "by", "sha256")),
+                            ("clips", ("track", "seed", "race", "sha256"))):
+            for field in fields:
+                changed = copy.deepcopy(self.index)
+                first = changed[key][0]
+                other = next(x for x in changed[key] if x["split"] != first["split"])
+                other[field] = first[field]
+                with self.assertRaises(ValueError):
+                    train.check_manifest(changed)
+
+    def test_capture_integrity(self):
+        clip = next(x for x in self.index["clips"] if x["split"] == "train")
+        race = clip["race"]
+        seed = int.from_bytes(hashlib.sha256(race.encode()).digest()[:4], "little")
+        index = dict(clips=[clip], photos=[])
+        h = dict(track=clip["track"], race=race, chunk=clip["chunk"], trackId=f"gen-{clip['seed']}",
+                 replay=clip["sha256"], width=960, height=540, fps=20, every=1, seconds=55, seed=seed,
+                 epoch=1717232400000 + seed % 25200000)
+        rows = [dict(index=i, file=f"{i:05d}.png", mode="auto", locked=None, driver=8, cars=22,
+                     choice="tv", time=4+i/20, target=[3, 5], speed=70, eye=[0, 1, 2],
+                     canvas=[960, 540], scene=[960, 540], shot="tv" if i % 40 else "heli", sha256="a"*64)
+                for i in range(20, 1101, 20)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / race).mkdir()
+
+            def read(frames, shots="tv"):
+                (root / race / "frames.json").write_text(json.dumps(dict(manifest=h, frames=frames)))
+                return train.dataset(index, root, root, "dev", shots)
+
+            self.assertEqual(len(read(rows)), 28)
+            self.assertEqual(len(read(rows, "all")), 55)
+            changed = [{**rows[0], "sha256": "b"*64}]+rows[1:]
+            self.assertNotEqual(train.input_digest(read(rows)), train.input_digest(read(changed)))
+            signature = train.director_digest(read(rows))
+            self.assertEqual(signature, train.director_digest(read(changed)))
+            self.assertNotEqual(signature, train.director_digest(read([{**rows[0], "driver": 7}]+rows[1:])))
+            # A telephoto head still belongs to its surveyed station.
+            lens = {**rows[0], "site": rows[0]["eye"], "eye": [8, 10, 16]}
+            self.assertEqual(signature, train.director_digest(read([lens]+rows[1:])))
+            with self.assertRaises(ValueError):
+                read(rows[1:])
+            for change in [dict(locked=8), dict(mode="tv"), dict(driver=None), dict(scene=[640, 360]),
+                           dict(file="crop.png"), dict(cars=1), dict(index=41), dict(sha256="")]:
+                with self.assertRaises(ValueError):
+                    read(rows[:1]+[{**rows[1], **change}]+rows[2:])  # Check even non-TV shots.
+            h["epoch"] += 30000
+            with self.assertRaises(ValueError):
+                read(rows)
+
+    def test_whole_canvas(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "frame.png"
+            rgb = np.zeros((540, 960, 3), dtype=np.uint8)
+            rgb[:5, :5] = [92, 110, 17]
+            rgb[-5:, -5:] = [180, 117, 93]
+            self.assertTrue(cv2.imwrite(str(path), rgb[:, :, ::-1]))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            frame = train.Frame("f", "t", "train", 1, path, "tv", digest)
+            x = train.pixels(frame)
+            self.assertEqual(x.shape, (108, 192, 3))
+            np.testing.assert_array_equal(x[0, 0], rgb[0, 0])
+            np.testing.assert_array_equal(x[-1, -1], rgb[-1, -1])
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                train.pixels(frame)
+
+    def test_fit_is_balanced(self):
+        self.assertEqual(sum(p.numel() for p in train.network().parameters()), 6793)
+        y = np.repeat([0, 1], [5, 37])
+        indices = train.batches(y, np.random.default_rng(123), half=4)
+        self.assertEqual(set(indices.ravel()), set(range(len(y))))
+        self.assertTrue(np.all(y[indices].sum(axis=1) == 4))
+        self.assertEqual(train.metrics(y, np.zeros_like(y))["balanced_accuracy"], 0.5)
+        self.assertEqual(train.metrics(y, y-0.5)["auc"], 1.0)
+
+    def test_paired_comparison(self):
+        rows = [dict(key=str(i), sim=i//2, venue=str(i), split="dev", shot="tv" if i//2 else "photo",
+                     selection=[i] if i//2 else [], sha256="a"*64, logits=[i-1.5]) for i in range(4)]
+        run = dict(manifest_sha256="a", director_sha256="b", parameters=6793, width=192, scale=1,
+                   scenes="tv", epochs=28, counts={}, seeds=[{"seed": 7}], predictions=rows, split="dev")
+        other = copy.deepcopy(run)
+        other["predictions"][3]["sha256"] = "b"*64
+        self.assertEqual(compare.compare(run, other, 16)["metrics"]["auc"]["delta"]["mean"], 0)
+        for idx, change in [(0, {"sha256": "b"*64}), (3, {"selection": [4]}), (1, {"logits": []})]:
+            invalid = copy.deepcopy(other)
+            invalid["predictions"][idx].update(change)
+            with self.assertRaises(ValueError):
+                compare.compare(run, invalid, 16)
+
+    def test_circuits_resampled_together(self):
+        w = compare.circuit_weights(["a", "b", "a"], 300, np.random.default_rng(4))
+        np.testing.assert_array_equal(w[:, 0], w[:, 2])
+        np.testing.assert_allclose(w.sum(axis=1), 1)
+        y, scores = [0, 0, 0, 1, 1], np.array([[-1, -2, 0, 1, 0], [2, 3, -1, -1, 5]])
+        rows = [dict(sim=c, logits=scores[:, i].tolist()) for i, c in enumerate(y)]
+        # Uniform per-frame estimates agree with sklearn, including ties.
+        result = compare.estimates(rows, w, np.full((301, 2), 0.5))
+        for key in result:
+            self.assertAlmostEqual(result[key][0], np.mean([train.metrics(y, s)[key] for s in scores]))
+
+
+if __name__ == "__main__":
+    unittest.main()

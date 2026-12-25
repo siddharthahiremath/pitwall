@@ -1,0 +1,5 @@
+numpy==2.3.5
+opencv-python-headless==5.1.0.95
+requests==2.34.2
+scikit-learn==1.10.0
+torch==2.16.0
