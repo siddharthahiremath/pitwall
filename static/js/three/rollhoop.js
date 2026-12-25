@@ -7,11 +7,11 @@ import { bodyDesign, mirrorLift, mirrorOut } from "./bodywork.js";
 
 // Seat the pod just above the airbox. Both barrels and the optics
 // use the same datum, including over suspension travel.
-const pod = new THREE.Vector3(-0.532,1.082,0);
+const pod = new THREE.Vector3(-0.532,1.10,0);
 const lensOffset = 0.111;
 // The forward barrel occupies the left half of the transverse pod. Aim
 // it back towards the centreline about five metres beyond the airbox.
-const lensZ = reverse => reverse ? 0 : -0.107;
+const lensZ = reverse => reverse ? 0 : -0.07;
 const lensY = pod.y+0.011;
 const yAxis = new THREE.Vector3(0,1,0);
 
@@ -23,11 +23,11 @@ export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   eye.z=lensZ(reverse);
   // Frame the helmet crown and both mirrors at 16:9. Preserve most of
   // the horizontal field on a narrower screen, limiting edge stretch.
-  const halfAngle = (reverse ? 56 : 51.5) * Math.PI/360;
+  const halfAngle = (reverse ? 56 : 55.8) * Math.PI/360;
   const expand = Math.max(1,1.62/Math.max(0.6,aspect));
   const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
   return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -1.32 : -4.76,-4*eye.z), fov);
+    new THREE.Vector3(20*direction,reverse ? -1.32 : -3.82,-4*eye.z), fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering
@@ -105,6 +105,14 @@ function components(yellow,design) {
     for(const dx of [-0.062,0.062]) {
       part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,0.033*s);
     }
+    // The two castings of the halo meet on a split normal at each
+    // shoulder. Seat a tapered collar over the joint on the measured
+    // elliptical section. The inner ridge stops the seam catching sun.
+    const profile=[[0.032,-0.014],[0.037,-0.010],[0.038,-0.008],
+      [0.038,0.006],[0.039,0.007],[0.039,0.009],[0.037,0.011],[0.031,0.013]];
+    const collar=new THREE.LatheGeometry(profile.map(([r,y])=>new THREE.Vector2(r,y)),40);
+    collar.scale(0.85,1,1).rotateZ(Math.PI/2).rotateY(0.528*s);
+    part(collar,0x252730,0.397,0.885,0.082*s);
     // Mirror fairing, two bridges over the air gap and the trailing
     // adjusters on the glass. Vary the incidence with the sidepod.
     const mirror=(geo,tint,x,y,z)=>part(geo,tint,x,y+mirrorLift,z+s*mirrorOut);

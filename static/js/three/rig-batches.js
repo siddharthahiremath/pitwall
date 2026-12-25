@@ -7,6 +7,7 @@ import * as THREE from "three";
 const caches=[new WeakMap(),new WeakMap()];
 function surface(part,flat,hub) {
   if(part.hub)return [0,hub.roughness,hub.metalness,hub.color];
+  if(part.name.startsWith("HLM_"))return null;
   if(part.bucket)return [0,part.src.roughness,part.src.metalness];
   const wing=flat && part.name.startsWith("LIVW_");
   const name=wing ? part.name.slice(5) : part.name;

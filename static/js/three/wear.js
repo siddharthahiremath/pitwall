@@ -61,13 +61,18 @@ export function layer(material, name, apply) {
 // tangent. Both eyes of a camera facing forward see upright lettering.
 const haloTrim=`
   vec3 p=bodyPoint;
+  float arc=p.x-0.49*abs(p.z);
+  float arcPixel=clamp(fwidth(arc)*0.64,0.00015,0.028);
   if (p.x > -0.327 && p.x < 0.815 && p.y>0.692 && (p.x > -0.205 || abs(p.z)>0.249)) {
-    float arc=p.x-0.49*abs(p.z);
     float edge=abs(arc-0.305);
     float fade=smoothstep(0.69,0.731,p.y);
-    vec3 colour=mix(vec3(0.011,0.014,0.019),diffuseColor.rgb,0.041);
-    if(edge<0.021) colour=diffuseColor.rgb;
-    if(abs(edge-0.023)<0.003) colour=vec3(0.56);
+    // Keep the junction continuous. Projected body graphics otherwise
+    // cross the nose of the tube and leave slivers of unrelated paint.
+    vec3 colour=vec3(0.013,0.016,0.021);
+    float bandMask=1.0-smoothstep(0.018-arcPixel,0.018+arcPixel,edge);
+    float pin=1.0-smoothstep(0.0013-arcPixel,0.0013+arcPixel,abs(edge-0.022));
+    colour=mix(colour,cPri,bandMask);
+    colour=mix(colour,vec3(0.43),pin*min(1.0,0.0026/arcPixel));
     // Keep the upright and its two junctions in satin carbon.
     float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
     float angle=atan(-facing,pn.y);
@@ -78,14 +83,17 @@ const haloTrim=`
     float screw=length(vec2(band,(angle-0.85)*0.036));
     if(screw<0.006) colour=vec3(screw<0.003 ? 0.023 : 0.43);
     float u=sign(p.z)*(0.067-arc)*1280.0;
-    float v=sign(p.z)*(angle-0.97)*40.0;
+    float v=sign(p.z)*(angle-0.76)*47.0;
     if(abs(u)<255.0 && abs(v)<30.0) {
       vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+vec2(u,v);
       vec4 decal=texture2D(chassisPrint,mark/vec2(512.0,256.0));
-      colour=colour*(1.0-decal.a)+decal.rgb;
+      // Reduce the print at grazing angles where it foreshortens into
+      // a bright, broken line on the underside of the tube.
+      float facingEye=max(0.0,dot(normalize(vNormal),normalize(vViewPosition)));
+      colour=mix(colour,colour*(1.0-decal.a)+decal.rgb,smoothstep(0.12,0.52,facingEye));
     }
     diffuseColor.rgb=mix(diffuseColor.rgb,colour,fade);
-    carbon=max(carbon,0.76*fade);
+    carbon=mix(carbon,0.90,fade);
   }
 `;
 
@@ -166,9 +174,9 @@ export function bodySurface(shader, wear, print) {
     float thrown = min(1.0,0.77*floorDust+0.58*flank+0.61*exposed);
     float wash = vn(loc*vec2(3.8,33.0)+vn(loc*12.0)*0.51);
     float streaks = 0.58*vn(loc*vec2(5.6,92.0))+0.42*vn(loc*vec2(21.0,253.0));
-    float patina = 0.39+0.61*stint.x;
-    float grime = (0.036+0.27*floorDust+0.14*thrown)*(0.21+1.36*streaks)*patina;
-    float splats = max(flecks.r,fineMarks.r*0.71)*mix(0.53,1.61,thrown)*patina;
+    float patina = 0.09+0.91*stint.x;
+    float grime = (0.014+0.19*floorDust+0.085*thrown)*(0.21+1.36*streaks)*patina;
+    float splats = max(flecks.r,fineMarks.r*0.71)*mix(0.17,0.85,thrown)*patina;
     // A glancing contact leaves an asymmetric smear at wheel height,
     // with broken edges and exposed fibre. Use the race damage reading.
     float rubbed = abs(p.y-0.32-0.038*sin(p.x*7.0+stint.w*13.0));
@@ -176,7 +184,7 @@ export function bodySurface(shader, wear, print) {
       * (1.0-smoothstep(0.018,0.094,rubbed))*smoothstep(0.19,0.69,streaks)
       * smoothstep(0.28,0.48,vn(loc*vec2(1.33,6.0)));
     splats=max(splats,swipe*0.93);
-    float scrape = flecks.g*(0.14+floorDust*0.26+stint.y*0.92)+fineMarks.b*thrown*0.34;
+    float scrape = flecks.g*(0.035+floorDust*0.18+stint.y*0.92)+fineMarks.b*thrown*0.34;
     float dirt = clamp(grime+splats+0.11*thrown*wash*paintWet,0.0,0.94);
     vec3 deposit = mix(vec3(0.028,0.023,0.021),vec3(0.011,0.012,0.014),splats);
     diffuseColor.rgb = mix(diffuseColor.rgb,deposit,dirt);
@@ -190,14 +198,14 @@ export function bodySurface(shader, wear, print) {
     float film = paintWet*(1.0-smoothstep(0.001,0.009,footprint));
     float weave = sin(1050.0*(skin.x+skin.y))*sin(1050.0*(skin.x-skin.y));
     float thread = weave*carbon*(1.0-smoothstep(0.0014,0.0049,footprint));
-    diffuseColor.rgb *= 1.0+0.43*thread;
+    diffuseColor.rgb *= 1.0+0.16*thread;
     // A dry wrap has fine peel and follows the tool marks on the panel.
     // Under a water film these small normal variations are less apparent.
     float peel = (flecks.a-0.5)*0.000108+(fineMarks.a-0.5)*0.000067;
     float layup = vn(loc*vec2(7.1,12.6)+vec2(0.1*wash,0.05*streaks));
     float tool = (wash-0.5)*0.00039+(streaks-0.5)*0.00017+(layup-0.5)*0.00061;
     float relief = panelRelief+(bead*bead*0.00098+(streaks-0.5)*0.00026)*film
-      + ((peel+tool)*(1.0-0.4*paintWet)+0.0004*splats-0.00027*scrape+0.00007*thread)
+      + ((peel*0.36+tool*0.42)*(1.0-0.4*paintWet)+0.0002*splats-0.00016*scrape+0.000026*thread)
         *(1.0-smoothstep(0.005,0.022,footprint));
   `);
 }
@@ -241,7 +249,7 @@ export function detailPanel(mat, wear, wet, wing, print) {
         vec2 along = vec2(surfaceP.x+0.23*surfaceP.z,surfaceP.y+0.78*surfaceP.z)+stint.w;
         vec3 marks = texture2D(transfer,along*1.13).rgb;
         float proximity = 1.0-smoothstep(0.12,0.79,surfaceP.y);
-        float pickup = (0.36+0.64*stint.x)*(0.39+0.65*proximity);
+        float pickup = (0.085+0.79*stint.x)*(0.19+0.79*proximity);
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.016),pickup*min(0.94,marks.r+0.15));
         diffuseColor.rgb += (0.19*marks.g+0.09*marks.b)*pickup;
       `)

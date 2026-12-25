@@ -92,14 +92,39 @@ export class TemporalPass extends ShaderPass {
           float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
           c = c*(1.0-cloud.a) + cloud.rgb*(0.965+0.07*glint);` : ""}
           vec3 lighting = c - original;
-          vec4 prior = prevVP * ${motion ? "priorSurface(world, surface.a < 6.0)" : "world"};
+          vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
             vec4 old = texture2D(history, uv);
             float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(abs(old.a) - prior.w) / prior.w);
-            ${motion ? "if ((old.a<0.0) != vehiclePixel) matchDepth = 0.0;" : ""}
-            float motion = length((uv - vUv) / pixel);
-            c = mix(c, clamp(old.rgb, lo + lighting, hi + lighting), matchDepth * mix(0.78,0.24,smoothstep(1.0,20.0,motion)));
+            float speed = length((uv - vUv) / pixel);
+            float blend=mix(0.78,0.24,smoothstep(1.0,20.0,speed));
+            ${motion ? `
+            if ((old.a<0.0) != vehiclePixel) matchDepth = 0.0;
+            if (vehiclePixel) {
+              // The signed depths of a tyre and the sky cancel under
+              // bilinear filtering. Reconstruct just the valid taps at a
+              // discontinuity so an edge can accumulate across frames.
+              if (matchDepth < 0.99) {
+                vec2 pos=uv/pixel-0.5, f=fract(pos);
+                ivec2 base=ivec2(floor(pos)), limit=textureSize(history,0)-1;
+                vec3 sum=vec3(0.0);
+                float coverage=0.0;
+                for (int i=0;i<4;i++) {
+                  ivec2 offset=ivec2(i%2,i/2);
+                  vec4 tap=texelFetch(history,clamp(base+offset,ivec2(0),limit),0);
+                  vec2 w=mix(1.0-f,f,vec2(offset));
+                  float diff=abs(tap.a+prior.w)/prior.w;
+                  float weight=w.x*w.y*(1.0-smoothstep(0.005,0.025,diff));
+                  sum+=weight*tap.rgb;
+                  coverage+=weight;
+                }
+                old.rgb=sum/max(coverage,0.0001);
+                matchDepth=sqrt(coverage);
+              }
+              blend=mix(0.82,0.48,smoothstep(1.0,20.0,speed));
+            }` : ""}
+            c = mix(c, clamp(old.rgb, lo + lighting, hi + lighting), matchDepth*blend);
           }
           // Use the sign bit of history depth to carry the motion group
           // into the lens pass without a separate mask render target.
@@ -128,8 +153,14 @@ export class TemporalPass extends ShaderPass {
   }
   jitter(camera) {
     const p = this.uniforms.pixel.value, i = this.frame++ % 4;
-    camera.projectionMatrix.elements[8] += [-0.25, 0.75, -0.75, 0.25][i] * p.x;
-    camera.projectionMatrix.elements[9] += [-0.75, -0.25, 0.25, 0.75][i] * p.y;
+    const dx=[-0.25, 0.75, -0.75, 0.25][i]*p.x;
+    const dy=[-0.75, -0.25, 0.25, 0.75][i]*p.y;
+    // The shutter must not turn the stochastic pixel offset into motion.
+    this.uniforms.jitterDelta?.value.set((dx-(this.dx??dx))*0.5,(dy-(this.dy??dy))*0.5);
+    this.dx=dx;
+    this.dy=dy;
+    camera.projectionMatrix.elements[8] += dx;
+    camera.projectionMatrix.elements[9] += dy;
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     this.contact?.prepare(camera,this.frame);
     this.uniforms.eye.value.copy(camera.position);

@@ -147,11 +147,12 @@ export function raceTrim(car) {
 
 // One print sheet per rig. The two strips at the top wrap around the
 // halo and DRS flap. The bottom holds the driver's helmet and safety marks.
-function chassisPrint(car) {
+function chassisPrint(car,scale) {
   const canvas=document.createElement("canvas");
-  canvas.width=512;
-  canvas.height=256;
+  canvas.width=512*scale;
+  canvas.height=256*scale;
   const ctx=canvas.getContext("2d");
+  ctx.scale(scale,scale);
   const team=String(car.owner || car.name || "NOVA").split("#")[0].toUpperCase().slice(0,15);
   ctx.textAlign="center";
   ctx.textBaseline="middle";
@@ -161,8 +162,8 @@ function chassisPrint(car) {
   for (const [y,text] of [[32,"PITWALL"],[96,team]]) {
     ctx.save();
     ctx.translate(256,y);
-    ctx.font='italic 900 52px Arial, sans-serif';
-    ctx.scale(Math.min(1.65,358/ctx.measureText(text).width),1);
+    ctx.font='italic 900 43px Arial, sans-serif';
+    ctx.scale(Math.min(1.45,320/ctx.measureText(text).width),1);
     ctx.strokeText(text,0,2);
     ctx.fillStyle="#f0f0eb";
     ctx.fillText(text,0,2);
@@ -241,8 +242,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
       metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
-      roughnessFactor = clamp(roughnessFactor+0.238-0.072*carbon+0.17*dirt
-        -0.13*paintWet+0.165*(streaks-0.5)+0.13*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
+      roughnessFactor = clamp(roughnessFactor+0.13-0.048*carbon+0.17*dirt
+        -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
     `)
     .replace("#include <lights_fragment_begin>", `
@@ -250,12 +251,12 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       vec3 du = cross(dyP,clearcoatNormal), dv = cross(clearcoatNormal,dxP);
       float jac = dot(dxP,du);
       vec3 slope = sign(jac)*(dFdx(relief)*du+dFdy(relief)*dv)/max(abs(jac),1e-10);
-      slope=clamp(slope,vec3(-0.26),vec3(0.26));
+      slope=clamp(slope,vec3(-0.13),vec3(0.13));
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
-      material.clearcoatRoughness = clamp(0.166-0.065*carbon+0.11*streaks+0.25*dirt+0.113*layup
+      material.clearcoatRoughness = clamp(0.158+0.018*carbon+0.042*streaks+0.25*dirt+0.056*layup
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.21+0.31*carbon+0.13*layup+0.28*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
+      material.clearcoat = (0.44-0.12*carbon+0.052*layup+0.28*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -519,7 +520,7 @@ const unlitPanels = {
   bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
 };
 
-export function detailRig(m, car, wet, noise, lights, hyper, time) {
+export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1) {
   const mats = m.mats;
   const design=bodyDesign(car);
   m.shape=lights ? (geo,name,lod)=>aeroSurface(geo,name,design,lod) : geo=>bodyGeometry(geo,design);
@@ -540,7 +541,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   m.tread = {value:0};
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
-  m.print=chassisPrint(car);
+  m.print=chassisPrint(car,printScale);
   m.probe=lights ? lightProbe() : null;
   layer(mats.livery,"satin",shader=>{
     if (!hyper) {

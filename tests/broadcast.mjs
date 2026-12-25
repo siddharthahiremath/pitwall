@@ -489,6 +489,26 @@ assert.deepEqual(poses.uniforms.carThen.value.map(p=>p.x),[90,112,110,111]);
 poses.update([],car);
 assert.equal(poses.uniforms.carNow.value[0].x,91);
 assert.equal(poses.uniforms.carNow.value[1].x,1e6);
+// Even a few millimetres of heave can move a close instrument several
+// pixels. Confirm the previous position includes bank, pitch and heave.
+{
+  const before=new Matrix4().makeRotationX(0.044).setPosition(91,0.025,-20);
+  const after=new Matrix4().makeRotationZ(-0.032).setPosition(93,-0.018,-20.1);
+  const visor=new Vector3(0.5,0.8,0.19);
+  poses.follow(before,true);
+  assert.equal(poses.uniforms.trackBody.value,false);
+  poses.follow(after,false);
+  assert.equal(poses.uniforms.trackBody.value,true);
+  const prior=visor.clone().applyMatrix4(after).applyMatrix4(poses.uniforms.bodyDelta.value);
+  assert.ok(prior.distanceTo(visor.clone().applyMatrix4(before))<1e-8);
+  poses.follow(new Matrix4().makeTranslation(-63,0,-20),false);
+  assert.equal(poses.uniforms.trackBody.value,false,"ignore a replay rewind on the same camera");
+  poses.follow(before,true);
+  assert.equal(poses.uniforms.trackBody.value,false,"cut resets subject history");
+  poses.follow(null,false);
+  poses.follow(after,false);
+  assert.equal(poses.uniforms.trackBody.value,false,"missing pose invalidates the next delta");
+}
 
 const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
 const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
@@ -637,7 +657,7 @@ const front=onCar(chassis,0,false,new Vector3(),up);
 const back=onCar(chassis,0,true,new Vector3(),up);
 assert.ok(mount.geometry.boundingBox.containsPoint(front.want));
 assert.ok(mount.geometry.boundingBox.containsPoint(back.want));
-assert.ok(front.want.y>1.04 && front.want.y<1.11,"short T-cam above the airbox");
+assert.ok(front.want.y>1.1 && front.want.y<1.125,"short T-cam above the airbox");
 assert.equal(front.want.y,back.want.y);
 assert.ok(mount.geometry.boundingBox.max.y<1.16);
 const cap=mount.geometry.attributes.color;
@@ -645,10 +665,10 @@ assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
   cap.getX(i)>0.6 && cap.getY(i)>0.6 && cap.getZ(i)<0.1),"retain car one’s yellow identifier");
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
-assert.ok(front.fov>51 && front.fov<54);
+assert.ok(front.fov>55 && front.fov<57);
 const horizon=0.5+(front.target.y-front.want.y)/(40*Math.tan(front.fov*Math.PI/360));
-assert.ok(horizon>0.22 && horizon<0.26,"a level straight sits in the top quarter of the onboard frame");
-assert.ok(front.want.z<=-0.09 && Math.abs(back.want.z)<1e-6);
+assert.ok(horizon>0.30 && horizon<0.34,"a level straight sits on the upper third of the onboard frame");
+assert.ok(front.want.z<=-0.06 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
 assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);
 const narrow=onCar(chassis,0,false,new Vector3(),up,0.54);

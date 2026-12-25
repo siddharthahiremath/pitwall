@@ -69,6 +69,8 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 
 Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
 
+Open `/?fixtures&phase=race&camera=cockpit&light=day` to start a sample race onboard in daylight. Use `camera=tcam` or `camera=tv` for the same circuit from the other cameras. Low graphics streams the full steering wheel and cockpit on demand for onboard views. Medium and High also show live mirrors.
+
 Broadcast follows a 24-hour day synchronized to the server clock, with noon at 12 UTC. Clouds, shadows and floodlights follow the sun. Add `?cycle=fast` to preview a full day in 20 minutes. The live feed supplies rain and surface wetness in both modes.
 
 Grades, banking and wheel travel are visual effects. The viewer estimates tyre slip from the car’s motion and controls, and tracks rubber and displaced water from traffic seen since you joined. The dashboard, driver card and engine use the same estimated gear and RPM when the 3D car is in view. Race physics, timing and bot inputs stay on the server.

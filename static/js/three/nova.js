@@ -118,7 +118,11 @@ function mergePlain(list, keepRe, isBody, coarse) {
     if (PAINT.raceDetail && it.name==="DRV_Glove" && !coarse) { keep.push(it); continue; }
     if (PAINT.raceDetail && it.name === "F1_Rubber" && !isBody) { keep.push(it); continue; }
     if ((keepRe.test(it.name) && (isBody || it.name !== "F1_Interior")) || !m || !m.color) { keep.push(it); continue; }
-    const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48, key = `${metal}|${rough}`;
+    const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48;
+    // Keep the visor rim and balaclava out of the body batches. The
+    // onboard camera sits inside them, and the entire helmet turns.
+    const helmet=it.name.startsWith("HLM_") || it.name==="DRV_Balaclava";
+    const key = `${metal}|${rough}|${helmet}`;
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", it.geo.getAttribute("position")); g.setAttribute("normal", it.geo.getAttribute("normal"));
     if (it.geo.attributes.skyAccess) g.setAttribute("skyAccess", it.geo.attributes.skyAccess);
@@ -126,13 +130,13 @@ function mergePlain(list, keepRe, isBody, coarse) {
     const n = g.getAttribute("position").count, col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = m.color.r; col[i * 3 + 1] = m.color.g; col[i * 3 + 2] = m.color.b; }
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    (groups.get(key) || groups.set(key, { metal, rough, geos: [] }).get(key)).geos.push(g.index ? g : g);
+    (groups.get(key) || groups.set(key, { metal, rough, helmet, geos: [] }).get(key)).geos.push(g);
   }
-  for (const { metal, rough, geos } of groups.values()) {
+  for (const { metal, rough, helmet, geos } of groups.values()) {
     const all = geos.every((g) => g.index) ? geos : geos.map((g) => (g.index ? g.toNonIndexed() : g));
     const geo = mergeGeometries(all, false); geo.computeBoundingSphere();
     const mat = bucketMat(metal, rough);
-    keep.push({ geo, name: mat.name, src: mat, bucket: true });
+    keep.push({ geo, name: helmet ? "HLM_"+mat.name : mat.name, src: mat, bucket: true });
   }
   return keep;
 }
@@ -153,14 +157,19 @@ export function loadNova(onReady, best = 0, visibility = null) {
   proto = { lods: [null, null, null] };
   loadMask();
   const L = loader();
-  for (let i = 2; i >= best; i--) {
+  function request(i) {
     L.load(`/assets/car_nova_${LODS[i]}.glb`, async (g) => {
       const baked = visibility && await visibility;
       proto.lods[i] = collect(g, `L${i}_`, i, baked);
-      onReady(i);
+      if (i>=best) onReady(i);
     },
       undefined, (e) => console.warn("NOVA lod", i, "failed to load", e));
   }
+  for (let i=2; i>=best; i--) request(i);
+  // On Low, stream the close-up once, only if the viewer needs it.
+  // Attach it lazily to the subject instead of building 22 full rigs.
+  proto.best=best;
+  if (best>0) proto.requestClose=()=>request(0);
 }
 export const novaReady = () => !!(proto && proto.lods.some(Boolean));
 
@@ -310,7 +319,7 @@ export function buildNova(m, color, liv, detailRig) {
   m.lodMeshes = [[], [], []]; m.lod = -1;
   m.discMat = M.disc; m.brake = { material: M.rain };
   detailRig?.(m); // apply material hooks before the visibility wrapper, including for already loaded levels
-  for (let i = 0; i < 3; i++) addLod(m, i);
+  for (let i = proto.best; i < 3; i++) addLod(m, i);
   m.dirty = false;
 }
 function addLod(m, i) {
@@ -345,9 +354,14 @@ function addLod(m, i) {
 /** A newly arrived LOD level: give it to every built car. */
 export function novaLodArrived(cars, i) { for (const m of cars) if (m.lodMeshes) addLod(m, i); }
 
-/** Choose the level of detail from k = metres of world per half screen height at the car (best: 1 on phones). */
+/** Choose the level of detail from k = metres of world per half screen height at the car. */
 export function novaLod(m, k, forceHi, hideHelmet = false, best = 0) {
   let want = Math.max(best, forceHi ? 0 : k < (m.lod === 0 ? 7.5 : 6) ? 0 : k < (m.lod === 1 ? 46 : 40) ? 1 : 2);
+  if (want===0 && !m.lodMeshes[0].length) {
+    proto.requestClose?.();
+    proto.requestClose=null;
+    addLod(m,0);
+  }
   // fall back to whatever has streamed in
   const have = (i) => m.lodMeshes[i].length > 0;
   if (!have(want)) want = [0, 1, 2].sort((a, b) => Math.abs(a - want) - Math.abs(b - want)).find(have) ?? -1;

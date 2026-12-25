@@ -4,47 +4,72 @@ import * as THREE from "three";
 import { mirrorLift, mirrorOut } from "./bodywork.js";
 import { gearbox, RPM_MAX } from "../sound/model.js";
 
+// Bake the glyphs just once. Changing a readout only updates uniforms, even
+// when the entire grid is visible. Mipmaps filter the type on oblique shots.
+let glyphs;
+function lcdType() {
+  const c=document.createElement("canvas");
+  c.width=1024;
+  c.height=256;
+  const ctx=c.getContext("2d");
+  ctx.fillStyle="white";
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.font="900 163px Arial, sans-serif";
+  for(let i=0;i<10;i++) ctx.fillText(i,50+i*100,84,88);
+  ctx.font="bold 72px Arial, sans-serif";
+  ctx.fillText("DRS",128,211);
+  ctx.fillText("KM/H",384,211);
+  return new THREE.CanvasTexture(c);
+}
+
 function display(gauges,pedals) {
   const panel=new THREE.MeshBasicMaterial({color:0x10181e});
   panel.onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,{gauges,pedals});
+    Object.assign(shader.uniforms,{gauges,pedals,lcdAtlas:{value:glyphs??=lcdType()}});
     shader.vertexShader="varying vec2 dial;\n"+shader.vertexShader
       .replace("#include <begin_vertex>",`#include <begin_vertex>
-        dial=vec2(0.5+position.z/0.096,(position.y-0.0048)/0.0533);`);
+        dial=vec2(0.5+position.z/0.096,(position.y-0.0048)/0.05265);`);
     shader.fragmentShader=`
       varying vec2 dial;
       uniform vec4 gauges;
       uniform vec2 pedals;
-      // Seven segments ordered clockwise from the top, then the crossbar.
-      float digit(vec2 p,float number,float edge) {
-        float i=mod(floor(number),10.0);
-        float code=i<1.0?63.0:i<2.0?6.0:i<3.0?91.0:i<4.0?79.0:i<5.0?102.0:
-          i<6.0?109.0:i<7.0?125.0:i<8.0?7.0:i<9.0?127.0:111.0;
-        float idx=p.y>0.0 ? (p.x>0.0?1.0:5.0) : (p.x>0.0?2.0:4.0);
-        float vertical=mod(floor(code/exp2(idx)),2.0);
-        float horizontal=mod(floor(code/exp2(p.y>0.5?0.0:p.y< -0.5?3.0:6.0)),2.0);
-        vec2 v=abs(abs(p)-0.5);
-        vec2 h=vec2(abs(p.x),abs(abs(abs(p.y)-0.5)-0.5));
-        float d=min(max(v.x,v.y-0.3)+1.0-vertical,max(h.x-0.3,h.y)+1.0-horizontal);
-        return 1.0-smoothstep(0.116-edge,0.116+edge,d);
+      uniform sampler2D lcdAtlas;
+      float ink(vec2 p,vec2 cell,vec2 size) {
+        vec2 uv=(cell+clamp(p,0.0,1.0)*size)/vec2(1024,256);
+        vec2 local=p*size/vec2(1024,256);
+        float a=textureGrad(lcdAtlas,uv,dFdx(local),dFdy(local)).a;
+        return a*step(max(abs(p.x-0.5),abs(p.y-0.5)),0.5);
+      }
+      float digit(vec2 p,float n) {
+        return ink(p,vec2(100.0*mod(floor(n),10.0),96),vec2(100,160));
       }
     `+shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
-        float aa=clamp(fwidth(dial.x)*5.0,0.04,0.48);
-        vec2 p=(dial-vec2(0.23,0.53))*vec2(4.8,3.5);
-        float gear=digit(p,gauges.y,aa);
-        vec2 q=(dial-vec2(0.708,0.603))*vec2(9.65,5.65);
-        float speed=digit(q+vec2(1.52,0),gauges.x/100.0,aa*1.7)
-          +digit(q,gauges.x/10.0,aa*1.7)+digit(q-vec2(1.52,0),gauges.x,aa*1.7);
-        vec3 lcd=vec3(0.01,0.018,0.025);
-        if(abs(dial.x-0.445)<0.01) lcd=vec3(0.38,0.51,0.56);
-        if(dial.y>0.875) lcd=dial.x<gauges.z?vec3(1.45,0.87,0.02):vec3(0.07);
-        if(dial.y<0.14) lcd=gauges.w>0.5?vec3(0.05,1.4,0.34):vec3(0.04,0.1,0.22);
-        if(dial.x>0.486 && dial.x<0.953 && dial.y>0.2 && dial.y<0.333) {
-          float x=(dial.x-0.486)*2.14;
-          lcd=dial.y>0.266 ? (x<pedals.x?vec3(0.09,1.56,0.3):vec3(0.064))
-            : (x<pedals.y?vec3(1.72,0.034,0.01):vec3(0.062));
+        vec2 px=max(fwidth(dial),vec2(0.0001));
+        vec2 p=(dial-vec2(0.02,0.17))/vec2(0.31,0.79);
+        vec2 q=(dial-vec2(0.39,0.38))/vec2(0.19,0.56);
+        float speed=digit(q,gauges.x/100.0)*step(100.0,gauges.x)
+          +digit(q-vec2(1,0),gauges.x/10.0)*step(10.0,gauges.x)
+          +digit(q-vec2(2,0),gauges.x);
+        float drs=ink((dial-vec2(0.02,0.01))/vec2(0.31,0.18),vec2(0),vec2(256,96));
+        float units=ink((dial-vec2(0.57,0.235))/vec2(0.24,0.155),vec2(256,0),vec2(256,96));
+        float split=smoothstep(0.35-px.x,0.35+px.x,dial.x);
+        vec3 lcd=mix(vec3(0.019,0.038,0.063),vec3(0.002,0.006,0.011),split);
+        lcd+=digit(p,gauges.y)*vec3(2.15,1.58,0.43)+speed*vec3(1.55,1.85,2.0);
+        lcd+=units*vec3(0.48,0.68,0.8);
+        if(dial.x<0.35 && dial.y<0.19) {
+          lcd=mix(vec3(0.008,0.014,0.022)+drs*vec3(0.22,0.32,0.4),
+                  vec3(0.04,1.65,0.38)*(1.0-drs),gauges.w);
         }
-        diffuseColor.rgb=lcd+gear*vec3(2.7,2.72,2.6)+speed*vec3(0.87,1.84,2.2);`);
+        if(dial.x>0.39 && dial.x<0.96 && dial.y<0.22 && dial.y>0.038) {
+          float x=(dial.x-0.39)/0.57;
+          float v=dial.y>0.13?pedals.x:pedals.y;
+          vec3 hue=dial.y>0.13?vec3(0.04,1.65,0.3):vec3(1.9,0.044,0.012);
+          lcd=mix(hue,vec3(0.038,0.06,0.078),smoothstep(v-px.x,v+px.x,x));
+          lcd*=smoothstep(0.0,0.022+px.y,abs(dial.y-0.13));
+        }
+        if(dial.y>0.95) lcd=dial.x<gauges.z?vec3(0.08,0.66,1.1):vec3(0.04);
+        diffuseColor.rgb=lcd+vec3(0.016,0.019,0.023)*pow(max(dial.y,0.0),4.0);`);
   };
   return panel;
 }
@@ -57,11 +82,108 @@ function shiftLights(gauges) {
       .replace("#include <begin_vertex>","#include <begin_vertex>\nled=position.zy;");
     shader.fragmentShader="uniform vec4 gauges; varying vec2 led;\n"+shader.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
-        vec3 hue=led.x< -0.022?vec3(0.04,0.91,0.16):led.x>0.022?vec3(0.076,0.24,1.0):vec3(1.0,0.042,0.004);
-        float lit=step(0.74+0.254*(led.x+0.067)/0.134,gauges.z);
-        diffuseColor.rgb=led.y>0.05?hue*(0.07+5.4*lit):vec3(0.68,0.013,0.01);`);
+        float lamp=floor(led.x/0.009+0.5);
+        vec3 hue=lamp< -2.0?vec3(0.04,0.91,0.16):lamp>2.0?vec3(0.076,0.24,1.0):vec3(1.0,0.042,0.004);
+        float lit=step(0.74+0.254*(lamp+7.0)/14.0,gauges.z);
+        vec2 lens=vec2(led.x-0.009*lamp,led.y-0.0657)/0.003;
+        float core=1.0-smoothstep(0.22,1.2,length(lens));
+        vec3 diode=hue*(0.05+lit*(1.1+core*3.5))+lit*core*core*0.55;
+        diffuseColor.rgb=led.y>0.05?diode:vec3(0.68,0.013,0.01);`);
   };
   return lights;
+}
+
+// Millimetres on the NOVA steering column, y up. The existing switches
+// stand proud of the carbon face by 5.5 and 10.5 mm. Batch their printed
+// caps with the faceplate so the whole assembly costs one extra draw.
+let fascia;
+function wheelPrint() {
+  const c=document.createElement("canvas");
+  c.width=1024;
+  c.height=512;
+  const ctx=c.getContext("2d"),xyz=[],uv=[];
+  ctx.translate(512,280);
+  ctx.scale(4,4);
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  function vertex(x,y,d) {
+    xyz.push((0.34202*y-0.93969*d)*0.001,(0.93969*y+0.34202*d)*0.001,x*0.001);
+    uv.push((128+x)/256,(58+y)/128);
+  }
+  function cap(x,y,r,d) {
+    for(let i=0;i<24;i++) {
+      const a=i*Math.PI/12,b=(i+1)*Math.PI/12;
+      vertex(x,y,d);
+      vertex(x+r*Math.cos(a),y+r*Math.sin(a),d);
+      vertex(x+r*Math.cos(b),y+r*Math.sin(b),d);
+    }
+  }
+  function disk(x,y,r,color) {
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.arc(x,-y,r,0,Math.PI*2);
+    ctx.fill();
+  }
+  function label(x,y,text,size,color="#eef6ff") {
+    ctx.font=`bold ${size}px Arial, sans-serif`;
+    ctx.fillStyle=color;
+    ctx.fillText(text,x,-y);
+  }
+  // Carbon weave and the two lips around the glass.
+  ctx.fillStyle="#1c2026";
+  ctx.fillRect(-128,-70,256,128);
+  for(let i=-32;i<32;i++) for(let j=-17;j<15;j++) {
+    ctx.fillStyle=(i+j)%2?"#272b31":"#16191c";
+    ctx.fillRect(i*4,j*4,3.6,3.6);
+  }
+  for(const [w,color] of [[53,"#555c62"],[52,"#080a0f"],[50,"#293038"]]) {
+    ctx.fillStyle=color;
+    ctx.fillRect(-w,-54-(w-48)*0.6,2*w,56+(w-48)*1.2);
+  }
+  for(const [x,y] of [[-99,-43],[99,-43],[99,67],[-99,-43],[99,67],[-99,67]]) vertex(x,y,19.29);
+  const colors=["#2fa6ff","#f1f4fd","#fa4b31","#438aff","#5fdeaa","#ffc52a","#f1f4fd","#ffc52a"];
+  for(const [i,name] of ["RAD","N","PIT","−","DRS","OT","OK","+"].entries()) {
+    const k=i%4,x=(i<4?-1:1)*(k===3?85:75),y=[46,19,-8,-31][k];
+    disk(x,y,10.5,"#747d86");
+    disk(x,y,9.6,"#06090c");
+    disk(x,y,6.7,colors[i]);
+    label(x,y-0.3,name,name.length>2?4.8:6,"#06090c");
+    cap(x,y,6.6,24.84);
+  }
+  for(const [i,x] of [-50,-17,17,50].entries()) {
+    const y=-21,accent=["#6cb6ff","#f55e47","#fbbc37","#5edbbc"][i];
+    disk(x,y,16,"#06090c");
+    for(let j=0;j<16;j++) {
+      const a=Math.PI*j/8;
+      disk(x+14*Math.cos(a),y+14*Math.sin(a),1,j%4?"#9ca2aa":accent);
+    }
+    disk(x,y,11.7,accent);
+    disk(x,y,10,"#0d1116");
+    const a=[-0.54,0.4,0,1.15][i];
+    ctx.save();
+    ctx.translate(x,-y);
+    ctx.rotate(a);
+    ctx.fillStyle="#505763";
+    ctx.fillRect(-3,-9,6,18);
+    ctx.fillStyle="white";
+    ctx.fillRect(-1.4,-11,2.8,9);
+    ctx.restore();
+    cap(x,y,11.6,29.86);
+  }
+  for(const side of [-1,1]) for(const y of [48,5]) {
+    disk(side*59,y,3.2,"#040508");
+    disk(side*59,y,2.6,"#a7b0ba");
+    disk(side*59,y,1.4,"#141719");
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
+  geo.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  geo.computeVertexNormals();
+  const map=new THREE.CanvasTexture(c);
+  map.colorSpace=THREE.SRGBColorSpace;
+  return new THREE.Mesh(geo,new THREE.MeshStandardMaterial({
+    map,roughness:0.56,emissive:0xffffff,emissiveMap:map,emissiveIntensity:0.34,
+  }));
 }
 
 function fabric(material,sw,glove) {
@@ -82,18 +204,38 @@ function fabric(material,sw,glove) {
         transformed=mix(transformed,wheelOrigin+steer(position-wheelOrigin),influence);`);
     shader.fragmentShader="varying vec3 cloth;\n"+shader.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
-        float cuff=abs(cloth.x-${glove?"0.354":"0.31"});
-        float ridge=0.55+0.45*sin(213.0*cloth.x+53.0*cloth.z+7.0*sin(50.0*cloth.y));
-        diffuseColor.rgb*=0.79+0.23*ridge;
-        float seam=abs(cuff-0.011);
-        if(seam<0.0025 && cloth.y>0.44) diffuseColor.rgb=vec3(0.67,0.65,0.6);
-        ${glove ? "if(abs(cloth.z)>0.15) diffuseColor.rgb+=vec3(0.044,0.038,0.034)*(1.0-ridge);" : ""}`);
+        float edge=max(0.00025,0.5*length(fwidth(cloth)));
+        float fold=cloth.x+0.19*cloth.y+0.008*sin(105.0*cloth.y+32.0*abs(cloth.z));
+        float crease=sin(183.0*fold+2.5*sin(cloth.z*54.0)+3.0*sin(39.0*cloth.x));
+        float weave=sin(1600.0*cloth.x)*cos(1600.0*(cloth.y+abs(cloth.z)));
+        diffuseColor.rgb*=0.93+0.046*crease+0.13*weave*(1.0-smoothstep(0.0004,0.0016,edge));
+        ${glove ? `
+          float knuckle=cloth.y-0.61+0.32*(0.155-abs(cloth.z));
+          float welt=abs(abs(knuckle)-0.014);
+          float pad=1.0-smoothstep(0.013-edge,0.013+edge,abs(knuckle));
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.074,0.08,0.094),pad*0.76);
+          diffuseColor.rgb+=vec3(0.37)*(1.0-smoothstep(0.0011-edge,0.0011+edge,welt));
+          float stitch=0.55+0.45*sin(1100.0*(cloth.x+abs(cloth.z)));
+          diffuseColor.rgb+=vec3(0.19)*stitch*(1.0-smoothstep(0.0005,0.0012+edge,abs(welt-0.003)));
+          float ribs=sin(565.0*(cloth.y+0.4*cloth.x));
+          diffuseColor.rgb*=1.0+0.24*ribs*smoothstep(0.612,0.637,cloth.y);
+        ` : `
+          // The footwell is recessed behind the instrument binnacle.
+          float light=smoothstep(0.27,0.52,cloth.y);
+          diffuseColor.rgb*=0.19+0.81*light;
+          float cuff=abs(cloth.x-0.31+0.15*(cloth.y-0.55));
+          if(cloth.y>0.44) {
+            diffuseColor.rgb*=mix(0.18,1.0,smoothstep(0.008-edge,0.008+edge,cuff));
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.74),1.0-smoothstep(0.0017-edge,0.0017+edge,abs(cuff-0.011)));
+          }
+        `}`);
   };
   // The variants use different bind weights and stitching.
   material.customProgramCacheKey=()=>glove?"driver-glove":"driver-suit";
 }
 
 export function instruments(m) {
+  m.fascia=null;
   m.mirrorFeed={image:{value:null},ready:{value:false}};
   m.mats.mirrors=glass(m.mirrorFeed);
   m.gauges={value:new THREE.Vector4()};
@@ -106,6 +248,12 @@ export function instruments(m) {
 }
 
 export function updateDashboard(m,car) {
+  if(m.lod===0 && !m.fascia) {
+    fascia??=wheelPrint();
+    m.fascia=fascia.clone();
+    m.sw.add(m.fascia);
+  }
+  if(m.fascia) m.fascia.visible=m.lod===0;
   const speed=Math.max(0,car.v||0);
   const {gear,rpm}=car.transmission ?? gearbox(speed,m.gear);
   m.gear=gear;
@@ -138,8 +286,8 @@ function glass(feed) {
   return mirror;
 }
 
-export function mirrors() {
-  const width=240,height=100;
+export function mirrors(balanced=false) {
+  const width=balanced ? 168 : 240, height=balanced ? 70 : 100;
   const atlas=new THREE.WebGLRenderTarget(width*2,height,{type:THREE.HalfFloatType});
   const camera=new THREE.PerspectiveCamera(22,width/height,0.06,166);
   const aim=new THREE.Vector3();
@@ -151,8 +299,9 @@ export function mirrors() {
   return function render(renderer,scene,model,time,grass,reflection) {
     const feed=model?.mirrorFeed;
     const dt=time-last;
-    const both=bound!==feed || dt>0.024;
-    if(feed && !both && time-Math.min(left,right)<1/36 && dt<1/68) return;
+    const both=bound!==feed || dt>(balanced ? 0.085 : 0.024);
+    const interval=balanced ? 1/34 : 1/68;
+    if(feed && !both && time-Math.min(left,right)<2*interval && dt<interval) return;
     const older=left<=right ? -1 : 1;
     // Never sample the active colour attachment, including in a mirror
     // behind the player on an abrupt change of the selected driver.

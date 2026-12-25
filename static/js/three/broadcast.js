@@ -354,6 +354,11 @@ export function motion(mobile = false) {
   const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
   const current = poses(), previous = poses();
   const uniforms = { carNow: { value: current }, carThen: { value: previous }, heat: {value:new THREE.Vector2()} };
+  const lastBody=new THREE.Matrix4();
+  let tracked=false;
+  uniforms.bodyDelta={value:new THREE.Matrix4()};
+  uniforms.trackBody={value:false};
+  uniforms.jitterDelta={value:new THREE.Vector2()};
   const ids = new Array(current.length);
   const old = poses();
   const slots = new Array(current.length);
@@ -361,6 +366,12 @@ export function motion(mobile = false) {
     uniforms, shutter, maxTaps: mobile ? 14 : 32,
     glsl: reliefGLSL+`
       uniform vec4 carNow[4], carThen[4];
+      uniform mat4 bodyDelta;
+      uniform bool trackBody;
+      uniform vec2 jitterDelta;
+      // Four MSAA samples can resolve to 8.75 or 16.5 at the edge of
+      // a car against tagged tarmac. Still require a chassis depth hit.
+      bool movingSurface(float alpha) { return alpha < 18.0; }
       // Leave the road in the camera frame, even under the front wing.
       // The lens can then reject foreground hits during a panning shot.
       bool vehiclePixel = false;
@@ -374,6 +385,7 @@ export function motion(mobile = false) {
             float localHeight=world.y-altitude(world.xz);
             if(localHeight<0.026 || localHeight>1.36) return world;
             vehiclePixel = true;
+            if (i==0 && trackBody) return bodyDelta*world;
             world.xz = b.xy + b.zw*local.x + vec2(-b.w,b.z)*local.y;
             world.y=localHeight+altitude(world.xz);
             break;
@@ -381,6 +393,15 @@ export function motion(mobile = false) {
         }
         return world;
       }`,
+    // The foremost slot belongs to the subject. Its sprung frame includes
+    // roll, banking and heave, which a horizontal velocity cannot cancel.
+    follow(body,cut) {
+      uniforms.trackBody.value=!!body && tracked && !cut &&
+        Math.hypot(body.elements[12]-lastBody.elements[12],body.elements[14]-lastBody.elements[14])<15;
+      if (uniforms.trackBody.value) uniforms.bodyDelta.value.copy(body).invert().premultiply(lastBody);
+      if (body) lastBody.copy(body);
+      tracked=!!body;
+    },
     update(nearby, subject) {
       // The T-cam looks twenty metres down the road. Cars around that
       // point can fill the entire motion budget on a packed grid. Reserve
@@ -677,16 +698,29 @@ export const lens = `
     vec3 c=texture2D(tDiffuse,imageUv-q).rgb, d=texture2D(tDiffuse,imageUv+q).rgb;
     vec3 lo=min(min(a,b),min(c,d)), hi=max(max(a,b),max(c,d));
     float contrast=dot(hi-lo,vec3(0.25,0.5,0.25));
+    // Follow diagonal edges on the resolved image. This catches the
+    // remaining stair steps at the boundary of two shutter velocities
+    // without blurring whole regions of paint, tarmac or lettering.
+    const vec3 Y=vec3(0.2126,0.7152,0.0722);
+    vec2 gradient=vec2(dot(b-a,Y),dot(d-c,Y));
+    float extent=max(abs(gradient.x),abs(gradient.y));
+    float edge=smoothstep(0.063,0.28,extent);
+    if (edge>0.0) {
+      vec2 tangent=vec2(-gradient.y,gradient.x)/extent;
+      vec2 stepUv=0.82*sourcePixel*tangent;
+      vec3 along=0.5*(texture2D(tDiffuse,imageUv-stepUv).rgb+texture2D(tDiffuse,imageUv+stepUv).rgb);
+      rgb=mix(rgb,along,edge*0.52);
+    }
     vec3 detail=rgb-0.25*(a+b+c+d);
     // Lens registration drifts by a fraction of a pixel at the edge.
     // Reuse the sharpening taps and soften high-contrast silhouettes.
     vec2 field=2.0*vUv-1.0;
     vec3 slope=(b-a)*field.x+(d-c)*field.y;
-    rgb+=slope*vec3(0.062,0.0,-0.076)*dot(field,field);
+    rgb+=slope*vec3(0.037,0.0,-0.043)*dot(field,field);
     // Preserve local luminance while rolling off colour detail above
     // the chroma sampling frequency, particularly on fine sponsor print.
-    vec3 luma=vec3(dot(detail,vec3(0.2126,0.7152,0.0722)));
-    float sharp=0.35-0.58*smoothstep(0.14,0.71,contrast);
+    vec3 luma=vec3(dot(detail,Y));
+    float sharp=0.24-0.52*smoothstep(0.055,0.47,contrast);
     return clamp(rgb+sharp*luma-0.46*(detail-luma),0.0,1.0);
   }
   vec3 throughGlass(vec3 scene, vec2 imageUv) {
@@ -711,7 +745,7 @@ export const lens = `
     vec3 headroom=max(scene-0.938,vec3(0.0));
     scene-=headroom*headroom/(0.33+headroom);
     float noise=grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
-    return scene+noise*mix(0.019,0.007,smoothstep(0.0,0.7,scene.g));
+    return scene+noise*mix(0.013,0.005,smoothstep(0.0,0.7,scene.g));
   }`;
 
 // Measure the horizontal opening at the height of a side-on car. Ignore

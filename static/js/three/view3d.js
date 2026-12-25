@@ -939,13 +939,24 @@ function buildCircuit() {
   }
 }
 
+// WebGL's MAX_SAMPLES is not a guarantee for half-float HDR. Pick a
+// shared sample count for both attachments before creating the target.
+function geometrySamples(gl) {
+  if (MOBILE || !gl.getInternalformatParameter) return 0;
+  const counts=format=>gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES) || [];
+  const depth=counts(gl.DEPTH_COMPONENT24);
+  const supported=counts(gl.RGBA16F);
+  return Math.max(0,...supported.filter(n=>n<=4 && depth.includes(n)));
+}
+
 // Only geometry needs multisampling. Resolve once here instead of allocating
 // two multisampled HDR targets and resolving again after every full-screen pass.
 class RacePass extends RenderPass {
   constructor() {
     super(scene, camera);
+    this.samples=geometrySamples(renderer.getContext());
     this.target = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: broadcast ? 0 : Math.min(4, renderer.capabilities.maxSamples || 4),
+      type: THREE.HalfFloatType, samples: this.samples,
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -979,6 +990,13 @@ class RacePass extends RenderPass {
     }
   }
   setSize(w, h) {
+    // Bound multisample storage to a 1440p frame. Fixed 4K has its own
+    // spatial oversampling and the same temporal resolve.
+    const samples=gfx.uhd || w*h>2560*1440 ? 0 : this.samples;
+    if (this.target.samples!==samples) {
+      this.target.dispose();
+      this.target.samples=samples;
+    }
     this.target.setSize(w, h);
     const scale = this.target.depthTexture ? 0.5 : 1;
     v3.ao?.setSize(Math.ceil(w * scale), Math.ceil(h * scale));
@@ -1105,7 +1123,9 @@ function renderMotionBlur(sel, dt) {
   const u = mb.uniforms;
   camera.updateMatrixWorld();
   _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  const last = v3.mbLast, cut = !last || last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
+  const last = v3.mbLast;
+  const cut = !last || last.id!==sel?.id || last.shot!==v3.audioShot ||
+    last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
   u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
   v3.sensor?.update(dt,cut);
@@ -1113,11 +1133,14 @@ function renderMotionBlur(sel, dt) {
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
   else { last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.vp.copy(_vp); }
+  v3.mbLast.id=sel?.id;
+  v3.mbLast.shot=v3.audioShot;
   const shutter = exposureSeconds();
   u.strength.value = broadcast && cut ? 0 : Math.min(1.5, shutter / Math.max(0.004, dt || 0.0167));
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
   const focusMesh = sel && v3.cars.get(sel.id), focusPos = focusMesh ? focusMesh.g.position : null;
+  v3.motion?.follow(focusMesh?.body?.matrixWorld,cut);
   u.hasCar.value = focusPos ? 1 : 0;
   if (focusPos) {   // keep the followed car sharp: an ellipse around it, in the depth band it occupies
     _mbP.copy(focusPos); _mbP.y += 0.6;
@@ -1225,8 +1248,8 @@ function buildRain() {
   WX.drops = lines;
 }
 function updateWeather() {
-  // Use the server snapshot for weather. Only the optional accelerated
-  // sky changes how the viewer maps server time to the sun angle.
+  // Sample camera links can pin the sun for repeatable daytime views.
+  // Cloud and road conditions always come from the current snapshot.
   const w=S.latest?.weather;
   const r=WX.rain=w?.rain ?? 0, wt=WX.wet=w?.wetness ?? 0;
   const gloom=Math.min(1,r*1.2);
@@ -1244,7 +1267,8 @@ function updateWeather() {
     m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }
-  v3.sun=v3.rig.update(solarTime(serverNow(),PQ.get("cycle")==="fast"),gloom,wt,scene,WX.fog0);
+  const sunTime=S.sample && PQ.get("light")==="day" ? solarTime(14*3600) : solarTime(serverNow(),PQ.get("cycle")==="fast");
+  v3.sun=v3.rig.update(sunTime,gloom,wt,scene,WX.fog0);
   WX.daylight.value=v3.sun.day;
   WX.paintCover.value=v3.sun.day*gloom;
   if (broadcast && v3.temporal) {
@@ -1796,7 +1820,7 @@ function loadCar() {
     carProto = true;
     for (const [, m] of v3.cars) { if (!m.lodMeshes) m.dirty = true; }
     novaLodArrived([...v3.cars.values()], lod);
-  }, MOBILE ? 1 : 0, finish?.loadVisibility());   // phones never select the 1 MB close-up model
+  }, MOBILE ? 1 : 0, finish?.loadVisibility());
 }
 // Each model owns its paint, trim and instrument materials. The streamed
 // LOD geometry, wheel covers, pit lights and uploaded textures are shared.
@@ -1846,7 +1870,7 @@ function buildCarMeshes(m, c) {
     m.trim = m.livTex || MOBILE ? null : finish.raceTrim(c);
   }
   buildNova(m, m.color, m.livTex || m.trim, finish &&
-    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME)));
+    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME, MOBILE ? 1 : 2)));
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
 let blobTex = null;
@@ -1917,10 +1941,11 @@ function syncCars(cars, dt, clock) {
       // On a telephoto shot, metres from the focus plane matter as well as
       // projected size. Reserve the full rig for cars in the actual battle.
       const separation=focus ? Math.hypot(c.x-focus.x,c.y-focus.y) : 0;
-      // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
+      // The mid model has no LCD. Stream the detailed rig for onboard shots on Low.
       m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
-      const mid=MOBILE || (!isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18)));
+      const onboard=isSel && (curShot()==="cockpit" || curShot()==="tcam");
+      const mid=MOBILE ? !onboard : !isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18));
       novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0);
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
@@ -2834,9 +2859,11 @@ function place(c, dt, cars) {
     }
     case "cockpit": case "wheel": {
       const wheel = shot === "wheel";
-      const eye = wheel ? new THREE.Vector3(-0.9, 0.42, 1.05) : new THREE.Vector3(0.02, 0.8, 0);
-      const sight = new THREE.Vector3(20, wheel ? 0.1 : -0.6, 0);
-      fov = wheel ? 70 : 74 + Math.min(8, (c.v || 0) / 12);
+      // Mount just inside the visor, off the centre pillar. A fixed
+      // focal length keeps the wheel and mirrors still under braking.
+      const eye = wheel ? new THREE.Vector3(-0.9,0.42,1.05) : new THREE.Vector3(-0.058,0.758,-0.03);
+      const sight = new THREE.Vector3(20,wheel ? 0.1 : -0.46,0);
+      fov = wheel ? 70 : 82;
       if (body) {
         ({want, target} = finish.mountedView(body, mount.g.quaternion, mount.g.position, camera.up, eye, sight, fov));
       } else {
@@ -3114,7 +3141,7 @@ function loop(now) {
     }
   }
   updateGantry();
-  const onboard = broadcast && TIER==="high" && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
+  const onboard = broadcast && !MOBILE && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
   const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
   if (secondary) {
     secondaryCars(true,onboard);
@@ -3125,7 +3152,7 @@ function loop(now) {
   }
   if (hyper) scene.updateMatrixWorld();
   try {
-    if (onboard?.lod===0) v3.mirrors ??= finish.mirrors();
+    if (onboard?.lod===0) v3.mirrors ??= finish.mirrors(BALANCED);
     v3.mirrors?.(renderer,scene,onboard?.lod===0 ? onboard : null,TIME.value,v3.grass?.group,v3.reflection);
     // Only the inside edge of each mirror sees our own rear wheel. Put
     // the articulated rig back before rendering the wet surface below it.

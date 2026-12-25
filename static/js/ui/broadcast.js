@@ -177,7 +177,10 @@ export async function mount(el) {
   // Subscribe immediately so the timing tower and controls work during the
   // Three.js download. A later camera choice wins if the import is still pending.
   if (!lazy3d) tellFeed();
-  const cameraReady = setCamMode(lazy3d ? "map" : demo ? "chase" : "auto");
+  // Share repeatable camera previews without changing live viewer defaults.
+  const watchQuery = new URLSearchParams(location.search);
+  const previewCam = watchQuery.has("fixtures") && CAMS.find(([key])=>key===watchQuery.get("camera"))?.[0];
+  const cameraReady = previewCam ? setCamMode(previewCam,true) : setCamMode(lazy3d ? "map" : demo ? "chase" : "auto");
   paintQuality(qBtn);
 
   // ---------------------------------------------------------------- tower
@@ -215,7 +218,6 @@ export async function mount(el) {
     if (cam === "auto" || cam === "map" || cam === "orbit") setCamMode("chase", true);
   });
   let rosterKey, otherDivision;
-  const watchQuery = new URLSearchParams(location.search);
   let autoWatch = watchQuery.get("watch") === "mine";
   function watchCar(id) {
     const car = myCars().find(c => c.id === id);
