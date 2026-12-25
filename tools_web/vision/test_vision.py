@@ -10,12 +10,35 @@ import cv2
 import numpy as np
 
 import compare
+import predict
 import train
 
 
 class Verification(unittest.TestCase):
     def setUp(self):
         self.index = json.loads((train.HERE / "manifest.json").read_text())
+
+    def test_saved_detector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            config = dict(fixed=False, scale=1, width=192, seeds=[dict(seed=7), dict(seed=9)])
+            (folder / "results.json").write_text(json.dumps(config))
+            frame = folder / "canvas.png"
+            cv2.imwrite(str(frame), np.full((540, 960, 3), 117, np.uint8))
+            for n, score in [(7, -1.), (9, 0.5)]:
+                model = train.network()
+                head = model[-1].state_dict()
+                head["weight"].zero_()
+                head["bias"].fill_(score)
+                state = model.state_dict()
+                np.savez(folder / f"seed-{n}.npz", **{k: v.numpy() for k, v in state.items()})
+            result, = predict.classify(folder, [frame])
+            self.assertEqual(result["sim_votes"], 1)
+            self.assertEqual(result["logits"], {7: -1., 9: 0.5})
+            cv2.imwrite(str(frame), np.full((580, 960, 3), 117, np.uint8))
+            with self.assertRaisesRegex(ValueError, "960x540"):
+                list(predict.classify(folder, [frame]))
+            self.assertEqual(len(list(predict.classify(folder, [frame], photos=True))), 1)
 
     def test_manifest(self):
         train.check_manifest(self.index)

@@ -5,9 +5,10 @@ Director frame from an actual F1 race photograph. Lower balanced accuracy
 and ROC AUC are better for the renderer. Chance is 50% and 0.50 respectively.
 The classifier is a diagnostic. It never runs in the viewer.
 
-For a live example, open `/?broadcast=director&light=day` on the viewer.
+For a live example, open `/?broadcast=director&light=day&hud=0` on the viewer.
 The sample loops San Varo from the training split. It uses the real
-Director with your viewport, frame rate, quality setting and HUD. The
+Director with your viewport, frame rate and quality setting. Press H
+to show the HUD. This link preserves your live HUD preference. The
 sample holds the light at 14 UTC. Its exact cuts may differ from a
 benchmark capture. To restore the checked-in fixture, copy the verified
 `clips/2026-12-25-1630.json` to `static/fixtures/director-replay.json`.
@@ -116,6 +117,13 @@ for shots in tv all; do
     --final --fixed "before-$shots" --out "transfer-$shots"
 done
 python "$V/compare.py" before-tv/results.json control-tv/results.json
+for rev in before after; do
+  python "$V/train.py" --photos photos --captures "$rev" --width 384 \
+    --final --out "$rev-384"
+done
+python "$V/compare.py" before-384/results.json after-384/results.json
+python "$V/train.py" --photos photos --captures after --width 384 --final \
+  --fixed before-384 --out transfer-384
 ```
 
 The default device is CPU. Pass `--device mps` or `--device cuda` to
@@ -124,10 +132,29 @@ settings for both revisions. Expect some variation across GPUs. Run
 `python "$V/test_vision.py"` and `node --test "$V/capture.test.cjs"`
 for the data and framing checks.
 
+### Use saved weights
+
+Score new captures without retraining. Substitute any training directory
+containing its `results.json` and `seed-*.npz` files. Transfer directories
+reuse the original checkpoints.
+
+```sh
+python "$V/predict.py" after-tv after/2026-12-25-1630/00960.png
+python "$V/predict.py" after-tv --photos path/to/f1-photo.jpg
+```
+
+Each output line has the classifier logits for one image. A nonnegative
+logit counts as one vote for Pitwall. Votes are useful for diagnosis and
+are not calibrated probabilities. Keep the full 960×540 canvas for a
+simulated frame. The optional `--photos` flag is for camera photographs.
+
 ## Interpretation
 
 The 6,793-parameter network sees RGB only, downsampled to 192×108 with
-area filtering. Four convolutional blocks and global average pooling feed
+area filtering. The additional 384×216 trackside run tests sensitivity
+to edges and surface detail at twice the linear resolution. This follow-up
+was added during development, before opening the test set. Both resolutions
+use the entire canvas. Four convolutional blocks and global average pooling feed
 one binary logit. Each batch contains 24 images of each class. Train from
 scratch for 28 epochs with AdamW. There is no pretraining or augmentation.
 Real circuits, events and photographers and simulated tracks stay in one

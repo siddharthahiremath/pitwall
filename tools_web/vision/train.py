@@ -159,6 +159,14 @@ def network(scale=1):
     return nn.Sequential(*layers, nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(prev, 1))
 
 
+def restore_model(checkpoint, scale=1):
+    """Read numeric tensors only, with strict key and shape checks."""
+    net = network(scale)
+    with np.load(checkpoint, allow_pickle=False) as saved:
+        net.load_state_dict({k: torch.from_numpy(v) for k, v in saved.items()})
+    return net.eval()
+
+
 def metrics(y, scores):
     y = np.asarray(y)
     scores = np.asarray(scores)
@@ -244,10 +252,7 @@ def run(args):
     predictions = []
     for seed in seeds:
         if args.fixed:
-            net = network(args.scale)
-            with np.load(args.fixed / f"seed-{seed}.npz", allow_pickle=False) as saved:
-                net.load_state_dict({k: torch.from_numpy(v) for k, v in saved.items()})
-            net.to(args.device)
+            net = restore_model(args.fixed / f"seed-{seed}.npz", args.scale).to(args.device)
         else:
             net = fit(x, y, seed, args.epochs, args.scale)
         train_scores = predict(net, x)

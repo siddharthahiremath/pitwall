@@ -1070,6 +1070,16 @@ body.hud-off [data-layout] { display: none; }
 body.hud-off .bc__tower, body.hud-off .bc__top, body.hud-off .bc__battle, body.hud-off .bc__card,
 body.hud-off .bc__credit, body.hud-off .bc__sheet, body.hud-off .topbar__race { display: none !important; }
 body.hud-off :is(.bc__status, .bc__mlock) { display: none; }
+/* Only the opt-in replay link hides the shell. A tap anywhere on the
+   picture brings it back. The keyboard control appears on focus. */
+body.clean-replay :is(#topbar, #view), .replay-reveal { display: none; }
+body.clean-replay .replay-reveal {
+  display: block; position: fixed; inset: 0; width: 100%; height: 100%;
+  z-index: var(--z-overlay); background: transparent; border: 0; color: transparent;
+}
+body.clean-replay .replay-reveal:focus-visible {
+  outline-offset: -5px; color: var(--text); text-shadow: 0 1px 4px #000;
+}
 
 .team-intro { border-top: 3px solid var(--team); overflow-wrap: anywhere; }
 .team-intro h2, .team-intro p { margin: var(--s-3) 0 0; }

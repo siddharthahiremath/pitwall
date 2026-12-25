@@ -179,6 +179,7 @@ export async function mount(el) {
   if (!lazy3d) tellFeed();
   // Share repeatable camera previews without changing live viewer defaults.
   const watchQuery = new URLSearchParams(location.search);
+  const directorReplay = watchQuery.get("broadcast") === "director";
   const previewCam = watchQuery.has("fixtures") && CAMS.find(([key])=>key===watchQuery.get("camera"))?.[0];
   const cameraReady = previewCam ? setCamMode(previewCam,true) : setCamMode(lazy3d ? "map" : demo ? "chase" : "auto");
   paintQuality(qBtn);
@@ -295,7 +296,8 @@ export async function mount(el) {
   // and race_b_quali (F2). Until it loads, the live quali times stand in.
   let qg = { rid: null, data: null, at: 0 };
   function loadGrid(s) {
-    if (s?.pitReplay) return;
+    // The local replay contains a race segment without a qualifying grid.
+    if (s?.pitReplay || directorReplay) return;
     const rid = s && s.race && s.race.race_id, ph = phase(s);
     if (!rid || PR || !["grid", "race", "results"].includes(ph)) return;
     if (qg.rid === rid && (qg.data || Date.now() - qg.at < 15000)) return;
@@ -933,7 +935,13 @@ export async function mount(el) {
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
-  let hudOff = false; try { hudOff = !demo && localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
+  // A clean Director replay is a local preview. Leave the live viewer's
+  // HUD preference intact even if the viewer toggles H during the clip.
+  const cleanReplay = directorReplay && watchQuery.get("hud") === "0";
+  let hudOff = cleanReplay;
+  if (!cleanReplay && !demo) {
+    try { hudOff = localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
+  }
   const viewBtn = mtop.querySelector("[data-view]"), mobileLock = mtop.querySelector("[data-lock]");
   const status = $("mstatus");
   function closeView() {
@@ -1056,12 +1064,28 @@ export async function mount(el) {
   const iv = setInterval(() => { t1 = 0; tick(); }, 500);
   // hide the HUD: ranking, speed card, race events and the rest, so nothing blocks the map or the 3D view (H key, or the button)
   const hudBtn = camBar.querySelector("[data-hud]");
+  if (cleanReplay) {
+    const reveal = document.createElement("button");
+    reveal.className = "replay-reveal";
+    reveal.type = "button";
+    reveal.textContent = "Show race controls (H)";
+    reveal.onclick = toggleHud;
+    document.body.append(reveal);
+    subs.push(() => reveal.remove());
+  }
   function paintHud() {
     document.body.classList.toggle("hud-off", hudOff);
+    document.body.classList.toggle("clean-replay", cleanReplay && hudOff);
     hudBtn.textContent = hudOff ? "Show HUD" : "Hide HUD"; hudBtn.setAttribute("aria-pressed", String(hudOff)); hudBtn.title = "Hide or show the panels over the track (H)";
     paintMobileTop();
   }
-  function toggleHud() { hudOff = !hudOff; try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {} paintHud(); act("hud", { off: hudOff }); }
+  function toggleHud() {
+    hudOff = !hudOff;
+    if (!cleanReplay) {
+      try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {}
+    }
+    paintHud(); act("hud", { off: hudOff });
+  }
   paintHud();
   // A direct link can arrive before the account check or the first live frame.
   subs.push(on("auth", () => { if (openRequested) openMyDecisions(); }));
@@ -1106,7 +1130,7 @@ export async function mount(el) {
     setView("none");   // no cars on screen: the feed drops to the standings
     release(); subs.forEach((f) => f()); clearInterval(iv); banners.clear();
     window.removeEventListener("keydown", onKey);
-    document.body.classList.remove("hud-off");
+    document.body.classList.remove("hud-off", "clean-replay");
     finish.dispose(); detachSound(); closeSoundPanel(); closeGfxPanel();
     if (v3) v3.set3d(false);
     setMap(false);
