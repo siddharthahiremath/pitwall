@@ -60,6 +60,33 @@ function roundedBox(width,height,depth,radius) {
   return g;
 }
 
+// A rolled intake around the triangular opening above the headrest.
+// Sweep from the shell around the leading edge and back into the duct.
+// Rake the upper edge back under the forward barrel, clear of its view.
+function airbox() {
+  const vertices=[],indices=[],count=24;
+  for(const [depth,radius] of [[-0.099,0.92],[-0.032,1],[-0.009,1],
+    [-0.002,0.97],[0,0.928],[-0.004,0.886],[-0.014,0.864],[-0.096,0.75]]) {
+    const base=vertices.length/3;
+    for(let i=0;i<count;i++) {
+      const angle=i*2*Math.PI/count, v=Math.cos(angle);
+      const y=0.907+0.103*v*radius;
+      const z=0.116*Math.sin(angle)*(1-0.22*v)*radius;
+      vertices.push(-0.318-0.45*(y-0.907)+depth,y,z);
+      if(base) {
+        const a=base+i,b=base+(i+1)%count;
+        indices.push(a-count,b-count,a,b-count,b,a);
+      }
+    }
+  }
+  const shell=new THREE.BufferGeometry();
+  shell.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+  shell.setAttribute("uv",new THREE.Float32BufferAttribute(new Float32Array(vertices.length/3*2),2));
+  shell.setIndex(indices);
+  shell.computeVertexNormals();
+  return shell;
+}
+
 const variants=new Map();
 function components(yellow,design) {
   const pieces=[];
@@ -73,16 +100,17 @@ function components(yellow,design) {
     g.translate(x,y,z);
     pieces.push(g);
   }
-  const base=0.912;
+  part(airbox(),0x24252a,0,0,0);
+  const base=1.006;
   const mast=pod.y-0.039-base;
   part(roundedBox(0.19,0.037,0.112,0.013).rotateZ(0.196),black,pod.x,base,0);
   part(roundedBox(0.106,mast,0.064,0.017),black,pod.x,base+mast/2,0);
-  part(roundedBox(0.109,0.052,0.069,0.013),cap,pod.x,pod.y-0.077,0);
+  part(roundedBox(0.109,0.052,0.069,0.013),cap,pod.x,pod.y-0.064,0);
   // A thin carbon fin grows out of the sloping engine cover. Its lower
   // contour stays just inside the shell, including on the far mesh.
   const fin=new THREE.Shape();
-  fin.moveTo(-0.616,0.967);
-  fin.quadraticCurveTo(-1.15,0.938,-2.04+design.sweep,design.tip);
+  fin.moveTo(-0.616,1.013);
+  fin.quadraticCurveTo(-1.15,0.968,-2.04+design.sweep,design.tip);
   fin.lineTo(-2.065,0.54);
   fin.lineTo(-2.065,0.501);
   fin.lineTo(-1.48,0.638);

@@ -232,14 +232,14 @@ export function tvFov(distance, aspect) {
   return THREE.MathUtils.clamp(2 * Math.atan2(halfHeight, distance) * 180 / Math.PI, 1.5, 85);
 }
 
-export function focusLens(u, camera, shot, hasCar, daylight=0) {
-  // A trackside telephoto stops down from f/2.8 at night to f/5.6
-  // in bright sun. A 24 mm sensor and the focus distance set the
+export function focusLens(u, camera, shot, hasCar, daylight=0, stop=0) {
+  // A trackside telephoto stops down from f/2.8 at night. Panning
+  // cameras need smaller apertures to compensate for a longer shutter. A 24 mm sensor and the focus distance set the
   // infinity blur radius. The shutter integrates the disc per depth.
   const focal = 0.012 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
   const focus = u.carDepth.value;
   const tracking = hasCar && ["tv", "chase", "orbit", "parade"].includes(shot);
-  const fStop=2.8*(shot==="tv" ? 1+daylight : 1);
+  const fStop=shot==="tv" ? 2.8+daylight*(5.2+stop) : 2.8;
   const radius = tracking ? focal * focal / (2 * fStop * Math.max(0.1, focus - focal) * 0.024) : 0;
   u.aperture.value.set(radius / camera.aspect, radius);
 }

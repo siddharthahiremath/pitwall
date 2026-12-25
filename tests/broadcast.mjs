@@ -14,6 +14,7 @@ import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
+import { exhibitionTeam, exhibitionWings } from "./grid-paint.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
 import { vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
@@ -36,6 +37,39 @@ import { carrierStep, equipment, jackSwing, stopPlan, wheelWork } from "./pit-cr
 import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
+
+{
+  const grid=Object.freeze(Array.from({length:22},(_,i)=>Object.freeze({
+    id:100+i,slot:15+3*Math.floor(i/2),num:i%2+1,color:"#567890"
+  })));
+  const gp=new URLSearchParams("broadcast=director&grid=gp");
+  const names=new Set();
+  for(const car of grid) {
+    const team=exhibitionTeam(car,grid,gp);
+    names.add(team.name);
+    assert.equal(team,exhibitionTeam(car,[...grid].reverse(),gp));
+    assert.notEqual(team.numbers[0],team.numbers[1]);
+    assert.equal(exhibitionTeam({...car,liv:"player"},grid,gp),null);
+    for(const query of ["","grid=gp","broadcast=director","broadcast=day&grid=gp"])
+      assert.equal(exhibitionTeam(car,grid,new URLSearchParams(query)),null);
+  }
+  assert.equal(names.size,11);
+  // The factory letters and a nearby carbon triangle share one draw.
+  // A GP car can use the same batch, leaving the original index intact.
+  const wing=new BufferGeometry();
+  wing.setAttribute("position",new Float32BufferAttribute([
+    2.45,.19,.98,2.48,.17,.98,2.41,.2,.98,2.49,.18,.98
+  ],3));
+  wing.setAttribute("color",new Float32BufferAttribute([
+    .9,.9,.9,.9,.9,.9,.9,.9,.9,.01,.01,.01
+  ],3));
+  wing.setIndex([0,1,2,1,2,3]);
+  const gpWing=exhibitionWings(wing);
+  assert.equal(gpWing,exhibitionWings(wing));
+  assert.deepEqual([...gpWing.index.array],[1,2,3]);
+  assert.equal(wing.index.count,6);
+  assert.equal(gpWing.attributes.position,wing.attributes.position);
+}
 
 {
   // A straight with the racing line offset to the left. Compare the same
@@ -619,6 +653,35 @@ const pos = new Vector3(10,0,0);
 const frame = shot({id:1,x:10,y:0},[],pos,1.7,0.033);
 assert.equal(frame.station.x,50, "reject nearer camera behind a wall");
 assert.ok(Number.isFinite(frame.fov));
+
+{
+  const s=Array.from({length:200},(_,i)=>i*5);
+  const circuit={s,centerline:s.map(x=>[x,0]),spacing:5,wall:21,
+    curvature:s.map(()=>0),heading:s.map(()=>0)};
+  const offset=(line,i,d)=>[line[i][0],d];
+  const structures=[];
+  const take=trackside(circuit,offset,[],()=>true,{structures});
+  const car={id:11,x:34,y:0,v:51,h:0};
+  const shoot=auto=>take(car,[car],new Vector3(car.x,0,car.y),16/9,1/60,false,auto);
+  const manual=shoot(false);
+  const pan=shoot(true);
+  assert.equal(pan.base,manual.station,"the Director keeps the surveyed section");
+  assert.notEqual(pan.station,manual.station);
+  car.x++;
+  assert.equal(shoot(true).station,pan.station,"a fixed lens does not chase the subject");
+  const gantry=new Mesh(new BoxGeometry(4,7,4));
+  gantry.position.copy(pan.station).lerp(new Vector3(car.x,0,0),0.25);
+  gantry.updateMatrixWorld();
+  structures.push(gantry);
+  const reserve=shoot(true);
+  assert.ok(reserve.cut);
+  assert.notEqual(reserve.station,pan.station);
+  assert.equal(reserve.base,pan.base);
+  assert.equal(shoot(true).station,reserve.station);
+  assert.equal(shoot(false).station,manual.station);
+  gantry.geometry.dispose();
+  gantry.material.dispose();
+}
 
 for (const shot of ["chase","wheel","orbit","cockpit","parade"]) {
   assert.ok(["tv","tcam","rear"].includes(directorShot(shot)),shot);

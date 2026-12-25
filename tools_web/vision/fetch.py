@@ -34,11 +34,11 @@ def replay(record, read):
     return json.dumps(clip, separators=(",", ":")).encode()
 
 
-def main(directory, test):
+def main(directory, test, external=False):
     directory = directory.resolve()
     if directory.is_relative_to(STATIC):
         raise ValueError("Keep training data outside static/")
-    index = json.loads((HERE / "manifest.json").read_text())
+    index = json.loads((HERE / ("external.json" if external else "manifest.json")).read_text())
     api = re.search(r'window.PITWALL_API\s*=\s*"([^"]+)"', (STATIC / "config.js").read_text())[1]
     session = requests.Session()
     session.headers["User-Agent"] = "PitwallGraphicsBench/1.0 (https://github.com/siddharthahiremath/pitwall)"
@@ -55,14 +55,14 @@ def main(directory, test):
     photos.mkdir(exist_ok=True, parents=True)
     clips.mkdir(exist_ok=True, parents=True)
     for record in index["clips"]:
-        if (record["split"] == "test") != test:
+        if (record["split"] == "test") != (test or external):
             continue
         race = record["race"]
         base = f"{api}/api/replay/{race}/"
         restore(clips / f"{race}.json", record, lambda: replay(record, lambda n: get(base + str(n))))
         print(clips / f"{race}.json", flush=True)
     for record in index["photos"]:
-        if (record["split"] == "test") != test:
+        if (record["split"] == "test") != (test or external):
             continue
         url = "https://thumb.wikimedia.org" + record["path"]
         restore(photos / f"{record['id']}.jpg", record, lambda: get(url))
@@ -71,6 +71,8 @@ def main(directory, test):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--test", action="store_true", help="Restore only the reserved inputs")
+    reserved = parser.add_mutually_exclusive_group()
+    reserved.add_argument("--test", action="store_true", help="Restore only the original reserved inputs")
+    reserved.add_argument("--external", action="store_true", help="Restore only the independent second holdout")
     args = parser.parse_args()
-    main(args.directory, args.test)
+    main(args.directory, args.test, args.external)

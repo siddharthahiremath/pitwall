@@ -11,7 +11,7 @@ function options(argv) {
   const {values,positionals}=require("node:util").parseArgs({
     args:argv, allowPositionals:true,
     options:{...Object.fromEntries(["root","out","match","fps","seconds","width","every","control"].map(k=>[k,{type:"string"}])),
-      "compare-lenses":{type:"boolean"}}
+      "compare-lenses":{type:"boolean"},gp:{type:"boolean"}}
   });
   assert.ok(values.out && positionals.length,"Specify --out and at least one race clip");
   if(values.control)assert.ok(values.match && !values["compare-lenses"],"A camera control requires strict pose matching");
@@ -20,7 +20,7 @@ function options(argv) {
   assert.ok(Number.isInteger(width/16) && width>=640 && width<=1920);
   assert.ok(Number.isInteger(fps) && fps>=12 && fps<=60);
   assert.ok(seconds>1 && every>=0.25 && Number.isInteger(every*fps));
-  return {width,height:width*9/16,fps,seconds,every,files:positionals,
+  return {width,height:width*9/16,fps,seconds,every,files:positionals,gp:!!values.gp,
     control:values.control && path.resolve(values.control,"static"),
     dir:path.resolve(values.out),base:values.match && path.resolve(values.match),lenses:values["compare-lenses"],
     root:path.resolve(values.root || path.join(__dirname,"../.."),"static")};
@@ -185,13 +185,19 @@ async function record(browser,cfg,file) {
       return r.fulfill({contentType:"application/javascript",body:original.replace(cue,
         cue+"\n  window.archive=frames; ingest(structuredClone(frames[1])); return;")});
     });
-    await page.goto(host+"/?broadcast=pit");
+    await page.goto(host+"/?broadcast=pit"+(cfg.gp ? "&grid=gp" : ""));
     await page.addStyleTag({content:"#tower,#card,#battle{visibility:hidden!important}"});
     await page.waitForFunction(n=>window.archive && window.v3?.temporal?.frame>32 && v3.cars.size===n &&
       Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length),frames[0].c.length);
     await page.evaluate(()=>{window.park=true;});
     await page.waitForFunction(()=>!!window.step);
     await page.evaluate(setClock,{fps,seed,epoch});
+    const grid=await page.evaluate(()=>Array.from(v3.cars,([id,m])=>[id,m.exhibition || null]));
+    if(cfg.gp) {
+      assert.equal(grid.length,22);
+      assert.ok(grid.every(([,team])=>team),"Exhibition paint did not load");
+      assert.equal(new Set(grid.map(([,team])=>team)).size,11);
+    } else assert.ok(grid.every(([,team])=>team===null),"Unexpected exhibition paint");
     const results=[];
     let start=0;
     for(let i=fps;i<=fps*seconds;i+=every*fps){
@@ -209,7 +215,7 @@ async function record(browser,cfg,file) {
       start=i+1;
     }
     if(prior)assert.equal(results.length,prior.frames.length);
-    fs.writeFileSync(path.join(folder,"frames.json"),JSON.stringify({manifest,frames:results},null,2)+"\n");
+    fs.writeFileSync(path.join(folder,"frames.json"),JSON.stringify({manifest,grid:cfg.gp?grid:null,frames:results},null,2)+"\n");
     const counts={};
     for(const f of results)counts[f.shot]=(counts[f.shot]||0)+1;
     console.log(race,track.name,counts);

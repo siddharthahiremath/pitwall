@@ -77,7 +77,35 @@ def check_manifest(index):
                 seen.add(item)
 
 
-def dataset(index, photos, captures, split, shots):
+def external_index(index, extra):
+    """Substitute a second test set without changing a single training row."""
+    combined = {}
+    for key in ("photos", "clips"):
+        if not extra[key] or any(r["split"] != "test" for r in extra[key]):
+            raise ValueError("Only reserved examples belong in the external set")
+        # Check disjoint circuits and photographers against *all* previous
+        # partitions, including the original test, before replacing it.
+        old = [{**r, "split": "train"} for r in index[key]]
+        combined[key] = old + extra[key]
+    check_manifest(index)
+    check_manifest(combined)
+    return {key: [r for r in index[key] if r["split"] != "test"] + extra[key] for key in combined}
+
+
+def paint_grid(grid):
+    if grid is None:
+        return "stock"
+    if not isinstance(grid, list) or len(grid) != 22 or not all(
+        isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], int)
+        and isinstance(pair[1], str) and pair[1] for pair in grid
+    ):
+        raise ValueError("Invalid exhibition grid")
+    if len(dict(grid)) != 22 or set(Counter(team for _, team in grid).values()) != {2}:
+        raise ValueError("Expected eleven exhibition pairs")
+    return "gp"
+
+
+def dataset(index, photos, captures, split, shots, *, grid=None):
     # Use every scheduled image for the camera cohort, independent of the
     # image itself, driver, position, quality, speed or network prediction.
     check_manifest(index)
@@ -95,6 +123,11 @@ def dataset(index, photos, captures, split, shots):
             continue
         folder = captures / clip["race"]
         meta = json.loads((folder / "frames.json").read_text())
+        scheme = paint_grid(meta.get("grid"))
+        if grid is None:
+            grid = scheme
+        if scheme != grid:
+            raise ValueError(f"Unexpected paint grid {scheme} in {folder}, expected {grid}")
         h = meta["manifest"]
         for field in ("track", "chunk", "race"):
             if h[field] != clip[field]:
@@ -225,9 +258,16 @@ def load(rows, width, device):
 def run(args):
     torch.set_num_threads(4)
     cv2.setNumThreads(1)
+    if args.scale < 1 or args.width < 32 or args.width % 16 or args.epochs < 1:
+        raise ValueError("Positive epochs and scale, and a width divisible by 16 (at least 32) required")
     index = json.loads(args.index.read_text())
     split, seeds = ("test", FINAL_SEEDS) if args.final else ("dev", SEEDS)
-    rows = dataset(index, args.photos, args.captures, split, args.shots)
+    if args.external:
+        if not args.final:
+            raise ValueError("The independent test set is only available with --final")
+        extra = (HERE / "external.json").read_bytes()
+        index = external_index(index, json.loads(extra))
+    rows = dataset(index, args.photos, args.captures, split, args.shots, grid=args.grid)
     train = [r for r in rows if r.split == "train"]
     val = [r for r in rows if r.split == split]
     if any(not a for a in (train, val)):
@@ -237,11 +277,24 @@ def run(args):
     settings = dict(width=args.width, scale=args.scale, epochs=args.epochs, split=split,
                     manifest_sha256=hashlib.sha256(args.index.read_bytes()).hexdigest(),
                     director_sha256=director_digest(rows), scenes=args.shots, counts=stats)
+    first = next(r for r in train if r.sim)
+    grid = paint_grid(json.loads((first.path.parent / "frames.json").read_text()).get("grid"))
+    source = args.external or args.fixed
+    if source and source.resolve() == args.out.resolve():
+        raise ValueError("Keep trained weights separate from evaluation scores")
+    if args.external:
+        prior = json.loads((args.external / "results.json").read_text())
+        # A second test is a second evaluation of exactly the same models.
+        # No adaptation, new seed, stopping criterion or retraining allowed.
+        if (prior.get("fixed") or prior.get("external_sha256") or prior.get("grid", "stock") != grid
+                or prior["training_sha256"] != input_digest(train)
+                or any(prior[k] != settings[k] for k in settings if k not in ("director_sha256", "counts"))
+                or [s["seed"] for s in prior["seeds"]] != list(seeds)):
+            raise ValueError("Use the matching freshly trained final models and identical training inputs")
+        settings["external_sha256"] = hashlib.sha256(extra).hexdigest()
     if args.fixed:
-        if args.fixed.resolve() == args.out.resolve():
-            raise ValueError("Keep the baseline weights separate from transfer scores")
         prior = json.loads((args.fixed / "results.json").read_text())
-        if prior.get("fixed") or any(prior[k] != v for k, v in settings.items()):
+        if prior.get("fixed") or prior.get("external_sha256") or any(prior[k] != v for k, v in settings.items()):
             raise ValueError("Train the baseline on the same scenes with the same settings")
         if [r.key for r in val] != [p["key"] for p in prior["predictions"]]:
             raise ValueError("Changed evaluation frames")
@@ -251,8 +304,8 @@ def run(args):
     details = []
     predictions = []
     for seed in seeds:
-        if args.fixed:
-            net = restore_model(args.fixed / f"seed-{seed}.npz", args.scale).to(args.device)
+        if source:
+            net = restore_model(source / f"seed-{seed}.npz", args.scale).to(args.device)
         else:
             net = fit(x, y, seed, args.epochs, args.scale)
         train_scores = predict(net, x)
@@ -262,11 +315,11 @@ def run(args):
         predictions.append(scores)
         print(seed, "train", round(run_stats["train"]["balanced_accuracy"], 3),
               *[f"{k} {s:.4f}" for k, s in run_stats["evaluation"].items()], flush=True)
-        if not args.fixed:
+        if not source:
             np.savez(args.out / f"seed-{seed}.npz", **{k: t.cpu().numpy() for k, t in net.state_dict().items()})
     summary = {k: float(np.mean([s["evaluation"][k] for s in details])) for k in details[0]["evaluation"]}
     nparams = sum(p.numel() for p in net.parameters())
-    out = dict(parameters=nparams, **settings, fixed=bool(args.fixed), seeds=details, mean=summary,
+    out = dict(parameters=nparams, **settings, grid=grid, fixed=bool(args.fixed), seeds=details, mean=summary,
                training_sha256=prior["training_sha256"] if args.fixed else input_digest(train),
                evaluation_sha256=input_digest(val))
     for i, row in enumerate(val):
@@ -288,6 +341,10 @@ if __name__ == "__main__":
     p.add_argument("--width", type=int, default=WIDTH)
     p.add_argument("--scale", type=int, default=1)
     p.add_argument("--epochs", type=int, default=28)
-    p.add_argument("--fixed", type=Path, help="For a transfer check only, reuse weights from a baseline directory")
+    p.add_argument("--grid", choices=("stock", "gp"), help="Require this paint scheme across all races")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--fixed", type=Path, help="For a transfer check only, reuse weights from a baseline directory")
+    source.add_argument("--external", type=Path, metavar="FINAL_MODEL",
+                        help="Score identical final weights on the second independent holdout")
     p.add_argument("--final", action="store_true", help="Evaluate the reserved circuits with fresh seeds")
     run(p.parse_args())

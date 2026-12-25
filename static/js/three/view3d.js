@@ -1137,12 +1137,12 @@ function exposureSeconds() {
   const base=v3.mb?.shutter ?? 0.004;
   if (!broadcast || PQ.has("mblur")) return base;
   const shot=curShot();
-  // Low wall cameras follow the action with a longer shutter than the
-  // distant long lenses. Keep this setting steady throughout each pan.
-  // Lifting gain on an overcast afternoon still lets a long lens freeze
-  // a pass. Only the low panning head intentionally drags the shutter.
-  const action=shot==="tv" ? WX.daylight.value*(1-0.16*(v3.sun?.cover ?? WX.cover.value))
-    *(0.83+0.113*(v3.sun?.y ?? 0))*(1-0.21*(v3.pan ?? 0)) : 0;
+  // Fixed shutter presets on daylight long lenses. Freeze a car
+  // approaching the camera, but leave tyre rotation and a directional
+  // track streak on a pan. Preserve the operator's choice over the cut.
+  const cloud=v3.sun?.cover ?? WX.cover.value;
+  const time=(v3.shutterRatio ?? 0.16)*(1+0.41*cloud);
+  const action=shot==="tv" ? WX.daylight.value*(1-time) : 0;
   return base*(1.0-action+0.43*(v3.sun?.lamps ?? 0)+(shot==="tcam" ? 0.17 : 0));
 }
 function renderMotionBlur(sel, dt) {
@@ -1185,7 +1185,7 @@ function renderMotionBlur(sel, dt) {
     const lag=THREE.MathUtils.clamp((previous-depth)*Math.exp(-dt*18),-1.9,1.9);
     u.carDepth.value=v3.focusPull=depth+lag;
   } else v3.focusPull=null;
-  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos,broadcast ? directDaylight() : 0);
+  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos,broadcast ? directDaylight() : 0,v3.stop);
   v3.rainFX?.update(camera, u);
 }
 function nearestIdx(pts, x, y) { let b = 0, bd = 1e18; for (let i = 0; i < pts.length; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; b = i; } } return b; }
@@ -1314,7 +1314,16 @@ function buildFx() {
   const smoke = pointsPool(900, `
     if (vKind > 1.5) {
       vec3 stone = mix(vec3(0.07,0.052,0.034),vec3(0.44,0.36,0.28),vSeed);
-      gl_FragColor = vec4(stone * (0.31+0.72*sunlight), vA);
+      // Give each thrown stone a chipped face with a lit and a shaded
+      // side. Preserve coverage as the edge becomes subpixel.
+      vec2 chip=gl_PointCoord-0.5;
+      float angle=6.283185*vSeed;
+      chip=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*chip;
+      float outline=max(abs(chip.x)*0.98+abs(chip.y)*0.45,abs(chip.y)*1.31-0.18*chip.x);
+      float edge=max(0.025,fwidth(outline)*0.53);
+      float opacity=1.0-smoothstep(0.43-edge,0.43+edge,outline);
+      float facet=0.56+0.71*smoothstep(-0.05,0.16,chip.x-0.37*chip.y);
+      gl_FragColor = vec4(stone * (0.31+0.72*sunlight)*facet, vA*opacity);
       return;
     }
     vec2 p = (gl_PointCoord - 0.5) * 2.0;
@@ -1330,7 +1339,8 @@ function buildFx() {
     vec3 tint = mix(vec3(0.39, 0.41, 0.44), vec3(0.78, 0.8, 0.82), light);
     if (vKind > 0.5) {
       tint = vec3(0.71,0.542,0.371) * (0.26+0.76*sunlight) * (0.58+0.44*light);
-      density *= 0.56 + 0.79*broad;
+      density *= (0.34 + 0.97*broad)*(1.0-smoothstep(0.69,1.0,length(p)));
+      tint*=0.79+0.24*warp+0.13*fine;
     }
     gl_FragColor = vec4(tint, density * vA);`,
     THREE.NormalBlending, `uniform float time; uniform float sunlight; ${GLSL_NOISE}`);
@@ -1820,7 +1830,11 @@ function updateFx(cars, dt) {
       p.z += p.vz * dt; p.s += (p.grow ?? grow) * dt;
       const k = p.life / p.max;
       P[n * 3] = p.x; P[n * 3 + 1] = p.y+altitude(p.x,p.z); P[n * 3 + 2] = p.z;
-      A[n] = stone ? 0.88 : fade(k) * (p.intensity ?? 1);
+      // A dust puff entrains air as it rises. Holding its opacity
+      // constant while it spreads would create mass proportional to
+      // projected area, eventually obscuring the entire corner.
+      const dilution=dust && pool===fx.smoke ? 1/(1+0.78*(p.s*p.s-p.initialArea)) : 1;
+      A[n] = stone ? 0.88 : fade(k) * (p.intensity ?? 1) * dilution;
       S[n] = p.s * (p.kind ? lensScale : 1);
       Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
     }
@@ -1894,14 +1908,16 @@ function secondaryCars(active,onboard) {
     m.hi.visible = false;
   }
 }
-function buildCarMeshes(m, c) {
+function buildCarMeshes(m, c, cars) {
   discardCarParts(m);
+  if(finish && !m.livTex)c=finish.showCar(c,cars);
+  m.exhibition=c.exhibition?.name;
   if (finish) {
     // Use a quarter of the template's pixels on Low. Custom artwork
     // always takes precedence, including on a rebuild after streaming.
     m.trim = m.livTex ? null : finish.raceTrim(c, MOBILE ? 0.5 : 1.5);
   }
-  buildNova(m, m.color, m.livTex || m.trim, finish &&
+  buildNova(m, c.exhibition ? c.color : m.color, m.livTex || m.trim, finish &&
     (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME, MOBILE ? 1 : 2)));
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
@@ -1962,7 +1978,7 @@ function syncCars(cars, dt, clock) {
         if (m.liv === liv && m.owner === c.owner) { m.livTex = t; m.dirty = true; }
       });
     }
-    if (m.dirty) { if (carProto && novaReady()) buildCarMeshes(m, c); else if (!m.body) simpleCar(m, m.color); }
+    if (m.dirty) { if (carProto && novaReady()) buildCarMeshes(m, c, cars); else if (!m.body) simpleCar(m, m.color); }
     m.g.visible = true;
     const {rise,bank}=slope(c.x,-c.y,c.h);
     m.g.position.set(c.x,carDatum+c.altitude,-c.y);
@@ -2867,8 +2883,11 @@ function place(c, dt, cars) {
   v3.tvSite=frame?.base ?? frame?.station;
   if (frame?.cut) {
     const p=frame.station;
-    v3.pan=1-THREE.MathUtils.smoothstep(p.y-altitude(p.x,p.z),1.55,9.5);
-  } else if (!frame) v3.pan=0;
+    const preset=0.5+0.5*Math.sin(0.19*p.x-0.13*p.z);
+    const pan=frame.pan || p.y-altitude(p.x,p.z)<2.04;
+    v3.shutterRatio=pan ? 0.23+0.96*preset*preset : 0.066+0.084*preset;
+    v3.stop=pan ? 4+4*preset : preset*2;
+  } else if (!frame) v3.shutterRatio=v3.stop=undefined;
   // The temporary loading box is centred above the ground and has no sprung frame.
   const mount = broadcast && c && v3.cars.get(c.id);
   const body = mount?.lodMeshes && mount.body;

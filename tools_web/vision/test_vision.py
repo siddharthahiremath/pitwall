@@ -67,6 +67,33 @@ class Verification(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     train.check_manifest(changed)
 
+    def test_external_set(self):
+        extra = json.loads((train.HERE / "external.json").read_text())
+        second = train.external_index(self.index, extra)
+        for key, expected in (("photos", 92), ("clips", 10)):
+            self.assertEqual(len(extra[key]), expected)
+            self.assertEqual([r for r in second[key] if r["split"] == "test"], extra[key])
+            self.assertEqual([r for r in second[key] if r["split"] == "train"],
+                             [r for r in self.index[key] if r["split"] == "train"])
+        for key, field in (("photos", "by"), ("photos", "track"), ("clips", "seed")):
+            changed = copy.deepcopy(extra)
+            # An overlap with the old test is just as invalid as train leakage.
+            changed[key][0][field] = next(r[field] for r in self.index[key] if r["split"] == "test")
+            with self.assertRaises(ValueError):
+                train.external_index(self.index, changed)
+        extra["photos"][0]["split"] = "train"
+        with self.assertRaises(ValueError):
+            train.external_index(self.index, extra)
+
+    def test_paint_grid(self):
+        field = [[i, f"team{i//2}"] for i in range(22)]
+        self.assertEqual(train.paint_grid(None), "stock")
+        self.assertEqual(train.paint_grid(field), "gp")
+        for invalid in ([], field[:20], field[:21] + [field[0]], field[:21] + [[21, "unknown"]],
+                        field[:21] + [[21, None]]):
+            with self.assertRaises(ValueError):
+                train.paint_grid(invalid)
+
     def test_published_comparison(self):
         runs = json.loads((train.HERE / "benchmarks.json").read_text())
         digest = hashlib.sha256((train.HERE / "manifest.json").read_bytes()).hexdigest()
@@ -147,6 +174,7 @@ class Verification(unittest.TestCase):
 
     def test_fit_is_balanced(self):
         self.assertEqual(sum(p.numel() for p in train.network().parameters()), 6793)
+        self.assertEqual(sum(p.numel() for p in train.network(3).parameters()), 56665)
         y = np.repeat([0, 1], [5, 37])
         indices = train.batches(y, np.random.default_rng(123), half=4)
         self.assertEqual(set(indices.ravel()), set(range(len(y))))

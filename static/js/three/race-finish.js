@@ -5,6 +5,7 @@ import { skyField, cloudPhotoGLSL } from "./cycle.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, wheelBands } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
+import { drawExhibition, exhibitionTeam, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
@@ -15,9 +16,18 @@ export { loadPanels } from "./wear.js";
 
 // Team-mates share the same vinyl, rear wing lettering and clear finish.
 function factoryStyle(car) {
+  if(car.exhibition)return car.exhibition;
   const name=String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
   const team=Array.from(name).reduce((n,c)=>(31*n+c.charCodeAt(0))>>>0,0);
   return {name,style:team%3,scheme:team%5,satin:[0.87,0.42,0.95,0.17,0.56][team%5]};
+}
+
+// Only the mesh builder sees this copy. Timing, team identity, the
+// Director and the driver's actual roster number stay in the replay.
+export function showCar(car,cars) {
+  const team=exhibitionTeam(car,cars,new URLSearchParams(location.search));
+  if(!team)return car;
+  return {...car,exhibition:team,color:team.body,num:team.numbers[car.num-1]};
 }
 
 // Paint the template in projection space, in px at the garage template's
@@ -28,6 +38,12 @@ export function raceTrim(car, scale=1.5) {
   canvas.width=canvas.height=LIV.size*scale;
   const ctx=canvas.getContext("2d");
   ctx.scale(scale,scale);
+  if(car.exhibition) {
+    drawExhibition(ctx,LIV,car.exhibition,car.num);
+    const sheet=prepTexture(new THREE.CanvasTexture(canvas));
+    if(scale>=1) sheet.anisotropy=8;
+    return sheet;
+  }
   const number=String(car.num ?? (car.slot ?? 0)+1);
   const {name,style,scheme}=factoryStyle(car);
   const ink="#0d1219", white="#eceae2", alloy="#b0b6b8", signal="#ffc525";
@@ -236,18 +252,33 @@ function chassisPrint(car,scale) {
   // DRS ink is applied only by the standard trim shader. A dark field
   // gives the white team name a consistent ground through the flap arc.
   const colour=car.color || "#ffca33";
-  ctx.fillStyle=["#151924","#bd2914",colour,"#eb5410","#0a364c"][plate];
+  ctx.fillStyle=car.exhibition ? "#101419"
+    : ["#151924","#bd2914",colour,"#eb5410","#0a364c"][plate];
   ctx.fillRect(0,64,512,64);
-  for (const [y,text] of [[32,"PITWALL"],[96,team]]) {
+  for (const [y,text] of [[32,car.exhibition?.halo ?? "PITWALL"],[96,car.exhibition?.wing ?? team]]) {
     ctx.save();
     ctx.translate(256,y);
-    ctx.font='italic 900 43px Arial, sans-serif';
+    if(car.exhibition && team==="Ferrari" && y===96) {
+      for(const x of [-134,134]) {
+        ctx.fillStyle="#f3f2ee";
+        ctx.beginPath(); ctx.ellipse(x,0,36,19,0,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle="#1979b8";
+        ctx.beginPath(); ctx.ellipse(x,0,34,17,0,0,Math.PI*2);ctx.fill();
+        ctx.font="italic 900 30px Arial";
+        ctx.fillStyle="#f9f8f1";
+        ctx.fillText("hp",x,-2,51);
+      }
+      ctx.restore();
+      continue;
+    }
+    ctx.font=car.exhibition ? 'bold 39px Arial, sans-serif' : 'italic 900 43px Arial, sans-serif';
     ctx.scale(Math.min(y===96 ? 1.88 : 1.45,356/ctx.measureText(text).width),1);
     ctx.strokeText(text,0,2);
     ctx.fillStyle="#f0f0eb";
     ctx.fillText(text,0,2);
     ctx.restore();
     ctx.fillStyle=y===96 && plate===2 ? "#f5f0ea" : colour;
+    if(car.exhibition)continue;
     for (const x of [24,454]) {
       ctx.save();
       ctx.translate(x,y);
@@ -258,17 +289,36 @@ function chassisPrint(car,scale) {
   }
   const number=String(car.num ?? car.id ?? 1);
   const hiVis=(car.num & 1) ? "#edfe38" : "#eff6fc";
-  ctx.font="italic 1000 94px Arial, sans-serif";
+  if(car.exhibition) {
+    // The helmet crown is a different part of the print sheet from
+    // the halo. Route two tapered stripes either side of the number.
+    for(const side of [-1,1]) {
+      ctx.save();
+      ctx.translate(112,192);
+      ctx.scale(side,1);
+      ctx.fillStyle="#0c111c";
+      ctx.beginPath();
+      ctx.moveTo(45,-64);ctx.lineTo(96,-64);ctx.lineTo(59,64);ctx.lineTo(33,64);
+      ctx.fill();
+      ctx.fillStyle=car.color;
+      ctx.beginPath();
+      ctx.moveTo(50,-64);ctx.lineTo(90,-64);ctx.lineTo(54,64);ctx.lineTo(39,64);
+      ctx.fill();
+      ctx.fillStyle="#d4d4cf";ctx.fillRect(26,-64,2,128);
+      ctx.restore();
+    }
+  }
+  ctx.font=car.exhibition ? "italic 1000 52px Arial, sans-serif" : "italic 1000 94px Arial, sans-serif";
   ctx.strokeStyle="#11131a";
-  ctx.lineWidth=14;
+  ctx.lineWidth=car.exhibition ? 9 : 14;
   ctx.strokeText(number,112,188,142);
   ctx.fillStyle=hiVis;
   ctx.fillText(number,112,188,142);
   ctx.font="italic 900 19px Arial, sans-serif";
   ctx.lineWidth=6;
-  ctx.strokeText(team,112,239,156);
+  ctx.strokeText(team,112,239,car.exhibition ? 84 : 156);
   ctx.fillStyle="#ffffff";
-  ctx.fillText(team,112,239,156);
+  ctx.fillText(team,112,239,car.exhibition ? 84 : 156);
   // Emergency switch and isolation labels sit on the cockpit shoulder.
   ctx.fillStyle="#fbf9ef";
   ctx.beginPath(); ctx.arc(299,192,44,0,2*Math.PI); ctx.fill();
@@ -404,14 +454,20 @@ export function suspension(m, car, dt, exposure) {
   }
 }
 
-function helmet({ helmet, pal }, wet, speed, time, print, stint) {
-  helmet.color.copy(pal.primary).multiplyScalar(0.65);
+function helmet({ helmet, pal }, wet, speed, time, print, stint, car) {
+  // A second colour on the shell reads through the halo even when
+  // the driver is too distant to resolve the number on the crown.
+  const colours=[0xffbd01,0xd4262a,0x1f4cb0,0xe1ed24,0xf57911,0x62b0e6,0x7e4bb0];
+  const custom=car.exhibition;
+  const paint=custom && car.num===16 ? 0xffbd01 : colours[car.num % colours.length];
+  if(custom)helmet.color.set(paint);
+  else helmet.color.copy(pal.primary).multiplyScalar(0.65);
   helmet.metalness = 0.08;
   helmet.roughness = 0.44;
-  helmet.clearcoat = 0.34;
-  helmet.clearcoatRoughness = 0.22;
+  helmet.clearcoat = 0.58;
+  helmet.clearcoatRoughness = 0.153;
   helmet.onBeforeCompile = shader => {
-    shader.uniforms.trim = {value:new THREE.Color(stint.value.w<0.5 ? 0xffe633 : 0xe4f4fd)};
+    shader.uniforms.trim = {value:new THREE.Color(custom ? (car.num%2 ? 0xe9ebf2 : 0xd3111f) : (stint.value.w<0.5 ? 0xffe633 : 0xe4f4fd))};
     shader.uniforms.racePrint = {value:print};
     shader.uniforms.headSeed = {value:stint.value.w};
     shader.vertexShader = "varying vec3 shell;\n"+shader.vertexShader
@@ -632,7 +688,10 @@ const unlitPanels = {
 export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1) {
   const mats = m.mats;
   const design=bodyDesign(car);
-  m.shape=lights ? (geo,name,lod)=>aeroSurface(geo,name,design,lod) : geo=>bodyGeometry(geo,design);
+  m.shape=(geo,name,lod)=>{
+    const source=car.exhibition ? exhibitionWings(geo) : geo;
+    return lights ? aeroSurface(source,name,design,lod) : bodyGeometry(source,design);
+  };
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
   if(lights) {
@@ -674,7 +733,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     const binder=0.01*range;
     coat.multiplyScalar(0.87/(1+0.57*range)).addScalar(binder);
     mats.paint.color.copy(mats.pal.primary);
-    mats.pal.secondary.setHex(0x1c2128);
+    mats.pal.secondary.set(car.exhibition?.band ?? 0x1c2128);
     mats.accent.color.copy(mats.pal.secondary);
   }
   // The shell, visor and visor strip are independent materials. Rotate
@@ -685,7 +744,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.parts.head.position.copy(m.head.position).negate();
   m.body.add(m.head);
   m.head.add(m.parts.head);
-  helmet(m.mats,wet,m.airSpeed,time,m.print,m.stint);
+  helmet(m.mats,wet,m.airSpeed,time,m.print,m.stint,car);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;
   hyper?.receiveShadows(cover);

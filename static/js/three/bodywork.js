@@ -30,15 +30,27 @@ function ramp(a,b,x) {
   return f*f*(3-2*f);
 }
 
+function inFloorEdge(x,y,s) {
+  return x>-1.49 && x<0.56 && s>0.68 && y<0.34;
+}
+
 function displace(d,x,y,z,out) {
   const s = Math.abs(z);
+  // Carry the airbox crown up to the base of the recorder. Fade into
+  // the original shoulder outside the intake and below the headrest.
+  let airboxLift=0;
+  if(x<-0.25 && x>-1.32 && s<0.17 && y>0.715) {
+    const lift=ramp(-1.32,-0.46,x)*ramp(-0.25,-0.346,x)
+      *ramp(0.715,0.909,y)*ramp(0.17,0.09,s);
+    airboxLift=0.083*lift;
+  }
   // Retain clearance above the driver's sightline. The forward arc and
   // pillar share a profile that blends out at both rear stays.
   if(x>-0.325 && x<0.815 && y>0.675 && s<0.393) {
     const hoop=ramp(-0.325,0.412,x)*ramp(0.815,0.623,x)*ramp(0.393,0.371,s)
       *ramp(0.675,0.832,y)*Math.max(ramp(0.077,0.197,x),ramp(0.128,0.192,s));
     const crown=0.035+0.015*ramp(0.202,0.0,s)-0.15*(y-0.923)*ramp(0.814,0.885,y);
-    return out.set(y-hoop*crown,z*(1-0.15*hoop));
+    return out.set(y+airboxLift-hoop*crown,z*(1-0.15*hoop));
   }
   if(x>0.38 && x<0.56 && y>0.635 && s>0.381) {
     const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);
@@ -50,7 +62,20 @@ function displace(d,x,y,z,out) {
     // toward the trailing edge. The inboard nose mounting stays fixed.
     const wing=ramp(2.0,2.118,x)*ramp(0.276,0.55,s)*ramp(0.46,0.34,y);
     const flap=ramp(0.067,0.30,y)*ramp(2.67,2.285,x);
-    return out.set(y+d.rise*nose+wing*(0.012+(0.009+0.093*d.rake)*flap),z*(1+d.width*nose));
+    // Sweep the tips up into the endplate. The outer flap and its
+    // separators bend with it, leaving the skid and leading edge low.
+    const tip=ramp(0.82,0.97,s)*ramp(0.099,0.32,y)*(0.068+0.092*d.rake);
+    return out.set(y+d.rise*nose+wing*(0.012+(0.009+0.093*d.rake)*flap+tip),z*(1+d.width*nose));
+  }
+
+  // Roll the edge down to a thin floor between the tunnels. Keep the
+  // leading scoop high and let the rear edge sweep up ahead of the tyre.
+  let floorLift=0;
+  if(inFloorEdge(x,y,s)) {
+    const edge=ramp(0.68,0.79,s)*ramp(0.34,0.174,y);
+    const floor=ramp(-1.49,-0.86,x)*ramp(0.22,-0.23,x);
+    const scoop=ramp(-0.09,0.38,x)*ramp(0.56,0.47,x);
+    floorLift=edge*(0.28*scoop-0.57*floor)*Math.max(0,y-0.055);
   }
 
   // Tuck the inlet under the upper lip. Blend to the sidepod shoulder
@@ -65,7 +90,7 @@ function displace(d,x,y,z,out) {
   const cut = pod*(d.inset*(1-top)+0.019*top-0.57*d.pinch*intake);
   const engine = ramp(-2.13,-1.54,x)*ramp(-0.43,-0.91,x)*ramp(0.29,0.5,y)
     *ramp(0.0,0.14,s)*ramp(0.35,0.19,s);
-  return out.set(y+shoulder,z+Math.sign(z)*(d.waist*engine-cut));
+  return out.set(y+shoulder+floorLift+airboxLift,z+Math.sign(z)*(d.waist*engine-cut));
 }
 
 const profiles = new WeakMap();
@@ -80,7 +105,8 @@ export function bodyGeometry(source,design) {
   let points, normals;
   for (let i=0;i<position.count;i++) {
     const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
-    if (x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.815 && x<=1.22) || Math.abs(z)>=0.81)) continue;
+    const floor=inFloorEdge(x,y,Math.abs(z));
+    if (!floor && x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.815 && x<=1.22) || Math.abs(z)>=0.81)) continue;
     displace(design,x,y,z,p);
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();

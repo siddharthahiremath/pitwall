@@ -201,8 +201,22 @@ function bodyFittings(design) {
     plate([[0.282,0.081],[0.214,0.071],[-0.66,0.087],[-0.988,0.107],[-1.226,0.147],
       [-1.13,0.146],[-0.93,0.116],[-0.61,0.102],[0.22,0.088],[0.318,0.123]],
       0.825*side,0.019,carbon);
-    for(const [x,y] of [[0.206,0.082],[-0.225,0.089],[-0.648,0.098],[-1.104,0.132]])
+    // The edge curls up into a short fence at the tunnel entrance, then
+    // steps down through a row of angled vanes under the sidepod.
+    plate([[0.439,0.071],[0.408,0.155],[0.372,0.162],[0.236,0.127],
+      [0.026,0.078],[0.047,0.067]],side*0.753,0.009,carbon);
+    for(let i=0;i<3;i++) {
+      const x=0.164-0.086*i;
+      lip([[x,0.116-i*0.01,side*0.785,0.102,-0.013],
+        [x-0.014,0.12-i*0.01,side*0.806,0.108,-0.018],
+        [x-0.039,0.135-i*0.015,side*0.83,0.099,-0.036]],carbon);
+    }
+    for(const [x,y] of [[0.206,0.082],[-0.225,0.089],[-0.648,0.098],[-1.104,0.132]]) {
       part(new THREE.BoxGeometry(0.038,0.009,0.075).rotateZ(-0.17),edge,x,y,0.797*side);
+      plate([[x+0.027,y],[x+0.012,y+0.045],[x-0.018,y+0.045],[x-0.011,y]],
+        0.819*side,0.009,alloy);
+      rod([x,y+0.031,0.81*side],[x,y+0.031,0.826*side],0.008,dark);
+    }
     // Tension stay to the top of the rear floor and its stud.
     rod([-1.374,0.388,0.232*side],[-1.196,0.19,0.773*side],0.005,edge);
     rod([-1.216,0.202,0.741*side],[-1.196,0.19,0.778*side],0.008,alloy);

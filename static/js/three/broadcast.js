@@ -633,7 +633,7 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
       const [mx,my]=offset(track.centerline,i,side*(track.wall+setback));
       if(clearOf(mx,my,8))mast.set(mx,height+altitude(mx,-my),-my);
     }
-    const [rx,ry]=offset(track.centerline,i,side*(track.wall-0.35));
+    const [rx,ry]=offset(track.centerline,i,side*(track.wall-0.86));
     const remote=new THREE.Vector3(rx,altitude(rx,-ry)+1.48,-ry);
     // A fixed outside long lens can see a side-on pass for much longer
     // than a camera on the barrier. Site it beyond the service road
@@ -658,11 +658,39 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const [ix,iy]=offset(track.centerline,i,-side*(track.wall-0.45));
     const gallery=stands.some(b=>Math.hypot(b.x-x,b.y-y)<85 &&
         (b.x-x)*(x-ix)+(b.y-y)*(y-iy)>0);
-    const inside=gallery && cameras.length%2===1 ? new THREE.Vector3(ix,altitude(ix,-iy)+1.29,-iy) : null;
-    // Alternate establishing wides and tight pans by the station's
-    // coverage. Never change lens presets halfway through a pass.
-    const field=inside ? 1.26 : [0.93,1.12,1.51,0.89,0.95,1.93,1.16][cameras.length%7];
-    platforms.set(base,{mast,remote,towers,inside,field});
+    const inside=gallery && cameras.length%2===1 ? new THREE.Vector3(ix,altitude(ix,-iy)+1.55,-iy) : null;
+    // Equip the station with fixed remotes on the exit and a long
+    // lens above the spectator bank. Survey both sides of the curve
+    // once. The operator can then follow the car without moving a head.
+    const approaches=[];
+    if(track.spacing && track.heading) {
+      const run=bend ? 62 : 94;
+      for(const step of [run*0.48,run,run*1.42,run*1.86]) {
+        const j=(i+Math.round(step/track.spacing))%track.s.length;
+        for(const facing of [side,-side]) {
+          const [u,v]=offset(track.centerline,j,facing*(track.wall-0.92));
+          const lift=[4.12,1.51,5.26,7.6,1.91][(j+cameras.length)%5];
+          approaches.push(new THREE.Vector3(u,altitude(u,-v)+lift,-v));
+        }
+      }
+      if(clearOf) {
+        // The plan and elevation are sampled at the same chainage, so
+        // the long lens also works around a hairpin or over a hill.
+        for(const along of [0,42,-36,88,-76]) {
+          const j=(i+track.s.length+Math.round(along/track.spacing))%track.s.length;
+          const reach=83+8*((j+cameras.length)%6);
+          for(const facing of [side,-side]) {
+            const [u,v]=offset(track.centerline,j,facing*reach);
+            if(!clearOf(u,v,12))continue;
+            const [cx,cy]=track.centerline[j];
+            const lift=reach*(0.223+0.042*(j%4))+1.1;
+            towers.push(new THREE.Vector3(u,Math.max(altitude(u,-v)+5,altitude(cx,-cy)+lift),-v));
+          }
+        }
+      }
+    }
+    const field=inside ? 1.04 : [0.95,1.04,1.45,0.87,1.02,1.68,0.96][cameras.length%7];
+    platforms.set(base,{mast,remote,towers,inside,field,approaches,press:cameras.length%5});
     cameras.push(base);
     next = track.s[i] + (bend ? 87 : 192);
   }
@@ -759,7 +787,7 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
   const framing=new THREE.Vector3(), pair=new THREE.Vector3(), delta=new THREE.Vector3();
   const velocity=new THREE.Vector3(), prediction=new THREE.Vector3(), bias=new THREE.Vector3();
   const error=new THREE.Vector3(), residual=new THREE.Vector3();
-  let active=null, subject=null, partner=null, zoom=0, head=null, automatic=false;
+  let active=null, subject=null, partner=null, zoom=0, head=null, automatic=false, recovery=0;
   return (car,cars,pos,aspect,dt,reset=false,directed=false) => {
     if(reset) active=null;
     const score=p=>p.distanceToSquared(pos)*(p===active ? 0.62 : 1);
@@ -768,17 +796,47 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     if(!base) { active=null; return null; }
     let cut=active!==base || subject!==car.id || automatic!==directed;
     active=base; subject=car.id; automatic=directed;
-    const {mast,remote,towers,inside,field}=platforms.get(base);
+    const {mast,remote,towers,inside,field,approaches,press}=platforms.get(base);
+    const vx=Math.cos(car.h||0),vz=-Math.sin(car.h||0),speed=car.v||0;
+    // Replace an obstructed view with another *clear* head at this
+    // station. Going straight back to the mast often shows only the
+    // back of the car. Limit this recovery to one extra cut per pass.
+    if(!cut && directed && ((head===inside && blocked(head,car,true)) ||
+        ((towers.includes(head) || approaches.includes(head)) &&
+          (blocked(head,car,true) || obstructed(head,pos,true))))) {
+      cut=true;
+      recovery++;
+    } else if(cut) recovery=0;
     if(cut) {
       head=base;
       if(directed) {
-        head=inside && !blocked(inside,car,true) ? inside :
-          towers.find(p=>!blocked(p,car,true) && !obstructed(p,pos,true)) || mast;
+        const clear=p=>!blocked(p,car,true) && !obstructed(p,pos,true);
+        const rail=inside && !blocked(inside,car,true) ? inside : null;
+        if(!approaches.length)head=rail || towers.find(clear) || mast;
+        else if(recovery>1)head=mast;
+        else {
+          const pan=press<3;
+          const forward=p=>vx*(p.x-pos.x)+vz*(p.z-pos.z);
+          let best=Infinity;
+          head=rail || mast;
+          // A pan starts slightly before the car draws level. A
+          // foreshortened shot needs enough room for the zoom motor
+          // to open before the approaching car reaches the camera.
+          for(const p of towers) {
+            const range=p.distanceTo(pos), along=forward(p);
+            if(range>170 || range<32 || along< -0.28*range)continue;
+            const angle=Math.abs(along-Math.min(24,0.5*speed))/range;
+            const score=angle+0.0028*Math.abs(112-range)+(pan ? 0 : 0.67);
+            if(score<best && clear(p)) { head=p; best=score; }
+          }
+          if(best>0.48 || !pan) for(const p of approaches) {
+            const along=forward(p), range=p.distanceTo(pos);
+            if(along<Math.max(22,0.61*speed) || range>174)continue;
+            const score=(1-along/range)*2.4+0.0031*Math.abs(range-(press===3 ? 129 : 88))+(pan ? 0.5 : 0);
+            if(score<best && clear(p)) { head=p; best=score; }
+          }
+        }
       }
-    } else if((head===inside && blocked(head,car,true)) ||
-        (towers.includes(head) && (blocked(head,car,true) || obstructed(head,pos,true)))) {
-      head=mast;
-      cut=true;
     }
     if(head===mast && blocked(head,car,directed)) {
       head=base;
@@ -794,7 +852,6 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const station=head;
     if(cut) partner=null;
     const distance=station.distanceTo(pos);
-    const vx=Math.cos(car.h||0),vz=-Math.sin(car.h||0),speed=car.v||0;
     // Retain the current pair during a three-car battle. The new
     // contender must close appreciably before the operator changes targets.
     let rival=null,best=15;
@@ -820,8 +877,8 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     // Solve the second-order response to a moving target analytically so
     // a steady pass has the same framing at 30 and 60 Hz.
     prediction.set(vx*speed,(altitude(pos.x+vx,pos.z+vz)-altitude(pos.x-vx,pos.z-vz))*0.5*speed,vz*speed);
-    const height=directed ? 0.75+0.5*Math.max(0,field-1) : 0.71;
-    center.copy(pos).add(framing).setY(pos.y+height+0.13*smooth(distance,25,130));
+    const height=directed ? 0.601+0.43*Math.max(0,field-1) : 0.71;
+    center.copy(pos).add(framing).setY(pos.y+height+(directed ? 0.055 : 0.13)*smooth(distance,25,130));
     center.x+=vx*lead;
     center.z+=vz*lead;
     delta.copy(center).sub(last);
@@ -849,21 +906,21 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const tilt=Math.abs(station.y-pos.y)/Math.max(1,distance);
     const separation=2*framing.length();
     const size=directed
-      ? field*Math.max(1.04+tilt*(1.92+0.54*separation),
-          (1.73+1.88*across+0.56*span)/Math.max(aspect,0.2))*(1+0.13*smooth(distance,63,154))
+      ? field*Math.max(0.83+tilt*(2.35+0.54*separation),
+          (1.42+1.98*across+0.53*span)/Math.max(aspect,0.2))*(1+0.066*smooth(distance,63,154))
       : Math.max(2.48,(4.39+0.39*across+0.55*span)/Math.max(aspect,0.2))*(0.925+0.39*smooth(distance,23,101));
     const radial=((pos.x-station.x)*vx+(pos.z-station.z)*vz)*speed/Math.max(1,distance);
     const ahead=distance+clamp(radial*0.072,-0.14*distance,0.12*distance);
     // Zoom motors move through a ratio of focal lengths. Begin opening
     // a fraction early before a close pass so the car stays in frame.
-    const desired=clamp(size/Math.max(0.1,ahead),Math.tan(Math.PI/240),Math.tan(85*Math.PI/360));
+    const desired=clamp(size/Math.max(0.1,ahead),Math.tan(Math.PI/(directed ? 445 : 240)),Math.tan(85*Math.PI/360));
     const lens=Math.tan(zoom*Math.PI/360);
     const ratio=cut ? desired : lens*Math.exp(Math.log(desired/lens)*-Math.expm1(-dt*8.7));
     zoom=Math.atan(ratio)*360/Math.PI;
-    const margin=directed ? 1.58+1.92*across : 4.23;
+    const margin=directed ? 1.24+1.87*across : 4.23;
     const minimum=2*Math.atan2((margin+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
     zoom=Math.max(zoom,Math.min(85,minimum));
-    return {station,base,target:aim,fov:zoom,cut,directed};
+    return {station,base,target:aim,fov:zoom,cut,directed,pan:directed && towers.includes(head) && across>0.77};
   };
 }
 
@@ -926,7 +983,13 @@ export const lens = `
   uniform sampler2D visor;
   uniform vec2 sourcePixel;
   float grain(vec2 p) {
-    return fract(52.982 * fract(dot(p,vec2(0.06711,0.00584))));
+    // Three independent samples approximate the sensor's zero-mean
+    // noise. Break the interleaved gradient visible in panning highlights.
+    uvec2 q=uvec2(p);
+    uint t=(q.x*1597334677u)^(q.y*3812015801u);
+    t=(t^(t>>16u))*2246822519u;
+    t=(t^(t>>13u))*3266489917u;
+    return (float((t&1023u)+((t>>10u)&1023u)+((t>>20u)&1023u))-1534.5)/512.0;
   }
   // Inverse radial distortion for compact on-car lenses. Hold the four
   // corners inside the sensor and use the same coordinates for all taps.
@@ -961,12 +1024,12 @@ export const lens = `
       vec2 slope=vec2(above.a-below.a,left.a-right.a);
       vec2 t=sourcePixel*slope/max(0.001,length(slope));
       vec3 along=0.5*(texture2D(tDiffuse,imageUv-t).rgb+texture2D(tDiffuse,imageUv+t).rgb);
-      rgb=mix(rgb,0.68*across+0.32*along,0.72*boundary);
+      rgb=mix(rgb,0.68*across+0.32*along,0.43*boundary);
     } else if (edge>0.0) {
       vec2 tangent=vec2(-gradient.y,gradient.x)/extent;
       vec2 stepUv=0.82*sourcePixel*tangent;
       vec3 along=0.5*(texture2D(tDiffuse,imageUv-stepUv).rgb+texture2D(tDiffuse,imageUv+stepUv).rgb);
-      rgb=mix(rgb,along,edge*0.36);
+      rgb=mix(rgb,along,edge*0.21);
     }
     vec3 detail=rgb-0.25*(a+b+c+d);
     // Lens registration drifts by a fraction of a pixel at the edge.
@@ -980,30 +1043,44 @@ export const lens = `
     // Restore fine brightness detail lost during accumulation while
     // limiting overshoot at the white edges of lettering. A silhouette
     // with mixed velocity stays on the edge path above.
-    float sharp=1.64+0.21*smoothstep(0.10,0.34,contrast);
-    float shoulder=min(0.17,0.043+0.31*contrast);
+    float sharp=1.66+1.37*smoothstep(0.048,0.31,contrast);
+    float shoulder=min(0.22,0.033+0.57*contrast);
     vec3 fine=clamp(sharp*luma,-shoulder,shoulder);
     // Recover mid-frequency detail without ringing around a dark tyre
     // or turning individual aggregate grains into white points. Two
     // radii track the picture height across presentation resolutions.
-    vec2 radius=sourcePixel*clamp(0.0056/sourcePixel.y,2.1,6.0);
+    vec2 radius=sourcePixel*clamp(0.0026/sourcePixel.y,1.32,2.75);
     vec4 blur=texture2D(tDiffuse,imageUv+radius)+texture2D(tDiffuse,imageUv-radius)
              +texture2D(tDiffuse,imageUv+vec2(radius.x,-radius.y))
              +texture2D(tDiffuse,imageUv+vec2(-radius.x,radius.y));
-    vec2 dx=vec2(2.7*radius.x,0.0),dy=vec2(0.0,2.7*radius.y);
+    vec2 dx=vec2(1.73*radius.x,0.0),dy=vec2(0.0,1.73*radius.y);
     vec4 outer=texture2D(tDiffuse,imageUv+dx)+texture2D(tDiffuse,imageUv-dx)
               +texture2D(tDiffuse,imageUv+dy)+texture2D(tDiffuse,imageUv-dy);
     // The asphalt beside a tyre must never be brightened by recovering
     // detail from the rubber. Reject a radius touching the other surface.
     float crossing=max(abs(4.0*centre.a-blur.a),abs(4.0*centre.a-outer.a));
-    vec3 band=rgb-0.25*mix(blur.rgb,outer.rgb,0.55);
+    vec3 band=rgb-0.25*mix(blur.rgb,outer.rgb,0.47)-0.29*detail;
     float mid=dot(band,Y);
-    float gain=smoothstep(0.018,0.065,abs(mid))*(1.0-smoothstep(0.105,0.253,abs(mid)));
+    float gain=(0.39+0.61*smoothstep(0.001,0.023,abs(mid)))*(1.0-smoothstep(0.16,0.39,abs(mid)));
     // Limit the wider filter to contrast which is also present at the
     // smaller scale. A feature outside the footprint cannot cast a halo.
-    float limit=min(0.065,0.81*abs(dot(rgb-blur.rgb*0.25,Y)))*(1.0-smoothstep(0.0,1.0,crossing));
-    vec3 recovery=clamp(gain*(0.18*mid+0.021*band),-limit,limit);
-    return clamp(rgb+(1.0-boundary)*(fine-0.69*(detail-luma)+recovery),0.0,1.0);
+    float limit=min(0.085,1.12*abs(dot(rgb-blur.rgb*0.25,Y)))*(1.0-smoothstep(0.0,1.0,crossing));
+    // Increase edge acutance through the central lobe of the optical
+    // response. Leave broad transitions and isolated noise alone.
+    vec3 recovery=clamp(gain*(0.63*mid+0.23*band),-limit,limit);
+    // Demosaicing reconstructs colour on a slightly wider footprint.
+    float colourEdge=smoothstep(0.014,0.065,length(detail-luma));
+    vec3 colour=mix(0.88,0.64,colourEdge)*(detail-luma);
+    // Compact on-car optics have a softer response in the corners
+    // than the centre of a telephoto. Preserve fine centre detail on
+    // the instruments, avoiding bright ringing along moving wishbones.
+    if(barrel>0.0) {
+      float fieldLoss=smoothstep(0.16,1.71,dot(field,field));
+      fine*=0.57-0.28*fieldLoss;
+      recovery*=0.51-0.26*fieldLoss;
+      colour*=0.83;
+    }
+    return clamp(rgb+(1.0-boundary)*(fine-colour+recovery),0.0,1.0);
   }
   vec3 throughGlass(vec3 scene, vec2 imageUv) {
     if (glassWet>0.001) {
@@ -1022,12 +1099,23 @@ export const lens = `
       }
       scene=mix(scene,vec3(0.55,0.63,0.69),glassWet*glassWet*0.095);
     }
+    if(barrel>0.0) {
+      // Shadow lift on the wide-angle head helps when the sky and
+      // steering wheel share the same exposure. A bright cloud should
+      // not close the iris far enough to lose the dark cockpit.
+      float level=dot(scene,vec3(0.2126,0.7152,0.0722));
+      float lift=(0.32+0.39*smoothstep(0.011,0.096,level))*(1.0-smoothstep(0.15,0.64,level));
+      scene+=vec3(0.046,0.052,0.064)*lift;
+    }
     // Very small output noise, independent of temporal accumulation.
-    scene+=vec3(0.012,0.014,0.019)*exp(-max(scene,vec3(0.0))*7.0);
-    vec3 headroom=max(scene-0.938,vec3(0.0));
+    scene+=vec3(0.007,0.008,0.015)*exp(-max(scene,vec3(0.0))*7.0);
+    vec3 headroom=max(scene-0.957,vec3(0.0));
     scene-=headroom*headroom/(0.33+headroom);
-    float noise=grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
-    return scene+noise*mix(0.013,0.005,smoothstep(0.0,0.7,scene.g));
+    float noise=grain(gl_FragCoord.xy+floor(fract(sensorTime*vec2(0.91,1.23))*8192.0));
+    float signal=clamp(dot(scene,vec3(0.2126,0.7152,0.0722)),0.0,1.0);
+    // Sensor gain lifts shot noise in midtones, attenuated at saturation
+    // and at the black clamp.
+    return scene+noise*(0.0016+0.00305*smoothstep(0.0,0.21,signal)*(1.0-smoothstep(0.44,0.99,signal)));
   }`;
 
 // Measure the horizontal opening at the height of a side-on car. Ignore

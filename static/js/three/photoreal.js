@@ -429,7 +429,9 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
           ${rubber?.isDataTexture ? `
           vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0);
           nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
-          float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
+          // Long lenses resolve individual stones even a hundred metres
+          // away. Filter the road normal with its actual pixel footprint.
+          float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, ${rubber?.isDataTexture ? "smoothstep(0.014,0.116,foot)" : "smoothstep(5.0,40.0,dcam)"}) * ${bumpScale};
           vec3 grainSlope = mat3(viewMatrix)*vec3(nm.x * kb, 0.0, nm.y * kb);
           normal = normalize(normal+grainSlope); }`);
   };
@@ -614,7 +616,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
   const paving=lanes && rubberTex.isDataTexture;
   const wet=wetRoadSurface({paving,normalGain:paving ? 1.24 : 1.08});
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: ASPHALT_TILE, bumpNear: 0.95, bumpFar: 0.22, rubber: rubberTex,
+    normal, tile: ASPHALT_TILE, bumpNear: 0.73, bumpFar: 0.13, rubber: rubberTex,
     bumpScale: wet.bumpScale, tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
@@ -633,7 +635,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // Dry mineral aggregate reflects considerably more sky than fresh
       // binder. The wash darkens as the pores take on water.
       g*=mix(vec3(1.0),vec3(1.90,1.85,1.78),1.0-smoothstep(0.0,0.72,uWetA));
-      g*=1.0+0.25*binder;
+      g*=1.0+0.16*binder;
       // Subtle anti-aliased crushed-stone aggregate grain (mineral chips
       // catching light vs dark bitumen pores) that stays crisp up close
       // and fades smoothly before Nyquist to avoid shimmer in motion.
@@ -648,7 +650,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // flattening the road into a smooth dark band.
       float age=rb.a;
       float polish=clamp(1.05*rb.r+0.72*rb.g,0.0,1.0);
-      float aggregate=clamp(0.76+0.24*age-0.18*polish+0.14*(mixGrade-0.5),0.64,1.14);
+      float aggregate=clamp(0.64+0.22*age-0.16*polish+0.13*(mixGrade-0.5),0.55,1.06);
       aggregateBump=clamp(0.78+0.24*age-0.16*polish+0.12*(mixGrade-0.5),0.62,1.14);
       g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
       ` : ""}
@@ -661,9 +663,19 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // Stone colour is independent of the angle of the sun. Sample
       // the finer mineral inclusions with the anisotropic footprint
       // of the pixel so that grazing views can still resolve the grit.
-      float speckle=texture2D(surfaceAge,wp/5.37+warp*0.11).g-0.5;
-      g *= max(0.08, 1.0 + gritFade*((coarseChip-0.5)*0.22-0.11*pore+0.014)
-               + stoneVis*(fineChip-0.5)*1.07 + speckle*0.57);
+      // Aggregate fragments are visible along the narrow axis of a
+      // grazing pixel when its footprint already spans several stones
+      // in depth. Split light mineral edges from their lower-frequency
+      // binder to avoid doubling the blotches in the albedo map.
+      vec2 chips=wp/7.21+warp*0.08;
+      vec3 broken=texture2D(surfaceAge,chips).rgb;
+      vec3 local=texture2D(surfaceAge,chips,1.63).rgb;
+      vec3 ridge=broken-local;
+      float speckle=(broken.g-0.5)*0.24+ridge.g*1.24+ridge.r*0.56;
+      float mineral=clamp(1.0+0.79*(mixGrade-0.5)+0.55*binder,0.71,1.39);
+      g *= max(0.094, 1.0 + gritFade*((coarseChip-0.5)*0.12-0.076*pore+0.01)
+               + mineral*(stoneVis*(fineChip-0.5)*0.98+speckle));
+      g *= 1.0+vec3(0.059,0.018,-0.061)*ridge.b;
       g *= 1.0 + vec3(0.59,0.56,0.51)*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
@@ -683,8 +695,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // path reflect different parts of the sky. Keep these patches
       // aligned with the paver, even around a hairpin.
       float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.23*(age-polish),0.0,1.0);
-      g*=mix(vec3(0.938,0.967,1.042),vec3(1.061,1.014,0.95),fines);
-      g*=1.0+0.14*(lay-0.5)+0.11*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      g*=mix(vec3(0.957,0.979,1.032),vec3(1.042,1.017,0.971),fines);
+      g*=1.0+0.11*(lay-0.5)+0.086*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
       float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
       g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.05;

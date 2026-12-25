@@ -89,19 +89,19 @@ const response=`
     // while avoiding a yellow cast in hot reflections and white paint.
     float bleach=smoothstep(0.67,0.98,grey);
     float chroma=length(encoded-grey);
-    float saturation=(0.98+0.18*smoothstep(0.03,0.22,chroma))*transmission;
+    float saturation=(0.935+0.28*smoothstep(0.03,0.22,chroma))*transmission;
     vec3 graded=grey+(encoded-grey)*saturation*(1.0-0.79*bleach);
     // Keep the toe below graphite. Compress the broad sunlit shoulder
     // while preserving small specular highlights above diffuse white.
     graded-=0.023*(1.0-smoothstep(0.0,0.12,grey));
-    graded+=0.123*(grey-0.38)*smoothstep(0.0,0.3,grey)*(1.0-smoothstep(0.65,1.0,grey));
+    graded+=0.092*(grey-0.38)*smoothstep(0.0,0.3,grey)*(1.0-smoothstep(0.65,1.0,grey));
     float mid=smoothstep(0.08,0.29,grey)*(1.0-smoothstep(0.5,0.84,grey));
-    graded+=0.024*mid*(2.0*smoothstep(0.2,0.57,grey)-1.0);
+    graded+=0.006*mid*(2.0*smoothstep(0.2,0.57,grey)-1.0);
     // Green and magenta spill is most apparent on nearly neutral
     // surfaces facing the trees. Filter only the opponent component,
     // preserving luminance, blue shadows and saturated race paint.
     float green=graded.g-0.5*(graded.r+graded.b);
-    graded+=vec3(0.715,-0.285,0.715)*green*0.49*(1.0-smoothstep(0.048,0.123,chroma));
+    graded+=vec3(0.715,-0.285,0.715)*green*0.28*(1.0-smoothstep(0.048,0.123,chroma));
     graded+=balance*grey*(1.0-smoothstep(0.57,0.98,grey));
     // Carry just foreground coverage across the colour transform. Bloom
     // can modify alpha in the lens buffer, so read the untouched resolve.
@@ -134,12 +134,12 @@ export class SensorPass extends ShaderPass {
     const facing=-(m[8]*sun.x+m[9]*sun.y+m[10]*sun.z);
     const clear=direct*(1-cover);
     const stray=THREE.MathUtils.smoothstep(facing,0.32,1)*clear;
-    const warm=0.024*Math.sin(0.17*x-0.14*z)+0.022*cover-0.008;
-    const tint=0.013*Math.sin(0.3*x+0.16*z)-0.006;
+    const warm=0.034*Math.sin(0.17*x-0.14*z)+0.018*cover-0.014;
+    const tint=0.016*Math.sin(0.3*x+0.16*z)-0.016;
     this.uniforms.balance.value.set(warm-0.7*tint,0.3*tint,-warm-0.7*tint);
     this.uniforms.flare.value=stray;
     this.uniforms.transmission.value=0.92+0.18*clear-0.17*stray;
-    this.trim=2**(this.uniforms.day.value*(0.41*Math.sin(0.37*x+0.19*z)-0.085-0.14*stray));
+    this.trim=2**(this.uniforms.day.value*(0.46*Math.sin(0.37*x+0.19*z)-0.067-0.14*stray));
   }
   render(renderer,write,read) {
     this.uniforms.resolved.value=this.temporal?.history.texture ?? null;
