@@ -8,10 +8,55 @@ The classifier is a diagnostic. It never runs in the viewer.
 For a live example, open `/?broadcast=director&light=day&hud=0` on the viewer.
 The sample loops San Varo from the training split. It uses the real
 Director with your viewport, frame rate and quality setting. Press H
-to show the HUD. This link preserves your live HUD preference. The
+or tap once to show the HUD. This link preserves your live HUD preference. The
 sample holds the light at 14 UTC. Its exact cuts may differ from a
 benchmark capture. To restore the checked-in fixture, copy the verified
 `clips/2026-12-25-1630.json` to `static/fixtures/director-replay.json`.
+
+## Held-out results
+
+The previous build was `3a3b576` and the final graphics were frozen at
+`069a7f4`. The primary comparison uses all 108 trackside shots from six
+reserved races and 85 photographs from four reserved real circuits.
+The full schedule uses all 330 shots from those same races. Each row
+is the average of five freshly trained networks. Recall is the share
+of each class identified correctly.
+
+| Input and build | Balanced accuracy | AUC | Real recall | Sim recall |
+| --- | ---: | ---: | ---: | ---: |
+| Trackside 192×108, previous | 96.94% | 0.9989 | 93.9% | 100.0% |
+| Trackside 192×108, updated with original cameras | 82.10% | 0.9353 | 70.1% | 94.1% |
+| Trackside 192×108, updated | 70.95% | 0.7958 | 51.5% | 90.4% |
+| Trackside 384×216, previous | 97.29% | 0.9995 | 94.6% | 100.0% |
+| Trackside 384×216, updated | 75.57% | 0.8428 | 59.3% | 91.9% |
+| All shots 192×108, previous | 95.65% | 0.9982 | 91.3% | 100.0% |
+| All shots 192×108, updated | 70.86% | 0.8730 | 45.4% | 96.3% |
+
+The primary reduction was 25.99 percentage points. The 95% paired
+circuit bootstrap interval for the reduction was 17.37 to 30.24 points.
+On the same camera poses and lenses, changing only the rendering reduced
+accuracy by 14.85 points. The revised automatic cameras accounted for a
+further 11.15 points in this comparison. All 1,650 sampled instants per
+build retained their original car, shot type and timing. The primary
+test still correctly flags about nine of every ten simulated frames
+and mistakes nearly half the real photographs for renders.
+
+On the full schedule the retrained networks flagged 98.5% of the 40
+forward onboard shots and 99.7% of the 76 rear shots, averaged across
+seeds. The reference photos are trackside. Recognising a camera angle
+would be enough to get many of these right, so this does not establish
+how well an onboard detector would do against real onboard footage.
+
+Reusing the **old** detectors on the revised frames gives 48.14% (AUC 0.5342)
+for trackside at 192, 48.22% (AUC 0.5700) at 384 and 50.37% (AUC 0.6488)
+on the full schedule. These transfer results measure how far the images
+moved from the previous build. The retrained results above are a better
+test of the cues that remain.
+
+[benchmarks.json](benchmarks.json) records the seeds, input digests,
+per-seed scores, paired changes and circuit intervals. Training used
+PyTorch on Apple MPS. All photographs and network weights stay outside
+the viewer.
 
 ## Inputs
 
@@ -50,6 +95,38 @@ benchmark capture. To restore the checked-in fixture, copy the verified
   real trackside photography and onboard, pit or aerial footage.
   Neither score measures video continuity, audio, wet races or night.
 
+## What changed in the images
+
+The old broadcast had lifted blacks, muted paint, soft track detail and
+a large amount of green in the frame. These were useful clues even when
+the cars were too small to read the liveries. More than 50 development
+variants tested changes to materials, lighting, cameras and the circuit.
+The viewer now keeps fast-moving car edges separate from the panning
+background, shades the tyres and bodywork under the same daylight as the
+road, and varies the wear and paint on the asphalt and verges. The
+Director can use a tighter lens or a different head at its chosen site.
+
+These descriptive statistics cover all 286 photos and 458 trackside frames
+in training and development. Each image has equal weight. They describe
+the entire frame at 192×108. They do not measure the car in isolation or
+establish which feature the classifier used.
+
+| Measurement | Photos | Previous | Updated |
+| --- | ---: | ---: | ---: |
+| Mean luma | 117.04 | 104.24 | 119.13 |
+| Within-frame luma standard deviation | 46.20 | 41.00 | 45.23 |
+| Dark pixels | 4.45% | 0.06% | 3.35% |
+| Strong colour | 13.87% | 1.43% | 13.33% |
+| Green-dominant pixels | 6.84% | 31.81% | 12.11% |
+| Fine detail | 8.49 | 5.49 | 7.70 |
+
+Luma uses the Rec. 709 weights on 8-bit sRGB channels. Dark means luma
+below 20. Strong colour means a difference over 64 between the highest
+and lowest channels. Green must exceed red by more than 3 and blue by
+more than 8. Detail is the mean absolute difference between luma and
+a Gaussian blur of that luma (5×5, σ = 1 px). Texture, sharpness,
+photographic noise and motion all affect that measure.
+
 ## Reproduce
 
 Use Python 3.12, Node 22, desktop Google Chrome with WebGL 2 and several GB
@@ -70,6 +147,7 @@ python "$V/fetch.py" . > fit.txt
 node "$V/capture.cjs" --root=previous --out=before $(cat fit.txt)
 node "$V/capture.cjs" --control=previous --out=control --match=before $(cat fit.txt)
 node "$V/capture.cjs" --out=after --match=before --compare-lenses $(cat fit.txt)
+python "$V/diagnose.py" photos before after
 python "$V/train.py" --photos photos --captures before --out before-dev
 python "$V/train.py" --photos photos --captures control --out control-dev
 python "$V/train.py" --photos photos --captures after --out after-dev
@@ -174,3 +252,29 @@ Use the freshly trained scores to assess how much evidence remains. Camera
 choice, livery, photographer processing and compression can all be useful
 cues. Even chance performance here would only describe this detector and
 this data.
+
+## Viewer checks
+
+On an Apple M4 Max with Chrome, an uncapped 1920×1080 browser viewport
+and 22 cars, an eight-second sample per mode produced the following
+average frames per second. These are local throughput measurements.
+The viewer can adjust render resolution. Low used a 1536×864 canvas
+and High used 1920×1080 output with internal resolution as low as
+1728×972. The manually selected modes below are separate performance
+checks and contributed no images to the network.
+
+| Sample | Director | Trackside | Forward onboard | Cockpit |
+| --- | ---: | ---: | ---: | ---: |
+| San Varo, daylight, High | 122.6 | 71.9 | 101.4 | 109.3 |
+| Harrowfield, wet night, Low | 150.0 | 143.2 | 141.6 | 147.4 |
+
+One wet automatic replay frame took 970 ms during concurrent testing.
+In two isolated 29-second repeats covering the full wet sequence,
+the longest frames took 41.9 ms and 38.3 ms. The pause did not recur.
+Its cause remains unconfirmed.
+
+The CPU recheck of the 35 saved models reproduced all 8,975 per-image
+decisions. The camera comparison verified the PNG digests of all 4,950
+captures. The seven simulation scenarios gave byte-identical trajectory
+records on both branches, including the existing `pit_once` mismatch
+against the stored golden file.

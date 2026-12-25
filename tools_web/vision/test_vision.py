@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 import compare
+import diagnose
 import predict
 import train
 
@@ -17,6 +18,20 @@ import train
 class Verification(unittest.TestCase):
     def setUp(self):
         self.index = json.loads((train.HERE / "manifest.json").read_text())
+
+    def test_pixel_statistics(self):
+        rgb = np.zeros((108, 192, 3), dtype=np.uint8)
+        black = diagnose.measurements(rgb)
+        self.assertEqual(black["detail"], 0)
+        self.assertEqual(black["dark_fraction"], 1)
+        self.assertEqual(black["green_fraction"], 0)
+        # Alternating stripes expose uint8 wraparound in channel differences.
+        rgb[:, ::2, 0] = 255
+        rgb[:, 1::2, 1] = 160
+        stripes = diagnose.measurements(rgb)
+        self.assertEqual(stripes["green_fraction"], 0.5)
+        self.assertEqual(stripes["colourful_fraction"], 1)
+        self.assertGreater(stripes["detail"], 0)
 
     def test_saved_detector(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,6 +66,27 @@ class Verification(unittest.TestCase):
                 other[field] = first[field]
                 with self.assertRaises(ValueError):
                     train.check_manifest(changed)
+
+    def test_published_comparison(self):
+        runs = json.loads((train.HERE / "benchmarks.json").read_text())
+        digest = hashlib.sha256((train.HERE / "manifest.json").read_bytes()).hexdigest()
+        # Both resolutions use the same source frames, including each
+        # photograph and the complete set of automatic camera decisions.
+        lo, hi = runs["trackside"], runs["trackside_384"]
+        self.assertEqual(lo["director_sha256"], hi["director_sha256"])
+        for name in ("before", "after", "transfer"):
+            self.assertEqual(lo["input_hashes"][name], hi["input_hashes"][name])
+        for run in runs.values():
+            self.assertEqual(run["manifest_sha256"], digest)
+            self.assertEqual(run["paired"]["seeds"], list(train.FINAL_SEEDS))
+            files = run["input_hashes"]
+            self.assertEqual(files["transfer"]["training_sha256"], files["before"]["training_sha256"])
+            self.assertEqual(files["transfer"]["evaluation_sha256"], files["after"]["evaluation_sha256"])
+            for side in ("before", "after"):
+                scores = run["scores"][side]
+                self.assertEqual(len(scores), len(train.FINAL_SEEDS))
+                for metric, values in run["paired"]["metrics"].items():
+                    self.assertAlmostEqual(np.mean([s[metric] for s in scores]), values[side]["mean"])
 
     def test_capture_integrity(self):
         clip = next(x for x in self.index["clips"] if x["split"] == "train")
