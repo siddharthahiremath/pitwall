@@ -112,6 +112,7 @@ QUALI_JOBS = {}         # race server: tier -> id of the qualifying job it is ru
 
 PHYS_HZ = 120
 CTRL_HZ = 20
+CONTROL_TIMEOUT = 0.25    # five missed replies at real time: brake until a fresh decision arrives
 NET_HZ = 30
 TAU = 2 * math.pi
 FAST_HZ = 10        # live stream (v2/v3 sockets): compact binary positions this often
@@ -317,6 +318,11 @@ def _drain(q):
         yield line
 
 
+def valid_bot_reply(reply):
+    return isinstance(reply, dict) and (isinstance(reply.get("controls"), dict)
+                                        or isinstance(reply.get("error"), str) and bool(reply["error"]))
+
+
 class BotHost:
     def __init__(self, key):
         self.key = key
@@ -329,7 +335,9 @@ class BotHost:
         self.alive = False
         self.backoff = 0.0       # seconds before restarting a process that died on its own (doubles, max 30)
         self.retry_at = None
-        self.api = 1             # bot API version the script declared (reported by the runner when it loads)
+        self.api = None          # no ticks before the new process has declared its API
+        self.pending_tick = None
+        self.expect_setup = False
         self.setups = {}         # car name -> levels its setup(ctx) returned this break
         self.memory = None       # API v2: {"mem": {car name: dict}, "team": dict}, persisted in MEM_DIR
         self.mem_saved_at = 0.0
@@ -340,19 +348,19 @@ class BotHost:
         self.dirty = False
         self.gen += 1
         gen = self.gen
-        self.busy_since = None
-        self.retry_at = None
+        self.api = self.pending_tick = None
+        self.busy_since = self.retry_at = None
         ws = list(self.workers.values())
         if not ws:
             return
         for w in ws:
             with w.lock:
-                w.error, w.log = None, []
+                w.latest, w.error, w.log = None, None, []
         try:
             self.proc = popen_bot(self.path)
         except Exception as e:
             for w in ws:
-                w.error = "failed to start: %s" % e
+                w.result({"error": "failed to start: %s" % e})
             return
         init = self.init_msg()
         if _linux_bot_user():   # the bot user can't read the data volume, so send the code itself
@@ -366,7 +374,13 @@ class BotHost:
             self.proc.stdin.flush()
         except Exception as e:
             for w in ws:
-                w.error = "init failed: %s" % e
+                w.result({"error": "init failed: %s" % e})
+            self.kill()
+            return
+        self.expect_setup = bool(init.get("setup_ctx"))
+        if self.expect_setup:
+            self.setups.clear()
+        self.busy_since = time.monotonic()
         self.alive = True
         self._listen(self.proc.stdout, self.proc.stderr, gen)
 
@@ -397,12 +411,13 @@ class BotHost:
         self.kill()                 # the old script stops here; its late replies are dropped (gen changes)
         self.gen += 1
         self.proc, self.api = proc, api
+        self.pending_tick, self.expect_setup = None, False
         self.dirty, self.alive = False, True
         self.busy_since = self.retry_at = None
         self.backoff = 0.0
         for w in list(self.workers.values()):
             with w.lock:
-                w.error, w.log = None, list(log)[-12:]
+                w.latest, w.error, w.log = None, None, list(log)[-12:]
         self._listen(_drain(out_q), _drain(err_q), self.gen)
 
     def _reader(self, lines, gen):
@@ -413,41 +428,58 @@ class BotHost:
                 msg = json.loads(line)
             except Exception:
                 continue
+            if not isinstance(msg, dict):
+                continue
             if msg.get("type") == "fatal":
+                self.busy_since = None
                 for w in list(self.workers.values()):
                     with w.lock:
-                        w.error, w.latest = msg.get("error", "fatal error"), None
+                        w.error, w.latest = str(msg.get("error") or "fatal error"), None
                 continue
             if msg.get("type") == "ready":
-                self.api = msg.get("api", 1) if msg.get("api") in (1, 2, 3) else 1
+                if self.api is None and type(msg.get("api")) is int and msg["api"] in (1, 2, 3):
+                    self.api = msg["api"]
+                    self.busy_since = None
                 continue
             if msg.get("type") == "mem":
-                self._memory(msg)
+                if self.api in (2, 3) and all(isinstance(msg.get(k, {}), dict) for k in ("mem", "errors")):
+                    self._memory(msg)
                 continue
             if msg.get("type") == "setup":
-                for cid, lv in (msg.get("cars") or {}).items():
-                    w = self.workers.get(int(cid)) if str(cid).isdigit() else None
-                    if not w:
+                if not self.expect_setup or self.api not in (2, 3) or not isinstance(msg.get("cars"), dict):
+                    continue
+                self.expect_setup = False
+                for w in list(self.workers.values()):
+                    lv = msg["cars"].get(str(w.car.id))
+                    if not isinstance(lv, dict):
                         continue
-                    ok, err = SETUP.validate(lv) if isinstance(lv, dict) and "error" not in lv else (None, (lv or {}).get("error", "bad setup"))
+                    ok, err = SETUP.validate(lv) if "error" not in lv else (None, str(lv["error"]))
                     if ok:
                         self.setups[w.car.name] = ok
                     with w.lock:
                         w.log = (w.log + ["[setup] " + (("using %s" % ok) if ok else err)])[-12:]
                 continue
-            self.busy_since = None
-            self.backoff = 0.0   # healthy again
-            for cid, r in (msg.get("r") or {}).items():
-                w = self.workers.get(int(cid))
-                if w:
-                    w.result(r)
+            replies = msg.get("r")
+            if (self.pending_tick is None or msg.get("tick") != self.pending_tick
+                    or not isinstance(replies, dict)):
+                continue
+            for w in list(self.workers.values()):
+                reply = replies.get(str(w.car.id))
+                if not valid_bot_reply(reply):
+                    reply = {"error": "invalid or missing bot reply"}
+                w.result(reply)
+            self.expect_setup = False
+            self.pending_tick = self.busy_since = None
+            self.backoff = 0.0
         if gen == self.gen:
             self.alive = False
             self.backoff = min(30.0, self.backoff * 2 or 1.0)
             self.retry_at = time.time() + self.backoff   # check_hang() restarts it then
             for w in list(self.workers.values()):
-                if not w.error:
-                    w.error = "bot process exited (restarting in %.0f s)" % self.backoff
+                with w.lock:
+                    w.latest = None
+                    if not w.error:
+                        w.error = "bot process exited (restarting in %.0f s)" % self.backoff
 
     def _memory(self, msg):
         """API v2 memory from the bot process: keep it (by car name, ids change across restarts) and save it."""
@@ -462,7 +494,7 @@ class BotHost:
             for w in list(self.workers.values()):
                 if cid == "team" or str(w.car.id) == cid:
                     with w.lock:
-                        w.log = (w.log + ["[memory] " + err])[-12:]
+                        w.log = (w.log + ["[memory] " + str(err)])[-12:]
         if time.time() - self.mem_saved_at > 10:
             self.mem_saved_at = time.time()
             try:
@@ -480,27 +512,30 @@ class BotHost:
                     w.log = (w.log + ["[stderr] " + line.rstrip()])[-12:]
 
     def ready(self):
-        return self.alive and not self.dirty and self.busy_since is None
+        return self.alive and self.api is not None and not self.dirty and self.busy_since is None
 
     def send(self, line):
         if not self.alive:
             return
         try:
-            self.busy_since = time.time()
+            self.pending_tick = SIM.tick
+            self.busy_since = time.monotonic()
             self.proc.stdin.write(line)
             self.proc.stdin.flush()
         except Exception as e:
             self.alive = False
+            self.retry_at = time.time() + 1.0
             for w in list(self.workers.values()):
-                w.error = "pipe broken: %s" % e
+                w.result({"error": "pipe broken: %s" % e})
 
     def check_hang(self):
         now = time.time()
-        if self.busy_since and now - self.busy_since > 3.0:
+        timeout = 15.0 if self.api is None else 3.0
+        if self.alive and self.busy_since is not None and time.monotonic() - self.busy_since > timeout:
             event("error", "%s: bot timed out, restarting" % self.owner)
             self.spawn()
             for w in list(self.workers.values()):
-                w.error = "drive() took > 3 s — restarted the bot"
+                w.result({"error": "bot timed out after %.0f s — restarting" % timeout})
         elif not self.alive and not self.dirty and self.retry_at is not None and now >= self.retry_at and self.workers:
             self.retry_at = None   # died on its own (os._exit, crash, OOM): bring it back, with backoff
             event("error", "%s: bot process died, restarting" % self.owner)
@@ -604,11 +639,11 @@ class Worker:
         with self.lock:
             self.decision = msg.get("decision")
             self.decision_at = time.monotonic()
-            self.ms = msg.get("ms", 0.0)
-            if msg.get("log"):
+            self.ms = num(msg.get("ms"))
+            if isinstance(msg.get("log"), str) and msg["log"]:
                 self.log = (self.log + msg["log"].rstrip("\n").split("\n"))[-12:]
             if msg.get("error"):
-                self.error = msg["error"]
+                self.error = str(msg["error"])
                 self.latest = None
             else:
                 self.error = None
@@ -704,10 +739,13 @@ class Car:
         self.cp = [False, False, False]
         self.status = "boxed"   # track | pit_in | boxed | pit_out
         self.grid_hold = False  # parked on the starting grid, waiting for lights out
+        self.crossing_fraction = 0.0
+        self.last_lap_flying = None
         self.flying = False     # current lap began on track at speed (counts for qualifying)
         self.pit_u = 0.0
         self.pit_v = 0.0
-        self.pit_blend = 0.0
+        self.pit_blend = self.capture_u = 0.0
+        self.speeding_tier = 0
         self.box_timer = 0.0
         self.ghost = True
         self.exit_ghost = 0.0   # seconds a car just out of the pits stays a ghost, whatever is around it
@@ -739,6 +777,7 @@ class Car:
         self.off_track = False   # all four wheels past the white line right now
         self.tl_armed = True     # the next four-wheels-off counts
         self.tl_on_t = 0.0       # s with a wheel back on track since the last penalty
+        self._plan = None
         self.service_left = 0.0  # v2 pit stop: crew still working
         self.serviced = False
         self.ers_cmd = 0.0       # API v2 inputs (used as the features land)
@@ -796,12 +835,40 @@ class Car:
         h = getattr(w, "host", None)
         return getattr(h, "api", None) or getattr(w, "api", 1)
 
+    @property
+    def timing_s(self):
+        return track.pit_timing_s(self.pit_u)
+
+    def clear_track_effects(self):
+        self.drs = self.drs_cmd = self.ers_now = self.wake = self.wind = 0.0
+
+    def reset_session(self):
+        self.clear_track_effects()
+        self.ers_cmd = self.deploy_lap = 0.0
+        self.penalty = self.pen_left = self.pen_served = 0.0
+        self.track_limits = self.speeding_tier = 0
+        self.off_track, self.tl_armed, self.tl_on_t = False, True, 0.0
+        self.service_left = self.box_idle = self.stuck = self.exit_ghost = 0.0
+        self.serviced = self.release = self.pit_req = self.box_waited = False
+        self.service = {}
+        self.lane_still, self.lane_push = 0.0, False
+        self.throttle = self.brake = self.steer = 0.0
+        self.pit_u = self.pit_v = self.pit_blend = self.capture_u = self.box_timer = 0.0
+        self._rail_key = None
+        self._plan = None
+        self.crossing_fraction = 0.0
+        self.last_lap_flying = None
+
     def put_in_box(self, first=False, wait=1.5):
+        self.clear_track_effects()
+        self._rail_key = None
+        self.box_idle = 0.0
         self.status = "boxed"
         self.pit_u = track.box_u(self.slot)
         self.pit_v = 0.0
         self.lane_still, self.lane_push = 0.0, False
-        self.pit_blend = 0.0
+        self.pit_blend = self.capture_u = 0.0
+        self.speeding_tier = 0
         self.box_timer = wait
         self.vx = self.vy = 0.0
         self.omega = self.omega_ext = 0.0
@@ -815,8 +882,8 @@ class Car:
 
     def _pose_from_pit(self):
         bu = track.box_u(self.slot)
-        x, y, _ = track.pit_pose(self.pit_u, bu, self.pit_blend)
-        x2, y2, _ = track.pit_pose(self.pit_u + 0.5, bu, self.pit_blend)
+        x, y, _ = track.pit_pose(self.pit_u, bu, self.pit_blend, self.capture_u)
+        x2, y2, _ = track.pit_pose(self.pit_u + 0.5, bu, self.pit_blend, self.capture_u)
         self.x, self.y = x, y
         self.h = math.atan2(y2 - y, x2 - x)
         self.s = track.pit_s(self.pit_u)
@@ -831,10 +898,11 @@ class Car:
             out.append((self.x + c * lx - s * ly, self.y + s * lx + c * ly))
         return out
 
-    def wheel_centres(self, c, s):
+    def wheel_centres(self, c, s, origin=None):
         """World positions in FL, FR, RL, RR order for cos/sin of the car heading."""
+        ox, oy = origin if origin is not None else (self.x, self.y)
         for axle in (TL_WHEEL_X, -TL_WHEEL_X):
-            x, y = self.x + axle * c, self.y + axle * s
+            x, y = ox + axle * c, oy + axle * s
             yield x - TL_WHEEL_Y * s, y + TL_WHEEL_Y * c
             yield x + TL_WHEEL_Y * s, y - TL_WHEEL_Y * c
 
@@ -843,13 +911,14 @@ class Car:
         return [track.project(x, y, self.idx, 3)[2]
                 for x, y in self.wheel_centres(math.cos(self.h), math.sin(self.h))]
 
-    def four_wheels_off(self):
+    def four_wheels_off(self, pose=None):
         """All four tyres completely past the white line (kerbs and grass both count as off)."""
         # Test the full tread across each axle at the current pose. The cached
         # centre offset alone misses bends and can predate collision resolution.
-        c, s = math.cos(self.h), math.sin(self.h)
+        x, y, h = pose if pose is not None else (self.x, self.y, self.h)
+        c, s = math.cos(h), math.sin(h)
         dx, dy = -s * TL_TYRE_HALF, c * TL_TYRE_HALF
-        for x, y in self.wheel_centres(c, s):
+        for x, y in self.wheel_centres(c, s, (x, y)):
             if track.touches_road(x - dx, y - dy, x + dx, y + dy, self.idx):
                 return False
         return True
@@ -880,6 +949,8 @@ class Car:
         vt = self.vx * rx + self.vy * ry
         v = math.hypot(vl, vt)
 
+        if self.brake > 0.05 or not DRS_MASK[self.idx]:
+            self.drs_cmd = 0.0
         # DRS flap moves at most 250%/s
         self.drs += clamp(self.drs_cmd - self.drs, -2.5 * dt, 2.5 * dt)
 
@@ -932,11 +1003,19 @@ class Car:
         self.ers_now = p_dep
         if self.ers_cap > 0.0 and self.ers_cmd < 0.0 and self.soc < self.ers_cap and abs(vl) > 1.0:   # ERS harvest (v2)
             p_h = V2["ers_harvest_kw"] * 1e3 * -self.ers_cmd * self.ers_limit
+            efficiency = V2["ers_efficiency"]
+            p_h = min(p_h, (self.ers_cap - self.soc) / (efficiency * dt))
             if self.brake > 0:   # recovered from braking you were doing anyway: no handling change
-                p_h = min(p_h, abs(a_tyre) * self.mass * abs(vl)) if a_tyre * vl < 0 else 0.0
+                decel = min(max(0., -a_tyre * math.copysign(1, vl)), abs(vl) / dt)
+                p_h = min(p_h, self.mass * decel * (abs(vl) - .5 * decel * dt))
             else:                # off the brakes the motor-generator drags the car
-                a_res += math.copysign(p_h / (self.mass * max(abs(vl), 5.0)), vl)
-            self.soc = min(self.ers_cap, self.soc + V2["ers_efficiency"] * p_h * dt)
+                # Remove exactly the recovered kinetic energy. At walking pace a
+                # single step can otherwise harvest more energy than the car has.
+                speed = max(0., abs(vl) - math.copysign(1., vl) * a_res * dt)
+                p_h = min(p_h, .5 * self.mass * speed**2 / dt)
+                remaining = math.sqrt(max(0., speed**2 - 2 * p_h * dt / self.mass))
+                a_res += math.copysign((speed - remaining) / dt, vl)
+            self.soc = min(self.ers_cap, self.soc + efficiency * p_h * dt)
             self.ers_now = -p_h
         if self.surface == "grass":
             a_res += math.copysign(P["grass_drag"] + 0.04 * abs(vl), vl) * (abs(vl) > 0.1)
@@ -991,9 +1070,12 @@ class Car:
     def held(self):
         return SIM.car_held(self)
 
+    def finished(self):
+        return (SIM.phase == "race" and SIM.director is not None and self.name in SIM.director.finish)
+
     def begin_serve(self):
         """Stopped in the box during a race: serve every time penalty owed, stationary, before the crew starts work."""
-        if self.penalty > 0.05 and self.pen_left <= 0 and SIM.rules == "race" and SIM.phase == "race":
+        if self.penalty > 0.05 and self.pen_left <= 0 and SIM.rules == "race" and SIM.phase == "race" and not self.finished():
             self.pen_left = self.penalty
             event("penalty", "%s serving a %.0f s penalty in the pit box" % (self.name, self.penalty), car=self.id)
 
@@ -1017,12 +1099,15 @@ class Car:
         if SIM.rules != "race" or SIM.phase != "race":
             return
         t0 = SIM.director.race_t0 if SIM.director is not None else None
-        self.viol_log.append({"kind": kind, "pen": pen, "lap": self.laps + 1, "t": round(SIM.t - (t0 or 0.0), 1),
+        lap = self.laps if self.finished() else self.laps + 1
+        self.viol_log.append({"kind": kind, "pen": pen, "lap": lap, "t": round(SIM.t - (t0 or 0.0), 1),
                               "s": round(self.s), "x": round(self.x, 1), "y": round(self.y, 1)})
         del self.viol_log[:-100]
 
     def owed_note(self):
         """Tail for a penalty event: where it will be paid."""
+        if self.finished():
+            return ", added to race time"
         return ", to serve at the next stop" if SIM.rules == "race" else ""
 
     def box_wait(self, bu):
@@ -1037,6 +1122,9 @@ class Car:
         return True
 
     def step_pit(self, dt):
+        host = getattr(self.worker, "host", None)
+        if isinstance(host, BotHost) and host.api is None and host.busy_since is not None:
+            return  # don't run the v1 crew while a restored v2/v3 bot is loading
         if self.api >= 2:
             return self.step_pit_v2(dt)
         legacy = SIM.rules == "race"   # v1 bots in a real race: the old crew, deliberately slow
@@ -1149,7 +1237,7 @@ class Car:
                 event("pit", "%s: the crew sends it out of the box" % self.name, car=self.id)
             if forced or rel is True or (rel == "auto" and not SIM.lane_busy(self, V2["auto_release_gap_s"])):
                 self.box_idle = 0.0
-                if rel is True and SIM.lane_busy(self, 1.5, behind=30.0):
+                if rel is True and not self.finished() and SIM.lane_busy(self, 1.5, behind=30.0):
                     self.penalty += V2["unsafe_release_penalty_s"]
                     self.log_violation("unsafe release", V2["unsafe_release_penalty_s"])
                     event("penalty", "%s: unsafe release, +%.0f s%s" % (self.name, V2["unsafe_release_penalty_s"], self.owed_note()), car=self.id)
@@ -1213,7 +1301,7 @@ class Car:
             return
         tier = 2 if over * 3.6 > V2["pit_speeding_bad_kmh"] else 1
         done = getattr(self, "speeding_tier", 0)
-        if tier > done:
+        if tier > done and not self.finished():
             pen = V2["pit_speeding_penalty_s"] if done == 0 else 0.0
             if tier == 2:
                 pen += V2["pit_speeding_bad_penalty_s"]
@@ -1237,7 +1325,7 @@ class Car:
             extra = V2["park_far_s"]
         sv = self.service or {}
         tyres = sv.get("tyres", 4)
-        comp = sv.get("compound", self.next_tyre if self.next_tyre in TYRES else self.compound)
+        comp = sv.get("compound", self.next_tyre if self.next_tyre in ALL_TYRES else self.compound)
         if tyres == 2 and comp != self.compound:
             tyres = 4                                          # two-tyre stops keep the same compound
         repair = sv.get("repair", True) and self.damage > 0
@@ -1261,7 +1349,7 @@ class Car:
             "repair " if repair else "", "+%.1fs parking" % extra if extra else "", t), car=self.id)
 
     def finish_service(self):
-        tyres, comp, repair = getattr(self, "_plan", (4, self.next_tyre, True))
+        tyres, comp, repair = self._plan or (4, self.next_tyre, True)
         if tyres == 4:
             self.compound, self.wear, self.tyre_laps0 = comp, 0.0, self.laps
         elif tyres == 2:
@@ -1275,6 +1363,7 @@ class Car:
 
     def _move_on_rails(self, dt):
         prev_s = self.s
+        prev_u = self.pit_u
         self.pit_u = min(self.pit_u + self.pit_v * dt, track.pit_len)
         key = (self.pit_u, self.pit_blend, self.slot, id(track))
         if key == self._rail_key:            # standing still in the lane or the box: same pose as last tick
@@ -1291,9 +1380,9 @@ class Car:
         self.drs = 0.0
         self.sliding = False
         self.surface = "asphalt"
-        self.after_move(prev_s)
+        self.after_move(prev_s, prev_u)
 
-    def after_move(self, prev_s):
+    def after_move(self, prev_s, prev_u=None):
         ds = self.s - prev_s
         if ds < -L / 2:
             ds += L
@@ -1304,7 +1393,12 @@ class Car:
         for i, frac in enumerate((0.25, 0.5, 0.75)):
             if abs(self.s - frac * L) < 40:
                 self.cp[i] = True
-        if prev_s > 0.8 * L and self.s < 0.2 * L:
+        crossed = (prev_u < track.pit_timing_u <= self.pit_u if prev_u is not None
+                   else prev_s > 0.8 * L and self.s < 0.2 * L)
+        if crossed:
+            self.crossing_fraction = ((track.pit_timing_u - prev_u) / (self.pit_u - prev_u)
+                                      if prev_u is not None else (L - prev_s) / (L - prev_s + self.s))
+            self.last_lap_flying = self.flying and self.status == "track"
             now = SIM.t
             if all(self.cp) and self.lap_start is not None:
                 self.laps += 1
@@ -1325,7 +1419,7 @@ class Car:
             self.deploy_lap = 0.0                  # ERS: a fresh 4 MJ allowance every lap
             self.flying = self.status == "track"   # lap started at speed on track (not from the pit lane)
             self.cp = [False, False, False]
-        elif prev_s < 0.2 * L and self.s > 0.8 * L:
+        elif prev_u is None and prev_s < 0.2 * L and self.s > 0.8 * L:
             self.cp = [False, False, False]  # went backwards over the line
 
     def update_track_info(self):
@@ -1424,11 +1518,13 @@ def cross(ax, ay, bx, by):
 
 
 def resolve_pair(a, b, depth, n, cp):
-    m = P["mass"]
-    a.x -= n[0] * depth / 2
-    a.y -= n[1] * depth / 2
-    b.x += n[0] * depth / 2
-    b.y += n[1] * depth / 2
+    ma, mb = a.mass, b.mass
+    ia, ib = INERTIA * ma / P["mass"], INERTIA * mb / P["mass"]
+    inv_mass = 1 / ma + 1 / mb
+    a.x -= n[0] * depth * mb / (ma + mb)
+    a.y -= n[1] * depth * mb / (ma + mb)
+    b.x += n[0] * depth * ma / (ma + mb)
+    b.y += n[1] * depth * ma / (ma + mb)
     rax, ray = cp[0] - a.x, cp[1] - a.y
     rbx, rby = cp[0] - b.x, cp[1] - b.y
     va = (a.vx - a.omega * ray, a.vy + a.omega * rax)
@@ -1440,31 +1536,31 @@ def resolve_pair(a, b, depth, n, cp):
     ran = cross(rax, ray, n[0], n[1])
     rbn = cross(rbx, rby, n[0], n[1])
     e = 0.25
-    j = -(1 + e) * vn / (2 / m + ran * ran / INERTIA + rbn * rbn / INERTIA)
+    j = -(1 + e) * vn / (inv_mass + ran * ran / ia + rbn * rbn / ib)
     # friction
     tx, ty = -n[1], n[0]
     vt = rvx * tx + rvy * ty
     rat = cross(rax, ray, tx, ty)
     rbt = cross(rbx, rby, tx, ty)
-    jt = -vt / (2 / m + rat * rat / INERTIA + rbt * rbt / INERTIA)
+    jt = -vt / (inv_mass + rat * rat / ia + rbt * rbt / ib)
     jt = clamp(jt, -0.3 * j, 0.3 * j)
     ix, iy = n[0] * j + tx * jt, n[1] * j + ty * jt
-    a.vx -= ix / m
-    a.vy -= iy / m
-    b.vx += ix / m
-    b.vy += iy / m
-    a.omega_ext -= cross(rax, ray, ix, iy) / INERTIA * 0.6
-    b.omega_ext += cross(rbx, rby, ix, iy) / INERTIA * 0.6
-    dv = j / m
-    a.damage = min(1.0, a.damage + max(0, dv - 2.0) / 70)
-    b.damage = min(1.0, b.damage + max(0, dv - 2.0) / 70)
-    return dv
+    a.vx -= ix / ma
+    a.vy -= iy / ma
+    b.vx += ix / mb
+    b.vy += iy / mb
+    a.omega_ext -= cross(rax, ray, ix, iy) / ia * 0.6
+    b.omega_ext += cross(rbx, rby, ix, iy) / ib * 0.6
+    a.damage = min(1.0, a.damage + max(0, j / ma - 2.0) / 70)
+    b.damage = min(1.0, b.damage + max(0, j / mb - 2.0) / 70)
+    return j / min(ma, mb)
 
 
 def wall_collide(car):
     if abs(car.lat) + 3.2 < WALL:   # no corner can reach a wall (half-diagonal of the car is ~3 m)
         return 0.0, None
-    m = P["mass"]
+    m = car.mass
+    inertia = INERTIA * m / P["mass"]
     hit = 0.0
     pos = None
     for _ in range(2):
@@ -1487,15 +1583,15 @@ def wall_collide(car):
         vn = vx * n[0] + vy * n[1]
         if vn < 0:
             rn = cross(rx, ry, n[0], n[1])
-            j = -(1 + 0.3) * vn / (1 / m + rn * rn / INERTIA)
+            j = -(1 + 0.3) * vn / (1 / m + rn * rn / inertia)
             tx, ty = -n[1], n[0]
             vt = vx * tx + vy * ty
             rt = cross(rx, ry, tx, ty)
-            jt = clamp(-vt / (1 / m + rt * rt / INERTIA), -0.35 * j, 0.35 * j)
+            jt = clamp(-vt / (1 / m + rt * rt / inertia), -0.35 * j, 0.35 * j)
             ix, iy = n[0] * j + tx * jt, n[1] * j + ty * jt
             car.vx += ix / m
             car.vy += iy / m
-            car.omega_ext += cross(rx, ry, ix, iy) / INERTIA * 0.6
+            car.omega_ext += cross(rx, ry, ix, iy) / inertia * 0.6
             hit = max(hit, j / m)
             pos = (px, py)
     if hit > 2.0:
@@ -1631,6 +1727,7 @@ class Sim:
         self.speed = 1.0
         self.next_id = 1
         self.ctrl_acc = 0.0
+        self._fc = self._snap = None
         self.tick = 0
         self.sparks = []
         self.rate = 1.0
@@ -1670,7 +1767,10 @@ class Sim:
 
     def _reset_car(self, c):
         if isinstance(c.worker, Worker):
-            c.worker.applied.clear()
+            with c.worker.lock:
+                c.worker.applied.clear()
+                c.worker.latest = None
+        c.reset_session()
         self.timing.forget(c.id)   # laps restart at 0: the old crossings would block its timing (no gaps, no DRS)
         c.laps = 0
         c.tyre_laps0 = 0
@@ -1818,11 +1918,11 @@ class Sim:
                  "setup": c.setup, "mass": c.mass, "penalty_s": c.penalty, "penalty_served_s": c.pen_served,
                  "track_limits": c.track_limits, "off_track": c.off_track,
                  "drs_zone": bool(DRS_MASK[c.idx]) if c.status == "track" else False,
-                 "drs_available": (self.drs_ok(c, nb, lead_laps) if self.rules == "race" else bool(DRS_MASK[c.idx]))
+                 "drs_available": (self.drs_ok(c, nb, lead_laps) if self.rules == "race" else bool(DRS_MASK[c.idx]) and c.brake <= 0.05)
                                   if c.status == "track" else False}
             if c.status != "track":
                 e["pit"] = {"state": c.status, "u": c.pit_u, "box_u": bu, "error_m": c.pit_u - bu, "speed": c.pit_v,
-                            "speed_limit": PIT_SPEED, "limit_from_u": V2["pit_limit_from_u"],
+                            "speed_limit": PIT_SPEED, "timing_u": track.pit_timing_u, "limit_from_u": V2["pit_limit_from_u"],
                             "limit_to_u": track.pit_len - V2["pit_limit_to_end_m"], "lane_length": track.pit_len,
                             "service_left_s": (c.service_left if c.api >= 2 else c.box_timer) if c.status == "boxed" else None,
                             "serviced": c.serviced,
@@ -1848,8 +1948,8 @@ class Sim:
         out = {"session": session, "cars": ext, "pit_lane": pit_lane, "rules": V2}
         if self.weather is not None:
             fc = getattr(self, "_fc", None)
-            if fc is None or self.t - fc[0] >= 1.0:
-                self._fc = fc = (self.t, self.weather.forecast())
+            if fc is None or fc[2] is not self.weather or self.t - fc[0] >= 1.0:
+                self._fc = fc = (self.t, self.weather.forecast(), self.weather)
             out["weather"] = dict(self.weather.public(), forecast=fc[1])
         else:
             out["weather"] = {"rain": 0.0, "wetness": 0.0, "kind": "none", "sky": "fair", "grip": {k: WX.grip_at(k, 0.0) for k in WX.GRIP}, "forecast": []}
@@ -1859,8 +1959,11 @@ class Sim:
 
     def apply_controls(self, car, c):
         if c is None:
-            # bot is erroring: coast to a stop
+            # Brake until a fresh decision arrives.
             car.throttle, car.brake, car.steer = 0.0, 0.4, 0.0
+            car.drs_cmd = car.ers_cmd = 0.0
+            car.pit_req = car.release = car.manual_pit = False
+            car.brake_bias, car.service = .5, {}
             return
         if car.api >= 2:
             return self.apply_controls_v2(car, c)
@@ -1872,14 +1975,6 @@ class Sim:
         tyre = c.get("tyre", c.get("tire"))
         if isinstance(tyre, str) and tyre.lower() in TYRES:
             car.next_tyre = tyre.lower()
-
-    def tick_acc_ctrl(self):
-        """True on the physics step right after a control tick (rules run at 20 Hz, not 120)."""
-        t = self.tick
-        if getattr(self, "_rules_tick", None) == t:
-            return False
-        self._rules_tick = t
-        return True
 
     def race_rules(self, cars):
         """20 Hz under race rules: weather, DRS gating, safety car."""
@@ -1917,7 +2012,12 @@ class Sim:
 
     def tow(self, car):
         """Recovery truck: the car goes straight to its pit box; the crew fits fresh tyres and repairs it."""
+        car.cp = [False] * 3
+        car.lap_start = None
+        car.flying = False
+        self.timing.forget(car.id)
         car.put_in_box(wait=8.0)
+        car.begin_serve()
         if car.api >= 2:   # v2 cars: the crew services a towed car (fresh tyres + repair)
             comp = car.next_tyre if car.next_tyre in ALL_TYRES else car.compound
             car.service_left, car._plan, car.serviced = 8.0, (4, comp, True), False
@@ -1945,13 +2045,20 @@ class Sim:
         if int(self.t * 2) != int((self.t - 1.0 / CTRL_HZ) * 2):
             order = [c for c in sorted(cars, key=lambda c: -self.timing.progress(c)) if c.status == "track"]
             rank = {c.id: i for i, c in enumerate(order)}
+            # Pit stops break the no-passing comparison. Rejoin at the current
+            # position without forgiving passes between cars that stayed out.
+            sc["order"] = [cid for cid in sc["order"] if cid in rank]
+            sc["pass"] = {cid: t for cid, t in sc["pass"].items() if cid in rank}
+            for i, c in enumerate(order):
+                if c.id not in sc["order"]:
+                    sc["order"].insert(i, c.id)
             frozen = {cid: i for i, cid in enumerate(sc["order"])}
             byid = {c.id: c for c in cars}
             for c in order:
                 passed = any(rank.get(o, -1) > rank[c.id] and frozen.get(o, 1e9) < frozen.get(c.id, -1)
                              and byid[o].speed > 0.5 * min(0.62 * VREF[byid[o].idx], 50.0)
                              for o in frozen if o in byid and o != c.id)
-                if passed:
+                if passed and not c.finished():
                     since = sc["pass"].setdefault(c.id, self.t)
                     if self.t - since > 10.0:
                         c.penalty += 5.0
@@ -2054,12 +2161,15 @@ class Sim:
             with w.lock:
                 w.log = (w.log + ["[controls] " + m for m in new])[-12:]
 
-    def update_conditions(self, cars):
+    def ensure_conditions(self):
         seed = getattr(self.weather, "seed", getattr(track, "id", "classic"))
-        if self.condition_key != (track, seed):
+        if self.conditions is None or self.condition_key != (track, seed):
             self.condition_key = track, seed
             self.conditions = DYN.Conditions(L, seed)
-        env = self.conditions
+        return self.conditions
+
+    def update_conditions(self, cars):
+        env = self.ensure_conditions()
         dt = 1 / CTRL_HZ
         env.step(cars, self.weather, dt)
         for c in cars:
@@ -2075,9 +2185,11 @@ class Sim:
     def step(self, dt):
         with self.lock:
             cars = list(self.cars.values())
+            if self.adaptive:
+                self.ensure_conditions()
             self.ctrl_acc += dt
-            if self.ctrl_acc >= 1.0 / CTRL_HZ:
-                self.ctrl_acc -= 1.0 / CTRL_HZ
+            if self.ctrl_acc + 1e-12 >= 1.0 / CTRL_HZ:
+                self.ctrl_acc = max(0.0, self.ctrl_acc - 1.0 / CTRL_HZ)
                 self.tick += 1
                 if self.adaptive:
                     self.update_conditions(cars)
@@ -2085,9 +2197,13 @@ class Sim:
                 ready = []
                 for car in cars:
                     w = car.worker
+                    w.check_hang()
                     with w.lock:
                         c = w.latest
                         err = w.error
+                        if isinstance(w, Worker) and w.host is not None:
+                            if c is None or time.monotonic() - w.decision_at > CONTROL_TIMEOUT:
+                                err = True
                         inspecting = isinstance(w, Worker) and w.inspect_until > 0
                         if inspecting:
                             intent, received = w.decision, w.decision_at
@@ -2099,7 +2215,6 @@ class Sim:
                                 w.inspect_until = 0.
                             else:
                                 w.record_applied(self.t, intent, received)
-                    w.check_hang()
                     if w.ready():
                         ready.append(w)
                 if ready:
@@ -2115,12 +2230,13 @@ class Sim:
                         sent.add(h)
                         h.send(line)
 
-            if self.rules == "race" and self.tick_acc_ctrl():
-                self.race_rules(cars)
+                if self.rules == "race":
+                    self.race_rules(cars)
             now = self.clock()
             if self.phase == "grid" and now >= self.start_at:
                 self.phase = "race"
                 event("start", "LIGHTS OUT — race on!")
+            at_line = {}
             for car in cars:
                 if car.grid_hold:
                     if now < self.start_at:
@@ -2131,18 +2247,30 @@ class Sim:
                     continue
                 if car.status == "track":
                     prev_s = car.s
+                    if prev_s > L - 5 and all(car.cp):
+                        start_pose = car.x, car.y, car.h
+                    else:
+                        start_pose = None
                     car.step_track(dt)
                     car.update_track_info()
                     car.after_move(prev_s)
+                    if start_pose is not None and car.s < L * .2:
+                        x, y, h = start_pose
+                        f = car.crossing_fraction
+                        at_line[car.name] = (x + f * (car.x - x), y + f * (car.y - y),
+                                             h + f * wrap_angle(car.h - h))
                     # pit capture: request + near the entry
                     if car.pit_req and car.status == "track":
                         u = (car.s - track.pit_entry_s) % L
-                        if u < 25 and car.lat < 4.0 and abs(wrap_angle(car.h - track.hd[car.idx])) < 1.0:
+                        if u < 25 and -HALF_WIDTH - KERB <= car.lat < 4.0 and abs(wrap_angle(car.h - track.hd[car.idx])) < 1.0:
                             car.status = "pit_in"
                             car._rail_key = None
                             car.speeding_tier = 0
                             car.pit_u = u
-                            car.pit_blend = car.lat
+                            car.capture_u = u
+                            car.pit_blend = car.lat - track.pit_offset(u)
+                            car.clear_track_effects()
+                            car.flying = False
                             car.pit_v = max(car.speed, 5.0)
                             car.ghost = True
                             event("pit", "%s enters the pit lane" % car.name, car=car.id)
@@ -2202,15 +2330,14 @@ class Sim:
                         event("crash", "%s hit the wall (%.0f km/h)" % (c.name, hit * 3.6), car=c.id)
             for c in cars:
                 if c.status == "track" and c.damage >= 1.0:   # wrecked: towed to its box and rebuilt, +30 s in a race
-                    self.tow(c)
                     c.damage = 0.0
-                    if self.rules == "race":
+                    if self.rules == "race" and not c.finished():
                         c.penalty += WRECK_PENALTY_S
                         event("penalty", "%s wrecked — towed to the pits, +%.0f s" % (c.name, WRECK_PENALTY_S), car=c.id)
-                        c.begin_serve()   # served right there in the box, before the crew rebuilds it
                         self.incident("%s wrecked" % c.name)
                     else:
                         event("tow", "%s wrecked — towed to the pits" % c.name, car=c.id)
+                    self.tow(c)
             if self.rules == "race":
                 for c in cars:
                     if c.status == "track" and c.sliding and abs(wrap_angle(c.h - track.hd[c.idx])) > 1.6:
@@ -2221,27 +2348,28 @@ class Sim:
                             if len(near) >= 3:
                                 self.incident("spins at %d m" % c.s)
                                 self.spins = []
-            self.track_limits(cars, dt)
             self.t += dt
             self.timing.update(cars, self.t)
-            if self.director is not None:
-                self.director.on_step()
+            finishers = self.director.on_step() if self.director is not None else ()
+            finishing = {name: at_line[name] for name in finishers if name in at_line} if finishers else None
+            self.track_limits(cars, dt, finishing)
 
-    def track_limits(self, cars, dt):
+    def track_limits(self, cars, dt, finishing=None):
         """All four wheels past the white line during a race: +5 s, once per excursion."""
         done = self.director.finish if self.director is not None else {}
         for c in cars:
             if c.status != "track":
                 c.off_track, c.tl_armed, c.tl_on_t = False, True, 0.0
                 continue
-            c.off_track = c.four_wheels_off()
+            pose = finishing.get(c.name) if finishing else None
+            c.off_track = c.four_wheels_off(pose)
             if not c.off_track:
                 c.tl_on_t += dt
                 if c.tl_on_t >= TL_REARM_S:
                     c.tl_armed = True
                 continue
             c.tl_on_t = 0.0
-            if c.tl_armed and self.rules == "race" and self.phase == "race" and c.name not in done:
+            if c.tl_armed and self.rules == "race" and self.phase == "race" and (c.name not in done or pose is not None):
                 c.tl_armed = False
                 c.track_limits += 1
                 pen = V2["track_limits_penalty_s"]
@@ -2250,10 +2378,7 @@ class Sim:
                 event("penalty", "%s: track limits, all four wheels off at %d m, +%.0f s%s" % (c.name, c.s, pen, c.owed_note()), car=c.id)
 
     def rank(self):
-        def progress(c):   # where the car really is: laps done + metres into the current lap
-            s = c.s - L if c.s > L / 2 and not c.cp[0] else c.s   # still before the line (grid / just backed over it)
-            return c.laps * L + s
-        cars = sorted(self.cars.values(), key=lambda c: -progress(c))
+        cars = sorted(self.cars.values(), key=self.timing.progress, reverse=True)
         for i, c in enumerate(cars):
             c.position = i + 1
         return cars
@@ -2286,7 +2411,7 @@ class Sim:
                     "drs": round(c.drs * 100), "laps": c.laps, "s": round(c.s, 1), "dist": round(c.dist, 1),
                     "lt": round(self.t - c.lap_start, 2) if c.lap_start is not None else None,
                     "last": c.last_lap, "best": c.best_lap, "tyre": c.compound, "next": c.next_tyre,
-                    "wear": round(c.wear, 4), "grip": round(tyre_grip(c.compound, c.wear), 3),
+                    "wear": round(c.wear, 4), "grip": round(c.contact_grip(), 3),
                     "dmg": round(c.damage, 3), "st": c.status, "slide": c.sliding, "slip": round(c.slip, 1),
                     "ghost": c.ghost, "surf": c.surface, "pitreq": c.pit_req, "stops": c.pit_stops,
                     "glat": round(c.a_lat / 9.81, 2), "glong": round(c.a_long / 9.81, 2),
@@ -2386,10 +2511,11 @@ def save_json(path, obj):
     os.replace(tmp, path)
 
 
-LIVE_FIELDS = ("x", "y", "h", "vx", "vy", "status", "pit_u", "pit_v", "pit_blend", "box_timer", "s", "idx", "lat",
+LIVE_FIELDS = ("x", "y", "h", "vx", "vy", "status", "pit_u", "pit_v", "pit_blend", "capture_u", "box_timer", "s", "idx", "lat",
                "temps", "wears", "battery_temp", "wear", "compound", "next_tyre", "damage", "ghost", "slot", "cp", "drs", "dist",
                "setup", "mass", "k_down_m", "k_drag_m", "wear_m", "ers_cap", "soc", "deploy_lap",   # v2 setup + battery
-               "penalty", "pen_left", "pen_served", "track_limits")                    # penalties owed / being served
+               "penalty", "pen_left", "pen_served", "track_limits", "speeding_tier", "tl_armed", "tl_on_t",
+               "service_left", "serviced", "box_idle", "_plan")
 
 
 FROZEN = threading.Event()   # set while an import replaces the data files; nothing may overwrite them
@@ -3203,7 +3329,10 @@ def hot_swap(user, code):
     proc = None
     try:
         with SIM.lock:
+            if not SIM.team(user):
+                return False
             ids = set(host.workers)
+            trial_tick = SIM.tick
             init = host.init_msg()
             init.pop("setup_ctx", None)        # setups are locked in a session: the car keeps the one it has
             init["code"] = code                # the trial never reads the bot file (it's only written on success)
@@ -3217,7 +3346,7 @@ def hot_swap(user, code):
         out_q, err_q = queue.Queue(), queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, out_q), daemon=True).start()
         threading.Thread(target=_pump, args=(proc.stderr, err_q), daemon=True).start()
-        api, log, deadline = 1, [], time.time() + SWAP_TRIAL_S
+        api, log, deadline = None, [], time.time() + SWAP_TRIAL_S
         while True:
             try:
                 raw = out_q.get(timeout=max(0.05, deadline - time.time()))
@@ -3232,19 +3361,28 @@ def hot_swap(user, code):
                 msg = json.loads(raw)
             except Exception:
                 continue
+            if not isinstance(msg, dict):
+                continue
             if msg.get("type") == "fatal":
                 raise SwapRejected("your new script failed to load:\n" + str(msg.get("error", ""))[-1500:])
             if msg.get("type") == "ready":
-                api = msg.get("api", 1) if msg.get("api") in (1, 2, 3) else 1
-                log += [l for l in (msg.get("log") or "").rstrip("\n").split("\n") if l]
+                if api is not None or type(msg.get("api")) is not int or msg["api"] not in (1, 2, 3):
+                    raise SwapRejected("invalid runner handshake")
+                api = msg["api"]
+                log += str(msg.get("log") or "").splitlines()
                 continue
-            if "r" not in msg:
+            if api is None or msg.get("tick") != trial_tick or not isinstance(msg.get("r"), dict):
                 continue
-            for r in (msg.get("r") or {}).values():
+            for cid in ids:
+                r = msg["r"].get(str(cid))
+                if not valid_bot_reply(r):
+                    raise SwapRejected("invalid trial reply")
                 if r.get("error"):
                     raise SwapRejected("your new script crashed on the live race:\n" + str(r["error"])[-1500:])
             break
         with SIM.lock:
+            if not SIM.team(user):
+                return False
             with HOSTS_LOCK:
                 same = HOSTS.get((user, bot_path(user))) is host and set(host.workers) == ids
             if not same:   # the team changed while we tested (a car went to the garage...): plain restart instead
@@ -3262,6 +3400,11 @@ def hot_swap(user, code):
                 w.car.mtime = os.path.getmtime(fp)
             host.adopt(proc, out_q, err_q, api, ["[deploy] new script live at %s" % time.strftime("%H:%M:%S")] + log)
             proc = None    # the host owns it now
+            if SIM.tick == trial_tick:
+                for cid, w in host.workers.items():
+                    w.result(msg["r"][str(cid)])
+            else:
+                host.send(SIM.world_line(list(SIM.cars.values())))
         n = len(ids)
         event("reload", "%s: new script swapped in mid-session (%d car%s)" % (user, n, "" if n == 1 else "s"))
         return True
@@ -3701,9 +3844,8 @@ def practice_load_track():
         STATS.clear()
         save_json(STATS_FILE, STATS)
         for c in list(SIM.cars.values()):
+            SIM._reset_car(c)
             c.put_in_box(first=True, wait=0.0)
-            c.laps, c.best_lap, c.last_lap = 0, None, None
-            c.tyre_laps0 = 0
             c.damage = 0.0
             c.ers_cap = 0.0          # a fresh setup (and battery) once the bot has chosen one for this track
             c.setup = None

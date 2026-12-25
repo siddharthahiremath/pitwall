@@ -179,7 +179,7 @@ class Director:
                 S.event("flag", "CHEQUERED FLAG: the race is over (time limit)")
             self.checkpoint()
             if self.flag_t is not None:
-                live = [c for c in sim.cars.values() if c.name not in self.finish and c.status == "track"]
+                live = [c for c in sim.cars.values() if c.name not in self.finish and c.status != "retired"]
                 if (sim.cars and not live) or sim.t - self.flag_t > RACE_RUNOFF_S:
                     self.results()
         elif self.phase == "results":
@@ -265,18 +265,25 @@ class Director:
             for c in sim.cars.values():
                 if c.status == "track" and abs(c.lat) > TRACK_LIMIT:
                     self.lap_bad[c.id] = True
-        for c in list(sim.cars.values()):
-            done = self.seen_laps.get(c.id, c.laps)
-            if c.laps > done:
-                self.lap_done(c)
+        crossed = []
+        for c in sim.cars.values():
+            if c.laps > self.seen_laps.get(c.id, c.laps) and (self.phase != "race" or c.name not in self.finish):
+                crossed.append(c)
             self.seen_laps[c.id] = c.laps
+        # Resolve the flag before recording lapped cars from the same physics tick.
+        if self.phase == "race" and crossed:
+            crossed.sort(key=lambda c: (-c.laps, c.crossing_fraction, c.id))
+        for c in crossed:
+            self.lap_done(c, crossed)
+        return {c.name for c in crossed if c.name in self.finish} if crossed else ()
 
-    def lap_done(self, c):
+    def lap_done(self, c, crossed=()):
         S, sim = self.S, self.S.SIM
         lt = c.last_lap
         if self.phase == "quali":
             started = (c.lap_start if c.lap_start is not None else sim.t) - (lt or 0)   # lap_start: this crossing
-            ok = lt is not None and c.flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
+            flying = c.last_lap_flying if c.last_lap_flying is not None else c.flying
+            ok = lt is not None and flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
             if ok:
                 lt = round(lt, 3)              # laps are whole ticks: drop the float noise so equal laps tie exactly
             if ok and lt < self.quali.get(c.name, 1e9):
@@ -287,10 +294,18 @@ class Director:
                 S.event("quali", "%s: lap deleted (track limits)" % c.name, car=c.id)
             self.lap_bad[c.id] = False
         elif self.phase == "race":
+            if c.name in self.finish:
+                return
             if lt is not None and lt < self.fastest[1]:
                 self.fastest = (c.name, lt)
             if self.flag_t is None:
                 over = self.race_t0 is not None and sim.t - self.race_t0 > MAX_RACE_S
+                # At the time cap a lapped car can draw level on lap count while
+                # the leader is still well ahead on the road.
+                if over and c.laps < self.laps_total:
+                    over = all(other.status == "retired" or sim.timing.progress(other) <= sim.timing.progress(c)
+                               or (other.laps == c.laps and other in crossed)
+                               for other in sim.cars.values())
                 if c.laps >= self.laps_total or over:
                     self.flag_t = sim.t
                     S.event("flag", "CHEQUERED FLAG: %s wins!" % c.name, car=c.id)
@@ -378,9 +393,8 @@ class Director:
             sim.phase = "break"
             for c in list(sim.cars.values()) + list(self.garage.values()):
                 sim.cars[c.name] = c
+                c.reset_session()
                 c.put_in_box(first=True, wait=0.0)
-                c.penalty = c.pen_left = c.pen_served = 0.0
-                c.track_limits = 0
                 c.damage = 0.0          # repaired between races
             self.garage = {}
         self.respawn_bots()
@@ -581,8 +595,6 @@ class Director:
             sim.start_at = sim.clock() + self.grid_s + LIGHTS_S + sim.rng.uniform(0.2, 3.0)
             for c in order:
                 c.soc = c.ers_cap                 # full battery at lights out
-                c.penalty = c.pen_left = c.pen_served = 0.0
-                c.track_limits = 0
             self.finish, self.flag_t, self.race_t0 = {}, None, None
             self.finish_laps = {}
             sim.sc_on, sim.sc, sim.spins, sim.sc_last_end_lap, sim.drs_from_lap = False, {}, [], -99, 0
@@ -617,7 +629,7 @@ class Director:
                             "time": self.finish.get(c.name), "penalty": c.penalty,
                             "progress": sim.timing.progress(c) / S.L, "best": c.best_lap, "stops": c.pit_stops,
                             "api": c.api})
-        rows = ST.classify(entries, fastest=self.fastest[0])
+        rows = ST.classify(entries, fastest=self.fastest[0], finish_order=self.finish)
         self.rejoin = set()
         meta = getattr(self, "meta", None) or self.store.load_race(rid, "meta") or {}
         res = {"race_id": rid, "type": self.slot["type"], "laps": self.laps_total, "rows": rows,
@@ -729,7 +741,7 @@ class Director:
                     e.update(time=None)
                 ents.append(e)
             rid = slot["race_id"]
-            rows = ST.classify(ents, fastest=(st.get("fastest") or [None])[0])
+            rows = ST.classify(ents, fastest=(st.get("fastest") or [None])[0], finish_order=fin)
             meta = self.store.load_race(rid, "meta") or {}
             fst = st.get("fastest") or [None, None]
             res = {"race_id": rid, "type": slot["type"], "laps": self.laps_total, "rows": rows, "name": meta.get("name"),
