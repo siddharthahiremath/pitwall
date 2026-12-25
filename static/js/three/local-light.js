@@ -92,6 +92,10 @@ const screen={
   paintScale:{value:new THREE.Vector2()},
 };
 
+// A trackside board can reuse the same previous scene as the paint
+// reflections. No additional camera pass or render target is needed.
+export const venueFeed={sceneFeed:screen.paintHistory, feedScale:screen.paintScale};
+
 export function reflectionFrame(pass) {
   const ready=pass?.enabled && pass.uniforms.valid.value;
   const scale=screen.paintScale.value;
@@ -107,7 +111,7 @@ export function reflectionFrame(pass) {
 export function lightProbe() {
   return {
     ...screen,
-    trackProbe:{value:null},
+    roadLevel:{value:0}, trackProbe:{value:null},
     trackBasis:{value:new THREE.Vector4()},
     trackStation:{value:new THREE.Vector4(0,0,0,0)},
     rivalFrame:{value:[new THREE.Vector4(),new THREE.Vector4()]},
@@ -127,6 +131,7 @@ function rival(u,i,car,d2) {
 export function locateProbe(u,track,map,car,field,enabled,close=false) {
   const station=u.trackStation.value;
   u.trackProbe.value=map;
+  u.roadLevel.value=car.altitude||0;
   if(!enabled || !map) { station.w=0; return; }
   const {length,centerline:cl,s,heading}=track, n=cl.length;
   // Telemetry s is stepped at network frequency. Use it only to choose the
@@ -161,6 +166,7 @@ export function locateProbe(u,track,map,car,field,enabled,close=false) {
 }
 
 export const nearbyGLSL=`
+  uniform float roadLevel;
   uniform sampler2D trackProbe;
   uniform sampler2D paintHistory;
   uniform mat4 paintProjection;
@@ -228,6 +234,8 @@ export const nearbyGLSL=`
     vec4 light=vec4(0.0);
     bounce=vec3(0.0);
     if (trackStation.w<0.5) return light;
+    vec3 origin=p;
+    p.y-=roadLevel;
     vec2 axis=trackBasis.zw, left=vec2(axis.y,-axis.x);
     vec2 base=p.xz-trackBasis.xy;
     float lateral=dot(base,left), run=dot(base,axis)+trackStation.x;
@@ -291,7 +299,7 @@ export const nearbyGLSL=`
         }
       }
     }
-    vec4 sampleLight=sceneReturn(p+0.044*normalWS,d,blur);
+    vec4 sampleLight=sceneReturn(origin+0.044*normalWS,d,blur);
     light=mix(light,vec4(sampleLight.rgb,1.0),sampleLight.a);
     for (int i=0;i<2;i++) {
       vec4 paint=rivalPaint[i];

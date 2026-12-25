@@ -69,11 +69,13 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 
 Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
 
-The server clock synchronizes a full day and night every 20 minutes. The sun rises five minutes into the cycle and sets at minute 15. Clouds, shadows and floodlights follow the sun. The live feed supplies rain and surface wetness. Old weather and lighting links and saved display settings cannot change them.
+Broadcast follows a 24-hour day synchronized to the server clock, with noon at 12 UTC. Clouds, shadows and floodlights follow the sun. Add `?cycle=fast` to preview a full day in 20 minutes. The live feed supplies rain and surface wetness in both modes.
+
+Grades, banking and wheel travel are visual effects. The viewer estimates tyre slip from the car’s motion and controls, and tracks rubber and displaced water from traffic seen since you joined. The dashboard, driver card and engine use the same estimated gear and RPM when the 3D car is in view. Race physics, timing and bot inputs stay on the server.
 
 **Graphics** defaults to **Auto**. It uses the browser's logical processor count, available device memory estimate and pointer type to choose **Low**, **Medium** or **High**. You can also select a level yourself. Older Low and Potato preferences carry over as Low. Changing levels reloads the scene. Resolution adapts to measured frame times unless you enable **Fixed 4K** on High. Performance depends on the GPU, browser and scene.
 
-Tap or press a key to start sound. **S** mutes the broadcast. The engine mix follows the active camera and the game's throttle, gear, surface and wetness. Music starts at 32% for new viewers and recedes onboard and in rain. Saved levels, including mute, take precedence. The sound panel controls the soundtrack and the leader’s anthem. Run `node tools_web/engine_render.mjs demo /tmp/pitwall.wav` to hear an offline engine test or `node tools_web/engine_render.mjs bench` to time the 22-car mix.
+Tap or press a key to start sound. **S** mutes the broadcast. The engine mix follows the active camera, throttle, gear, surface and wetness. Music starts at 32% for new viewers and recedes onboard and in rain. Saved levels, including mute, take precedence. The sound panel controls the soundtrack and the leader’s anthem. Run `node tools_web/engine_render.mjs demo /tmp/pitwall.wav` to hear an offline engine test or `node tools_web/engine_render.mjs bench` to time the 22-car mix.
 
 The animated spectators use two original, AI-generated texture sheets of fictional adult faces and neutral fabrics in `static/assets/crowd-*.webp`. Both are optional. The renderer uses procedural details while they load or if the files are unavailable.
 

@@ -2,6 +2,7 @@
 // skylight, so a new sun angle or storm doesn't require a new light map.
 // The simulation uses XY and rendering uses X,-Z. Store in world XZ.
 import * as THREE from "three";
+import { reliefGLSL } from "./relief.js";
 import { sitePoint } from "./venues.js";
 
 export function bakeIrradiance(track, bounds, sections, crowns, low=false) {
@@ -83,14 +84,14 @@ export function bakeIrradiance(track, bounds, sections, crowns, low=false) {
   return {map,transform:new THREE.Vector4(x0,z0,1/(cell*w),1/(cell*h))};
 }
 
-export const diffuseFieldGLSL=`
+export const diffuseFieldGLSL=reliefGLSL+`
   uniform vec4 fieldSpace;
   uniform sampler2D fieldMap;
   uniform vec3 groundFlux;
   void diffuseField(vec3 p, vec3 n, vec3 albedo, inout vec3 diffuse, inout vec3 specular) {
     vec2 uv=(p.xz-fieldSpace.xy)*fieldSpace.zw;
     vec4 field=texture2D(fieldMap,uv);
-    float weight=1.0-smoothstep(1.4,12.0,p.y);
+    float weight=1.0-smoothstep(1.4,12.0,p.y-altitude(p.xz));
     vec2 sky=(field.rg-128.0/255.0)*0.708;
     float mask=clamp(1.0-field.b-dot(n.xz,sky)*0.95,0.0,1.0)*weight;
     diffuse*=1.0-0.67*mask;

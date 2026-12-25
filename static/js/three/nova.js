@@ -12,6 +12,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { applyRide } from "./ride.js";
 import { liveryGLSL } from "./livery.js";
 import { rigidParts, fittingMaterial } from "./rig-batches.js";
 
@@ -26,7 +27,7 @@ const KING = {   // kingpin: lower ball joint -> upper ball joint
 };
 const DRS_P = b2g(-2.839, 0, 1.018), DRS_MAX = 0.4538;                   // flap pivot, 26 degrees open
 const SW_P = b2g(0.66, 0, 0.585), SW_AX = b2g(0.547, 0, 0.626).sub(SW_P).normalize();   // steering column
-const STEER_MAX = 0.384, WB = 3.6, HT = 0.8, R_WHEEL = 0.36;
+const R_WHEEL = 0.36;
 export const NOVA = { wheel: WHEEL, radius: R_WHEEL };
 // Player liveries are 1024 px sheets drawn around the first car's outline (js/three/livery.js LIV). The NOVA is longer
 // and lower, so each point of it reads the sheet where the same spot of the old car was: its body + wings box is
@@ -41,7 +42,7 @@ const f4 = (x) => x.toFixed(5);
 const FIT_GLSL = (pos) => `vec3(${pos}.x * ${f4(FIT_K[0])} + ${f4(FIT_B[0])}, ${pos}.y * ${f4(FIT_K[1])} + ${f4(FIT_B[1])}, ${pos}.z * ${f4(FIT_K[2])} + ${f4(FIT_B[2])})`;
 
 const LODS = ["l0", "l1", "l2"];
-const PARTS = ["body", "tub", "drs", "swheel", "hubs", "steer_FL", "steer_FR", "spin_FL", "spin_FR", "spin_RL", "spin_RR"];
+const PARTS = ["body", "tub", "drs", "swheel", "hub_FL", "hub_FR", "hub_RL", "hub_RR", "steer_FL", "steer_FR", "spin_FL", "spin_FR", "spin_RL", "spin_RR"];
 let proto = null, inside = null, insideLoading = null, maskTex = null;
 const loader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("/vendor/three/examples/jsm/libs/draco/gltf/"));
 
@@ -67,7 +68,7 @@ function collect(gltf, prefix, lod = 0, visibility = null) {   // lod 2: one sta
     // on hub fasteners. Make these decisions before flattening the far rig.
     if (PAINT.raceDetail && part.startsWith("spin_") && o.material?.name==="F1_White") return;
     const hub = PAINT.hub && part!=="body" && o.material?.name==="F1_RainLight";
-    if (flat || (lod === 1 && part === "swheel")) part = "body"; else if (part.startsWith("hub_")) part = "hubs";   // the four uprights share one transform
+    if (flat || (lod === 1 && part === "swheel")) part = "body";
     const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld);
     const piv = flat ? null : pivotOf(part); if (piv) geo.translate(-piv.x, -piv.y, -piv.z);
     geo.computeBoundingSphere();
@@ -289,7 +290,7 @@ export function buildNova(m, color, liv, detailRig) {
   const rig = new THREE.Group(); m.g.add(rig); m.hi = rig;
   m.caster=null;
   const body = new THREE.Group(); rig.add(body); m.body = body;
-  const groups = { body, tub: body, hubs: rig };
+  const groups = { body, tub: body };
   const drs = new THREE.Group(); drs.position.copy(DRS_P); body.add(drs); groups.drs = drs;
   const sw = new THREE.Group(); sw.position.copy(SW_P); body.add(sw); groups.swheel = sw;
   m.wheels = []; m.kp = {};
@@ -301,7 +302,9 @@ export function buildNova(m, color, liv, detailRig) {
       m.kp[k] = KING[k][1].clone().sub(KING[k][0]).normalize();
     } else { steer = new THREE.Group(); rig.add(steer); }
     const spin = new THREE.Group(); spin.position.copy(WHEEL[k]).sub(steer.position); steer.add(spin); groups["spin_" + k] = spin;
-    m.wheels.push({ steer, spin, ring: { material: M.stripe }, front, k });
+    const hub = groups["hub_" + k] = new THREE.Group();
+    rig.add(hub);
+    m.wheels.push({ at: WHEEL[k], restY: steer.position.y, hub, steer, spin, ring: { material: M.stripe }, front, k });
   }
   m.parts = groups; m.drs = drs; m.sw = sw; m.inside = null; m.tub = [];
   m.lodMeshes = [[], [], []]; m.lod = -1;
@@ -397,36 +400,21 @@ export function carShadows(m,k,selected,separation) {
   }
 }
 
-const q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1);
+const Z = new THREE.Vector3(0, 0, 1);
 /** Pose the rig from the car's telemetry: c.v (m/s), c.str (-1..1, + = left), c.drs (0..100), c.thr / c.brk (0..1). */
-export function poseNova(m, c, dt) {
-  const v = c.v || 0;
-  // steering: input -> road wheels by the model's Ackermann linkage, about the real kingpin axes
-  // At racing speed a bot steers a few percent of lock; a gentle curve keeps that readable without changing full lock.
-  const sIn = Math.max(-1, Math.min(1, c.str || 0)), sVis = Math.sign(sIn) * Math.abs(sIn) ** 0.7;
-  m.steerS = (m.steerS || 0) + ((sVis * STEER_MAX) - (m.steerS || 0)) * Math.min(1, dt * 14);
-  const d = m.steerS, s = Math.sin(d), co = Math.cos(d);
-  const aL = Math.atan2(WB * s, WB * co - HT * s), aR = Math.atan2(WB * s, WB * co + HT * s);
-  // wheel spin, rolling without slip; locks up when the car is sliding under hard braking
-  const lock = (c.brk || 0) > 0.85 && c.slide && v > 15;
-  // At 300 km/h a wheel turns ~220 degrees per frame, which the eye reads as standing still or going backwards
-  // (the wagon-wheel effect). Cap the step per frame so it always reads as spinning forwards, faster with speed.
-  m.angularSpeed = lock ? 0 : v/R_WHEEL;
-  const rotation = m.angularSpeed*dt;
-  if (!lock) m.spin = ((m.spin || 0) + (m.mats.slick ? rotation : Math.min(rotation,0.28))) % (Math.PI*2000);
+export function poseNova(m, c, dt, sampleWheel, clock) {
+  applyRide(m,c,dt,sampleWheel,clock);
   for (const w of m.wheels) {
-    w.spin.rotation.z = -m.spin;
-    if (w.front) w.steer.quaternion.setFromAxisAngle(m.kp[w.k], w.k === "FL" ? aL : aR);
+    w.hub.position.y = w.lift;
+    w.steer.position.y = w.restY + w.lift;
+    w.spin.rotation.z = -w.phase;
+    if (w.front) w.steer.quaternion.setFromAxisAngle(m.kp[w.k], w.angle);
   }
-  m.sw.quaternion.setFromAxisAngle(SW_AX, 2 * d);
+  m.sw.quaternion.setFromAxisAngle(SW_AX, 2 * m.steerS);
   // DRS: the flap swings open about its pivot in ~0.2 s
   const drsT = (c.drs || 0) > 40 || c.drsOpen ? 1 : 0;
   m.drsS = (m.drsS || 0) + Math.max(-dt * 5, Math.min(dt * 5, drsT - (m.drsS || 0)));
   m.drs.quaternion.setFromAxisAngle(Z, DRS_MAX * m.drsS);
-  // sprung mass: squat with downforce (body heave limits -15 mm .. +50 mm in the model), pitch and roll
-  const heave = -0.013 * Math.min(1, (v / 85) ** 2);
-  m.heave = (m.heave || 0) + (heave - (m.heave || 0)) * Math.min(1, dt * 4);
-  m.body.position.y = m.heave;
 }
 
 let ghost = null;

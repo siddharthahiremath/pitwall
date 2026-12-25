@@ -1,5 +1,5 @@
 // Capture the canvas before the HUD is composited. Use only against a local
-// server. No time, selection or weather switches are shipped with the app.
+// server. Freeze the solar phase for matched lighting across runs.
 const {chromium}=require("playwright");
 const fs=require("node:fs");
 const path=require("node:path");
@@ -96,6 +96,9 @@ async function capture(browser) {
   await page.goto("http://127.0.0.1:"+port+"/?broadcast=pit");
   await page.waitForFunction(()=>window.archive && window.v3?.temporal?.frame>50 && v3.cars.size===22 &&
     Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length||m.lodMeshes?.[1].length));
+  // Captures contain only the canvas. Remove HUD safe areas from the
+  // camera operator too, including when inspecting a fixed station.
+  await page.addStyleTag({content:"#tower,#card,#battle{visibility:hidden!important}"});
   await page.evaluate(()=>{window.pauseScene=true;});
   await page.waitForFunction(()=>!!window.captureStep);
   await page.evaluate(async ({fps,depth})=>{
@@ -112,7 +115,7 @@ async function capture(browser) {
       v3.mbLast=null;
       v3.trackside=station ? (car,cars,pos)=>{
         const [x,h,z,fov,aimX=0,aimY=0.57]=station;
-        return {station:pos.clone().set(pos.x+x,h,pos.z+z),target:pos.clone().set(pos.x+aimX,aimY,pos.z),fov};
+        return {station:pos.clone().set(pos.x+x,pos.y+h,pos.z+z),target:pos.clone().set(pos.x+aimX,pos.y+aimY,pos.z),fov};
       } : liveTV;
       index=0;
       while(index<archive.length && archive[index].t<archive[0].t+offset-2)index++;
@@ -165,7 +168,7 @@ async function capture(browser) {
       const {camera,renderer,composer}=v3.gfx;
       const c=v3.frameCar,canvas=renderer.domElement;
       return {time:t,id:c.id,shot:v3.audioShot,speed:c.v,fov:camera.fov,eye:camera.position.toArray(),
-        target:[c.x,0,-c.y],internal:[composer.readBuffer.width,composer.readBuffer.height],
+        target:[c.x,0,-c.y],elevation:c.altitude??0,internal:[composer.readBuffer.width,composer.readBuffer.height],
         output:[canvas.width,canvas.height],cars:v3.cars.size,
         pixels:canvas.toDataURL("image/jpeg",0.977).split(",")[1],
         range:depth ? readDepth(renderer,camera) : null};

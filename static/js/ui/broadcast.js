@@ -554,7 +554,7 @@ export async function mount(el) {
     const subtitle = [sector && "Sector "+sector, source].filter(Boolean).join(" · ");
     const live = v3?.on && v3.frameCar?.id === c.id ? v3.frameCar :
       inspecting(c) ? interpCars(renderTime()).find(car => car.id === c.id) ?? c : c;
-    const transmission = gearbox(live.v, live === c ? trace.gear : v3.cars.get(c.id)?.gear ?? trace.gear);
+    const transmission = live.transmission ?? gearbox(live.v, live === c ? trace.gear : v3?.cars?.get(c.id)?.gear ?? trace.gear);
     trace.gear = transmission.gear;
     const gear = transmission.gear + 1;
     const rpm = Math.round(transmission.rpm / 10) * 10;
@@ -688,7 +688,15 @@ export async function mount(el) {
     if (k === "rain" || k === "weather") return { kind: "rain", text: t.replace(/^RAIN:?\s*/i, ""), prio: 3 };
     if (k === "fastest" || /fastest lap/i.test(t)) return { kind: "fastest", text: t.replace(/^FASTEST LAP:?\s*/i, ""), prio: 3 };
     if (k === "pit" && /stop|stationary/i.test(t)) return { kind: "pit", text: t.replace(/^PIT( STOP)?:?\s*/i, ""), prio: 2 };
-    if (k === "overtake" || k === "pass") return { kind: "pass", text: t.replace(/^OVERTAKE:?\s*/i, ""), color, prio: 3 };
+    if (k === "overtake" || k === "pass") {
+      const focus=selectedCar(), text=t.replace(/^OVERTAKE:?\s*/i, "");
+      // Older event feeds only identify the passing car. Keep the
+      // announcement local when we're following the other driver.
+      const involved=focus && (e.car===focus.id || e.other===focus.id ||
+        text.endsWith(" from "+focus.name));
+      const elsewhere=cam!=="map" && focus && car && !involved;
+      return { kind:"pass", text:(elsewhere ? "Elsewhere · " : "")+text, color, prio:3 };
+    }
     if (k === "deploy" || k === "attack") return { kind: "deploy", text: t, color, prio: 3 };
     if (k === "crash" || k === "contact") return { kind: "contact", text: t, prio: 4 };
     if (k === "retired" || k === "dnf") return { kind: "retired", text: t, prio: 4 };

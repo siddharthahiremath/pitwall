@@ -107,7 +107,7 @@ export function instruments(m) {
 
 export function updateDashboard(m,car) {
   const speed=Math.max(0,car.v||0);
-  const {gear,rpm}=gearbox(speed,m.gear);
+  const {gear,rpm}=car.transmission ?? gearbox(speed,m.gear);
   m.gear=gear;
   m.gauges.value.set(Math.round(speed*3.6),gear+1,rpm/RPM_MAX,(car.drs||0)>40||car.drsOpen?1:0);
   m.pedals.value.set(car.thr||0,car.brk||0);

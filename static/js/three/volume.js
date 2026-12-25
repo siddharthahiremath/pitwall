@@ -1,6 +1,7 @@
 // Each tyre deposits overlapping lobes along its actual path. March only
 // the interval inside each lobe and in front of opaque depth. Integrate
 // extinction per sample, compositing the lobes from back to front.
+import { altitude, reliefGLSL } from "./relief.js";
 import * as THREE from "three";
 
 // Periodic trilinear vector field, shared by every wake. Two channels bend
@@ -20,7 +21,7 @@ function turbulence() {
   return tex;
 }
 
-const vertex = `
+const vertex = reliefGLSL+`
   uniform vec4 flood[4];
   uniform float daylight;
   attribute vec3 plume;
@@ -35,7 +36,7 @@ const vertex = `
     eye = (-ray * axes) / vec3(dot(axes[0],axes[0]), dot(axes[1],axes[1]), dot(axes[2],axes[2]));
     exitPoint = position;
     segment = ray + axes*position;
-    lamp = vec3(plume.x,0.38,plume.y);
+    lamp = vec3(plume.x,0.38+altitude(plume.xy),plume.y);
     density = plume.z;
     current = wake;
     vec3 direction = ray / max(length(ray),0.001);
@@ -119,7 +120,7 @@ const fragment = `
       float shell = max(0.0,radius2-t*t);
       // Retain a low, fast sheet of larger droplets underneath the
       // suspended aerosol. The coarse fraction settles first.
-      float low = (1.0-smoothstep(0.035,0.43,age))*exp(-abs(p.y-0.14)*4.0);
+      float low = (1.0-smoothstep(0.035,0.43,age))*exp(-abs(p.y-lamp.y+0.24)*4.0);
       float tau = shell*shell*(mass+low*1.25);
       // In-scattering is strongest at the thin, illuminated top edge.
       float top = smoothstep(-0.22,0.84,local.y+0.34*curl.y);
@@ -235,6 +236,7 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
             a[j+12] = (at.x+to.x)*0.5 - tz*width + 1.6*age;
             a[j+13] = floor ? 0.15+0.6*rise : 0.14+1.2*rise+0.87*mix;
             a[j+14] = (at.z+to.z)*0.5 + tx*width + 0.9*age;
+            a[j+13]+=altitude(a[j+12],a[j+14]);
             if (camera.isCamera) {
               bounds.center.set(a[j+12],a[j+13],a[j+14]);
               bounds.radius = 1.075*Math.max(length,height,lateral);
@@ -314,7 +316,7 @@ export function tyreJets(scene, time, mobile, wheels) {
   const trail = new THREE.DataTexture(data,samples,capacity*2,THREE.RGBAFormat,THREE.FloatType);
   const mat = new THREE.ShaderMaterial({
     uniforms: { time, trail:{ value:trail }, axles: { value:new THREE.Vector4(wheels.F[0],wheels.R[0],wheels.F[2],wheels.R[2]) } },
-    vertexShader: `
+    vertexShader: reliefGLSL+`
       uniform float time;
       uniform vec4 axles;
       attribute float seed;
@@ -349,7 +351,7 @@ export function tyreJets(scene, time, mobile, wheels) {
         float decay = 1.0-drag*travel;
         vec2 velocity = source.zw*(forward*decay-v)+right*side*outward*decay;
         float t = position.z*(0.00055+0.0007*rand.y);
-        vec4 eye = viewMatrix*vec4(p.x+t*velocity.x,y+t*(rise*decay-9.81*travel),p.y+t*velocity.y,1.0);
+        vec4 eye = viewMatrix*vec4(p.x+t*velocity.x,altitude(p)+y+t*(rise*decay-9.81*travel),p.y+t*velocity.y,1.0);
         float highlight = pow(fract(seed*1231.7),9.0);
         float alpha = power*(0.09+0.36*highlight)*(1.0-smoothstep(0.045,0.18,age))
           *smoothstep(0.0,0.09,y)*(1.0-smoothstep(32.0,108.0,length(eye.xyz)));

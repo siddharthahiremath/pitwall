@@ -33,8 +33,9 @@ export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
 // The eye, sightline and up vector must share the same local frame. Filtering
 // only the eye in world space makes the halo bounce against the dashboard.
 export function mountedView(body, heading, origin, up, eye, sight, fov) {
-  const rotate = vector => vector.applyQuaternion(body.quaternion).applyAxisAngle(yAxis, heading);
-  const want = rotate(eye).add(body.position.clone().applyAxisAngle(yAxis, heading)).add(origin);
+  const world = v => heading.isQuaternion ? v.applyQuaternion(heading) : v.applyAxisAngle(yAxis,heading);
+  const rotate = v => world(v.applyQuaternion(body.quaternion));
+  const want = rotate(eye).add(world(body.position.clone())).add(origin);
   const target = rotate(sight).add(want);
   rotate(up.set(0, 1, 0));
   return {want, target, fov};

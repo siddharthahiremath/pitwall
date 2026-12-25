@@ -271,18 +271,27 @@ export function updateWear(m,c,dt=0,shutter=0.004) {
   const speed=c.v || 0;
   if (m.load) {
     const load=m.load.value;
-    // Approximate lateral acceleration from the road-wheel angle. Limit
-    // the estimate at low speed and at steering lock while sliding.
+    // Interpolated movement carries actual cornering and braking load.
+    // A parked preview may only have a speed and steering request.
     const pressure=clamp((speed/85)**2,0,1);
     const turn=Math.tanh((c.str || 0)*speed*speed/500)*(c.slide ? 0.4 : 1);
     const response=-Math.expm1(-dt*17);
     load.x+=response*(pressure-load.x);
-    load.y+=response*((c.brk || 0)*clamp(speed/20,0,1)-load.y);
-    load.z+=response*(turn-load.z);
+    load.y+=response*((m.braking ?? (c.brk || 0)*clamp(speed/20,0,1))-load.y);
+    load.z+=response*((m.turn ?? turn)-load.z);
   }
   const radians=(m.angularSpeed ?? speed/0.36)*shutter;
   m.tyreMotion.value=clamp(1.5*radians,0,1);
   m.sweep.value=clamp(radians/(2*Math.PI),0,1);
+  if (m.wheelState) {
+    for (let i=0;i<4;i++) {
+      const w=m.wheels[i];
+      // Up in wheel-local space. Using world Y here would flatten the
+      // tread at sea level on every hill and break under pit jacks.
+      m.wheelState.value[i].set(-Math.sin(w.phase),Math.cos(w.phase),Math.abs(w.rate)*shutter,w.film);
+      m.contact.value[i].set(w.load,w.lift-w.height,w.slip,w.grass ? 1 : 0);
+    }
+  }
   // Locking a wheel does not stop the air or rain across the visor.
   m.airSpeed.value=clamp(speed/60,0,1);
   // Tyre choice comes from the race. The water film follows the road.
@@ -352,30 +361,44 @@ export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
     name:"Race rubber",color:0x313134,roughness:0.74,envMapIntensity:0.86,
   });
+  m.wheelState={value:Array.from({length:4},()=>new THREE.Vector4())};
+  m.contact={value:Array.from({length:4},()=>new THREE.Vector4())};
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{
-      wetRoad:wet, stint:m.stint, rotationBlur:m.tyreMotion, treadDepth:m.tread, wheelSweep:m.sweep,
+      wetRoad:wet, stint:m.stint, treadDepth:m.tread, wheelState:m.wheelState, contact:m.contact,
       ink:{value:tyrePrint()}, transfer:{value:transferMap()},
       compound:{value:m.mats.stripe.color}, wheelLoad:m.load,
     });
-    shader.vertexShader = "attribute vec2 axle; uniform vec3 wheelLoad; varying vec3 tyrePos;\n"+shader.vertexShader
+    shader.vertexShader = `
+      attribute vec2 axle;
+      uniform vec3 wheelLoad;
+      uniform vec4 wheelState[4], contact[4];
+      varying vec3 tyrePos;
+      varying vec4 beltMotion;
+      varying vec2 treadProfile;
+    `+shader.vertexShader
       .replace("#include <begin_vertex>", `#include <begin_vertex>
-        tyrePos = position;
-        // Match the contact patch in world space as the wheel spins.
-        vec3 localUp = vec3(modelMatrix[0].y,modelMatrix[1].y,modelMatrix[2].y);
-        float y = modelMatrix[3].y + dot(localUp,transformed);
+        tyrePos=position;
+        int wheel=(axle.x<0.0 ? 2 : 0)+(axle.y>0.0 ? 1 : 0);
+        vec4 state=wheelState[wheel], patchState=contact[wheel];
+        beltMotion=vec4(state.zw,abs(patchState.z),patchState.w);
+        treadProfile=vec2(axle.x>0.0 ? 0.153 : 0.203,patchState.x);
+        vec3 localUp=vec3(state.xy,0.0);
+        float y=dot(localUp,transformed)+0.36;
         float belt=smoothstep(0.245,0.315,length(position.xy));
-        float squash = (1.0-smoothstep(0.008,0.145,y))*belt;
-        float pressure=clamp(0.37+0.38*wheelLoad.x+0.23*wheelLoad.y*axle.x+
-          0.21*wheelLoad.z*axle.y,0.12,1.0);
-        // Widen the contact patch and shear the casing without dragging
-        // the bead off the rim or letting the contact plane follow spin.
-        transformed.z += squash*((0.026+0.044*pressure)*position.z+0.006*wheelLoad.z);
-        transformed -= localUp*min(y-0.0148,(0.006+0.011*pressure)*squash);
+        float squash=(1.0-smoothstep(0.008,0.145,y))*belt;
+        float pressure=patchState.x;
+        float contactPlane=clamp(-patchState.y,-0.009,0.005);
+        // A rebounding tyre loses its contact patch once clear of the road.
+        squash*=1.0-smoothstep(0.002,0.011,patchState.y);
+        transformed.z+=squash*((0.026+0.044*pressure)*position.z+0.006*wheelLoad.z);
+        transformed-=localUp*min(y-contactPlane,(0.006+0.011*pressure)*squash);
       `);
     shader.fragmentShader = `
       varying vec3 tyrePos;
-      uniform float wetRoad, rotationBlur, treadDepth, wheelSweep;
+      varying vec4 beltMotion;
+      varying vec2 treadProfile;
+      uniform float wetRoad, treadDepth;
       uniform vec3 compound;
       uniform vec4 stint;
       uniform sampler2D transfer, ink;
@@ -393,11 +416,13 @@ export function tyreMaterial(m, wet) {
       vec2 belt = vec2(angle*3.0,z*1.67+stint.w);
       vec4 grit = texture2D(transfer,belt);
       float grain = 1.0-smoothstep(0.002,0.018,fwidth(z));
-      float spin = smoothstep(0.005,0.5,rotationBlur);
-      float edge = smoothstep(0.088,0.157,abs(z));
+      float spin = smoothstep(0.005,0.34,beltMotion.x);
+      float film = clamp(wetRoad*0.48+0.78*beltMotion.y,0.0,1.0);
+      float crossBelt = abs(z)/treadProfile.x;
+      float edge = smoothstep(0.54,0.97,crossBelt);
       // Pick-up gathers at the shoulder. The loaded band polishes into
       // long tracks which remain visible when individual specks blur out.
-      float line = z+stint.w*0.11;
+      float line = z+stint.w*0.11+treadProfile.x;
       float ripple = rubberNoise(line*168.0);
       float polish = 0.42*rubberNoise(line*53.0)+0.19*ripple+0.39*mix(0.5,rubberNoise(line*346.0),grain);
       // The tread develops longitudinal grain and patchy pickup.
@@ -405,10 +430,17 @@ export function tyreMaterial(m, wet) {
       float scrub = 0.5-abs(polish-0.5);
       float scuff = mix(grit.a-0.5,0.0,spin);
       float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
-      pickup = mix(pickup,0.027+0.098*edge,spin)*(0.21+0.79*stint.z);
+      // The central contact band is scoured smooth. Rolled-up rubber
+      // accumulates at the boundaries and retains axial ridges at speed.
+      float shoulder = smoothstep(0.48,0.72,crossBelt)*(1.0-smoothstep(0.85,0.99,crossBelt));
+      float grainBand = shoulder*grain*(0.23+stint.z+0.45*beltMotion.z);
+      pickup = mix(pickup,0.027+0.098*edge,spin)*(0.21+0.79*stint.z)
+        +grainBand*smoothstep(0.38,0.92,ripple)*0.52+0.13*beltMotion.w;
+      polish *= 1.0-0.45*shoulder;
+      polish *= 0.88+0.22*treadProfile.y;
       float letteringU = -sign(z)*angle+0.25;
       vec2 wrap = vec2(letteringU,(r-0.291)*20.8);
-      float blur = wheelSweep;
+      float blur = min(1.0,beltMotion.x*0.15915494);
       vec2 dx = dFdx(wrap), dy = dFdy(wrap);
       dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.22;
       if (r>0.291 && r<0.339) {
@@ -430,7 +462,7 @@ export function tyreMaterial(m, wet) {
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
       float sidewall=(0.63+0.115*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
-      diffuseColor.rgb *= mix(sidewall,0.54+1.18*polish,tread)*(1.0-wetRoad*0.26+breakup);
+      diffuseColor.rgb *= mix(sidewall,0.54+1.18*polish,tread)*(1.0-film*0.26+breakup);
       diffuseColor.rgb += compound*(0.7-0.22*spin)*printWear*
         (band+0.44*border)*smoothstep(0.117,0.145,abs(z));
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
@@ -440,7 +472,7 @@ export function tyreMaterial(m, wet) {
       float grooves = (1.0-smoothstep(0.066*treadDepth,0.13*treadDepth+0.01,channel))+0.78*slash;
       grooves = min(1.0,grooves)*tread*treadDepth*(1.0-smoothstep(0.004,0.024,fwidth(z)));
       diffuseColor.rgb *= 1.0-0.84*grooves;
-      float relief = tread*(0.00024*scuff+0.00057*pickup+0.00021*polish*grain-0.0027*grooves)
+      float relief = tread*(0.00024*scuff+0.00092*pickup+0.00028*polish*grain-0.0027*grooves)
         + 0.00024*mould;
     `)
     .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
@@ -451,8 +483,8 @@ export function tyreMaterial(m, wet) {
       normal = normalize(normal-clamp(slope,vec3(-0.3),vec3(0.3)));
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-      roughnessFactor -= tread*(0.345*polish+wetRoad*0.195+stint.z*0.057);
-      roughnessFactor += tread*(0.12*scrub+0.059*(ripple-0.5))*grain;
+      roughnessFactor -= tread*(0.27*polish+film*0.20+stint.z*0.048);
+      roughnessFactor += tread*(0.15*scrub+0.096*(ripple-0.5)+0.041*shoulder)*grain;
       roughnessFactor += (1.0-tread)*(0.105*rimShadow-0.17*mould);
       roughnessFactor += 0.15*grooves+0.13*pickup;
     `);

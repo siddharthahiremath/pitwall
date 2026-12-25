@@ -78,3 +78,20 @@ export function anthemCue(s, length) {
   if (!leader.laps && leader.lt == null) return null;
   return { owner: leader.owner, play: leader.s >= length * 0.88 };
 }
+
+// Viewer-only drivetrain. Choose ratios by road speed (wheelspin must not
+// hunt gears), but couple engine revs to the driven axle. Reset after seeks.
+export function transmission(car, driven, previous, clock) {
+  const v=Math.max(0,car.v||0);
+  const dt=previous ? clock-previous.clock : Infinity;
+  const held=dt>=0 && dt<0.3 && car.st===previous?.state;
+  if(held && dt===0) return previous;
+  const {gear}=gearbox(v,held ? previous.gear : 0);
+  const axle=Number.isFinite(driven) ? Math.max(v*0.78,Math.min(v+18,driven)) : v;
+  const clutch=Math.max(0,1-v/12);
+  const launch=RPM_IDLE+clutch*(car.thr||0)*4300;
+  const target=car.st==="boxed" ? RPM_IDLE : Math.max(launch,Math.min(RPM_MAX,axle*RPM_MAX/GEAR_TOP[gear]));
+  const shift=held && gear!==previous.gear;
+  const rpm=held ? target+(previous.rpm-target)*Math.exp(-dt/(shift?0.027:0.043)) : target;
+  return {gear,rpm,clock,state:car.st};
+}

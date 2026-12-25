@@ -770,25 +770,35 @@ for (const design of designs) {
 assert.equal(noses.size,4);
 assert.deepEqual(surface.attributes.position.array,new Float32Array(xyz));
 
-// A rough verge must not displace the halo relative to the driver. Check
-// the same physical instant across frame rates, including surface changes.
+// Replay one one-sided kerb strike at three frame rates. The rear wheel
+// must reach the kerb one wheelbase later. The camera stays on the sprung body.
+function testRig() {
+  const wheels=[[1.55,-0.8],[1.55,0.8],[-2.05,-0.78],[-2.05,0.78]]
+    .map(([x,z])=>({at:{x,z},front:x>0}));
+  return {body:new Object3D(),wheels};
+}
 const rideSamples = [];
 for (const fps of [30, 60, 120]) {
-  const body = new Object3D(), car = {v: 90}, rig = {body, heave: -0.03};
+  const rig=testRig(), {body,wheels}=rig;
   const samples = [];
   const start = new Vector3(8, 0, 5), heading = 1.4;
   const eye = new Vector3(0.02, 0.8, 0), look = new Vector3(20, -0.6, 0);
   const camera = new PerspectiveCamera();
-  let peak = 0;
-  for (let i = 0; i < 4 * fps; i++) {
-    car.surf = i < fps ? "track" : i < 2*fps ? "grass" : i < 3*fps ? "kerb" : "track";
-    body.rotation.set(0, 0, 0);
-    applyRide(rig, car, 1/fps);
-    const lift = body.position.y - rig.heave;
-    assert.ok(Math.abs(lift) < 0.004 && Math.abs(body.rotation.z) < 0.001 && Math.abs(body.rotation.x) < 0.0013);
-    if (i === fps) assert.ok(rig.rideRoughness < 0.3);
-    if (car.surf === "grass") peak = Math.max(peak, Math.abs(lift));
-    if ((i+1) % (fps/30) === 0) samples.push(lift);
+  const kerb=(car,x,z,hit)=>{
+    const t=(car.x+x)/15;
+    hit.height=z<0 && t>=0 && t<=1 ? 0.04*Math.sin(Math.PI*t)**2 : 0;
+  };
+  let front,rear,peak=0;
+  for (let i=0;i<=fps;i++) {
+    const car=Object.freeze({x:60*i/fps-12,y:0,v:60});
+    applyRide(rig,car,1/fps,kerb,i/fps);
+    if (wheels[0].height>0) front??=i;
+    if (wheels[2].height>0) rear??=i;
+    assert.equal(wheels[1].lift,0);
+    assert.equal(wheels[3].lift,0);
+    assert.ok(wheels[0].lift>=wheels[0].height-0.005);
+    peak=Math.max(peak,body.position.y);
+    if (i%(fps/30)===0) samples.push(body.position.y);
     const view = mountedView(body, heading, start, camera.up, eye.clone(), look.clone(), 74);
     camera.position.copy(view.want);
     camera.lookAt(view.target);
@@ -796,11 +806,38 @@ for (const fps of [30, 60, 120]) {
       .sub(body.position).applyQuaternion(body.quaternion.clone().invert());
     assert.ok(localEye.distanceTo(eye) < 1e-8);
   }
-  assert.ok(peak > 0.002 && rig.rideRoughness < 0.001);
+  assert.ok(Math.abs((rear-front)/fps-0.06)<1/fps);
+  assert.ok(peak-body.position.y>0.01 && body.position.y<0);
   rideSamples.push(samples);
 }
 for (const samples of rideSamples.slice(1))
-  samples.forEach((value, i) => assert.ok(Math.abs(value - rideSamples[0][i]) < 1e-9));
+  samples.forEach((value,i)=>assert.ok(Math.abs(value-rideSamples[0][i])<0.001));
+
+{
+  const m=testRig();
+  const car=Object.freeze({x:0,y:0,v:52,str:0.1,brk:1,slide:true,
+    motion:{yaw:0.5,acceleration:-36,direction:0}});
+  const wetInside=(c,x,z,w)=>{w.water=z<0 && x>0 ? 1 : 0;};
+  applyRide(m,car,1/60,wetInside,1);
+  const [fl,fr,rl,rr]=m.wheels;
+  assert.equal(m.steerS,0.032);
+  assert.ok(fl.angle>m.steerS && fr.angle<m.steerS);
+  assert.ok(fl.rate===0 && fr.rate>0 && rl.rate>0 && rr.rate>rl.rate);
+  assert.ok(fl.film===1 && fr.film===0 && fr.load>fl.load);
+  assert.ok(m.body.rotation.z<0 && m.body.rotation.x>0);
+  const next={...car,brk:0,thr:1,x:1};
+  applyRide(m,next,1/60,wetInside,1.02);
+  const phases=m.wheels.map(w=>w.phase);
+  applyRide(m,next,1/60,wetInside,1.02);
+  assert.deepEqual(m.wheels.map(w=>w.phase),phases,"paused replay");
+  applyRide(m,{...next,x:4},0.06,wetInside,1.08);
+  assert.ok(m.driveSpeed>car.v,"driven wheels can spin independently of road speed");
+  const parked={x:1000,y:5,v:0,st:"pit"};
+  applyRide(m,parked,1/60,null,0);
+  assert.equal(m.driveSpeed,0);
+  assert.ok(m.wheels.every(w=>w.phase===0 && w.film===0 && w.lift===0));
+  assert.equal(m.body.position.y,0);
+}
 
 // The silhouette belongs exclusively to the appropriate depth pass. Verify
 // restoration on a render failure as well as when a mirror reuses depth.
@@ -950,3 +987,90 @@ const straight={s:[0,30,60,90],length:100,heading:[0,0,0,0],centerline:[[0,0],[-
 const pole=new Vector3().setFromMatrixPosition(gridSlot(straight,0));
 const second=new Vector3().setFromMatrixPosition(gridSlot(straight,1));
 assert.deepEqual([pole.x,pole.z,second.x,second.z],[-14,-3.2,-23,3.2]);
+
+// Rendering a race may reconstruct vertical motion and road deposits but
+// must leave the input car, track and shared clock alone.
+import { altitude, slope, contacts, contour } from "./relief.js";
+import { trafficSurface } from "./traffic.js";
+import { solarTime } from "./cycle.js";
+import { tvOpening, tvFraming } from "./broadcast.js";
+import { transmission, RPM_IDLE } from "../sound/model.js";
+import { InstancedMesh, Mesh, PlaneGeometry, MeshBasicMaterial } from "three";
+{
+  assert.equal(altitude(230,-42),0);
+  assert.equal(altitude(-160,0),0);
+  assert.equal(solarTime(43200),600);
+  assert.equal(solarTime(43200+86400)-solarTime(43200),1200);
+  assert.equal(solarTime(753,true),753);
+  const x=100,z=-308, y=altitude(x,z), gradient=slope(x,z,0);
+  assert.ok(y>4 && Math.abs(gradient.bank)>0.001);
+  assert.ok(Math.abs(gradient.bank-slope(x,z,-Math.PI/2).rise)<1e-8);
+  const geo=new PlaneGeometry(1,1);
+  const batch=new InstancedMesh(geo,new MeshBasicMaterial(),1);
+  batch.setMatrixAt(0,new Matrix4().makeTranslation(x,1,z));
+  batch.computeBoundingSphere();
+  const twin=batch.clone();
+  twin.instanceMatrix=batch.instanceMatrix;
+  const surface=new Mesh(new PlaneGeometry(1,1));
+  surface.rotation.x=-Math.PI/2;
+  surface.position.set(x,0,z);
+  contour([batch,twin,surface]);
+  assert.ok(Math.abs(batch.boundingSphere.center.y-1-y)<0.0001);
+  assert.ok(Math.abs(twin.instanceMatrix.array[13]-1-y)<0.0001);
+  const corner=new Vector3().fromBufferAttribute(surface.geometry.attributes.position,0).applyMatrix4(surface.matrixWorld);
+  assert.ok(Math.abs(corner.y-altitude(corner.x,corner.z))<0.00001);
+
+  const path=Array.from({length:25},(_,i)=>[i*4,0]);
+  const ring=Object.freeze({centerline:path.concat([[96,36],[0,36]]),length:264,
+    s:[...path.map(([x])=>x),132,228], curvature:Array.from({length:27},(_,i)=>i===5?0.04:0),
+    half_width:7, kerb:1.5,left:path.concat([[96,36],[0,36]]),right:path.concat([[96,36],[0,36]])});
+  const probe=contacts(ring,()=>false), hit={};
+  probe(21,7+1.5*0.81,hit);
+  assert.ok(hit.kerb && !hit.grass && Math.abs(hit.height-0.047)<1e-8);
+  probe(21,5,hit); assert.equal(hit.height,0); assert.equal(hit.station,21);
+  probe(63,8,hit); assert.ok(hit.grass && !hit.height);
+  contacts(ring,()=>true)(21,8,hit);
+  assert.equal(hit.height,0,"no raised kerb across pit apron");
+  assert.equal(hit.kerb,false);
+
+  const wet=trafficSurface(ring,probe,{basinAt:()=>0.46});
+  const car=Object.freeze({x:20,y:5,st:"track",v:40,thr:0.8});
+  wet.update([car],0,1);
+  const before=wet.puddleAt(20,-5,1);
+  for(let i=1;i<=40;i++) wet.update([car],i/2,1);
+  assert.ok(wet.clearing(20,-5)>0.36 && wet.clearing(20,5)===0);
+  assert.ok(wet.puddleAt(20,-5,1)<before && wet.puddleAt(20,5,1)===before);
+  wet.update([car],19.98,1);
+  assert.ok(wet.clearing(20,-5)>0.36,"small clock corrections preserve the drying line");
+  wet.update([car],0,1);
+  assert.equal(wet.clearing(20,-5),0,"seek discards future spray history");
+  wet.update([car],1,0);
+  assert.ok(wet.texture.image.data.some((v,i)=>i%2 && v>0),"dry traffic deposits rubber");
+  wet.texture.dispose();
+
+  const road=transmission(car,40,null,1), spin=transmission(car,52,road,1.1);
+  assert.equal(spin.gear,road.gear);
+  assert.ok(spin.rpm>road.rpm);
+  assert.equal(transmission(car,0,spin,1.1),spin);
+  assert.equal(transmission(car,40,spin,0).rpm,road.rpm);
+  assert.equal(transmission({...car,st:"boxed"},40,spin,1.15).rpm,RPM_IDLE);
+  const bounds={top:48,left:0,width:1280,height:752};
+  assert.deepEqual(tvOpening(bounds,[]),{width:1,shift:0});
+  const room=tvOpening(bounds,[{left:24,right:262,top:72,bottom:668,width:238,height:596},
+    {left:932,right:1256,top:470,bottom:772,width:324,height:302}]);
+  assert.ok(room.shift<0 && Math.abs(room.width-670/1280)<0.001);
+  const station=new Vector3(0,1.5,26), aspect=bounds.width/bounds.height;
+  for(const h of [0,0.36,Math.PI,Math.PI*0.75]) {
+    const frame={target:new Vector3(Math.cos(h)*1.1,0.74,-Math.sin(h)*1.1),station,fov:11};
+    const fit=tvFraming(frame,{x:0,y:0,h},aspect,room);
+    const camera=new PerspectiveCamera(fit.fov,aspect,0.1,500);
+    camera.position.copy(station);
+    camera.lookAt(fit.target);
+    camera.updateMatrixWorld();
+    for(const x of [-3,2.9]) for(const z of [-1,1]) {
+      const edge=new Vector3(x,0.55,z).applyAxisAngle(new Vector3(0,1,0),h).project(camera);
+      const pixel=(1+edge.x)*bounds.width/2;
+      assert.ok(pixel>262 && pixel<932,"wings clear the tower and telemetry card");
+    }
+  }
+}

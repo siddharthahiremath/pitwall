@@ -8,7 +8,6 @@ import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
-import { applyRide, supportBody } from "./ride.js";
 export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
 
@@ -296,13 +295,12 @@ export function suspension(m, car, dt, exposure) {
     head.z+=(-0.043*(car.brk || 0)+0.009*(car.thr || 0)-head.z)*a;
   }
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
-  applyRide(m, car, dt);
   if(m.lod===2) {
     // The distant mesh includes its wheels. Keep their contact with the
     // road instead of pitching the entire car about its centre.
     m.body.rotation.set(0,0,0);
     m.body.position.y=0;
-  } else supportBody(m.body);
+  }
 }
 
 function helmet({ helmet, pal }, wet, speed, time, print, stint) {
@@ -431,6 +429,21 @@ export function shade(material) {
         // neighbouring panels. Keep some warm fill in those recesses.
         reflectedLight.indirectDiffuse *= mix(vec3(0.245,0.225,0.21),vec3(1.0),access);
         reflectedLight.indirectSpecular *= 0.135+0.865*access*access;
+        #ifdef PITWALL_WORK_LINE
+          // The sky-access bake misses the reflected strip of road
+          // seen through the diffuser and the underside of each wing.
+          // Sample the open ground to that side, outside the car shadow.
+          float underside=clamp(0.48-0.72*receiverNormal.y,0.0,1.0)*(1.0-access);
+          if(underside>0.02) {
+            vec2 roadSample=receiverPoint.xz+receiverNormal.xz*1.7;
+            vec4 spill=texture2D(fieldMap,(roadSample-fieldSpace.xy)*fieldSpace.zw);
+            vec3 ground=mix(vec3(0.095,0.087,0.082),vec3(0.098,0.135,0.046),spill.a);
+            float edge=1.0-abs(dot(normal,normalize(vViewPosition)));
+            vec3 incoming=ground*groundFlux*underside*spill.b;
+            reflectedLight.indirectDiffuse+=material.diffuseColor*incoming*0.72;
+            reflectedLight.indirectSpecular+=incoming*(0.026+0.085*edge*edge);
+          }
+        #endif
         #ifdef USE_CLEARCOAT
           clearcoatSpecularIndirect *= 0.1+0.9*access;
           clearcoatSpecularDirect *= keyVisibility;
