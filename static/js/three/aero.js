@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { bodyGeometry, fitBody } from "./bodywork.js";
-import { cockpitRim, wheelBrow } from "./fairings.js";
+import { cockpitRim, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
@@ -79,6 +79,7 @@ function flexibleWing(geo) {
 }
 
 export function* fitSurface(geo,name,design,lod) {
+  if(name==="HLM_Livery" && lod===0)return helmetVents(geo);
   if(lod===2)return bodyGeometry(geo,design);
   const foil=name==="LIVW_F1_Carbon" || name==="LIVW_F1_Accent";
   const source=foil ? openSlots(geo,name==="LIVW_F1_Accent") : geo;
@@ -153,6 +154,13 @@ function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
   part(cockpitRim(),0xd6d5d4,0,0,0,true);
   for(const side of [-1,1]) {
+    part(mirrorCap(side,design.rake),0xe7e6e5,0,0,0,true);
+    // Keep the fins at the sides of the glass. Both attach to the lower
+    // lip, wrapping onto the nose of the housing below the top skin.
+    plate([[.427,.79],[.428,.72],[.472,.714],[.496,.733],
+      [.492,.768],[.473,.793]],.467*side,.004,carbon);
+    plate([[.37,.79],[.382,.753],[.407,.723],[.428,.714],
+      [.474,.714],[.496,.733],[.492,.768],[.473,.793],[.401,.797]],.633*side,.004,carbon);
     // The shell of each mirror is 170 mm across. The small inboard
     // adjuster, bright outer tab and lower return sit on its front
     // face. The same deformation carries the glass and these fittings.

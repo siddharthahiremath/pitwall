@@ -43,6 +43,55 @@ export function exhibitionTrim(team,number) {
   return {shell,flash,hoop:hoop ? team.body : null};
 }
 
+
+// Helmet crown on the lower left of the shared print sheet. The bands
+// around it are painted in shell coordinates and run past the shoulders.
+export function helmetDecal(ctx,team,number) {
+  const [base,accent]=helmets[team.name][team.numbers.indexOf(+number)];
+  const paint=n=>"#"+n.toString(16).padStart(6,"0");
+  const luminance=n=>((n>>16)*.213+((n>>8)&255)*.715+(n&255)*.072);
+  const bright=luminance(accent)>126;
+  const key=bright ? black : milk;
+  const ferrari=team.name==="Ferrari";
+  ctx.save();
+  ctx.translate(112,183);
+  // Speed stripes run under the numerals, clear of the visor vents.
+  ctx.transform(1,0,-0.24,1,0,0);
+  for(const sign of [-1,1]) {
+    ctx.save();
+    ctx.scale(sign,1);
+    for(let i=0;i<3;i++) {
+      ctx.fillStyle=[key,paint(accent),paint(base)][i];
+      ctx.beginPath();
+      ctx.moveTo(12,-15+i*8);
+      ctx.lineTo(78-i*7,-17+i*9);
+      ctx.lineTo(62-i*7,-12+i*9);
+      ctx.lineTo(12,-10+i*8);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.font="1000 51px Arial, sans-serif";
+  ctx.strokeStyle=luminance(base)>126 ? black : milk;
+  ctx.lineWidth=8;ctx.strokeText(number,0,1,78);
+  ctx.strokeStyle=key;ctx.lineWidth=5;ctx.strokeText(number,0,1,78);
+  ctx.fillStyle=paint(accent);ctx.fillText(number,0,1,78);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(112,230);
+  const label=ferrari ? "Riva" : team.engine;
+  ctx.font=ferrari ? "italic bold 27px Georgia, serif" : "italic 900 16px Arial";
+  ctx.lineWidth=3;
+  ctx.strokeStyle=black;ctx.strokeText(label,0,0,90);
+  ctx.fillStyle=milk;ctx.fillText(label,0,0,90);
+  if(ferrari) {
+    for(const [i,colour] of ["#077643",milk,red].entries()) {
+      ctx.fillStyle=colour;ctx.fillRect(-33+i*22,13,22,3);
+    }
+  }
+  ctx.restore();
+}
+
 export function exhibitionReplay(query) {
   return query.get("grid")==="gp" && ["director","pit"].includes(query.get("broadcast"));
 }

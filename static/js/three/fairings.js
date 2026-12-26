@@ -1,6 +1,7 @@
 // Non-spinning wheel brows and the returned front edge of the cockpit.
 // These share the fitting batches, including their steering and heave.
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // Both strips have a rolled edge. Keep the bends in the geometry so they
 // catch the light as the car passes a tower or drives into a shadow.
@@ -65,12 +66,79 @@ export function wheelBrow(side) {
   },side<0);
 }
 
+// The overhanging top skin shades the glass from the camera above the
+// driver. Keep the return above the driver's sightline through the mirror.
+export function mirrorCap(side,rake) {
+  const section=[
+    [0.366,0.782,252],[0.354,0.784,252],[0.354,0.792,248],
+    [0.360,0.797,247],[0.390,0.801,242],[0.432,0.803,236],
+    [0.462,0.802,231],[0.482,0.795,228],[0.497,0.780,226],
+    [0.501,0.765,226],[0.487,0.772,225],[0.458,0.786,225],
+    [0.429,0.788,252],[0.380,0.785,252],[0.366,0.782,252],
+  ];
+  return loft(section,26,(f,[x,y,v])=>{
+    const span=f*2-1, edge=span**8;
+    const sweep=0.006*span*side+0.009*edge;
+    return [x+(x<0.452 ? sweep : 0),y-0.005*edge+(0.428-x)*0.29*(rake-0.14),
+      0.55*side+0.085*span,336+151*span,v];
+  });
+}
+
+// Ridges on the helmet follow the mould of the NOVA shell. Join the
+// intake lip and two outlet ramps to the existing draw so they inherit
+// its paint, pivot, visor cutaway and the same shadow pass.
+const crests=new WeakMap();
+export function helmetVents(source) {
+  if(!source.index)return source;
+  if(crests.has(source))return crests.get(source);
+  function skin(x,z) {
+    const r=1-((x+0.084)/0.152)**2-(z/0.117)**2;
+    return 0.736+0.1446*Math.sqrt(Math.max(0,r));
+  }
+  const inlet=[
+    [-.074,-.004],[-.070,.001],[-.058,.004],[-.045,.0055],
+    [-.039,.0054],[-.038,.0038],[-.045,.003],[-.048,-.004],[-.074,-.004],
+  ];
+  const outlet=[
+    [-.176,-.004],[-.177,.000],[-.188,.001],[-.189,.003],
+    [-.176,.008],[-.159,.007],[-.136,.004],[-.113,-.0002],[-.11,-.004],[-.176,-.004],
+  ];
+  const vents=[loft(inlet,14,(t,[x,h])=>{
+    const u=t*2-1,z=.014*u;
+    return [x,skin(x,z)+h-.004*u**6,z,0,0];
+  })];
+  for(const side of [-1,1]) {
+    vents.push(loft(outlet,18,(t,[x,h])=>{
+      const u=t*2-1,z=.045*side+.022*u;
+      x+=.02*u*side+.011*u**6;
+      return [x,skin(x,z)+h-.006*u**6,z,0,0];
+    }));
+  }
+  const base=new THREE.BufferGeometry();
+  for(const key of ["position","normal","skyAccess"]) {
+    const attr=source.getAttribute(key);
+    if(attr)base.setAttribute(key,attr);
+  }
+  base.setIndex(source.index);
+  for(const g of vents) {
+    g.deleteAttribute("uv");
+    if(source.attributes.skyAccess) {
+      const access=new Uint8Array(g.attributes.position.count);
+      for(let i=0;i<access.length;i++) access[i]=Math.round(110+103*Math.max(0,g.attributes.normal.getY(i)));
+      g.setAttribute("skyAccess",new THREE.BufferAttribute(access,1,true));
+    }
+  }
+  const result=mergeGeometries([base,...vents]);
+  crests.set(source,result);
+  return result;
+}
+
 export function cockpitRim() {
   // Span coordinates are symmetric about the centre post. Tuck both
   // corners into the existing shell and keep the return ahead of the
   // steering wheel. The far edge meets the shell below the pitot.
   const rows=[
-    [0.030,-0.036,235],[0.004,-0.020,235],[-0.004,-0.011,230],
+    [0.030,-0.036,216],[0.004,-0.020,216],[-0.004,-0.011,216],
     [-0.003,-0.004,217],[0,0,207],[0.01,0.002,202],[0.04,0.004,182],
     [0.09,0.006,148],[0.15,0.005,107],[0.20,0.002,72],
     [0.25,-0.004,38],[0.29,-0.018,28],[0.32,-0.054,20],
@@ -127,6 +195,12 @@ export function fairingMaterial(team) {
       ctx.fillStyle="#c2c2bb"; ctx.fillRect(x-2,y-1,4,1);
     }
   }
+  ctx.fillStyle=team?.body ?? "#24252a";
+  ctx.fillRect(168,221,336,34);
+  ctx.save();
+  ctx.translate(336,237);ctx.transform(3.15,0,0,0.68,0,0);ctx.translate(-336,-237);
+  if(team)text(team.name==="Ferrari" ? "VGW PLAY" : team.halo,336,237,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
+  ctx.restore();
   const map=new THREE.CanvasTexture(sheet);
   map.colorSpace=THREE.SRGBColorSpace;
   map.flipY=false;

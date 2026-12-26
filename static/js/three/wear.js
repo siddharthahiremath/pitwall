@@ -76,9 +76,11 @@ const haloTrim=`
   vec3 p=bodyPoint;
   float arc=p.x-0.49*abs(p.z);
   float arcPixel=clamp(fwidth(arc)*0.64,0.00015,0.028);
+  float haloFinish=0.;
   if (p.x > -0.327 && p.x < 0.815 && p.y>0.692 && (p.x > -0.205 || abs(p.z)>0.249)) {
     float edge=abs(arc-0.305);
     float fade=smoothstep(0.69,0.731,p.y);
+    haloFinish=fade;
     // Keep the junction continuous. Projected body graphics otherwise
     // cross the nose of the tube and leave slivers of unrelated paint.
     vec3 colour=vec3(0.013,0.016,0.021);

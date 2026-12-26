@@ -1,6 +1,6 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
-import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
+import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds } from "./circuit-light.js";
 import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
@@ -19,7 +19,7 @@ import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume,
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
-import { wheelBrow, cockpitRim } from "./fairings.js";
+import { wheelBrow, cockpitRim, helmetVents, mirrorCap } from "./fairings.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
@@ -1057,9 +1057,14 @@ assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
   cap.getX(i)>0.6 && cap.getY(i)>0.6 && cap.getZ(i)<0.1),"retain car one’s yellow identifier");
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
-assert.ok(front.fov>55 && front.fov<57);
+assert.ok(front.fov>50 && front.fov<52);
+assert.ok(Math.abs(back.fov-56)<1e-6);
 const horizon=0.5+(front.target.y-front.want.y)/(40*Math.tan(front.fov*Math.PI/360));
-assert.ok(horizon>0.30 && horizon<0.34,"a level straight sits on the upper third of the onboard frame");
+assert.ok(horizon>0.17 && horizon<0.21,"the forward barrel covers the cockpit and the approach");
+const forwardLens=new PerspectiveCamera(front.fov,16/9,0.1,200);
+forwardLens.position.copy(front.want);
+forwardLens.lookAt(front.target);
+forwardLens.updateMatrixWorld();
 assert.ok(front.want.z<=-0.06 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
 assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);
@@ -1162,6 +1167,22 @@ for(const side of [-1,1]) {
   }
   assert.ok(top>40);
 }
+for(const baked of [true,false]) {
+  const shell=new BoxGeometry(.2,.1,.12);
+  const count=shell.attributes.position.count;
+  if(baked)shell.setAttribute("skyAccess",new Uint8BufferAttribute(new Uint8Array(count).fill(208),1,true));
+  const fitted=helmetVents(shell);
+  assert.equal(helmetVents(shell),fitted);
+  assert.equal(shell.attributes.position.count,count);
+  const {position,normal,skyAccess}=fitted.attributes;
+  assert.ok(position.count>count && normal.count===position.count);
+  assert.equal(skyAccess?.count,baked ? position.count : undefined);
+  for(let i=count;i<position.count;i++) {
+    assert.ok(position.getY(i)>.77 && position.getY(i)<.89);
+    assert.ok(Math.abs(position.getZ(i))<.07);
+    assert.ok(normal.getY(i)>=-1 && normal.getY(i)<=1);
+  }
+}
 function aeroRig(design) {
   const body=new Object3D();
   const wheels=["FL","FR","RL","RR"].map(k=>({k,front:k[0]==="F",steer:new Object3D()}));
@@ -1180,15 +1201,39 @@ function aeroRig(design) {
   return parts;
 }
 const glass=new BufferGeometry();
-glass.setAttribute("position",new Float32BufferAttribute([0.438,0.746,-0.5505,0.438,0.746,0.5505],3));
+glass.setAttribute("position",new Float32BufferAttribute([0.438,0.754,-0.55,0.438,0.754,0.55],3));
 glass.setAttribute("normal",new Float32BufferAttribute([-1,0,0,-1,0,0],3));
 const noses = new Set();
 for (const design of designs) {
   const mirrors=bodyGeometry(glass,design).attributes.position;
-  assert.ok(Math.abs(mirrors.getZ(1)-0.5505-mirrorOut)<1e-6);
-  assert.ok(Math.abs(mirrors.getY(0)-0.746-mirrorLift)<1e-6);
+  assert.ok(Math.abs(mirrors.getZ(1)-0.55-mirrorOut)<1e-6);
+  assert.ok(Math.abs(mirrors.getY(0)-0.754-mirrorLift)<1e-6);
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
+  for(const side of [-1,1]) {
+    const cap=bodyGeometry(mirrorCap(side,design.rake),design).attributes;
+    let top=0;
+    for(let i=0;i<cap.position.count;i++) {
+      const sample=new Vector3().fromBufferAttribute(cap.position,i);
+      const screen=sample.project(forwardLens);
+      assert.ok(Math.abs(screen.x)<1 && screen.y<0 && screen.y>-1,"both caps fit in the 16:9 image");
+      if(cap.normal.getY(i)>0.85)top++;
+    }
+    assert.ok(top>60,"the printed skin faces the sun on both sides");
+    // Cast from the driver's eye to points across the active glass.
+    // A fairing can look correct to the T-cam while blocking the driver.
+    const eye=new Vector3(-0.058,0.758,-0.03);
+    const fittings=new Mesh(body.geometry);
+    fittings.material.side=DoubleSide;
+    let visible=0;
+    for(const dz of [-.06,-.03,0,.03,.06])for(const dy of [-.022,0,.022]) {
+      const dest=new Vector3(.436,.754+mirrorLift+dy,side*(.55+mirrorOut+dz));
+      const ray=new Raycaster(eye,dest.clone().sub(eye).normalize(),0.1,dest.distanceTo(eye)-.001);
+      if(!ray.intersectObject(fittings).length)visible++;
+    }
+    fittings.material.dispose();
+    assert.ok(visible>=13,"mirror "+side+" exposed "+visible+"/15");
+  }
   const flex=body.geometry.morphAttributes.position[0];
   for(let i=0;i<flex.count;i++) {
     const p=body.geometry.attributes.position;

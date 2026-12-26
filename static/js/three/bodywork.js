@@ -6,7 +6,7 @@ import { BufferGeometry, Vector2 } from "three";
 
 // Keep the lower T-cam's view of both mirrors clear of the halo. Move
 // the housings, optical surface and pickup point by the same amount.
-export const mirrorLift=0.005, mirrorOut=0.071;
+export const mirrorLift=0.005, mirrorOut=0.016;
 
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
 // nose width change, fin trailing height / sweep, mirror flick angle,
@@ -59,7 +59,7 @@ function displace(d,x,y,z,out) {
     const crown=0.035+0.015*ramp(0.202,0.0,s)-0.15*(y-0.923)*ramp(0.814,0.885,y);
     return out.set(y+airboxLift-hoop*crown,z*(1-0.15*hoop-airboxInset));
   }
-  if(x>0.38 && x<0.56 && y>0.635 && s>0.381) {
+  if(x>0.34 && x<0.56 && y>0.635 && s>0.381) {
     const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);
     return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
   }

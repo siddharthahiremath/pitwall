@@ -23,11 +23,11 @@ export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   eye.z=lensZ(reverse);
   // Frame the helmet crown and both mirrors at 16:9. Preserve most of
   // the horizontal field on a narrower screen, limiting edge stretch.
-  const halfAngle = (reverse ? 56 : 55.8) * Math.PI/360;
-  const expand = Math.max(1,1.62/Math.max(0.6,aspect));
+  const halfAngle = (reverse ? 56 : 50.7) * Math.PI/360;
+  const expand = Math.max(1,(reverse ? 1.62 : 1.77)/Math.max(0.6,aspect));
   const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
   return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -1.32 : -3.82,-4*eye.z), fov);
+    new THREE.Vector3(20*direction,reverse ? -1.32 : -5.91,-4*eye.z), fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering
@@ -147,16 +147,12 @@ function components(yellow,design) {
       black,-0.39,0.954,0.102*s);
     part(new THREE.CylinderGeometry(0.0125,0.0125,0.004,12).rotateX(Math.PI/2),
       grey,-0.39,0.954,0.124*s);
-    // Mirror fairing, two bridges over the air gap and the trailing
-    // adjusters on the glass. Vary the incidence with the sidepod.
+    // Carbon backing lip and the adjusters at the edge of the glass.
     const mirror=(geo,tint,x,y,z)=>part(geo,tint,x,y+mirrorLift,z+s*mirrorOut);
-    mirror(roundedBox(0.091,0.009,0.192,0.004).rotateZ(-design.rake),black,0.468,0.794,0.55*s);
     for (const z of [0.483,0.617]) {
-      mirror(new THREE.BoxGeometry(0.031,0.026,0.005),grey,0.466,0.783,z*s);
       mirror(new THREE.CylinderGeometry(0.0038,0.0038,0.004,6).rotateZ(Math.PI/2),alloy,0.435,0.77,z*s);
     }
-    mirror(roundedBox(0.072,0.041,0.005,0.002).rotateZ(-design.rake),black,0.471,0.778,0.64*s);
-    mirror(roundedBox(0.08,0.01,0.193,0.004).rotateZ(0.14),black,0.469,0.707,0.55*s);
+    mirror(roundedBox(0.074,0.006,0.16,0.002).rotateZ(0.04),black,0.466,0.713,0.55*s);
   }
   // Thin whips sit on the sloping nose. Place the short probe off-axis
   // so the air path through it clears the radio antenna's base.

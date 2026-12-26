@@ -7,7 +7,7 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, hoopDecals, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody } from "./bodywork.js";
 import { fitSurface, fitAero } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
@@ -299,37 +299,20 @@ function chassisPrint(car,scale) {
     }
   }
   const number=String(car.num ?? car.id ?? 1);
-  const hiVis=(car.num & 1) ? "#edfe38" : "#eff6fc";
-  if(car.exhibition) {
-    // The helmet crown is a different part of the print sheet from
-    // the halo. Route two tapered stripes either side of the number.
-    for(const side of [-1,1]) {
-      ctx.save();
-      ctx.translate(112,192);
-      ctx.scale(side,1);
-      ctx.fillStyle="#0c111c";
-      ctx.beginPath();
-      ctx.moveTo(45,-64);ctx.lineTo(96,-64);ctx.lineTo(59,64);ctx.lineTo(33,64);
-      ctx.fill();
-      ctx.fillStyle=car.color;
-      ctx.beginPath();
-      ctx.moveTo(50,-64);ctx.lineTo(90,-64);ctx.lineTo(54,64);ctx.lineTo(39,64);
-      ctx.fill();
-      ctx.fillStyle="#d4d4cf";ctx.fillRect(26,-64,2,128);
-      ctx.restore();
-    }
+  if(car.exhibition)helmetDecal(ctx,car.exhibition,number);
+  else {
+    ctx.font="italic 1000 94px Arial, sans-serif";
+    ctx.strokeStyle="#11131a";
+    ctx.lineWidth=14;
+    ctx.strokeText(number,112,188,142);
+    ctx.fillStyle=(car.num & 1) ? "#edfe38" : "#eff6fc";
+    ctx.fillText(number,112,188,142);
+    ctx.font="italic 900 19px Arial, sans-serif";
+    ctx.lineWidth=6;
+    ctx.strokeText(team,112,239,156);
+    ctx.fillStyle="#ffffff";
+    ctx.fillText(team,112,239,156);
   }
-  ctx.font=car.exhibition ? "italic 1000 52px Arial, sans-serif" : "italic 1000 94px Arial, sans-serif";
-  ctx.strokeStyle="#11131a";
-  ctx.lineWidth=car.exhibition ? 9 : 14;
-  ctx.strokeText(number,112,188,142);
-  ctx.fillStyle=hiVis;
-  ctx.fillText(number,112,188,142);
-  ctx.font="italic 900 19px Arial, sans-serif";
-  ctx.lineWidth=6;
-  ctx.strokeText(team,112,239,car.exhibition ? 84 : 156);
-  ctx.fillStyle="#ffffff";
-  ctx.fillText(team,112,239,car.exhibition ? 84 : 156);
   // Emergency switch and isolation labels sit on the cockpit shoulder.
   ctx.fillStyle="#fbf9ef";
   ctx.beginPath(); ctx.arc(299,192,44,0,2*Math.PI); ctx.fill();
@@ -390,7 +373,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       float pigmentRange=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)
                  -min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
       diffuseColor.rgb*=1.0-0.23*satinWeight*smoothstep(0.07,0.58,pigmentRange);
-      roughnessFactor = clamp(roughnessFactor+0.078+0.13*satinWeight+0.026*carbon+0.17*dirt
+      roughnessFactor = clamp(roughnessFactor+0.078+0.13*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
     `)
@@ -409,6 +392,10 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       // Clear resin and the paint binder share a refractive interface.
       // A second full-strength air/paint reflection below the clear coat
       // makes the middle of the panel look milky even away from the sun.
+      // Satin finish keeps the reflected sun from erasing the print
+      // along the curved top face of the driver's halo.
+      material.clearcoatRoughness=mix(material.clearcoatRoughness,0.41,haloFinish*(1.0-paintWet));
+      material.clearcoat*=1.0-0.51*haloFinish;
       float bonded=material.clearcoat*(1.0-carbon)*(1.0-fitting);
       material.specularColor*=1.0-0.86*bonded;
       material.specularF90*=1.0-0.70*bonded;
@@ -500,15 +487,15 @@ function faceShield(mats,print,seed) {
   };
 }
 
-function helmet({ helmet, pal }, wet, speed, time, print, stint, trim) {
+function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe) {
   // A second colour on the shell reads through the halo even when
   // the driver is too distant to resolve the number on the crown.
   if(trim)helmet.color.set(trim.shell);
   else helmet.color.copy(pal.primary).multiplyScalar(0.65);
   helmet.metalness = 0.08;
   helmet.roughness = 0.44;
-  helmet.clearcoat = 0.58;
-  helmet.clearcoatRoughness = 0.153;
+  helmet.clearcoat = 0.88;
+  helmet.clearcoatRoughness = 0.105;
   helmet.onBeforeCompile = shader => {
     shader.uniforms.trim = {value:new THREE.Color(trim?.flash ?? (stint.value.w<0.5 ? 0xffe633 : 0xe4f4fd))};
     shader.uniforms.racePrint = {value:print};
@@ -517,31 +504,64 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim) {
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n shell=position;");
     shader.fragmentShader = "uniform vec3 trim; uniform sampler2D racePrint; uniform float headSeed; varying vec3 shell;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
-        float rim = shell.y-0.71+0.024*cos(shell.x*20.0);
-        float line = abs(shell.z)+0.017*sin((12.0+6.0*headSeed)*shell.x+shell.y*24.0+headSeed*4.0);
-        float stripe = 1.0-smoothstep(0.022,0.024,abs(line-0.056));
-        diffuseColor.rgb = mix(diffuseColor.rgb,trim,stripe);
-        float bar = 1.0-smoothstep(0.011,0.014,abs(rim-0.018));
-        float chevron = 1.0-smoothstep(0.004,0.006,abs(line-0.093-0.018*sin(shell.x*28.0)));
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.75),max(chevron,bar));
-        float piping = 1.0-smoothstep(0.002,0.003,abs(abs(line-0.056)-0.023));
-        vec3 dark=vec3(0.012,0.014,0.018);
-        diffuseColor.rgb = mix(diffuseColor.rgb,dark,piping);
-        float blade=abs(abs(shell.z)-0.072+0.022*cos(38.0*shell.x+headSeed*6.0));
-        float details=1.0-smoothstep(0.001,0.005,length(fwidth(shell)));
-        diffuseColor.rgb=mix(diffuseColor.rgb,dark,details*(1.0-smoothstep(0.003,0.005,blade)));
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.83),details*(1.0-smoothstep(0.0003,0.0014,abs(blade-0.006))));
-        vec2 crown=vec2(shell.z,-shell.x-0.085);
-        vec2 mark=vec2(112.0,192.0)+crown*vec2(1440.0,1160.0);
+        // Carry the scallop down the side of the shell. Keep the small
+        // sponsor mark inside the coloured rim, even at full steering lock.
+        vec3 dark=vec3(0.009,0.012,0.018);
+        float footprint=length(fwidth(shell));
+        float details=1.0-smoothstep(0.001,0.005,footprint);
+        float w=clamp(footprint*.41,.00024,.027);
+        float t=shell.x+0.085;
+        float edge=abs(shell.z)-.064-.014*cos(32.0*t+2.4*headSeed)-.016*t;
+        float brow=abs(shell.y-.736+.026*cos(19.0*shell.x));
+        float sweep=edge+.017*cos(21.0*t)+.007*sin(12.0*shell.y);
+        diffuseColor.rgb=mix(diffuseColor.rgb,trim,1.0-smoothstep(.013-w,.013+w,abs(edge-.01)));
+        float blade=1.0-smoothstep(.014-w,.014+w,abs(sweep-.022));
+        diffuseColor.rgb=mix(diffuseColor.rgb,dark,.90*blade);
+        float border=min(abs(sweep-.007),abs(edge+.007));
+        float pin=(1.0-smoothstep(.0006-w,.0006+w,border))*min(1.0,.0018/w);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.85,.88),max(pin,1.0-smoothstep(.006-w,.006+w,brow)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,trim,
+          (1.0-smoothstep(.001-w,.001+w,abs(sweep-.011)))*min(1.0,.003/w));
+        // A thin dark band around the rear exhaust vents below the crest.
+        float lip=abs(shell.x+.170-.056*smoothstep(.0,.094,abs(shell.z)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,dark,.78*(1.0-smoothstep(.0045-w,.0045+w,lip)));
+        vec2 crown=vec2(shell.z,-t-0.012);
+        vec2 mark=vec2(112.0,192.0)+crown*vec2(1500.0,1240.0);
         vec4 ink=texture2D(racePrint,mark/vec2(512.0,256.0));
-        if (abs(crown.x)<0.077 && abs(crown.y)<0.054 && shell.y>0.816)
+        if (abs(crown.x)<0.073 && abs(crown.y)<0.051 && shell.y>0.816)
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
-        vec2 intake=vec2(abs(shell.z)-0.057,shell.x+0.039);
+        // Printed colours describe the enamel under the clear resin.
+        diffuseColor.rgb*=0.59;
+        vec2 intake=vec2(abs(shell.z)-0.057,shell.x+0.043);
         float vent=length(intake*vec2(2.5,1.0));
         if (shell.y>0.806) {
           diffuseColor.rgb=mix(diffuseColor.rgb,dark,1.0-smoothstep(0.011,0.014,vent));
           diffuseColor.rgb+=vec3(0.21)*details*(1.0-smoothstep(0.0,0.0016,abs(vent-0.014)));
         }`);
+    Object.assign(shader.uniforms,skyField,probe);
+    shader.fragmentShader=cloudPhotoGLSL+(probe ? nearbyGLSL : "")+shader.fragmentShader
+      .replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
+        // A clear visor coating and the lacquered shell both see the
+        // dome and the moving line of barriers, even on dark paint.
+        vec3 viewRay=-normalize(vViewPosition);
+        vec3 ray=reflect(viewRay,clearcoatNormal)*mat3(viewMatrix);
+        float spread=max(.6*material.clearcoatRoughness*material.clearcoatRoughness,
+          min(.13,.36*length(fwidth(ray))));
+        float fresnel=.04+.96*pow(1.0-clamp(dot(-viewRay,clearcoatNormal),0.,1.),5.);
+        if(photoWeight>.0 && ray.y>.02) {
+          vec3 dome=daylightField(ray,clamp(log2(340.0*spread),1.,7.));
+          clearcoatSpecularIndirect=mix(clearcoatSpecularIndirect,dome*fresnel,
+            photoWeight*smoothstep(.02,.23,ray.y));
+        }
+        ${probe ? `
+          if(trackStation.w>1.5) {
+            vec3 bounced;
+            vec3 worldPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
+            vec4 localLight=localRadiance(worldPoint,ray,spread,normal*mat3(viewMatrix),bounced);
+            clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.0-localLight.a)+localLight.rgb*fresnel;
+          }` : ""}
+        reflectedLight.indirectDiffuse*=.76;
+        reflectedLight.indirectSpecular*=.52;`);
     if (!time) return;
     Object.assign(shader.uniforms,{shellWater:wet,shellSpeed:speed,shellTime:time});
     // Map beads in the helmet frame so the edge of the crown stays wet
@@ -814,10 +834,14 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.head.position.set(-0.085,0.635,0);
   m.parts.head=new THREE.Group();
   m.parts.head.position.copy(m.head.position).negate();
+  // The visor and crown move together about the base of the helmet.
+  // Seat the collar inside the opening with clearance below the hoop.
+  m.head.position.y+=0.028;
+  m.head.scale.set(1.045,1.015,1.095);
   m.body.add(m.head);
   m.head.add(m.parts.head);
   faceShield(m.mats,m.print,seed);
-  helmet(m.mats,wet,m.airSpeed,time,m.print,m.stint,trim);
+  helmet(m.mats,wet,m.airSpeed,time,m.print,m.stint,trim,m.probe);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;
   hyper?.receiveShadows(cover);

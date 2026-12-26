@@ -350,7 +350,7 @@ function* assemble(m, i, P) {
       if (name.startsWith("HLM_")) mesh.userData.helmet = true;
       if (part === "tub" || name === "F1_Interior") mesh.userData.solid = mesh.material;   // goes glassy in X-ray
       mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
-      mesh.userData.part = i === 0 && mesh.userData.helmet && m.parts.head ? "head" : part;
+      mesh.userData.part = mesh.userData.helmet && m.parts.head ? "head" : part;
       yield mesh;
     }
   }
