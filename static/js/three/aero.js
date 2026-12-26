@@ -143,6 +143,14 @@ function assembly() {
 function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
   for(const side of [-1,1]) {
+    // The shell of each mirror is 170 mm across. The small inboard
+    // adjuster, bright outer tab and lower return sit on its front
+    // face. The same deformation carries the glass and these fittings.
+    part(new THREE.BoxGeometry(.003,.019,.032),0x2a292c,.499,.749,.603*side);
+    part(new THREE.BoxGeometry(.003,.011,.024),0xb6c5cc,.501,.749,.603*side);
+    rod([.496,.747,.493*side],[.502,.747,.493*side],.004,alloy);
+    lip([[.491,.714,.466*side,.035,-.008],[.502,.715,.489*side,.063,-.006],
+      [.499,.715,.613*side,.06,-.006],[.489,.72,.637*side,.028,-.003]],carbon);
     // Original radiator recess at X=.235, Z=.435..644. The lip, splitter
     // and core are deformed with the skin, including the outer pinch.
     const ext=design.brow;
@@ -197,6 +205,12 @@ function bodyFittings(design) {
       side*0.987,0.015,carbon);
     for (const [x,y] of [[2.16,0.2],[2.273,0.185],[2.38,0.149],[2.23,0.046],[2.674,0.041]])
       part(new THREE.CylinderGeometry(0.005,0.006,0.01,6).rotateX(Math.PI/2),alloy,x,y,0.995*side);
+    // Small floor fences turn the incoming air around the front
+    // contact patch. Close the inboard foot with a short rolled lip.
+    plate([[2.33,.091],[2.524,.054],[2.721,.062],[2.76,.078],[2.448,.122],
+      [2.353,.168],[2.307,.167]],.779*side,.006,carbon);
+    lip([[2.68,.063,.827*side,.128,-.006],[2.713,.064,.881*side,.158,-.009],
+      [2.75,.074,.949*side,.172,-.009],[2.748,.097,.985*side,.16,-.014]],edge);
     // Lower floor-edge wing. Short tabs make the slot a physical opening.
     plate([[0.282,0.081],[0.214,0.071],[-0.66,0.087],[-0.988,0.107],[-1.226,0.147],
       [-1.13,0.146],[-0.93,0.116],[-0.61,0.102],[0.22,0.088],[0.318,0.123]],

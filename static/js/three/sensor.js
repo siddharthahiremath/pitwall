@@ -101,7 +101,7 @@ const response=`
     // surfaces facing the trees. Filter only the opponent component,
     // preserving luminance, blue shadows and saturated race paint.
     float green=graded.g-0.5*(graded.r+graded.b);
-    graded+=vec3(0.715,-0.285,0.715)*green*0.28*(1.0-smoothstep(0.048,0.123,chroma));
+    graded+=vec3(0.715,-0.285,0.715)*green*0.10*(1.0-smoothstep(0.048,0.123,chroma));
     graded+=balance*grey*(1.0-smoothstep(0.57,0.98,grey));
     // Carry just foreground coverage across the colour transform. Bloom
     // can modify alpha in the lens buffer, so read the untouched resolve.

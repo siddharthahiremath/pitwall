@@ -121,15 +121,23 @@ function components(yellow,design) {
   });
   part(mergeVertices(blade),0x252730,0,0,-0.003);
   blade.dispose();
-  part(roundedBox(0.194,0.058,0.314,0.014),black,pod.x,pod.y-0.016,0);
-  part(roundedBox(0.196,0.046,0.318,0.016),cap,pod.x,pod.y+0.027,0);
+  // The high-visibility lid stops inside the two black end blocks.
+  // Both optical centres and the stem stay on their original mounts.
+  part(roundedBox(.192,.049,.275,.012),black,pod.x,pod.y-.011,0);
+  part(roundedBox(.193,.035,.207,.01),cap,pod.x,pod.y+.024,0);
+  for(const z of [-.045,0,.045])
+    part(new THREE.CylinderGeometry(.004,.009,.018,7),black,pod.x-.032,pod.y+.049,z);
+  for(const side of [-1,1]) {
+    part(roundedBox(.191,.039,.034,.008),black,pod.x,pod.y+.021,.120*side);
+    part(roundedBox(.004,.011,.021,.001),grey,pod.x+.096,pod.y+.022,.120*side);
+  }
   for(const s of [-1,1]) {
     const end=pod.x+s*lensOffset, z=lensZ(s<0);
     part(new THREE.CylinderGeometry(0.034,0.036,0.026,16).rotateZ(Math.PI/2),
       black,end-s*0.011,lensY,z);
     part(new THREE.CylinderGeometry(0.023,0.023,0.006,16).rotateZ(Math.PI/2),
       glass,end+s*0.004,lensY,z);
-    part(roundedBox(0.046,0.017,0.006,0.0025),alloy,pod.x,pod.y-0.018,0.158*s);
+    part(roundedBox(0.046,0.017,0.006,0.0025),alloy,pod.x,pod.y-0.018,0.137*s);
     for(const dx of [-0.062,0.062]) {
       part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,0.033*s);
     }

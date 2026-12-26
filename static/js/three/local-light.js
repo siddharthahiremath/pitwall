@@ -7,6 +7,8 @@ import { circuitLight } from "./circuit-light.js";
 
 const boardColours=[0x282933,0x23665c,0xb63d43,0x2d4464,0xe2bd54,0xd6d3c8]
   .map(hex=>new THREE.Color(hex));
+const exhibitionColours=[0x2a3351,0x0f997f,0xc52936,0x2879bd,0xe7b53c,0x6a2745]
+  .map(hex=>new THREE.Color(hex));
 const grey=new THREE.Color(0x959699);
 const fract=x=>x-Math.floor(x);
 const f=Math.fround;
@@ -18,7 +20,8 @@ function hash(a,b) {
   return fract(f(f(x+t)*f(y+t)));
 }
 
-export function bakeHorizon(track,runs,sections,trees) {
+export function bakeHorizon(track,runs,sections,trees,exhibition=false) {
+  const colours=exhibition ? exhibitionColours : boardColours;
   const {centerline:cl,heading,wall_left,wall_right}=track, n=cl.length;
   const data=new Uint8Array(n*4*4);
   const ids=new Map();
@@ -33,7 +36,7 @@ export function bakeHorizon(track,runs,sections,trees) {
       if(i) u+=Math.hypot(q[0]-p[0],q[1]-p[1])/8.4;
       const k=4*ids.get(q);
       const col=hash(Math.floor(u/5),2)<0.32 ? grey :
-        boardColours[Math.floor(6*hash(Math.floor((u+1)/5),8.5))];
+        colours[Math.floor(6*hash(Math.floor((u+1)/5),8.5))];
       data[k]=255*col.r; data[k+1]=255*col.g; data[k+2]=255*col.b; data[k+3]=255;
     }
   }

@@ -153,9 +153,18 @@ async function record(browser,cfg,file) {
   const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:1});
   try {
     const errors=[];
-    page.on("pageerror",e=>errors.push(e.stack||e.message));
+    // The viewer intentionally falls back to 2D on a module or GPU
+    // failure. Report the original cause before the warm-up times out.
+    let signalError;
+    const failed=new Promise(resolve=>{signalError=resolve;});
+    function recordError(message) {
+      errors.push(message);
+      signalError();
+    }
+    page.on("pageerror",e=>recordError(e.stack||e.message));
     page.on("console",m=>{
-      if(/GL_INVALID|GL_OUT_OF_MEMORY|shader error|context lost|WebGL:.*INVALID|too many.*samplers|feedback loop/i.test(m.text()))errors.push(m.text());
+      if(/3D view unavailable|GL_INVALID|GL_OUT_OF_MEMORY|shader error|context lost|WebGL:.*INVALID|too many.*samplers|feedback loop/i.test(m.text()))
+        recordError(m.text());
     });
     page.setDefaultTimeout(90000);
     await page.addInitScript(prepare,{epoch,seed});
@@ -187,8 +196,10 @@ async function record(browser,cfg,file) {
     });
     await page.goto(host+"/?broadcast=pit"+(cfg.gp ? "&grid=gp" : ""));
     await page.addStyleTag({content:"#tower,#card,#battle{visibility:hidden!important}"});
-    await page.waitForFunction(n=>window.archive && window.v3?.temporal?.frame>32 && v3.cars.size===n &&
-      Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length),frames[0].c.length);
+    await Promise.race([failed,page.waitForFunction(n=>window.archive && window.v3?.temporal?.frame>32 &&
+      v3.cars.size===n && Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length),
+      frames[0].c.length)]);
+    assert.deepEqual(errors.slice(0,2),[]);
     await page.evaluate(()=>{window.park=true;});
     await page.waitForFunction(()=>!!window.step);
     await page.evaluate(setClock,{fps,seed,epoch});

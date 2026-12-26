@@ -519,9 +519,10 @@ function buildCircuit() {
   nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
   const nearPit = pitNear(T);
   const { walls, stacks } = barrierPlan(T, nearPit);
+  const exhibition=finish?.exhibitionReplay(PQ);
   // barriers with PITWALL boards + catch fence
   {
-    const banner = nightCircuit?.signs(T.scenery_seed) || new THREE.TextureLoader().load("/assets/banner.png");
+    const banner = nightCircuit?.signs(T.scenery_seed,exhibition) || new THREE.TextureLoader().load("/assets/banner.png");
     banner.colorSpace = THREE.SRGBColorSpace; banner.wrapS = THREE.RepeatWrapping; banner.anisotropy = 8;
     nightCircuit?.vergeArt(scene,T,strip,mergeGeos,gravelBeds,pitNear(T,19),banner,GLSL_NOISE,WX.roadWet);
     const board = std({ map: banner, roughness: 0.6, side: THREE.DoubleSide });
@@ -734,7 +735,7 @@ function buildCircuit() {
     v3.trees = PH.buildTrees({ crowns, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
     if (broadcast) {
-      v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns);
+      v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns,exhibition);
       broadcast.lightCircuit(T,v3.center,v3.spectatorSections,crowns,MOBILE);
       for(let j=0;j<crowns.length;j+=4) {
         const x=crowns[j],y=crowns[j+1];

@@ -145,7 +145,7 @@ export function lighting(renderer, scene) {
     // a sunlit 18% card should read about 2 stops above open shade.
     const clear=direct*(1-cover)*smooth(y,0.08,0.54);
     key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover)+2.52*clear;
-    hemi.color.setRGB(0.62+0.13*day,0.74,1.0).lerp(warmth,dusk*(0.38-0.17*cover));
+    hemi.color.setRGB(0.62+0.075*day,0.74,1.0+0.18*day).lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214,0.23).multiplyScalar(1-0.55*day);
     hemi.intensity=0.44+day*(0.67+0.56*cover)-0.31*clear+1.05*highCloud*(1-rainCloud);
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
@@ -154,7 +154,7 @@ export function lighting(renderer, scene) {
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
     renderer.toneMappingExposure=0.94+day*(0.108-0.07*rainCloud)-0.124*clear;
     reflections.update(state,cover);
-    world.environmentIntensity=1-day*0.09;
+    world.environmentIntensity=1-day*0.03;
     return state;
   }
   return { sky, hemi, key, update };
@@ -1107,9 +1107,9 @@ export const lens = `
     float vivid=smoothstep(0.07,0.278,max(max(rgb.r,rgb.g),rgb.b)-min(min(rgb.r,rgb.g),rgb.b));
     float smoothArea=1.0-smoothstep(0.023,0.138,contrast);
     float strong=smoothstep(0.048,0.31,contrast);
-    float sharp=clamp(2.04-0.76*strong-0.30*shade
+    float sharp=clamp(2.02-0.99*strong-0.32*shade
       -0.0365*light+0.4067*smoothArea+headFilter.x,0.27,4.2);
-    float shoulder=min(0.119,0.024+0.51*contrast);
+    float shoulder=min(0.089,0.021+0.455*contrast);
     vec3 fine=clamp(sharp*luma,-shoulder,shoulder);
     // Recover mid-frequency detail without ringing around a dark tyre
     // or turning individual aggregate grains into white points. Two
@@ -1132,7 +1132,7 @@ export const lens = `
     float limit=min(0.073,1.01*abs(dot(rgb-blur.rgb*0.25,Y)))*(1.0-smoothstep(0.0,1.0,crossing));
     // Increase edge acutance through the central lobe of the optical
     // response. Leave broad transitions and isolated noise alone.
-    float acutance=clamp(0.81-0.239*strong-0.071*shade
+    float acutance=clamp(0.99-0.50*strong-0.074*shade
       -0.0708*light+0.1970*smoothArea+headFilter.x*0.33,0.0,1.63);
     float chroma=clamp(0.3070+0.0022*vivid,-0.12,0.74);
     vec3 recovery=clamp(gain*(acutance*mid+chroma*(band-mid)),-limit,limit);
@@ -1155,12 +1155,12 @@ export const lens = `
     vec3 sampleRgb=clamp(rgb+(1.0-boundary)*(fine-colour+recovery),0.0,1.0);
     float lum=dot(sampleRgb,Y);
     float centreWeight=4.0*lum*(1.0-lum);
-    float tone=lum+centreWeight*(headCurve.x-0.0137+(lum-0.43)*(headFilter.y-0.0005)
+    float tone=lum+centreWeight*(headCurve.x+0.004+(lum-0.43)*(headFilter.y+0.021)
       +0.0443*(centreWeight-0.74))+0.0012*shade;
-    float dyeGain=clamp(1.0625+headCurve.w+0.0964*shade-0.0286*light
+    float dyeGain=clamp(1.04+headCurve.w+0.081*shade-0.047*light
       +0.0471*(1.0-vivid),0.58,1.51);
-    float warmth=headCurve.y+0.0024;
-    float tint=headCurve.z+0.0034;
+    float warmth=headCurve.y+0.0027;
+    float tint=headCurve.z+0.0049;
     vec3 tintRgb=vec3(warmth,-0.0,-warmth)+vec3(-0.715,0.285,-0.715)*tint;
     return mix(sampleRgb,clamp(tone+(sampleRgb-lum)*dyeGain+tintRgb*centreWeight,0.0,1.0),headFilter.z);
   }

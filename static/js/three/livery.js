@@ -20,6 +20,15 @@ uniform sampler2D livMap;
 vec4 livSample(vec3 p, vec3 nn) {
   vec3 q = normalize(nn);
   float ws = pow(abs(q.z), 3.0) + 1e-6, wt = pow(abs(q.y), 3.0) + 1e-6;
+  #ifdef PW_GP_PRINT
+    // A three-view sheet projects the same side panel onto the nose
+    // and the wing endplates. Only the latter carry sponsor lettering.
+    // Use the plan view on every inboard front-wing and nose surface.
+    if(p.x>1.92 && abs(p.z)<.965) {
+      ws=0.0;
+      wt=1.0;
+    }
+  #endif
   vec2 side = q.z >= 0.0
     ? vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.right)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)})
     : vec2(${n(LIV.ox)} + (${n(LIV.x1)} - p.x) * ${n(LIV.sc)}, ${n(LIV.left)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)});

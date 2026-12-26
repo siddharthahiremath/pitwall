@@ -5,6 +5,7 @@ import { skyField, cloudPhotoGLSL } from "./cycle.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, wheelBands } from "./wear.js";
 export { exposeWheels } from "./wear.js";
+export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
@@ -458,6 +459,34 @@ export function suspension(m, car, dt, exposure) {
   }
 }
 
+// Keep the helmet shell, visor and brow strip in the same head rig.
+// Mirror coatings reflect a different band of sky at oblique angles.
+function faceShield(mats,print,seed) {
+  const films=[0xff983e,0x70addb,0xef692d,0x78cebf,0xc3a4db,0xacb4b9];
+  mats.shield=new THREE.MeshStandardMaterial({
+    color:films[seed%films.length],roughness:.12,metalness:.94,envMapIntensity:1.32,
+  });
+  mats.shield.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
+      float angle=1.-clamp(dot(normalize(vNormal),normalize(vViewPosition)),0.,1.);
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.brg,.78*smoothstep(.12,.82,angle));
+      diffuseColor.rgb*=.68+.32*angle;
+    `);
+  };
+  mats.brow=new THREE.MeshStandardMaterial({color:0x11151c,roughness:.29});
+  mats.brow.onBeforeCompile=shader=>{
+    shader.uniforms.browLogo={value:print};
+    shader.vertexShader="varying vec3 capPos;\n"+shader.vertexShader.replace(
+      "#include <begin_vertex>","#include <begin_vertex>\n capPos=position;");
+    shader.fragmentShader="varying vec3 capPos; uniform sampler2D browLogo;\n"+shader.fragmentShader
+      .replace("#include <color_fragment>",`#include <color_fragment>
+        vec2 uv=vec2(.5-atan(capPos.z,capPos.x+.045)*.52,.125+(.752-capPos.y)*10.);
+        vec4 ink=texture2D(browLogo,clamp(uv,vec2(.003,.003),vec2(.997,.247)));
+        diffuseColor.rgb=diffuseColor.rgb*(1.-ink.a)+ink.rgb;
+      `);
+  };
+}
+
 function helmet({ helmet, pal }, wet, speed, time, print, stint, trim) {
   // A second colour on the shell reads through the halo even when
   // the driver is too distant to resolve the number on the crown.
@@ -633,13 +662,14 @@ function wheelDisc(m,wet) {
   const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x333335, metalness:0.29, roughness:0.54 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint,
-      hubInk:{value:ring},hubBand:{value:m.exhibition==='Alpine' ? 0.019 : trim ? 0.008 : 0.004}});
+      hubInk:{value:ring},hubBand:{value:m.exhibition==="Alpine" ? 0.019 : trim ? 0.005 : 0.003},
+      sectors:{value:m.exhibition==="McLaren" ? 1 : 0},sweep:m.sweep});
     shader.vertexShader = "varying vec2 hub;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\n hub=position.xy;");
     shader.fragmentShader = wheelBands+`
       uniform float rotationBlur,discWet;
       uniform vec3 hubInk;
-      uniform float hubBand;
+      uniform float hubBand,sectors,sweep;
       uniform vec4 stint;
       varying vec2 hub;
     `+shader.fragmentShader
@@ -674,10 +704,24 @@ function wheelDisc(m,wet) {
         float annulus=ringCoverage(r-0.161,hubBand,px);
         float pin=ringCoverage(r-0.209,0.0019,px);
         float keeper=ringCoverage(r-0.044,0.005,px);
-        diffuseColor.rgb=mix(diffuseColor.rgb,hubInk*(0.94-0.38*stint.x*dust),annulus*0.86);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.89,0.72,0.09),keeper*0.79);
+        vec3 enamel=hubInk*0.48;
+        if(sectors>0.5) {
+          // Each of the four sectors subtends a quarter turn. Integrate
+          // how much of it the pixel sees while the wheel is rotating.
+          float phase=a*0.15915494;
+          float width=min(1.,max(.001,sweep+px*0.15915494/max(.03,r)));
+          vec4 offset=abs(fract(phase-vec4(.0,.25,.5,.75)+.5)-.5);
+          vec4 share=clamp((.5*width+.125-offset)/width,0.,min(1.,.25/width));
+          share+=max(vec4(0.),(.5*width-.875+offset)/width);
+          vec3 wheelPaint=share.x*vec3(.62,.033,.011)+share.y*vec3(.79,.49,.009)
+            +share.z*vec3(.008,.29,.037)+share.w*vec3(.009,.074,.58);
+          enamel=wheelPaint*.62;
+          annulus=ringCoverage(r-.136,.032,px);
+        }
+        diffuseColor.rgb=mix(diffuseColor.rgb,enamel*(0.94-0.38*stint.x*dust),annulus*0.86);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.37,0.28,0.065),keeper*0.38);
         diffuseColor.rgb+=vec3(0.071,0.066,0.063)*pin;
-        diffuseColor.rgb += vec3(0.26,0.235,0.21)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
+        diffuseColor.rgb += vec3(0.162,0.149,0.138)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
@@ -719,6 +763,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.tread = {value:0};
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
+  if(car.exhibition)mats.livery.defines.PW_GP_PRINT=1;
   m.print=chassisPrint(car,printScale);
   const trim=car.exhibition && exhibitionTrim(car.exhibition,car.num);
   m.probe=lights ? lightProbe() : null;
@@ -730,7 +775,10 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim?.hoop);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
-  mats.detailWing = mat=>detailPanel(mat,m.stint,wet,true,m.trim ? m.print : null,!!car.exhibition);
+  mats.detailWing = mat=>{
+    if(car.exhibition)mat.defines.PW_GP_PRINT=1;
+    return detailPanel(mat,m.stint,wet,true,m.trim ? m.print : null,!!car.exhibition);
+  };
 
   if (m.trim) {
     // Keep bright complementary accents small on the default paint job.
@@ -755,6 +803,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.parts.head.position.copy(m.head.position).negate();
   m.body.add(m.head);
   m.head.add(m.parts.head);
+  faceShield(m.mats,m.print,seed);
   helmet(m.mats,wet,m.airSpeed,time,m.print,m.stint,trim);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;

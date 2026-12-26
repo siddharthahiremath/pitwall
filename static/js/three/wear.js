@@ -391,11 +391,32 @@ function tyrePrint(exhibition) {
   pen.textAlign = "center"; pen.textBaseline = "middle";
   for (let i=0;i<2;i++) {
     pen.save();
-    pen.translate(1024*i+328,32);
+    pen.translate(1024*i+(exhibition ? 342 : 328),32);
+    if(exhibition) {
+      // Raised P, long overbar and two underlines. The remaining
+      // sidewall is bare rubber. Do not turn the ink into a solid ring.
+      pen.scale(i ? 1.96 : 2.48,1);
+      if(i) {
+        pen.font="italic 900 61px Arial, sans-serif";
+        pen.fillText("P ZERO",0,2);
+        pen.fillRect(-85,22,166,3);
+      } else {
+        pen.font="900 57px Arial, sans-serif";
+        pen.fillText("P",-67,1);
+        pen.fillRect(-80,-21,157,7);
+        pen.fillRect(63,-19,14,10);
+        pen.font="900 40px Arial, sans-serif";
+        pen.fillText("IRELLI",17,8);
+      }
+      pen.restore();
+      pen.fillRect(1024*i+649,22,182,5);
+      pen.fillRect(1024*i+639,35,184,5);
+      continue;
+    }
     pen.scale(i ? 1.78 : 1.84,1);
     pen.font = "italic 900 56px Arial, sans-serif";
-    pen.fillText(exhibition ? (i ? "P ZERO" : "PIRELLI") : (i ? "RACING" : "NOVA"),0,3);
-    if(!i)pen.fillRect(exhibition ? -86 : -66,-25,exhibition ? 178 : 134,5);
+    pen.fillText(i ? "RACING" : "NOVA",0,3);
+    if(!i)pen.fillRect(-66,-25,134,5);
     pen.restore();
     // Compound-colour flashes between the two wordmarks. Their
     // weighted average forms a broken ring during a long exposure.
@@ -405,7 +426,7 @@ function tyrePrint(exhibition) {
     pen.fill();
     pen.fillRect(1024*i+562,43,336,6);
     pen.font = "bold 16px Arial, sans-serif";
-    pen.fillText(exhibition ? "P ZERO  R18" : "PITWALL  R18",1024*i+757,31);
+    pen.fillText("PITWALL  R18",1024*i+757,31);
     pen.fillRect(1024*i+550,52,354,1);
     for (let j=0;j<14;j++) pen.fillRect(1024*i+925+4*j,19,1+(j%3),20);
   }
@@ -427,8 +448,9 @@ export function tyreCasing(wheel,lod) {
   const edge=lod===0 ?
     [[0.235,0.016],[0.244,0.009],[0.251,0.006],[0.254,0.006],[0.256,0.004],
       [0.265,0.002],[0.286,0],[0.305,0.0006],[0.322,0.003],[0.332,0.006],
-      [0.343,0.01],[0.351,0.018],[0.356,0.026],[0.358,0.036],[0.3592,0.05]] :
-    [[0.235,0.016],[0.255,0.004],[0.291,0],[0.331,0.005],[0.352,0.019],[0.359,0.05]];
+      [0.339,0.009],[0.345,0.014],[0.351,0.021],[0.354,0.029],[0.356,0.04],
+      [0.3578,0.057],[0.3591,0.079],[0.3598,0.113]] :
+    [[0.235,0.016],[0.255,0.004],[0.291,0],[0.331,0.005],[0.346,0.015],[0.354,0.029],[0.3576,0.055],[0.3594,0.094]];
   const section=edge.map(([r,d])=>new THREE.Vector2(r,d-width));
   const back=section.map(p=>new THREE.Vector2(p.x,-p.y)).reverse();
   const shape=new THREE.LatheGeometry([...section,new THREE.Vector2(0.36,0),...back],
@@ -449,7 +471,7 @@ export function tyreCasing(wheel,lod) {
 
 export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
-    name:"Race rubber",color:0x3b3a3b,roughness:0.66,envMapIntensity:0.91,
+    name:"Race rubber",color:0x3e3d3c,roughness:0.68,envMapIntensity:0.91,
   });
   m.wheelState={value:Array.from({length:4},()=>new THREE.Vector4())};
   m.contact={value:Array.from({length:4},()=>new THREE.Vector4())};
@@ -458,6 +480,7 @@ export function tyreMaterial(m, wet) {
       wetRoad:wet, stint:m.stint, treadDepth:m.tread, wheelState:m.wheelState, contact:m.contact,
       ink:{value:tyrePrint(!!m.exhibition)}, transfer:{value:transferMap()},
       compound:{value:m.mats.stripe.color}, wheelLoad:m.load,
+      compoundRings:{value:m.exhibition ? 0.07 : 0.42},
     });
     shader.vertexShader = `
       attribute vec2 axle;
@@ -493,6 +516,7 @@ export function tyreMaterial(m, wet) {
       varying vec3 treadProfile;
       uniform float wetRoad, treadDepth;
       uniform vec3 compound;
+      uniform float compoundRings;
       uniform vec4 stint;
       uniform sampler2D transfer, ink;
       float rubberNoise(float x) {
@@ -521,7 +545,7 @@ export function tyreMaterial(m, wet) {
       // Integrate the narrow circumferential ridges as they approach
       // one pixel. The much wider bands of polished rubber remain.
       float ripple = mix(0.5,rubberNoise(line*168.0),1.0-smoothstep(0.003,0.010,fwidth(z)));
-      float polish = 0.56*rubberNoise(line*41.0)+0.11*ripple+0.33*mix(0.5,rubberNoise(line*337.0),grain);
+      float polish = .73*rubberNoise(line*26.)+.12*ripple+.15*mix(.5,rubberNoise(line*297.),grain);
       // The tread develops longitudinal grain and patchy pickup.
       // Sidewalls retain thin concentric lettering and mould ridges.
       float scrub = 0.5-abs(polish-0.5);
@@ -535,7 +559,12 @@ export function tyreMaterial(m, wet) {
       vec2 run=vec2(min(0.014,beltMotion.x/18.85),0.0);
       vec4 coarse=(texture2D(transfer,patchUv-run)+texture2D(transfer,patchUv)+
                    texture2D(transfer,patchUv+run))/3.0;
-      float scuff=(grit.a-0.5)*(0.81-0.78*spin)+(coarse.a-0.5)*(1.53-1.37*spin);
+      // A long pan erases small pits before it erases larger patches.
+      // The shutter travels a fraction of the circumference even at
+      // race speed. Retain the low-frequency torn rubber on fast heads.
+      float smear=smoothstep(.044,.47,beltMotion.x);
+      float scuff=(grit.a-0.5)*(.85-.8*spin)+(coarse.a-0.5)*(1.54-.86*spin-.57*smear);
+      float rubberGrit=grain*(coarse.b-.073)*(.98-.74*smear);
       float tear=grain*(smoothstep(0.15,0.61,coarse.r)*(1.0-spin)+
                         smoothstep(0.23,0.71,grit.b)*(1.0-0.96*spin));
       float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
@@ -574,22 +603,23 @@ export function tyreMaterial(m, wet) {
       float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.91+0.15*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
+      float sidewall=(0.91+0.125*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.012)*(0.75*marking+0.58*printWear*
-        (band+0.33*border)*smoothstep(0.117,0.145,abs(z)));
+      diffuseColor.rgb += (compound+0.006)*(0.53*marking+compoundRings*printWear*
+        (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
-      diffuseColor.rgb*=max(0.22,1.0+loaded*(0.45*scuff+0.058*(ripple-0.5)-0.39*tear));
+      diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
+      diffuseColor.rgb+=loaded*vec3(.016,.012,.008)*(.36+.64*stint.z)*(1.+.72*scuff);
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
       float slash = mix(1.0-smoothstep(0.035,0.11,cut),0.145,spin);
       float grooves = (1.0-smoothstep(0.066*treadDepth,0.13*treadDepth+0.01,channel))+0.78*slash;
       grooves = min(1.0,grooves)*tread*treadDepth*(1.0-smoothstep(0.004,0.024,fwidth(z)));
       diffuseColor.rgb *= 1.0-0.84*grooves;
-      float relief = tread*(0.00035*scuff+0.00083*pickup+0.00048*tear+0.00021*polish*grain-0.0027*grooves)
+      float relief = tread*(0.00053*scuff+0.00083*pickup+0.00048*tear+0.00051*rubberGrit+0.00021*polish*grain-0.0027*grooves)
         + 0.00024*mould;
     `)
     .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
@@ -601,7 +631,7 @@ export function tyreMaterial(m, wet) {
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
       roughnessFactor -= tread*(0.18*polish+film*0.34+stint.z*0.035);
-      roughnessFactor += loaded*(0.11*scuff+0.073*tear+0.024);
+      roughnessFactor += loaded*(0.13*scuff+0.073*tear+0.008+0.13*rubberGrit);
       roughnessFactor += tread*(0.094*scrub+0.035*(ripple-0.5)+0.041*shoulder)*grain;
       // Mould release leaves a satin band on the sidewall, while the
       // crown becomes glossier along the contact strip.
@@ -618,7 +648,11 @@ export function tyreMaterial(m, wet) {
       // is still warm bounce from the pavement on the vertical rubber.
       reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(0.076,0.071,0.065)*openSky;
       reflectedLight.indirectSpecular*=0.12+0.88*openSky;
-      reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.37*loaded);
+      reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.31*loaded);
+      // Fade both sides of the tyre into the dark contact line. The
+      // moving tyre remains the source of light and relief variation.
+      float crown=.71+.29*smoothstep(.14,.44,treadProfile.z);
+      reflectedLight.directDiffuse*=mix(1.,crown,loaded);
     `);
   };
   return mat;

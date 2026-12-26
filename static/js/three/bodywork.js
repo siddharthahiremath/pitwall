@@ -57,7 +57,7 @@ function displace(d,x,y,z,out) {
     return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
   }
   if (x > 1.22) {
-    const nose = ramp(1.22,1.67,x)*ramp(2.62,2.18,x)*ramp(0.17,0.32,y)*ramp(0.37,0.20,s);
+    const nose = ramp(1.22,1.67,x)*ramp(2.67,2.23,x)*ramp(0.17,0.32,y)*ramp(0.37,0.20,s);
     // Raise the outboard mainplane and open the slots progressively
     // toward the trailing edge. The inboard nose mounting stays fixed.
     const wing=ramp(2.0,2.118,x)*ramp(0.276,0.55,s)*ramp(0.46,0.34,y);
@@ -65,7 +65,16 @@ function displace(d,x,y,z,out) {
     // Sweep the tips up into the endplate. The outer flap and its
     // separators bend with it, leaving the skid and leading edge low.
     const tip=ramp(0.82,0.97,s)*ramp(0.099,0.32,y)*(0.068+0.092*d.rake);
-    return out.set(y+d.rise*nose+wing*(0.012+(0.009+0.093*d.rake)*flap+tip),z*(1+d.width*nose));
+    // Carry the floor of the nose and inboard wing off the road.
+    // Curve the lower plane up to the two pylons and roll it back
+    // down just inside the endplates. Every strake follows that arc.
+    const span=ramp(2.016,2.16,x)*ramp(.52,.36,y);
+    const channel=ramp(.71,.22,s)*ramp(.08,.37,s);
+    const sill=ramp(.81,.934,s);
+    const clearance=span*(.028+.022*channel-.009*sill);
+    const up=wing*(.008+(.007+.096*d.rake)*flap+tip);
+    const tipInset=(.022+.082*d.rake)*ramp(.24,.92,s)*span;
+    return out.set(y+d.rise*nose+clearance+up,z*(1+(d.width-.094)*nose-tipInset));
   }
 
   // Roll the edge down to a thin floor between the tunnels. Keep the

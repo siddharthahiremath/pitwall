@@ -619,7 +619,18 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
     normal, tile: ASPHALT_TILE, bumpNear: 0.49, bumpFar: 0.16, rubber: rubberTex,
     bumpScale: wet.bumpScale, tile2: 1.37,
    
-    post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
+    post: (paving ? `
+      // A dry, burnished line picks up the sky at low viewing angles.
+      // Use the unperturbed road plane for the grazing term. Individual
+      // chips still affect the rough reflection, without sparkling.
+      vec3 eyeDir=normalize(cameraPosition-vWP);
+      vec3 roadNormal=normalize(cross(dFdx(vWP),dFdy(vWP)));
+      float grazing=pow(1.0-clamp(abs(dot(eyeDir,roadNormal)),0.0,1.0),3.5);
+      float glaze=grazing*(1.0-smoothstep(0.0,0.54,localWet))*
+        clamp(0.26+0.83*polish+0.28*(lay-.5)-0.11*age,0.10,1.0);
+      reflectedLight.indirectSpecular*=mix(.45,1.,puddle)+glaze*vec3(.57,.86,1.35);
+      reflectedLight.directSpecular*=1.+.31*glaze;
+    ` : "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);") + (reflection?.post || ""),
     uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
     defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + puddleGLSL + wet.defs + (reflection?.defs || ""),
     albedo: `
@@ -635,7 +646,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // Dry mineral aggregate reflects considerably more sky than fresh
       // binder. The wash darkens as the pores take on water.
       g*=mix(vec3(1.0),vec3(1.98,1.93,1.86),1.0-smoothstep(0.0,0.72,uWetA));
-      g*=1.0+0.16*binder;
+      g*=1.0+0.196*binder;
       // Subtle anti-aliased crushed-stone aggregate grain (mineral chips
       // catching light vs dark bitumen pores) that stays crisp up close
       // and fades smoothly before Nyquist to avoid shimmer in motion.
@@ -650,8 +661,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // paving variation and rubber streaks intact.
       float age=rb.a;
       float polish=clamp(1.05*rb.r+0.72*rb.g,0.0,1.0);
-      float aggregate=clamp(0.48+0.25*age-0.23*polish+0.13*(mixGrade-0.5),0.32,0.84);
-      aggregateBump=clamp(0.52+0.16*age-0.21*polish+0.12*(mixGrade-0.5),0.31,0.86);
+      float aggregate=clamp(0.415+0.20*age-0.21*polish+0.13*(mixGrade-0.5),0.32,0.84);
+      aggregateBump=clamp(0.455+0.14*age-0.23*polish+0.12*(mixGrade-0.5),0.31,0.86);
       vec3 asphaltMean=textureLod(map,vec2(0.5),11.0).rgb;
       g=mix(asphaltMean*mix(1.22,1.0,uWetA),g,aggregate);
       ` : ""}
@@ -672,12 +683,21 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       vec3 broken=texture2D(surfaceAge,chips).rgb;
       vec3 local=texture2D(surfaceAge,chips,1.63).rgb;
       vec3 ridge=broken-local;
-      float speckle=(broken.g-0.5)*0.127+ridge.g*0.69+ridge.r*0.31;
+      float speckle=(broken.g-0.5)*0.083+ridge.g*0.47+ridge.r*0.22;
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
-      g *= max(0.094, 1.0 + gritFade*((coarseChip-0.5)*0.12-0.076*pore+0.01)
-               + mineral*(stoneVis*(fineChip-0.5)*0.49+speckle));
-      g *= 1.0+vec3(0.059,0.018,-0.061)*ridge.b;
-      g *= 1.0 + vec3(0.39,0.36,0.31)*stoneGlint;
+      g *= max(0.094, 1.0 + gritFade*((coarseChip-0.5)*0.085-0.054*pore+0.007)
+               + mineral*(stoneVis*(fineChip-0.5)*0.32+speckle));
+      // Warm stone chips sit in cooler binder. Keep the two colours
+      // registered with the grain and larger changes in local paving.
+      // The weak iron and olive tints vary independently of lightness.
+      float veins=vn(q*5.81+warp)-0.5;
+      float shale=vn(wp*1.61+warp)-0.5;
+      float wornStone=(mixGrade-0.5)+0.73*binder+0.58*(broken.b-0.5);
+      float iron=veins+0.71*(patina-other)+0.56*(local.r-0.5)+0.68*shale;
+      vec3 mineralColour=vec3(0.103,-0.009,-0.109)*wornStone
+        +vec3(0.072,-0.033,0.059)*iron+vec3(0.082,0.023,-0.076)*ridge.b;
+      g *= 1.0+mineralColour*(1.0-0.58*uWetA);
+      g *= 1.0 + vec3(0.27,0.25,0.21)*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
@@ -697,7 +717,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // aligned with the paver, even around a hairpin.
       float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.23*(age-polish),0.0,1.0);
       g*=mix(vec3(0.957,0.979,1.032),vec3(1.042,1.017,0.971),fines);
-      g*=1.0+0.11*(lay-0.5)+0.086*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      g*=1.0+0.14*(lay-0.5)+0.102*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
       float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
       g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.05;
@@ -739,6 +759,22 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       g *= 1.0+0.032*bleed;
       // Distinguish the broad rubber wash from sharp lockups. Denser
       // deposits leave less aggregate visible at the centre of a track.
+      ${paving ? `
+      // Thin ropes of rubber run along a laid pass, especially on the
+      // loaded line. Integrate the edges over the visible road footprint.
+      float drift=vn(vec2(sTr*.053,lat*.27));
+      vec2 laneUv=vec2(sTr*.135,lat*5.3+1.34*drift+.22*wander);
+      float dragBand=vn(laneUv);
+      float stripLight=vn(laneUv*vec2(.44,.52)+8.3);
+      float patches=vn(vec2(sTr*.84,lat*2.64)+vec2(.36,.59)*mixGrade);
+      float transfer=smoothstep(.49,.91,dragBand*.74+stripLight*.26);
+      float streakEdge=smoothstep(.24,.97,rr+scuff+.21*transfer);
+      float streakVis=1.-smoothstep(.045,.285,fwidth(lat));
+      rr*=1.+(.22+.16*streakEdge)*streakVis*(dragBand-.5);
+      g*=1.+streakVis*((patches-.5)*.132+(stripLight-.5)*.126
+        -(.073+.25*streakEdge)*transfer*(.91+.37*patches));
+      g*=mix(vec3(1.),vec3(.92,.96,1.062),smoothstep(.08,.9,rr+.41*streakEdge));
+      ` : ""}
       float rubberDark = clamp(0.71*rr + 1.21*scuff, 0.0, 0.81);
       g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.968, 0.978, 1.008), clamp(rubberDark * 2.1, 0.0, 1.0));
       float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
@@ -791,7 +827,10 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float poolDepth = 0.035 * fill * smoothstep(0.0, ${POOL.deep}, head)
         * smoothstep(0.0, ${POOL.shore}, head);
       ${wet.albedo}`,
-    rough: wet.rough,
+    rough: wet.rough+(paving ? `
+      roughnessFactor-=.092*polish*(1.-poreWet)*(1.-localWet);
+      roughnessFactor=clamp(roughnessFactor,.065,.98);
+    ` : ""),
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;

@@ -285,6 +285,8 @@ function matFor(name, src, M, part = "body") {
   if (name === "DRV_Glove" && M.gloves) return M.gloves;
   if (name === "DRV_Suit") return M.suit;
   if (name === "HLM_Livery") return M.helmet;
+  if (name === "HLM_Visor" && M.shield) return M.shield;
+  if (name === "HLM_VisorStrip" && M.brow) return M.brow;
   return src && src.name && src.name.startsWith("NOVA_") ? src : sharedMat(src);
 }
 

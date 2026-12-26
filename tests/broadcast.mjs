@@ -16,7 +16,7 @@ import { circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
 import { exhibitionTeam, exhibitionWings } from "./grid-paint.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
-import { vergeBlocks, vergeInfill } from "./night-circuit.js";
+import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
@@ -785,6 +785,11 @@ assert.ok(bend.station.y>4.2);
       assert.ok(Math.abs(s[to]-s[from]-45)<=layout.spacing/2);
       for(let i=from;i<=to;i++) assert.ok(!pit(edge[i]) && !gravel[i]);
       marked.fill(1,from,to);
+    }
+    const shoulder=shoulderMask(layout,side,pit,gravel);
+    for(const [i,active] of shoulder.entries()) {
+      assert.equal(!!active,!gravel[i] && !pit(edge[i]) && !pit(edge[(i+1)%s.length]),
+        "shoulder clears kerbs and both ends of the pit crossing");
     }
     const paved=vergeInfill({...layout,type:"street"},side,gravel,pit,marked);
     assert.ok(paved.includes(1));

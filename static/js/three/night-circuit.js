@@ -14,6 +14,14 @@ export { planVenues, sitePoint } from "./venues.js";
 export { paddock } from "./paddock.js";
 export { startingGrid, gantry } from "./starting-grid.js";
 
+// Straight sections use a drain or painted shoulder outside the white
+// line. Do not run either through a pit crossing or under a raised kerb.
+export function shoulderMask(track,sign,nearPit,kerb) {
+  const edge=sign>0 ? track.left : track.right;
+  return Uint8Array.from(kerb,(on,i)=>Number(!on && !nearPit(edge[i]) &&
+    !nearPit(edge[(i+1)%edge.length])));
+}
+
 export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
   const { centerline: cl, s, half_width: hw, kerb, length } = track;
   // Kerb paint and the colour of the synthetic turf immediately behind
@@ -25,7 +33,9 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
     [0xd22513,0x4f8835], [0xb8190c,0x009765],
   ];
   const [stripe,verge]=colours[(track.scenery_seed>>>16)%colours.length];
-  const apron=track.type==="street" ? 1.95 : 0.62+1.38*((track.scenery_seed>>>9)&31)/31;
+  const apron=track.type==="street" ? 2.13 : 0.88+1.26*((track.scenery_seed>>>9)&31)/31;
+  const drainage=track.type==="street" ? 1 : (track.scenery_seed>>>22)%5;
+  const shoulder=[0.53,1.68,2.44,1.23,2.78][drainage];
   const pieces = [];
   for (const sign of [-1,1]) {
     const mask=kerbMask(track,sign,nearPit), profile=kerbProfile;
@@ -36,6 +46,11 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
         { mask, edge0: k === 1 ? edge : null }));
     }
     pieces.push(strip(cl,s,length,sign*(hw+kerb),sign*(hw+kerb+apron),0.007,0.005,{ mask }));
+    const straight=shoulderMask(track,sign,nearPit,mask);
+    // Negative U distinguishes the straight from the rumble strip
+    // in the shared material. The UVs still measure metres.
+    if(straight.includes(1))pieces.push(strip(cl,s,length,sign*hw,sign*(hw+shoulder),0.014,0.006,
+      {mask:straight,edge0:edge,su:-1}));
   }
   const mat = new THREE.MeshStandardMaterial({ roughness:0.55 });
   mat.onBeforeCompile = shader => {
@@ -43,12 +58,13 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
     shader.uniforms.finishScan = weathering();
     shader.uniforms.stripeTint={value:new THREE.Color(stripe)};
     shader.uniforms.apronTint={value:new THREE.Color(verge)};
+    shader.uniforms.shoulder={value:new THREE.Vector3(hw,shoulder,drainage)};
     shader.uniforms.apronEdge={value:new THREE.Vector2(hw+kerb,apron)};
     shader.vertexShader = "varying vec2 kerbUV;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n kerbUV=uv;");
-    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet; uniform sampler2D finishScan; uniform vec3 stripeTint,apronTint; uniform vec2 apronEdge;\n"+shader.fragmentShader
+    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet; uniform sampler2D finishScan; uniform vec3 stripeTint,apronTint,shoulder; uniform vec2 apronEdge;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
-        vec2 q = vec2(kerbUV.x,abs(kerbUV.y));
+        vec2 q = abs(kerbUV);
         float edge = abs(fract(q.x*0.33)-0.5);
         float w = clamp(fwidth(q.x)*0.22,0.001,0.22);
         float red = smoothstep(0.25-w,0.25+w,edge);
@@ -77,6 +93,27 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
         }
         // Mineral filler shows through the thin coloured top coat on
         // the trafficked kerb. Older concrete blocks bleach unevenly.
+        if(kerbUV.x<0.0) {
+          float u=q.y-shoulder.x, v=shoulder.y-u;
+          float fw=clamp(fwidth(u),.004,.18);
+          float gap=abs(fract(q.x*.667+.5)-.5)*1.5;
+          joint=(1.-smoothstep(.003,.018+w,gap))*(1.-smoothstep(.006,.068,w));
+          float lift=smoothstep(.015,.17,v);
+          float tar=vn(q*vec2(.24,5.6)+wear*.4);
+          vec3 slab=mix(vec3(.10,.095,.087),vec3(.38,.366,.345),wear)*(.77+.44*tar);
+          float groove=1.-smoothstep(.043,.043+fw,abs(v-.16));
+          float slots=(.49+.45*cos(q.x*88.))*(1.-smoothstep(.004,.021,w));
+          seam=groove*(.54+.46*slots)+.38*(1.-lift);
+          paint=slab;
+          if(shoulder.z>1.5) {
+            vec3 colour=shoulder.z>3.5 ? vec3(.014,.221,.405) : apronTint;
+            float border=1.-smoothstep(.045-fw,.045+fw,abs(v-.36));
+            float seal=1.-smoothstep(.27-fw,.27+fw,v);
+            paint=mix(colour*(.82+.36*tar),vec3(.71,.70,.64),border);
+            paint=mix(paint,slab,seal);
+          }
+          fill*=.36;
+        }
         float chalk=(0.045+0.106*age+0.127*wear)*(1.0-0.71*kerbWet);
         paint=mix(paint,vec3(0.31,0.286,0.268),chalk);
         paint*=(0.75+0.29*age)*(1.14-0.32*chips);
@@ -438,7 +475,68 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
 
 // Six original panel designs. Change the sponsor by runs of boards,
 // keeping all the barriers in the same draw and texture atlas.
-export function signs(seed=0) {
+// A mixed-era race weekend uses the same material, track layout and
+// weathering as the home championship. Generate the panels at load time
+// in the same six rows used by the wall, mesh, turf and clearcoat probe.
+function exhibitionBoards(ctx,seed) {
+  const paper="#f7f7f1";
+  function label(s,x,y,font,ink,w) {
+    ctx.fillStyle=ink;
+    ctx.font=font;
+    ctx.fillText(s,x,y,w);
+  }
+  function field(row,base) {
+    ctx.setTransform(1,0,0,1,0,row*128);
+    ctx.fillStyle=base;
+    ctx.fillRect(0,0,1024,128);
+  }
+  ctx.save();
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  field(0,"#101839");
+  for(const x of [86,598]) {
+    ctx.save();
+    ctx.translate(x,64);
+    ctx.fillStyle=paper;
+    for(let i=0;i<12;i++) {
+      ctx.rotate(Math.PI/6);
+      ctx.beginPath();
+      ctx.moveTo(-7,21);
+      ctx.lineTo(0,i%3===0 ? 54 : 41);
+      ctx.lineTo(6,21);
+      ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(0,0,22,0,Math.PI*2);ctx.fill();
+    ctx.restore();
+    label("MSC",x+116,66,"bold 78px Georgia, serif",paper,141);
+    label("CRUISES",x+288,67,"44px Georgia, serif",paper,181);
+  }
+  const blend=ctx.createLinearGradient(0,0,1024,0);
+  for(const [at,ink] of [[0,"#249de1"],[0.24,"#038ec1"],[0.61,"#00a570"],[0.84,"#029a72"],[1,"#249de1"]])
+    blend.addColorStop(at,ink);
+  field(1,blend);
+  for(const x of [254,770])label("aramco",x,57,"600 114px Arial",paper,446);
+  field(2,seed&1 ? "#bd0821" : "#d41427");
+  label("Emirates",284,69,"bold 116px Georgia",paper,436);
+  label("FLY BETTER",740,67,"bold 74px Arial",paper,432);
+  field(3,"#006bcc");
+  for(const x of [259,770]) {
+    label("salesforce",x,64,"bold 90px Arial",paper,422);
+    ctx.fillStyle=paper;
+    ctx.beginPath();ctx.arc(x+221,33,4,0,2*Math.PI);ctx.fill();
+  }
+  field(4,"#ffce00");
+  for(const x of [47,559]) {
+    label("PIRELLI",x+205,68,"italic 1000 87px Arial, sans-serif","#cf1422",407);
+    ctx.fillRect(x+65,17,301,11);
+  }
+  field(5,"#581233");
+  label("QATAR",300,70,"bold 105px Georgia",paper,425);
+  label("AIRWAYS",723,68,"89px Georgia",paper,406);
+  ctx.restore();
+}
+
+export function signs(seed=0,exhibition=false) {
   const sheet = document.createElement("canvas");
   sheet.width = 1024; sheet.height = 768;
   const ctx = sheet.getContext("2d");
@@ -450,7 +548,8 @@ export function signs(seed=0) {
     [seed&16 ? "#ffd709" : "#ffae08","#b71c0a","PITWALL","GP"],
     [seed&2 ? "#dbdcd9" : "#dd4716",seed&2 ? "#193143" : "#f5f0ea","MOTION","GRAND PRIX"],
   ];
-  designs.forEach(([base,accent,name,tag],i)=>{
+  if(exhibition)exhibitionBoards(ctx,seed);
+  else designs.forEach(([base,accent,name,tag],i)=>{
     ctx.save();
     ctx.translate(0,i*128);
     ctx.fillStyle = base; ctx.fillRect(0,0,1024,128);
