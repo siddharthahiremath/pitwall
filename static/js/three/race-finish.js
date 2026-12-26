@@ -7,7 +7,7 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, maranelloFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, alternateFlap, maranelloFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
 import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
@@ -267,6 +267,10 @@ function chassisPrint(car,scale) {
     ctx.translate(256,y);
     if(car.exhibition && y===32) {
       hoopDecals(ctx,car.exhibition);
+      ctx.restore();
+      continue;
+    }
+    if(car.exhibition && y===96 && alternateFlap(ctx,team)) {
       ctx.restore();
       continue;
     }

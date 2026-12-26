@@ -16,6 +16,7 @@ import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut, noseCrown } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
@@ -48,6 +49,7 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
   })));
   const gp=new URLSearchParams("broadcast=director&grid=gp");
   const names=new Set();
+  const wraps=new Set();
   for(const car of grid) {
     const team=exhibitionTeam(car,grid,gp);
     names.add(team.name);
@@ -56,11 +58,39 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
     assert.equal(car.color,"#567890","exhibition does not write to a snapshot");
     assert.equal(team,exhibitionTeam(car,[...grid].reverse(),gp));
     assert.notEqual(team.numbers[0],team.numbers[1]);
+    // Check the three projections in paint coordinates. In particular a
+    // number on a mirrored cover must not be printed backwards.
+    const calls=[];
+    const ctx={save(){},restore(){},translate(){},scale(){},measureText:()=>({width:100}),
+      fillText:s=>calls.push([s])};
+    const p={text:(...args)=>calls.push(args),dot(){},rect(){},shape(){}};
+    const num=team.numbers[car.num-1];
+    const wrap=seasonPrint(ctx,p,team,num);
+    if(wrap) {
+      wraps.add(team.name);
+      for(const s of [1,-1]) {
+        calls.length=0;
+        wrap.labels(s);
+        const [[,x,y,w,h]]=calls.filter(([label])=>label===num);
+        assert.ok(x*s<0 && y<0 && w>0 && h>0);
+        for(const [label,cx,cy,width,height] of calls) {
+          if(label===num)continue;
+          assert.ok(2*Math.abs(cx-x)>width+w || 2*Math.abs(cy-y)>height+h,
+            team.name+" number overlaps "+label);
+        }
+      }
+      calls.length=0;
+      wrap.nose();
+      assert.ok(calls.some(([label,x])=>label===num && x===0));
+      calls.length=0;
+      assert.ok(seasonFlap(ctx,p,team.name) && calls.length);
+    }
     assert.equal(exhibitionTeam({...car,liv:"player"},grid,gp),null);
     for(const query of ["","grid=gp","broadcast=director","broadcast=day&grid=gp"])
       assert.equal(exhibitionTeam(car,grid,new URLSearchParams(query)),null);
   }
   assert.equal(names.size,11);
+  assert.deepEqual(wraps,new Set(["Williams","Alpine","Aston","Alfa","AlphaTauri","Racing Point"]));
   assert.deepEqual(new Set(Object.keys(exhibitionBands)),names);
   for(const [,radius,halfWidth] of Object.values(exhibitionBands)) {
     assert.ok(radius-halfWidth>=.085 && radius+halfWidth<.211,

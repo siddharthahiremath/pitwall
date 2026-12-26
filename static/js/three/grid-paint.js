@@ -1,6 +1,8 @@
 // Optional exhibition liveries for archived race replays. The grid spans
 // multiple seasons. Paint is laid out on the native three-view NOVA sheet,
 // independently of the timing feed, driver selection and team colours.
+import { seasonPrint, seasonFlap } from "./gp-prints.js";
+
 const black="#10131a", milk="#ebebea", red="#dd1126";
 const grid=[
   // Body, contrast panel, accent, sidepod ink, engine cover, sidepod,
@@ -9,13 +11,13 @@ const grid=[
   ["Mercedes",  "#171d20","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
   ["Red Bull",  "#122041","#ee0930","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
   ["McLaren",   "#ff7906",black,    "#ec6414",black,"Chrome",    "CISCO",     "android",      "DARKTRACE",  "DP WORLD", [4,81],0.63],
-  ["Alpine",    "#1565c8","#f79bc1","#113358","#084778","ALPINE","BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
-  ["Aston",     "#006753","#b2dc08","#023e3c",milk, "aramco",    "cognizant", "PERONI",       "aramco",     "JCB",      [14,18],0.05],
+  ["Alpine",    "#12151d","#ee85b1","#0644ac","#084778","E-TECH", "BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
+  ["Aston",     "#007467","#b2dc08","#023e3c",milk, "ASTON MARTIN","aramco",  "BOSS",         "Valvoline",     "JCB",      [14,18],0.05],
   ["Haas",      "#121318",milk,     "#da1127",milk,"MoneyGram","HAAS",    "Haas",         "HAAS",       "MG",       [20,27],0.29],
-  ["Williams",  "#0a3191","#069dea","#e4262b",milk, "W",         "DURACELL",  "GULF",         "WILLIAMS",   "KRAKEN",   [23,2],0.52],
-  ["AlphaTauri","#ebebe7","#142238","#de2136",milk, "ALPHATAURI","ALPHATAURI","HONDA",        "ALPHATAURI", "HONDA",    [22,3],0.45],
-  ["Alfa",      "#981228","#18191c","#db1a2c",milk, "Alfa Romeo","Stake",     "WEB",          "Alfa Romeo", "ORLEN",    [77,24],0.19],
-  ["Racing Point","#ea91af","#102267","#f3e9f2","#0b4286","SportPesa","BWT", "BWT",          "JCB",        "Claro",    [11,18],0.35]
+  ["Williams",  "#142f81","#069dea","#e4262b",milk, "DURACELL",  "KOMATSU",   "KRAKEN",       "WILLIAMS",   "Gulf",   [23,2],0.52],
+  ["AlphaTauri","#ebebe7","#142238","#de2136",milk, "ALPHATAURI","ALPHATAURI","ORLEN",        "ORLEN", "HONDA",    [22,3],0.45],
+  ["Alfa",      "#b30c25","#18191c","#db1a2c",milk, "Alfa Romeo","Stake",     "WEB",          "Alfa Romeo", "ORLEN",    [77,24],0.19],
+  ["Racing Point","#eda5c7","#102267","#f3e9f2","#0b4286","SportPesa","BWT", "BWT",          "SportPesa",  "Claro",    [11,18],0.35]
 ].map(([name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin])=>
   ({name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin,
     garage:{owner:name,name,color:name==="Mercedes" ? band : body}}));
@@ -42,19 +44,19 @@ export const exhibitionBands={
   Mercedes:     [0x009881,.147,.003,0x176652,0x99aa9f],
   Ferrari:      [0xc41522,.136,.047,0xffce09,0xc6f810],
   "Red Bull":   [0xce1024,.201,.006,0xd6ef22,0xd6ef22],
-  Alpine:       [0x0088e9,.132,.020,0x263951,0x80df29],
-  Aston:        [0xabcb12,.183,.005,0x003931,0xb43619],
+  Alpine:       [0x0088e9,.158,.011,0x263951,0x80df29],
+  Aston:        [0xbabd11,.090,.004,0x003931,0xb43619],
   Williams:     [0xc7d8dd,.187,.006,0x13274b,0xdd3923],
   Haas:         [0xeae7e5,.122,.014,0x791416,0xc3e816],
-  AlphaTauri:   [0xcacac7,.159,.025,0x293149,0x99de2b],
-  Alfa:         [0xd7142a,.129,.008,0x411215,0xd23b1f],
+  AlphaTauri:   [0xc41426,.123,.029,0x293149,0xdfde5b],
+  Alfa:         [0xd7142a,.145,.030,0x411215,0xd23b1f],
   "Racing Point":[0xf598c3,.168,.006,0x243065,0xc1e32c],
 };
 
 export function exhibitionTrim(team,number) {
   const [shell,flash]=helmets[team.name][team.numbers.indexOf(number)];
   // On the other cars the outer fairing is unpainted carbon.
-  const hoop=["Ferrari","McLaren","Aston","Williams","Alpine","Alfa"].includes(team.name);
+  const hoop=["Ferrari","McLaren","Alfa","Racing Point"].includes(team.name);
   const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
     : team.name==="McLaren" && +number===4 ? 3 : 0;
   return {shell,flash,split:team.name==="Ferrari",hoop:team.name==="Haas" ? milk : hoop ? team.body : null,style};
@@ -228,7 +230,7 @@ function printTools(ctx,name) {
     ctx.arc(x,y,r,0,Math.PI*2);
     ctx.fill();
   }
-  function text(str,x,y,w,h,colour=milk,rot=0,stroke=0) {
+  function text(str,x,y,w,h,colour=milk,rot=0,stroke=0,outline=black) {
     ctx.save();
     ctx.translate(x,y);
     ctx.rotate(rot);
@@ -238,7 +240,7 @@ function printTools(ctx,name) {
     ctx.scale(Math.min(1.8,w/Math.max(1,ctx.measureText(str).width)),1);
     if(stroke) {
       ctx.lineWidth=stroke;
-      ctx.strokeStyle=black;
+      ctx.strokeStyle=outline;
       ctx.strokeText(str,0,0);
     }
     ctx.fillStyle=colour;
@@ -286,6 +288,10 @@ export function hpRoundel(ctx,x,y,rx,ry=rx) {
   ctx.fillRect(.22,-.38,.31,.16);
   ctx.fillRect(.23,.2,.30,.16);
   ctx.restore();
+}
+
+export function alternateFlap(ctx,name) {
+  return seasonFlap(ctx,printTools(ctx,name),name);
 }
 
 // One white field across the two sides of the DRS flap. The face
@@ -390,6 +396,17 @@ export function hoopDecals(ctx,team) {
     text("HAAS",0,1,28,12,black);
     return;
   }
+  if(name==="AlphaTauri") {
+    rect(red,-103,-32,206,64);
+    text("ORLEN",0,1,49,15);
+    for(const x of [-167,167])text("ALPHATAURI",x,0,85,12);
+    return;
+  }
+  if(name==="Aston") {
+    text("BOSS",0,0,72,23);
+    for(const x of [-135,135])text("aramco",x,0,73,18);
+    return;
+  }
   const [tip,side,upper]=partners[name];
   const dark=name==="Racing Point";
   const panel=dark ? body : black, ink=dark ? black : milk;
@@ -466,7 +483,9 @@ function moneyGram(ctx,x,y,r) {
 
 export function drawExhibition(ctx,layout,team,number) {
   const {name,body,band,accent,ink,engine,pod,wing,nose}=team;
-  const {shape,rect,dot,text,shell}=printTools(ctx,name);
+  const tools=printTools(ctx,name);
+  const {shape,rect,dot,text,shell}=tools;
+  const print=seasonPrint(ctx,tools,team,number);
   const [endplate,lower,upper,sill,scoop,mirror]=partners[name];
   const papaya=name==="McLaren";
   function oxxo(x,y,width,tilt) {
@@ -504,10 +523,9 @@ export function drawExhibition(ctx,layout,team,number) {
   }
   const merc=name==="Mercedes", alloy="#b3c1cc";
   const haas=name==="Haas";
-  const light=name==="AlphaTauri";
-  const noseInk=light || name==="Racing Point" ? black : milk;
-  const podWidth=pod==="CEVA" ? 94 : pod==="BWT" ? 128 : 154;
-  const podHeight=pod==="CEVA" ? 18 : pod==="BWT" ? 38 : 32;
+  const noseInk=milk;
+  const podWidth=pod==="CEVA" ? 94 : 154;
+  const podHeight=pod==="CEVA" ? 18 : 32;
   for(const side of [1,-1]) {
     ctx.save();
     ctx.translate(layout.ox+layout.sc*(side>0 ? -layout.x0 : layout.x1),
@@ -518,7 +536,8 @@ export function drawExhibition(ctx,layout,team,number) {
     // exposed carbon panel, tyre and material boundary to the model.
     rect(body,-504,-225,982,234);
     shape(black,[[-502,-114],[-258,-61],[-57,-49],[36,-55],[338,-17],[460,3],[-504,8]]);
-    if(merc) {
+    if(print)print.side();
+    else if(merc) {
       // The turquoise stripe runs along the upper lip of the black pod
       // and follows the silver spine as it descends towards the nose.
       shape(band,[[-279,-78],[-125,-81],[24,-99],[98,-107],[225,-87],[364,-57],
@@ -551,22 +570,6 @@ export function drawExhibition(ctx,layout,team,number) {
       shape(body,[[115,-175],[394,-127],[426,-41],[215,-84],[118,-103]]);
       shape(black,[[62,-103],[126,-99],[321,-55],[342,-26],[-43,-20]]);
       shape(body,[[-42,-141],[62,-133],[146,-131],[283,-83],[126,-103],[57,-108],[-40,-123]]);
-    } else if(name==="Alfa" || name==="Williams") {
-      shape(name==="Williams" ? "#0b1738" : band,
-        [[-327,-90],[-182,-79],[-85,-105],[63,-106],[15,-58],[-177,-37],[-332,-64]]);
-      shape(band,[[-280,-98],[-117,-82],[38,-101],[-69,-80],[-122,-77]]);
-      shape(name==="Williams" ? band : accent,[[-299,-75],[-193,-62],[-11,-57],[125,-65],
-        [51,-58],[-103,-50],[-217,-60]]);
-      if(name==="Alfa") {
-        rect(milk,-184,-84,4,23);
-        rect("#389548",-188,-84,4,23);
-        rect(red,-180,-84,4,23);
-      }
-    } else if(name==="Alpine" || name==="Racing Point") {
-      shape(name==="Alpine" ? band : "#f3b3ce",[[-291,-58],[-199,-78],[-128,-95],[66,-106],[18,-52],[-192,-42]]);
-      shape(milk,[[-311,-60],[-178,-91],[64,-107],[-154,-87]]);
-      shape(name==="Alpine" ? accent : band,[[-208,-53],[-127,-52],[29,-57],[57,-54],[-53,-46]]);
-      shape(name==="Alpine" ? band : milk,[[129,-69],[382,-17],[175,-54]]);
     } else if(haas) {
       // The intake, tub and flank are black underneath the white scuttle.
       shape(milk,[[-71,-137],[128,-132],[285,-87],[92,-113],[-66,-120]]);
@@ -574,20 +577,12 @@ export function drawExhibition(ctx,layout,team,number) {
       shape(milk,[[-338,-126],[-225,-148],[-98,-182],[-156,-160],[-298,-125]]);
       rect(milk,349,-72,111,49);
       shape(red,[[349,-31],[412,-20],[459,-23],[455,-17],[399,-18]]);
-    } else if(name==="AlphaTauri") {
-      shape(band,[[-305,-103],[-93,-115],[-50,-104],[47,-101],[30,-43],[-275,-44]]);
-      shape(accent,[[-274,-89],[-182,-111],[-24,-99],[-138,-102]]);
-      shape(accent,[[-289,-67],[-124,-52],[140,-65],[-60,-48]]);
-      rect(band,-291,-202,186,87);
     } else if(name==="Ferrari") {
       shape(black,[[-333,-113],[-203,-143],[-45,-190],[-95,-205],[-362,-185]]);
       shape(milk,[[-255,-53],[-122,-49],[58,-55],[-143,-45]]);
       rect(milk,88,-88,12,17);
       rect("#008056",88,-88,4,17);
       rect(red,96,-88,4,17);
-    } else {
-      shape(band,[[-289,-83],[-147,-60],[12,-59],[223,-60],[56,-54],[-138,-54],[-194,-60]]);
-      shape(accent,[[116,-71],[446,-23],[391,-20]]);
     }
     rect(black,-500,-206,101,134);
     if(papaya) {
@@ -600,7 +595,7 @@ export function drawExhibition(ctx,layout,team,number) {
       rect(body,354,-70,113,4);
       shape(body,[[364,-26],[399,-24],[459,-38],[459,-33],[417,-19],[364,-21]]);
     }
-    if(!haas && !merc)shape(name==="Red Bull" || papaya ? body : band,[[345,-32],[433,-44],[461,-20],[455,-6],[351,-12]]);
+    if(!haas && !merc && !print)shape(name==="Red Bull" || papaya ? body : band,[[345,-32],[433,-44],[461,-20],[455,-6],[351,-12]]);
     // Two removable body panels with flush hex fasteners.
     for(const [x,y] of [[-220,-103],[-62,-128],[163,-103],[285,-77]]) {
       ctx.strokeStyle="rgba(8,11,16,.64)";
@@ -623,6 +618,14 @@ export function drawExhibition(ctx,layout,team,number) {
     const srcX=side>0 ? inset.x : -inset.x-inset.width;
     ctx.drawImage(ctx.canvas,(origin+srcX)*scale,(row+inset.y)*scale,inset.width*scale,inset.height*scale,
                   srcX+inset.dx*side,inset.y+inset.dy,inset.width,inset.height);
+    if(print) {
+      print.labels(x);
+      ctx.save();ctx.translate(inset.dx*x,inset.dy);
+      print.pod(x);
+      ctx.restore();
+      ctx.restore();
+      continue;
+    }
     if(name==="Red Bull") {
       text(number,-79*x,-144,30,24,milk,-.13*x,1.4);
       text("Red Bull",-138*x,-97,64,13,band,-.11*x,1.2);
@@ -739,6 +742,11 @@ export function drawExhibition(ctx,layout,team,number) {
     rect(black,-155,88,76,32);
     rect(black,355,papaya ? 34 : 61,101,152);
     rect(black,-503,0,99,197);
+    if(print) {
+      print.top(sign);
+      ctx.restore();
+      continue;
+    }
     if(merc) {
       // The top view wraps continuously around the scuttle and tapers
       // down to the nose cap. Keep the entire front wing exposed.
@@ -760,7 +768,7 @@ export function drawExhibition(ctx,layout,team,number) {
       continue;
     }
     shape(band,[[-320,81],[-186,126],[-73,130],[52,110],[8,138],[-164,159],[-314,115]]);
-    shape(name==="Aston" ? band : name==="Ferrari" ? "#a2081a" : accent,
+    shape(name==="Ferrari" ? "#a2081a" : accent,
       [[129,43],[212,35],[403,15],[357,24],[247,37],[137,51]]);
     shape(body,[[370,197],[387,168],[441,155],[455,193]]);
     if(name==="Red Bull") {
@@ -773,10 +781,8 @@ export function drawExhibition(ctx,layout,team,number) {
       shape(body,[[-267,66],[-152,65],[-176,106],[-233,153]]);
       shape(black,[[-96,0],[92,0],[127,39],[-109,36]]);
     }
-    if(name==="Alfa" || name==="AlphaTauri")
-      shape(band,[[-206,82],[-94,86],[59,77],[12,123],[-152,118]]);
     ctx.restore();
-    text(papaya ? "OKX" : engine,-21,sign*101,104,18,papaya || light ? milk : noseInk,sign<0 ? Math.PI : 0,0.7);
+    text(papaya ? "OKX" : engine,-21,sign*101,104,18,noseInk,sign<0 ? Math.PI : 0,0.7);
     text(nose,39,sign*56,32,9,noseInk,sign<0 ? 0 : Math.PI);
   }
   if(name==="Ferrari") {
@@ -785,7 +791,8 @@ export function drawExhibition(ctx,layout,team,number) {
     rect(black,-506,-198,102,396);
   }
   ctx.rotate(-Math.PI/2);
-  if(name==="Ferrari") {
+  if(print)print.nose();
+  else if(name==="Ferrari") {
     maranelloNose(ctx,number,body,accent);
   } else if(name==="Red Bull") {
     rect(black,-190,336,380,132);
