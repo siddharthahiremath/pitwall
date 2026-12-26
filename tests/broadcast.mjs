@@ -5,7 +5,7 @@ import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint } from ".
 import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
-import { crownGeometry } from "./canopy.js";
+import { crownGeometry, hillside } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
 import { catchFence, tyreFacing, tyreStack } from "./catch-fence.js";
 import { barrierPlan } from "./barriers.js";
@@ -250,6 +250,30 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   // Test points in both faces of each terrain cell. Check in metres at
   // off-centre positions, where re-evaluating the ridge was unreliable.
   const land=surround.children[0].geometry;
+  const seed=track.scenery_seed;
+  const full=hillside(land,seed,ground,null);
+  const small=hillside(land,seed,ground,null,true);
+  const stems=({batches})=>batches.reduce((n,b)=>n+b.count,0);
+  assert.ok(stems(full)>1000 && stems(small)<stems(full)/2);
+  for(const {batches,field,cover} of [full,small]) {
+    const {data,width}=cover.image;
+    assert.equal(data.length,width*width);
+    for(const batch of batches) {
+      // Only the central trunk slices should reach the horizon.
+      assert.equal(batch.geometry.index.count,12);
+      assert.equal(batch.instanceColor.count,batch.count);
+      const matrix=new Matrix4();
+      for(let j=0;j<batch.count;j+=17) {
+        batch.getMatrixAt(j,matrix);
+        const point=new Vector3().setFromMatrixPosition(matrix);
+        const height=matrix.elements[5];
+        assert.ok(Math.abs(ground(point.x,-point.z)-point.y-.14*height)<.002);
+        const u=Math.floor((.5+(point.x-field.x)*field.z)*width);
+        const v=Math.floor((.5+(point.z-field.y)*field.z)*width);
+        assert.ok(data[v*width+u]>12,"a distant tree has cover at its root");
+      }
+    }
+  }
   const sample=new Vector3(),point=new Vector3();
   for(let i=0;i<land.index.count;i+=337*3) {
     sample.set(0,0,0);

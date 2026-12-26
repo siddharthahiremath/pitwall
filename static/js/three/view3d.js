@@ -737,9 +737,10 @@ function buildCircuit() {
   // trees: lumpy instanced canopies (broadleaf + conifer), split into spatial chunks so the camera AND the
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
-    const elevation = nightCircuit?.terrain(scene,v3.center,T.scenery_seed);
+    const picture=broadcast && hyper?.treeModels ? PH.canopyMap() : null;
+    const elevation = nightCircuit?.terrain(scene,v3.center,T.scenery_seed,picture,MOBILE);
     const crowns=broadcast ? [] : null;
-    v3.trees = PH.buildTrees({ crowns, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
+    v3.trees = PH.buildTrees({ crowns, picture, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
     if (broadcast) {
       v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns,exhibition);

@@ -6,6 +6,7 @@ import { surfaceMaps, weathering, materialNoise as GLSL_NOISE } from "./surfaces
 import { POOL } from "./waves.js";
 import { drainage, puddleField, puddleGLSL } from "./puddles.js";
 import { layeredTrees } from "./canopy.js";
+export { canopyMap } from "./canopy.js";
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
@@ -237,7 +238,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
+export function buildTrees({ crowns, picture, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
   const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
@@ -271,7 +272,7 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
   const near = [], variant = rng(567), undergrowth = rng(781);
-  const specimens=crowns && models ? layeredTrees(time) : null, species=rng(211);
+  const specimens=picture && models ? layeredTrees(time,picture) : null, species=rng(211);
   for (const list of chunks.values()) {
     const kinds = [[], []];
     for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
