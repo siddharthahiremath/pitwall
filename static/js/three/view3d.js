@@ -3019,7 +3019,7 @@ function place(c, dt, cars) {
     // an approaching car. On a tracking head, cap the exposure at speed
     // so the operator can keep a second car in the pack legible.
     const fast=THREE.MathUtils.smoothstep(c.v || 0,43,88);
-    const time=pan ? 0.58+0.57*preset : 0.24+0.34*preset;
+    const time=pan ? 0.58+0.57*preset : 0.044+0.043*preset;
     v3.shutterRatio=time*(1-0.28*fast);
     v3.stop=pan ? 5+5*preset : 1+3*preset;
     const seconds=exposureSeconds();

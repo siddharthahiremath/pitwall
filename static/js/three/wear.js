@@ -591,7 +591,7 @@ export function tyreMaterial(m, wet) {
       uniform vec4 wheelState[4], contact[4], crossSlope;
       varying vec3 tyrePos;
       varying vec4 beltMotion;
-      varying vec3 treadProfile;
+      varying vec4 treadProfile;
     `+shader.vertexShader
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         tyrePos=position;
@@ -611,12 +611,12 @@ export function tyreMaterial(m, wet) {
         // Height relative to this wheel's own patch, even on a bank or
         // on the jack. This gradient stays still as the sidewall spins.
         float clearance=dot(localUp,transformed)+0.36+patchState.y;
-        treadProfile=vec3(axle.x>0.0 ? 0.153 : 0.203,patchState.x,clearance);
+        treadProfile=vec4(axle.x>0.0 ? 0.153 : 0.203,patchState.x,clearance,float(wheel));
       `);
     shader.fragmentShader = wheelBands+`
       varying vec3 tyrePos;
       varying vec4 beltMotion;
-      varying vec3 treadProfile;
+      varying vec4 treadProfile;
       uniform float wetRoad, treadDepth;
       uniform vec3 compound;
       uniform float compoundRings;
@@ -633,8 +633,9 @@ export function tyreMaterial(m, wet) {
       float tread = smoothstep(0.327,0.355,r);
       float a = atan(tyrePos.y,tyrePos.x);
       float angle = a*0.15915494;
-      vec2 belt = vec2(angle*3.0,z*1.67+stint.w);
-      vec4 grit = texture2D(transfer,belt);
+      // Start each wheel on a different part of the shared scuff map.
+      vec2 origin=vec2(stint.w*.49,.37*stint.w)+treadProfile.w*vec2(.177,.633);
+      vec2 belt=vec2(angle*3.0,z*1.65+stint.w)+origin;
       float grain = 1.0-smoothstep(0.002,0.018,fwidth(z));
       // Small ridges travel a full pixel in a fraction of the time
       // needed to blur the lettering. Integrate the two independently.
@@ -644,7 +645,7 @@ export function tyreMaterial(m, wet) {
       float edge = smoothstep(0.54,0.97,crossBelt);
       // Pick-up gathers at the shoulder. The loaded band polishes into
       // long tracks which remain visible when individual specks blur out.
-      float line = z+stint.w*0.11+treadProfile.x;
+      float line = z+stint.w*0.11+treadProfile.x+.083*treadProfile.w;
       // Integrate the narrow circumferential ridges as they approach
       // one pixel. The much wider bands of polished rubber remain.
       float ripple = mix(0.5,rubberNoise(line*168.0),1.0-smoothstep(0.003,0.010,fwidth(z)));
@@ -655,16 +656,15 @@ export function tyreMaterial(m, wet) {
       // Small torn flecks contribute a wide mottled reflection. The
       // high-frequency grain blurs sooner than the grain on the shoulder.
       // Both scales move with the actual tyre and use its contact load.
-      // Tyre circumference is about 2.26 m. This second exposure
-      // integrates the larger patches along the turning belt instead
-      // of stretching the same line across the whole contact band.
-      vec2 patchUv=vec2(angle+0.27,z*0.57+stint.w);
-      vec2 run=vec2(min(0.024,beltMotion.x/18.85),0.0);
-      // Each of the three taps integrates one third of the belt travel.
-      // Keep the derivatives continuous where atan wraps at the axle.
-      vec2 across=dFdx(patchUv), along=dFdy(patchUv);
+      // Wrap the pattern three times around a 2.26 m circumference.
+      // Each of the three taps covers a third of the angular travel.
+      vec2 run=vec2(min(.072,beltMotion.x*.15915494),0.);
+      vec2 patchUv=belt+vec2(.27,0.);
+      // Keep the derivatives continuous at the atan seam.
+      vec2 across=dFdx(belt), along=dFdy(belt);
       across.x-=round(across.x);
       along.x-=round(along.x);
+      vec4 grit=textureGrad(transfer,belt,across,along);
       // Add the exposure footprint along the belt without widening it
       // across the tyre. Factor the resulting 2x2 covariance into two
       // gradients so anisotropic sampling follows the tread in a turn.
@@ -679,7 +679,7 @@ export function tyreMaterial(m, wet) {
       // The shutter travels a fraction of the circumference even at
       // race speed. Retain the low-frequency torn rubber on fast heads.
       float smear=smoothstep(.044,.47,beltMotion.x);
-      float scuff=(grit.a-.5)*(1.02-.95*spin)+(coarse.a-.5)*(1.68-.18*spin-.55*smear);
+      float scuff=(grit.a-.5)*(.49-.406*spin)+(coarse.a-.5)*(1.16+.12*spin-.37*smear);
       float rubberGrit=grain*(coarse.b-.073)*(1.65-1.09*smear);
       float tear=grain*(smoothstep(0.083,0.55,coarse.r)*(1.0-0.78*smear)+
                         smoothstep(0.23,0.71,grit.b)*(1.0-0.96*spin));
@@ -687,6 +687,11 @@ export function tyreMaterial(m, wet) {
       // The central contact band is scoured smooth. Rolled-up rubber
       // accumulates at the boundaries and retains axial ridges at speed.
       float shoulder = smoothstep(0.48,0.72,crossBelt)*(1.0-smoothstep(0.85,0.99,crossBelt));
+      // Scrub tears small holes in the pickup. Integrate the torn edge
+      // with the pits so neither boils when the tyre rolls at speed.
+      float torn=grain*(.5+.85*edge+.22*stint.z);
+      float bite=smoothstep(.128,.65,coarse.r+coarse.g*.38)*torn;
+      float ridges=torn*clamp(coarse.b-.075,-.2,.59);
       float grainBand = shoulder*grain*(0.23+stint.z+0.45*beltMotion.z);
       pickup = mix(pickup,0.027+0.098*edge,spin)*(0.21+0.79*stint.z)
         +grainBand*smoothstep(0.38,0.92,ripple)*0.52+0.13*beltMotion.w;
@@ -742,9 +747,9 @@ export function tyreMaterial(m, wet) {
       float slick=clamp(lane+.76*loaded*(polish-.49),0.,1.);
       // A wide, broken patch of scuff remains visible between the
       // narrow ridges. Keep it stationary in the rotating wheel frame.
-      vec2 beltUv=vec2(patchUv.x,(z+stint.w)*.28+.137);
+      vec2 beltUv=vec2(patchUv.x,(z+stint.w)*0.825+.137+origin.y);
       vec4 rasp=textureGrad(transfer,beltUv,across*vec2(1.,.5),along);
-      float pores=(rasp.a-.5)*(1.-.58*smear);
+      float pores=(rasp.a-.5)*0.53*(1.-.58*smear);
       float textureSlope=clamp(.35*(polish-.5)+.18*(ripple-.5)*grain+.16*scuff+.22*pores,-.22,.22);
       diffuseColor.rgb*=1.+loaded*(-.336+.734*pores+.32*textureSlope);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
@@ -756,7 +761,8 @@ export function tyreMaterial(m, wet) {
       float grooves = (1.0-smoothstep(0.066*treadDepth,0.13*treadDepth+0.01,channel))+0.78*slash;
       grooves = min(1.0,grooves)*tread*treadDepth*(1.0-smoothstep(0.004,0.024,fwidth(z)));
       diffuseColor.rgb *= 1.0-0.84*grooves;
-      float relief = tread*(0.00075*scuff+0.00112*pickup-0.00076*tear-0.00064*rubberGrit+0.00021*polish*grain-0.0027*grooves)
+      float relief = tread*(.0015*(ridges-.65*bite)+.00075*scuff+.00112*pickup
+        -.00076*tear-.00064*rubberGrit+.00021*polish*grain-.0027*grooves)
         + 0.00024*mould;
     `)
     .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
@@ -807,15 +813,19 @@ export function tyreMaterial(m, wet) {
         float sky=reflectedLight.indirectDiffuse.g/max(.012,material.diffuseColor.g);
         float lit=clamp(.48*sun+.81*sky,.16,1.95);
         float struck=loaded*openSky*(.80+.2*slick);
-        float dust=clamp(.051+.078*scuff+.110*pores+.028*grazing,.009,.117);
-        reflectedLight.indirectSpecular+=struck*lit*(.36+1.78*dome)*groundFlux*vec3(.92,.98,1.06)*dust;
+        float dust=clamp(0.067+.062*scuff+.085*pores+0.03*(coarse.b-.073)*grain+.029*grazing,.01,.131);
+        reflectedLight.indirectSpecular+=struck*lit*(.36+1.78*dome)*groundFlux*vec3(1.04,1.0,.965)*dust;
+        float mottled=loaded*clamp(0.70*ridges-0.51*bite,-.69,.64);
+        reflectedLight.directDiffuse*=1.+mottled;
+        reflectedLight.indirectDiffuse*=1.+mottled;
+        reflectedLight.indirectSpecular*=1.+mottled;
       #endif
     `)
     .replace("#include <opaque_fragment>", `#include <opaque_fragment>
-      // The axle velocity correctly moves the silhouette, but cannot
-      // reproject rotating ink. The print shader already integrates it
-      // over the shutter. Reject stale sidewall samples during resolve.
-      if(beltMotion.x>0.005 && r<0.343)gl_FragColor.a=-3.0;
+      // Both lettering and rubber were integrated over the shutter.
+      // The axle reprojects the silhouette but does not track spin.
+      // Reject a stale sample from elsewhere on the turning belt.
+      if(beltMotion.x>0.005)gl_FragColor.a=-3.0;
     `);
   };
   return mat;
