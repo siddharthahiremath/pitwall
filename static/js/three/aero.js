@@ -37,6 +37,38 @@ function wingChord(upper,lead,x,span) {
   }
   return (start+width*THREE.MathUtils.clamp((x-rear)/(front-rear),0,1))/180;
 }
+// The fixed 280 mm of each flap belongs to the nose, on the other
+// side of a material seam. Carry the foil's paint into the same slot
+// on the nose moulding before applying the team's camber and flex.
+const printedRoots=new WeakMap();
+export function wingRoots(source) {
+  if(printedRoots.has(source))return printedRoots.get(source);
+  const p=source.attributes.position;
+  const chart=new THREE.BufferAttribute(new Uint16Array(2*p.count),2,true);
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i);
+    if(x<2.14 || x>2.79)continue;
+    const span=Math.abs(p.getZ(i)), y=p.getY(i);
+    if(span<.09 || span>.286 || y>.36)continue;
+    // Overlapping chords are separated by height in the unloaded
+    // section. Interpolate through the fillet into the crash box.
+    const upper=x<2.248 || (x<2.273 && y>.25);
+    const second=x<2.354 || (x<2.38 && y>.167);
+    const third=x<2.491 || (x<2.518 && y>.105);
+    const lead=upper ? 2.273 : second ? 2.379 : third ? 2.517 : 2.782;
+    const edge=.148-.055*THREE.MathUtils.smoothstep(x,2.31,2.6);
+    const t=THREE.MathUtils.smoothstep(span,edge,edge+.041);
+    // The projection covers less than three metres forward. Store
+    // the station and its weight together in four bytes per vertex.
+    if(t>0)chart.setXY(i,wingChord(upper,lead,x,.28)/3,t);
+  }
+  const g=new THREE.BufferGeometry().setIndex(source.index);
+  for(const [key,a] of Object.entries(source.attributes))g.setAttribute(key,a);
+  g.setAttribute("rootPrint",chart);
+  printedRoots.set(source,g);
+  return g;
+}
+
 function openSlots(source,upper) {
   if(separated.has(source))return separated.get(source);
   const p=source.attributes.position,index=source.index;

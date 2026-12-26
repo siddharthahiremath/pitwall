@@ -1,6 +1,7 @@
 // Non-spinning wheel brows and the returned front edge of the cockpit.
 // These share the fitting batches, including their steering and heave.
 import * as THREE from "three";
+import { hpRoundel } from "./grid-paint.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // Both strips have a rolled edge. Keep the bends in the geometry so they
@@ -297,12 +298,9 @@ export function fairingMaterial(team,scale=1) {
     ctx.font="italic 900 24px Georgia";
     ctx.fillText("Riva",0,0,70);
     ctx.restore();
-    for(const [radius,ink] of [[46,"#f9faff"],[41,"#0378bf"]]) {
-      ctx.fillStyle=ink;
-      ctx.beginPath(); ctx.arc(80,139,radius,0,Math.PI*2); ctx.fill();
-    }
-    ctx.font="italic 900 61px Arial, sans-serif";
-    ctx.fillStyle="#ffffff"; ctx.fillText("hp",79,134,69);
+    ctx.fillStyle="#fafaff";
+    ctx.beginPath();ctx.arc(80,139,46,0,Math.PI*2);ctx.fill();
+    hpRoundel(ctx,80,139,42);
     text("PERONI",336,131,43,185,"#faf8f5");
     text("NASTRO AZZURRO",336,156,15,165,"#faf8f5");
     text("0.0%",336,179,26,85,"#faf8f5");

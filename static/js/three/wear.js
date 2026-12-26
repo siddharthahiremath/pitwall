@@ -86,7 +86,8 @@ const haloTrim=`
     vec3 colour=vec3(0.034,0.037,0.044);
     // Coloured fairings cover the outer crown. Exposed carbon remains
     // inside the hoop and at the foot of the centre post.
-    float lacquer=rimCoat.a*smoothstep(-0.58,-0.28,pn.y)
+    float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
+    float lacquer=smoothstep(rimCoat.w-.06,rimCoat.w+.06,facing)*smoothstep(-0.58,-0.28,pn.y)
       *smoothstep(0.715,0.762,p.y);
     colour=mix(colour,rimCoat.rgb*0.62,lacquer);
     #ifndef PW_GP_PRINT
@@ -96,7 +97,6 @@ const haloTrim=`
       colour=mix(colour,vec3(0.43),pin*min(1.0,0.0026/arcPixel));
     #endif
     // Keep the upright and its two junctions in satin carbon.
-    float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
     float angle=atan(-facing,pn.y);
     // Joint collars with a narrow anodised edge and exposed fasteners.
     float band=abs(arc+0.301);
@@ -205,11 +205,13 @@ const joints=`
   }
 `;
 
-export function bodySurface(shader, wear, print, hoop) {
-  const rim=new THREE.Vector4(0,0,0,0);
-  if(hoop) {
-    const colour=new THREE.Color(hoop);
-    rim.set(colour.r,colour.g,colour.b,1);
+export function bodySurface(shader, wear, print, trim) {
+  // Store the boundary of the return as a cosine. A value outside
+  // [-1,1] selects either a full wrap or all exposed carbon.
+  const rim=new THREE.Vector4(0,0,0,2);
+  if(trim?.hoop) {
+    const colour=new THREE.Color(trim.hoop);
+    rim.set(colour.r,colour.g,colour.b,trim.split ? .24 : -2);
   }
   shader.uniforms.rimCoat={value:rim};
   if(panelAtlas)shader.uniforms.panelAtlas=panelAtlas;
@@ -235,10 +237,9 @@ export function bodySurface(shader, wear, print, hoop) {
     // The mainplane runs continuously below the crash structure.
     // Wrap its carbon return up around the underside of the nose.
     if(p.x>2.45 && abs(p.z)<0.16) {
-      float skirt=0.108+0.036*smoothstep(2.51,2.76,p.x)
-        +0.023*smoothstep(0.073,0.122,abs(p.z));
+      float skirt=0.126+0.018*smoothstep(0.016,0.066,abs(p.z));
       float mask=1.0-smoothstep(skirt-footprint,skirt+footprint,p.y);
-      mask*=smoothstep(2.45,2.626,p.x)*(1.0-smoothstep(0.106,0.156,abs(p.z)));
+      mask*=smoothstep(2.45,2.626,p.x)*(1.0-smoothstep(0.040,0.075,abs(p.z)));
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.013,0.014,0.019),mask);
       carbon=mix(carbon,0.92,mask);
     }
@@ -722,6 +723,18 @@ export function tyreMaterial(m, wet) {
       diffuseColor.rgb += (compound+0.006)*(0.85*marking+compoundRings*printWear*
         (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
+      float rubbed=loaded*(.44+.36*treadProfile.y+.20*stint.z);
+      // Rounded shoulders see much less pavement than the hot,
+      // compressed centre of the belt. Vary the contact band with load.
+      float lane=(1.-smoothstep(.29,.86,crossBelt))*rubbed;
+      float slick=clamp(lane+.76*loaded*(polish-.49),0.,1.);
+      // A wide, broken patch of scuff remains visible between the
+      // narrow ridges. Keep it stationary in the rotating wheel frame.
+      vec2 beltUv=vec2(patchUv.x,(z+stint.w)*.28+.137);
+      vec4 rasp=textureGrad(transfer,beltUv,across*vec2(1.,.5),along);
+      float pores=(rasp.a-.5)*(1.-.7*smear);
+      float textureSlope=clamp(.35*(polish-.5)+.18*(ripple-.5)*grain+.16*scuff+.22*pores,-.22,.22);
+      diffuseColor.rgb*=1.+loaded*(-.4+.48*pores+.37*textureSlope);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
       diffuseColor.rgb+=loaded*vec3(.016,.012,.008)*(.36+.64*stint.z)*(1.+.72*scuff);
@@ -742,7 +755,7 @@ export function tyreMaterial(m, wet) {
       normal = normalize(normal-clamp(slope,vec3(-0.3),vec3(0.3)));
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-      roughnessFactor -= tread*(0.164*polish+film*0.37+stint.z*0.035);
+      roughnessFactor -= tread*(0.088*polish+film*0.37+stint.z*0.035)+.064*slick+loaded*textureSlope*.16;
       roughnessFactor += loaded*(0.156*scuff+0.115*tear+0.014+0.167*rubberGrit);
       roughnessFactor += tread*(0.094*scrub+0.035*(ripple-0.5)+0.041*shoulder)*grain;
       // Mould release leaves a satin band on the sidewall, while the
@@ -765,8 +778,12 @@ export function tyreMaterial(m, wet) {
       // moving tyre remains the source of light and relief variation.
       float crown=.59+.41*smoothstep(.10,.45,treadProfile.z);
       reflectedLight.directDiffuse*=mix(1.,crown,loaded);
-      reflectedLight.indirectSpecular*=mix(0.55,1.0,tread);
-      reflectedLight.directSpecular*=mix(1.,.74,loaded);
+      reflectedLight.indirectSpecular*=mix(.50,.78,tread)*(1.+loaded*(textureSlope*1.25+.15*pores));
+      float grazing=1.-smoothstep(.23,.80,dot(normal,normalize(vViewPosition)));
+      // Grazing rays cross more of the rough, broken surface. Water
+      // fills the asperities and restores the reflective interface.
+      float ridge=clamp(.17+.18*textureSlope+.09*pores+.066*slick,.08,.4);
+      reflectedLight.directSpecular*=mix(1.,ridge*(1.-.42*grazing),tread*(1.-film));
     `)
     .replace("#include <opaque_fragment>", `#include <opaque_fragment>
       // The axle velocity correctly moves the silhouette, but cannot

@@ -212,8 +212,20 @@ function liveryMat(pal, liv) {
   m.userData.xray = { value: 0 };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { livMask: { value: maskTex }, livMap: liv, cPri: { value: pal.primary }, cSec: { value: pal.secondary }, cTer: { value: pal.tertiary }, xray: m.userData.xray });
-    sh.vertexShader = "varying vec3 vLivP;\nvarying vec3 vLivN;\nvarying vec2 vMaskUv;\n" + sh.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n  vLivP = " + FIT_GLSL("position") + ";\n  vLivN = normal;\n  vMaskUv = uv;");
+    sh.vertexShader = `
+      varying vec3 vLivP, vLivN;
+      varying vec2 vMaskUv;
+      #ifdef PW_GP_PRINT
+        attribute vec2 rootPrint;
+      #endif
+    ` + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      vLivP = ${FIT_GLSL("position")};
+      vLivN = normal;
+      vMaskUv = uv;
+      #ifdef PW_GP_PRINT
+        vLivP.x=mix(vLivP.x,3.*rootPrint.x,rootPrint.y);
+      #endif
+    `);
     sh.fragmentShader = `uniform sampler2D livMask; uniform vec3 cPri, cSec, cTer; uniform float xray; varying vec2 vMaskUv;
 ${liv ? liveryGLSL : "varying vec3 vLivP;\nvarying vec3 vLivN;\n"}
 ` + sh.fragmentShader

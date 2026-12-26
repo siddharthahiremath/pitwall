@@ -415,6 +415,7 @@ export const coatReflection=`
     +localLight.rgb*fresnel*influence;
   float baseWeight=influence*(1.0-roughnessFactor*0.79);
   reflectedLight.indirectSpecular=reflectedLight.indirectSpecular*(1.0-localLight.a*baseWeight)
-    +localLight.rgb*fresnel*baseWeight;
+    +localLight.rgb*baseWeight*EnvironmentBRDF(normal,-viewRay,material.specularColor,
+      material.specularF90,material.roughness);
   reflectedLight.indirectDiffuse+=material.diffuseColor*bounced;
 `;

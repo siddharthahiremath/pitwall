@@ -7,9 +7,9 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, maranelloFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
-import { fitSurface, fitAero } from "./aero.js";
+import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
 import { driverPose, seatDriver } from "./helmet.js";
@@ -286,15 +286,7 @@ function chassisPrint(car,scale) {
       continue;
     }
     if(car.exhibition && team==="Ferrari" && y===96) {
-      for(const x of [-134,134]) {
-        ctx.fillStyle="#f3f2ee";
-        ctx.beginPath(); ctx.ellipse(x,0,36,19,0,0,Math.PI*2);ctx.fill();
-        ctx.fillStyle="#1979b8";
-        ctx.beginPath(); ctx.ellipse(x,0,34,17,0,0,Math.PI*2);ctx.fill();
-        ctx.font="italic 900 30px Arial";
-        ctx.fillStyle="#f9f8f1";
-        ctx.fillText("hp",x,-2,51);
-      }
+      maranelloFlap(ctx);
       ctx.restore();
       continue;
     }
@@ -355,8 +347,8 @@ function chassisPrint(car,scale) {
 // Build the droplet profile in millimetres, then differentiate it in the
 // screen-space tangent frame. Fade subpixel features to roughness instead of
 // allowing them to sparkle across the whole car on long lenses.
-function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
-  bodySurface(shader,wear,print,hoop);
+function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
+  bodySurface(shader,wear,print,trim);
   Object.assign(shader.uniforms,lights,probe,skyField);
   shader.uniforms.satinFinish={value:satin};
   shader.fragmentShader = noise + cloudPhotoGLSL + `
@@ -408,9 +400,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.084+0.28*satinWeight+0.061*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
+      material.clearcoatRoughness = clamp(0.094+0.223*satinWeight+0.055*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.87-0.41*satinWeight-0.35*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      material.clearcoat = (0.84-0.52*satinWeight-0.28*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       // Clear resin and the paint binder share a refractive interface.
       // A second full-strength air/paint reflection below the clear coat
       // makes the middle of the panel look milky even away from the sun.
@@ -418,14 +410,14 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       // along the curved top face of the driver's halo.
       material.clearcoatRoughness=mix(material.clearcoatRoughness,0.41,haloFinish*(1.0-paintWet));
       material.clearcoat*=1.0-0.51*haloFinish;
-      material.clearcoat*=1.0-.66*satinWeight;
+      material.clearcoat*=1.0-.74*satinWeight;
       float bonded=material.clearcoat*(1.0-carbon)*(1.0-fitting);
       material.specularColor*=1.0-0.86*bonded;
       material.specularF90*=1.0-0.70*bonded;
       // On a dry matte surface the microfacets in the path to the eye
       // mask some of the reflection at grazing angles.
       float scatter=(1.0-paintWet)*max(satinWeight,0.26*carbon);
-      material.specularF90*=1.0-.72*scatter;
+      material.specularF90*=1.0-.67*scatter;
       material.specularColor*=1.0-.54*scatter;
       #include <lights_fragment_begin>
     `)
@@ -436,7 +428,11 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       float spread = max(0.6*material.clearcoatRoughness*material.clearcoatRoughness,
         min(0.13,0.36*length(fwidth(mirrorDir))));
       float bank = bankCenter[0].w>0.0 ? panelReflection(worldPoint,mirrorDir,spread) : 0.0;
-      float fresnel = 0.04+0.96*pow(1.0-clamp(-dot(viewRay,clearcoatNormal),0.0,1.0),5.0);
+      // A broad lobe sees a range of incidence angles. Use the same
+      // directional albedo as the prefiltered stadium probe, including
+      // grazing-angle masking, for the sky and local reflections.
+      float fresnel = EnvironmentBRDF(clearcoatNormal,-viewRay,
+        material.clearcoatF0,material.clearcoatF90,material.clearcoatRoughness).g;
       if(photoWeight>0.0 && mirrorDir.y>0.02) {
         vec3 dome=daylightField(mirrorDir,clamp(log2(340.0*spread),1.0,7.0));
         clearcoatSpecularIndirect=mix(clearcoatSpecularIndirect,dome*fresnel,
@@ -447,8 +443,11 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       // sheen. Reduce the mirror component on matte film, preserving
       // glints on fasteners and wet panels.
       float matte=scatter*(1.-fitting);
-      reflectedLight.directSpecular*=1.-.86*matte;
-      clearcoatSpecularDirect*=1.-.74*matte;
+      // A scatter layer occludes the reflected disc most strongly at
+      // shallow angles while retaining broad returns from the sky.
+      float satin=1.-.96*matte;
+      reflectedLight.directSpecular*=satin*satin;
+      clearcoatSpecularDirect*=satin*satin*satin;
       // The physical shader accounts for the clearcoat Fresnel term
       // when it combines lobes. Avoid charging that loss a second time.
       // Diffuse fill from the lower hemisphere falls away close to the
@@ -734,7 +733,8 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   const design=bodyDesign(car);
   m.shape=(geo,name,lod)=>{
     const panel=car.exhibition ? exhibitionWings(geo) : geo;
-    const source=name==="F1_Livery" ? noseCrown(panel) : panel;
+    const root=name==="F1_Livery" && car.exhibition ? wingRoots(panel) : panel;
+    const source=name==="F1_Livery" ? noseCrown(root) : root;
     return lights ? fitSurface(source,name,design,lod) : fitBody(source,design);
   };
   m.pod=instrumentPod(car,design);
@@ -778,7 +778,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
       shader.uniforms.paintWet = wet;
       shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;
     }
-    weatherPaint(shader,noise,lights || unlitPanels,m.stint,print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim?.hoop);
+    weatherPaint(shader,noise,lights || unlitPanels,m.stint,print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
   mats.detailWing = (mat,part,source)=>{

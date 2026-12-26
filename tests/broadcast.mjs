@@ -28,7 +28,7 @@ import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
-import { fitSurface, fitAero } from "./aero.js";
+import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 import { driverPose } from "./helmet.js";
@@ -1324,6 +1324,24 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   assert.equal(g.morphTargetsRelative,true);
   assert.equal(g.morphAttributes.position[0].getY(3),g.morphAttributes.position[0].getY(1));
   assert.equal(wing.morphAttributes.position,undefined);
+}
+{
+  const panel=new BufferGeometry().setIndex([0,1,2]);
+  panel.setAttribute("position",new Float32BufferAttribute([
+    2.264,.260,.28, 2.264,.228,-.28, 2.264,.288,.02,
+    2.37,.18,.26, 2.37,.15,-.26, 2.51,.098,.25
+  ],3));
+  const printed=wingRoots(panel), chart=printed.attributes.rootPrint;
+  assert.equal(wingRoots(panel),printed);
+  assert.equal(panel.attributes.rootPrint,undefined);
+  assert.equal(printed.attributes.position,panel.attributes.position);
+  assert.equal(chart.getY(2),0,"preserve the centre of the nose");
+  for(const [i,start] of [[0,341],[1,365],[3,365],[4,389],[5,412]]) {
+    assert.equal(chart.getY(i),1);
+    const station=chart.getX(i)*3*180;
+    assert.ok(station>=start-.01 && station<=start+(start===412?39:22)+.01,
+      "the wing root shares the print strip of its matching outboard foil");
+  }
 }
 assert.equal(designs.size,4);
 {
