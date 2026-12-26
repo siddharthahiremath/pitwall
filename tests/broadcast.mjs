@@ -8,7 +8,7 @@ import { terrain } from "./terrain.js";
 import { crownGeometry, hillside } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
 import { catchFence, tyreFacing, tyreStack } from "./catch-fence.js";
-import { barrierPlan } from "./barriers.js";
+import { barrierPlan, boardSpan, boardPlan } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
 import { trapPrints } from "./trap-prints.js";
 import { setTrackField } from "./photoreal.js";
@@ -189,6 +189,26 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   assert.deepEqual(track.wall_left,line(22),"collision polyline remains unmodified");
   assert.equal(walls[0][15][1],22.71);
   assert.equal(walls[0][14][1],22);
+  // The backing at station 15 is a new array, deliberately not the
+  // collision vertex. Reflections still need its station and side.
+  const displaced=walls[0].slice(8,21);
+  const span=boardSpan(displaced,false,1,8);
+  const plan=boardPlan(19);
+  assert.deepEqual(plan,boardPlan(19));
+  assert.notDeepEqual(plan,boardPlan(20));
+  assert.ok(plan.every(k=>Number.isInteger(k) && k>=-3 && k<12));
+  let length=0;
+  displaced.forEach(([x,y],i)=>{
+    if(i)length+=Math.hypot(x-displaced[i-1][0],y-displaced[i-1][1]);
+  });
+  assert.ok(Math.abs(length*span.scale-2*Math.round(length*span.scale/2))<1e-6);
+  const backing=bakeHorizon({...track,scenery_seed:19,heading:line(0).map(()=>0)},
+    [[displaced,false,1,span]],[],[]);
+  for(let i=0;i<32;i++) {
+    assert.equal(backing.image.data[i*4+3],i>=8 && i<=20 ? 255 : 0);
+    assert.equal(backing.image.data[(32+i)*4+3],0);
+  }
+  backing.dispose();
   const stack = tyreStack();
   stack.computeBoundingBox();
   const facing = tyreFacing(belts).geometry;
@@ -370,7 +390,7 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   const sky=bakeHorizon(track,runs,venues.flatMap(s=>s.bays),crowns);
   const {data,width,height}=sky.image;
   assert.equal(width,track.s.length);
-  assert.equal(height,4);
+  assert.equal(height,6);
   assert.equal(data[3],255);
   assert.equal(data[4*width+3],0,"no wall at a gap in the actual barrier");
   assert.ok(data[8*width+3]>64,"the planted tree is above the left horizon");

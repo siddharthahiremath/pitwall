@@ -3,6 +3,7 @@
 // cutting holes with an alpha test. Keep the load-bearing steel in 3D.
 import * as THREE from "three";
 import { weathering } from "./surfaces.js";
+import { boardGLSL } from "./barriers.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // Rolled shoulders and an open top, with the inner wall falling into
@@ -92,12 +93,15 @@ function wireMaterial(boards) {
   });
   mat.forceSinglePass=true;
   mat.onBeforeCompile=shader=>{
-    if(boards)shader.uniforms.printedMesh={value:boards};
+    if(boards) {
+      shader.uniforms.printedMesh={value:boards};
+      shader.uniforms.bookings={value:boards.userData.bookings};
+    }
     shader.vertexShader="varying vec2 fence;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\nfence=uv;");
     shader.fragmentShader=`
       varying vec2 fence;
-      ${boards ? "uniform sampler2D printedMesh;" : ""}
+      ${boards ? boardGLSL+"uniform sampler2D printedMesh;" : ""}
       // Integral of a periodic pulse train. A pixel spanning several
       // diamonds converges to the actual fraction occupied by wire.
       vec2 strands(vec2 x) {
@@ -111,12 +115,11 @@ function wireMaterial(boards) {
       ${boards ? `
       // Perforated sponsor scrims fixed between two tension cables.
       // Leave the intervening sections as open chain link.
-      float bay=floor(fence.x/66.0);
-      float row=mod(5.0*bay+3.0,6.0);
+      float row=booking(fence.x/8.4)-6.;
       float height=(fence.y-1.36+.014*sin(fence.x*2.28))/1.80;
-      vec2 panel=vec2((gl_FrontFacing?1.0:-1.0)*fence.x/16.5,(row+0.06+0.88*height)/6.0);
-      vec3 vinyl=texture2D(printedMesh,panel).rgb;
-      if(mod(bay,5.0)<3.0 && height>0.0 && height<1.0) {
+      vec2 panel=vec2((gl_FrontFacing?1.0:-1.0)*fence.x/16.8,(.025+.95*height)/6.0);
+      vec3 vinyl=textureGrad(printedMesh,panel+vec2(0.,row/6.),dFdx(panel),dFdy(panel)).rgb;
+      if(row>=0. && height>0.0 && height<1.0) {
         float hem=1.0-smoothstep(0.012,0.026,min(height,1.0-height));
         // Tension falls between eyelets along both hems. Let the folds
         // fade when one pixel covers more than one lacing interval.
@@ -153,7 +156,7 @@ function steelwork() {
 
 export function catchFence(scene,runs,boards) {
   const panels=[], cables=[], posts=[];
-  for(const [points,closed,side] of runs) {
+  for(const [points,closed,side,layout] of runs) {
     const n=points.length;
     if(n<2) continue;
     const along=[];
@@ -164,7 +167,8 @@ export function catchFence(scene,runs,boards) {
       const a=points[closed?(i+n-1)%n:Math.max(0,i-1)];
       const b=points[closed?(i+1)%n:Math.min(n-1,i+1)];
       const angle=Math.atan2(b[1]-a[1],b[0]-a[0])+(side<0?Math.PI:0);
-      along.push({x,z:-y,u:arclength,dx:Math.sin(angle),dz:Math.cos(angle)});
+      const u=layout ? (layout.offset+arclength*layout.scale)*8.4 : arclength;
+      along.push({x,z:-y,u,dx:Math.sin(angle),dz:Math.cos(angle)});
       if (i<n && (arclength>=next || (!closed && i===n-1))) {
         posts.push(new THREE.Matrix4().makeRotationY(angle).setPosition(x,0,-y));
         next=arclength+5.5;

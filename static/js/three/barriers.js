@@ -45,3 +45,47 @@ export function barrierPlan(T, nearPit) {
   });
   return { walls, stacks, belts };
 }
+
+// A booking covers ten low panels or five double-width scrims. Both
+// faces share a schedule, so a wall never carries two rows of sponsors.
+// Negative entries are concrete (-1), steel (-2) or white rail (-3).
+// 0..5 are low vinyl, 6..11 are on the mesh above bare concrete.
+const bays=48;
+export function boardPlan(seed=0) {
+  let state=seed>>>0;
+  const unit=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+  const plan=new Float32Array(bays);
+  const partner=Math.floor(unit()*6);
+  let row=-1;
+  for(let i=0;i<bays;i++) {
+    const slot=unit();
+    if(slot<.39)plan[i]=slot<.17 ? -1 : slot<.27 ? -2 : -3;
+    else {
+      const next=unit()<.29 ? partner : Math.floor(unit()*6);
+      row=next===row ? (next+1+Math.floor(unit()*5))%6 : next;
+      plan[i]=slot<.84 ? row : row+6;
+    }
+  }
+  return plan;
+}
+
+export const boardGLSL=`
+  uniform float bookings[${bays}];
+  float booking(float u) {
+    int bay=int(mod(floor(u*.1),${bays}.));
+    return bookings[bay];
+  }`;
+
+// Fit whole sheets between openings. Carry the first station through to
+// the paint probe, even when the backing moved to clear the tyre stacks.
+export function boardSpan(points,closed,side,first) {
+  let length=0;
+  const n=points.length;
+  for(let i=1;i<(closed?n+1:n);i++) {
+    const a=points[i-1], b=points[i%n];
+    length+=Math.hypot(a[0]-b[0],a[1]-b[1]);
+  }
+  const count=2*Math.max(1,Math.round(length/16.8));
+  const offset=10*((Math.floor(first/21)+(side<0 ? 23 : 0))%bays);
+  return {first,offset,scale:count/Math.max(.1,length)};
+}

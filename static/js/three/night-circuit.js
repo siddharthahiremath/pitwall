@@ -5,6 +5,7 @@ import { kerbMask, kerbProfile } from "./relief.js";
 import { markTrack } from "./broadcast.js";
 import { buildVenues } from "./concourses.js";
 import { weathering } from "./surfaces.js";
+import { boardPlan, boardGLSL } from "./barriers.js";
 export { terrain } from "./terrain.js";
 export { gravelBed, disturbGravel } from "./gravel.js";
 export { lightBoxes } from "./circuit-light.js";
@@ -307,29 +308,64 @@ export function vergeArt(scene,track,strip,merge,beds,nearPit,atlas,noise,wet) {
 
 // Break up the repeating panels with expansion joints, rain streaks,
 // recessed fixings, scuffed concrete and unbranded sections of Armco.
-export function barrier(shader, noise) {
+export function barrier(shader, noise, banner) {
   shader.uniforms.finishScan=weathering();
-  shader.fragmentShader = noise+"\nuniform sampler2D finishScan;\n"+shader.fragmentShader.replace("#include <map_fragment>", `
-    vec2 uv = vMapUv;
-    vec2 tc = vec2(uv.x*8.4,uv.y);
-    float design = floor(6.0*h21(vec2(floor((uv.x+1.0)/5.0),8.5)));
-    vec2 decal = vec2(gl_FrontFacing ? uv.x : -uv.x, (design+0.055+0.89*uv.y)/6.0);
-    vec3 ad = texture2D(map,decal).rgb;
-    float panel = h21(vec2(floor(uv.x/5.0),2.0));
-    float dirt = vn(tc*vec2(13.0,1.8))*0.55+vn(tc*vec2(3.2,0.65))*0.45;
-    float joint = abs(fract(uv.x*2.0+0.5)-0.5);
-    vec3 scuff=texture2D(finishScan,tc*0.5).rgb;
-    float slab = 0.18+0.19*scuff.b+0.07*panel;
-    float steel = 0.27+0.085*sin(uv.y*44.0)+0.065*cos(uv.y*22.0);
-    vec3 surface = panel < 0.15 ? vec3(slab) : panel < 0.32 ? vec3(steel) : ad;
-    float swipe=abs(tc.y-0.43+0.13*vn(tc*vec2(0.37,2.2)));
-    float scar=smoothstep(0.58,0.89,scuff.g+0.12*dirt)*(1.0-smoothstep(0.03,0.22,swipe));
-    surface*=0.88+0.21*scuff.b-0.41*scar;
-    surface *= (0.7+0.37*dirt)*(0.47+0.53*smoothstep(0.01,0.47,uv.y+dirt*0.11));
-    surface *= 0.44+0.56*smoothstep(0.0,0.007,joint);
-    float bolt = length(vec2(joint*4.2-0.07,abs(uv.y-0.5)-0.35));
-    surface = mix(surface,vec3(0.051),1.0-smoothstep(0.012,0.025,bolt));
-    diffuseColor.rgb *= surface;`);
+  shader.uniforms.bookings={value:banner.userData.bookings};
+  shader.fragmentShader = noise+boardGLSL+"\nuniform sampler2D finishScan;\n"+shader.fragmentShader.replace("#include <map_fragment>", `
+    vec2 uv=vMapUv;
+    vec2 tc=vec2(uv.x*8.4,uv.y);
+    float design=booking(uv.x);
+    float sheet=h21(vec2(floor(uv.x*2.),2.));
+    float dirt=vn(tc*vec2(13.,1.8))*.55+vn(tc*vec2(3.2,.65))*.45;
+    float joint=abs(fract(uv.x*2.+.5)-.5)*4.2;
+    vec2 px=max(vec2(.0005),fwidth(tc));
+    vec3 scuff=texture2D(finishScan,tc*.5).rgb;
+    vec3 surface;
+    float slope=0.;
+    float seam=1.-smoothstep(.002,.021+px.x,joint);
+    float boltY=abs(uv.y-.5)-.35;
+    float rail=1.-step(-1.5,design);
+    float printed=step(0.,design)*(1.-step(6.,design));
+    vec2 decal=vec2(gl_FrontFacing ? uv.x : -uv.x,(.025+.95*uv.y)/6.);
+    vec2 dx=dFdx(decal), dy=dFdy(decal);
+    if(rail>.5) {
+      // Three overlapping lengths of pressed W-beam. The middle
+      // channel takes a pair of coach bolts at each lap joint.
+      float h=fract(uv.y*3.)-.5;
+      float fold=cos(12.56637*h);
+      float visible=1.-smoothstep(.028,.112,px.y);
+      slope=(.4*sin(12.56637*h)-.32*sin(6.28318*h))*visible;
+      float lip=1.-smoothstep(.006,.019+px.y,(.5-abs(h))/3.);
+      float shadow=1.-visible*(.051*fold+.28*lip+.05);
+      surface=design< -2.5 ? vec3(.69,.69,.664) : vec3(.264,.274,.283);
+      surface*=shadow*(.86+.26*scuff.b);
+      boltY=h/3.;
+    } else if(printed>.5) {
+      // Vinyl is tensioned at the perimeter. Folds radiate out from
+      // the lower tethers, with a narrow dark overlap at a splice.
+      float edge=min(uv.y,1.-uv.y);
+      float tuck=abs(fract(tc.x*1.43+.19*sheet)-.5);
+      float crease=tuck-.73*edge+.061*(scuff.g-.5);
+      float slack=(1.-smoothstep(.02,.21,edge))*(1.-smoothstep(.01,.10,px.x));
+      slope=slack*crease*4.2*exp(-33.*abs(crease));
+      decal.y+=.022*slope;
+      surface=textureGrad(map,decal+vec2(0.,design/6.),dx,dy).rgb;
+      surface*=.93+.12*scuff.b-.3*slack*(1.-smoothstep(.0,.022,edge));
+    } else {
+      surface=vec3(.97,.97,.95)*(.16+.19*scuff.b+.057*sheet);
+    }
+    float swipe=abs(tc.y-.43+.13*vn(tc*vec2(.37,2.2)));
+    float scar=smoothstep(.58,.89,scuff.g+.12*dirt)*(1.-smoothstep(.03,.22,swipe));
+    surface*=1.-.47*scar;
+    surface*=(.81+.3*dirt)*(.57+.43*smoothstep(.01,.43,uv.y+dirt*.11));
+    surface*=1.-(.41-.22*printed)*seam*min(1.,.025/px.x);
+    float bolt=length(vec2(joint-.072,boltY));
+    float lug=(1.-smoothstep(.009,.021+px.y,bolt))*min(1.,.029/max(px.x,px.y));
+    diffuseColor.rgb*=mix(surface,vec3(.046),lug);`)
+    .replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
+      // Finish the fold in world up, so the sun and the grazing sky
+      // travel over the pressed ribs as the camera tracks the car.
+      normal=normalize(normal-viewMatrix[1].xyz*slope);`);
 }
 
 export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, bankMaterial, audience, venues, hyper, merge, flagSpots }) {
@@ -573,11 +609,41 @@ function exhibitionBoards(ctx,seed) {
     label("MSC",x+116,66,"bold 78px Georgia, serif",paper,141);
     label("CRUISES",x+288,67,"44px Georgia, serif",paper,181);
   }
-  const blend=ctx.createLinearGradient(0,0,1024,0);
-  for(const [at,ink] of [[0,"#249de1"],[0.24,"#038ec1"],[0.61,"#00a570"],[0.84,"#029a72"],[1,"#249de1"]])
-    blend.addColorStop(at,ink);
-  field(1,blend);
-  for(const x of [254,770])label("aramco",x,57,"600 114px Arial",paper,446);
+  // Individual blue and green sheets join at the panel seam. Round
+  // counters and cut terminals stay readable even grazing the wall.
+  field(1,"#008dc7");
+  ctx.fillStyle="#00955e";
+  ctx.fillRect(512,0,512,128);
+  for(const x of [35,547]) {
+    ctx.save();
+    ctx.translate(x,64);
+    ctx.scale(.946,1.);
+    ctx.lineWidth=17;
+    ctx.lineCap="butt";
+    ctx.lineJoin="round";
+    ctx.strokeStyle=paper;
+    ctx.beginPath();
+    for(const start of [0,131]) {
+      ctx.moveTo(start+64,34);
+      ctx.lineTo(start+34,34);
+      ctx.bezierCurveTo(start-1,34,start+2,-34,start+37,-34);
+      ctx.bezierCurveTo(start+55,-34,start+64,-21,start+64,-4);
+      ctx.lineTo(start+64,42);
+    }
+    ctx.moveTo(94,42);ctx.lineTo(94,-6);
+    ctx.bezierCurveTo(94,-23,104,-34,126,-34);
+    ctx.moveTo(225,42);ctx.lineTo(225,-11);
+    ctx.bezierCurveTo(225,-42,271,-42,271,-11);
+    ctx.lineTo(271,42);ctx.moveTo(271,-11);
+    ctx.bezierCurveTo(271,-42,317,-42,317,-11);
+    ctx.lineTo(317,42);
+    ctx.moveTo(388,-32);
+    ctx.bezierCurveTo(326,-49,326,49,388,32);
+    ctx.moveTo(461,0);
+    ctx.ellipse(431,0,30,34,0,0,Math.PI*2);
+    ctx.stroke();
+    ctx.restore();
+  }
   field(2,seed&1 ? "#bd0821" : "#d41427");
   label("Emirates",284,69,"bold 116px Georgia",paper,436);
   label("FLY BETTER",740,67,"bold 74px Arial",paper,432);
@@ -589,8 +655,14 @@ function exhibitionBoards(ctx,seed) {
   }
   field(4,"#ffce00");
   for(const x of [47,559]) {
-    label("PIRELLI",x+205,68,"italic 1000 87px Arial, sans-serif","#cf1422",407);
-    ctx.fillRect(x+65,17,301,11);
+    label("P",x+34,70,"900 114px Arial, sans-serif","#c80819",74);
+    ctx.fillRect(x+8,25,397,13);
+    ctx.fillRect(x+381,33,24,12);
+    ctx.save();
+    ctx.translate(x+250,78);
+    ctx.scale(1.6,1.);
+    label("IRELLI",0,0,"900 78px Arial, sans-serif","#c80819",193);
+    ctx.restore();
   }
   field(5,"#581233");
   label("QATAR",300,70,"bold 105px Georgia",paper,425);
@@ -653,6 +725,7 @@ export function signs(seed=0,exhibition=false) {
     ctx.restore();
   });
   const tex = new THREE.CanvasTexture(sheet);
+  tex.userData.bookings=boardPlan(seed);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.anisotropy = 8;

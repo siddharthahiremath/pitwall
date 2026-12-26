@@ -29,7 +29,7 @@ import { S, interpCars, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
-import { barrierPlan } from "./barriers.js";
+import { barrierPlan, boardSpan } from "./barriers.js";
 import { carDatum } from "./ride.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
@@ -233,14 +233,14 @@ function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask 
   g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
-function wallGeo(pts, h0, h1, uScale, closed = true) {   // vertical band along a polyline (closed: a loop), uv u = arc length
+function wallGeo(pts, h0, h1, uScale, closed = true, start=0) {   // vertical band along a polyline (closed: a loop), uv u = arc length
   const pos = [], uv = [], idx = [], n = pts.length, last = closed ? n : n - 1;
   let s = 0;
   for (let i = 0; i <= last; i++) {
     const p = pts[i % n];
     if (i) s += Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]);
     pos.push(p[0], h0, -p[1], p[0], h1, -p[1]);
-    uv.push(s * uScale, 0, s * uScale, 1);
+    uv.push(start+s*uScale, 0, start+s*uScale, 1);
     if (i < last) { const a = 2 * i; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
   }
   const g = new THREE.BufferGeometry();
@@ -534,7 +534,7 @@ function buildCircuit() {
     nightCircuit?.vergeArt(scene,T,strip,mergeGeos,gravelBeds,pitNear(T,19),banner,GLSL_NOISE,WX.roadWet);
     const board = std({ map: banner, roughness: 0.6, side: THREE.DoubleSide });
     if (PHOTO) board.onBeforeCompile = (sh) => {   // seen from behind the wall the sponsor text would read mirrored
-      if (nightCircuit) return nightCircuit.barrier(sh, GLSL_NOISE);
+      if (nightCircuit) return nightCircuit.barrier(sh, GLSL_NOISE, banner);
       sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", "vec4 sampledDiffuseColor = texture2D(map, gl_FrontFacing ? vMapUv : vec2(-vMapUv.x, vMapUv.y)); diffuseColor *= sampledDiffuseColor;");
     };
     const cap = std({ color: 0xc9ccd2, roughness: 0.5, metalness: 0.4 });
@@ -549,9 +549,14 @@ function buildCircuit() {
     // cables keep the fence silhouette legible beyond that distance.
     const cables = [];
     const posts = [];
-    v3.fenceRuns = walls.flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => [points,closed,i ? -1 : 1]));   // festive.js strings lights along the top
-    for (const [w, closed] of v3.fenceRuns) {
-      const b = new THREE.Mesh(wallGeo(w, 0, 1.05, 1 / 8.4, closed), board); b.castShadow = true; b.receiveShadow = true; scene.add(b);
+    v3.fenceRuns = walls.flatMap((w,i) => wallRuns(w, nearPit).map(([points,closed]) => {
+      const side=i ? -1 : 1;
+      const span=nightCircuit ? boardSpan(points,closed,side,w.indexOf(points[0])) : null;
+      return [points,closed,side,span];
+    }));
+    for (const [w, closed,,span] of v3.fenceRuns) {
+      const b = new THREE.Mesh(wallGeo(w,0,1.05,span?.scale ?? 1/8.4,closed,span?.offset),board);
+      b.castShadow = true; b.receiveShadow = true; scene.add(b);
       if (nightCircuit) continue;
       scene.add(new THREE.Mesh(wallGeo(w, 1.05, 1.15, 1, closed), cap));
       const f = new THREE.Mesh(wallGeo(w, 1.15, 4.2, 1 / 0.35, closed), fence);
