@@ -121,7 +121,9 @@ export function lighting(renderer, scene) {
   pmrem.dispose();
   sky.material.uniforms.probe.value = false;
   sky.frustumCulled = false;
-  sky.renderOrder = -1;
+  // The dome writes at the far plane. Skip its cloud march anywhere
+  // opaque geometry has already supplied depth.
+  sky.renderOrder = 3;
   const hemi = new THREE.HemisphereLight(0xc8d9ff, 0x8e8083, 0.44);
   const key = new THREE.DirectionalLight(0xeff4ff, 1.25);
   key.userData.dir = new THREE.Vector3(-0.36, 0.86, 0.35).normalize();

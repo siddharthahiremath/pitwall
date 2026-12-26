@@ -1,6 +1,6 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
 import { trapGLSL, trapPrints } from "./trap-prints.js";
-import { reliefGLSL } from "./relief.js";
+import { altitude, reliefGLSL } from "./relief.js";
 import { wetRoadSurface } from "./wet-road.js";
 import { surfaceMaps, weathering, materialNoise as GLSL_NOISE } from "./surfaces.js";
 import { POOL } from "./waves.js";
@@ -1303,7 +1303,13 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
       for (const x of xs) { for (const z of zs) {
         const dx = Math.max(Math.abs(x) - half, 0), dz = Math.max(Math.abs(z) - half, 0);
         if (Math.hypot(dx, dz) > r.fadeOut[1] || Math.hypot(Math.abs(x) + half, Math.abs(z) + half) < r.fadeIn[0]) continue;
-        _lo.set(cp.x + x - half - 0.5, -0.2, cp.z + z - half - 0.5); _hi.set(cp.x + x + half + 0.5, 11.5, cp.z + z + half + 0.5);
+        // Altitude varies by at most .030 along X and .063 along Z
+        // per metre. Bound the tile at its own grade in each wrap.
+        // Include uncut stalks reaching 1.55 times the base height.
+        const tx=cp.x+x, tz=cp.z+z, pad=half+.5;
+        const y=altitude(tx,tz), rise=.094*pad;
+        _lo.set(tx-pad,y-rise-.15,tz-pad);
+        _hi.set(tx+pad,y+rise+.34*r.h*height*1.56+.1,tz+pad);
         if (_fr.intersectsBox(_box.set(_lo, _hi)) && !paved?.(_lo,_hi)) { vis = true; break; }
       } if (vis) break; }
       m.visible = vis; if (vis) shown += m.geometry.instanceCount;

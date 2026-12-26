@@ -417,6 +417,9 @@ function buildCircuit() {
   v3.groundMat = broadcast.markTrack(grassMat,true);
   const ground = new THREE.Mesh(meadow(span), grassMat);
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
+  // Cars and road cover most of this mesh on a long lens. Pass
+  // their depth tests first to avoid shading the hidden meadow.
+  ground.renderOrder=2;
   scene.add(ground);
 
   // Asphalt and tyre deposits share the track’s distance coordinates.
