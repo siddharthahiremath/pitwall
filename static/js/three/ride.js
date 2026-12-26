@@ -15,6 +15,28 @@ export function supportBody(body) {
   body.position.y=Math.max(body.position.y,margin-Math.min(front,floor));
 }
 
+// Lean the wheel and its non-spinning hardware around the spindle
+// centre, then apply the existing steering angle at the lower joint.
+// Angles are visual setup estimates, independent of the tyre simulation.
+export function alignAxle(w,axis) {
+  const {steer,spin,hub,at}=w;
+  if(!w.alignment) {
+    const lean=-Math.sign(at.z)*(w.front ? 2.85 : 1.55)*Math.PI/180;
+    hub.rotation.x=lean;
+    const offset=v=>v.clone().applyQuaternion(hub.quaternion).negate().add(v);
+    const mount=offset(at);
+    hub.position.copy(mount);
+    w.alignment={origin:steer.position.clone(),centre:offset(spin.position),height:mount.y};
+  }
+  const {origin,centre,height}=w.alignment;
+  hub.position.y=height+w.lift;
+  if(w.front)steer.quaternion.setFromAxisAngle(axis,w.angle);
+  else steer.quaternion.identity();
+  steer.position.copy(centre).applyQuaternion(steer.quaternion).add(origin);
+  steer.position.y+=w.lift;
+  steer.quaternion.multiply(hub.quaternion);
+}
+
 // Viewer-only reconstruction. Nothing is written to the snapshots. Distances
 // are metres in NOVA's coordinates (+x forward, +z right), speed is m/s.
 const clamp = (x,lo,hi)=>Math.max(lo,Math.min(hi,x));

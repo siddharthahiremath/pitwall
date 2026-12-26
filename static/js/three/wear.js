@@ -432,6 +432,7 @@ export function updateWear(m,c,dt=0,shutter=0.004) {
   m.tread.value = c.tyre === "wet" ? 1 : c.tyre === "inter" ? 0.58 : 0;
 }
 
+const inversePivot=new THREE.Quaternion(), wheelUp=new THREE.Vector3();
 // The operator can change lenses after the suspension pass. Resample
 // rotation only, without advancing the suspension or tyre wear twice.
 export function exposeWheels(m,speed,shutter) {
@@ -444,7 +445,10 @@ export function exposeWheels(m,speed,shutter) {
       const w=m.wheels[i];
       // Up in wheel-local space. Using world Y here would flatten the
       // tread at sea level on every hill and break under pit jacks.
-      m.wheelState.value[i].set(-Math.sin(w.phase),Math.cos(w.phase),Math.abs(w.rate)*shutter,w.film);
+      wheelUp.set(0,1,0).applyQuaternion(inversePivot.copy(w.steer.quaternion).invert())
+        .applyQuaternion(inversePivot.copy(w.spin.quaternion).invert());
+      m.crossSlope.value.setComponent(i,wheelUp.z);
+      m.wheelState.value[i].set(wheelUp.x,wheelUp.y,Math.abs(w.rate)*shutter,w.film);
       m.contact.value[i].set(w.load,w.lift-w.height,w.slip,w.grass ? 1 : 0);
     }
   }
@@ -564,11 +568,12 @@ export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
     name:"Race rubber",color:0x333336,roughness:0.62,envMapIntensity:0.95,
   });
+  m.crossSlope={value:new THREE.Vector4()};
   m.wheelState={value:Array.from({length:4},()=>new THREE.Vector4())};
   m.contact={value:Array.from({length:4},()=>new THREE.Vector4())};
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{
-      wetRoad:wet, stint:m.stint, treadDepth:m.tread, wheelState:m.wheelState, contact:m.contact,
+      wetRoad:wet, stint:m.stint, treadDepth:m.tread, wheelState:m.wheelState, contact:m.contact, crossSlope:m.crossSlope,
       ink:{value:tyrePrint(!!m.exhibition)}, transfer:{value:transferMap()},
       compound:{value:m.mats.stripe.color}, wheelLoad:m.load,
       compoundRings:{value:m.exhibition ? 0 : 0.42},
@@ -576,7 +581,7 @@ export function tyreMaterial(m, wet) {
     shader.vertexShader = `
       attribute vec2 axle;
       uniform vec3 wheelLoad;
-      uniform vec4 wheelState[4], contact[4];
+      uniform vec4 wheelState[4], contact[4], crossSlope;
       varying vec3 tyrePos;
       varying vec4 beltMotion;
       varying vec3 treadProfile;
@@ -586,7 +591,7 @@ export function tyreMaterial(m, wet) {
         int wheel=(axle.x<0.0 ? 2 : 0)+(axle.y>0.0 ? 1 : 0);
         vec4 state=wheelState[wheel], patchState=contact[wheel];
         beltMotion=vec4(state.zw,abs(patchState.z),patchState.w);
-        vec3 localUp=vec3(state.xy,0.0);
+        vec3 localUp=vec3(state.xy,crossSlope[wheel]);
         float y=dot(localUp,transformed)+0.36;
         float belt=smoothstep(0.245,0.315,length(position.xy));
         float squash=(1.0-smoothstep(0.008,0.145,y))*belt;

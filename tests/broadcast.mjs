@@ -27,7 +27,7 @@ import { audience, spectatorMesh } from "./audience.js";
 import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
-import { applyRide, carDatum, supportBody } from "./ride.js";
+import { alignAxle, applyRide, carDatum, supportBody } from "./ride.js";
 import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
@@ -1204,15 +1204,52 @@ assert.equal(locked.sweep.value,0);
 assert.equal(locked.tyreMotion.value,0);
 assert.equal(locked.airSpeed.value,1);
 {
-  const wheels=[0,105,90,110].map(rate=>({rate,phase:0.16,film:0,load:1,lift:0,height:0,slip:0}));
+  const wheels=[0,105,90,110].map((rate,i)=>{
+    const front=i<2, side=i%2 ? 1 : -1;
+    const at=new Vector3(front ? 1.55 : -2.05,.36,side*(front ? .8 : .78));
+    const steer=new Object3D(),spin=new Object3D(),hub=new Object3D();
+    if(front)steer.position.set(at.x,.19,.675*side);
+    spin.position.copy(at).sub(steer.position);
+    return {front,steer,spin,hub,at,rate,phase:0.16,film:0,load:1,lift:0,height:0,slip:0};
+  });
   const subject={...rig,wheels,angularSpeed:76.25,contact:{value:wheels.map(()=>new Vector4())},
-    wheelState:{value:wheels.map(()=>new Vector4())}};
+    crossSlope:{value:new Vector4()},wheelState:{value:wheels.map(()=>new Vector4())}};
   updateWear(subject,{v:40,age:5,surf:"gravel"},0.05,0.005);
   const wear=subject.stint.value.clone();
   exposeWheels(subject,40,0.001);
   assert.deepEqual(subject.stint.value,wear,"opening a new shutter cannot advance the stint twice");
   for(const [i,w] of wheels.entries())assert.equal(subject.wheelState.value[i].z,w.rate*0.001);
   assert.ok(Math.abs(subject.sweep.value-76.25*0.001/(2*Math.PI))<1e-8);
+  const up=new Vector3(0,1,0);
+  for(const turn of [0,-.39,.21,.34,0]) {
+    for(const w of wheels) {
+      const {steer,hub,spin,front,at}=w;
+      const axis=new Vector3(0,.33,-.015*Math.sign(at.z)).normalize();
+      w.angle=front ? turn : 0;
+      w.lift=turn*.04;
+      w.phase+=.45;
+      spin.rotation.z=-w.phase;
+      const origin=front ? new Vector3(1.55,.19,.675*Math.sign(at.z)) : new Vector3();
+      const ref=at.clone().sub(origin).applyAxisAngle(axis,w.angle).add(origin);
+      ref.y+=w.lift;
+      alignAxle(w,axis);
+      const actual=spin.position.clone().applyQuaternion(steer.quaternion).add(steer.position);
+      assert.ok(actual.distanceTo(ref)<1e-10,"alignment cannot shift the wheel centre");
+      const carrier=at.clone().applyQuaternion(hub.quaternion).add(hub.position);
+      assert.ok(carrier.distanceTo(at.clone().addScaledVector(up,w.lift))<1e-10);
+      if(!turn) {
+        const top=up.clone().applyQuaternion(steer.quaternion);
+        assert.ok(top.z*at.z<0 && top.y>.998,"the top of each tyre leans inboard");
+      }
+    }
+    exposeWheels(subject,40,.001);
+    wheels.forEach((w,i)=>{
+      const {x,y}=subject.wheelState.value[i];
+      const road=new Vector3(x,y,subject.crossSlope.value.getComponent(i));
+      road.applyQuaternion(w.spin.quaternion).applyQuaternion(w.steer.quaternion);
+      assert.ok(road.distanceTo(up)<1e-10,"the loaded contact stays level as the wheel turns");
+    });
+  }
 }
 updateWear(rig,{age:0,laps:20,wear:0,v:0,dmg:0.4});
 assert.ok(rig.stint.value.x>0.5 && rig.stint.value.x<used);

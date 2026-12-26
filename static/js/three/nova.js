@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { applyRide } from "./ride.js";
+import { applyRide, alignAxle } from "./ride.js";
 import { liveryGLSL } from "./livery.js";
 import { rigidParts, fittingMaterial } from "./rig-batches.js";
 
@@ -478,10 +478,13 @@ const Z = new THREE.Vector3(0, 0, 1);
 export function poseNova(m, c, dt, sampleWheel, clock) {
   applyRide(m,c,dt,sampleWheel,clock);
   for (const w of m.wheels) {
-    w.hub.position.y = w.lift;
-    w.steer.position.y = w.restY + w.lift;
     w.spin.rotation.z = -w.phase;
-    if (w.front) w.steer.quaternion.setFromAxisAngle(m.kp[w.k], w.angle);
+    if(m.casing)alignAxle(w,m.kp[w.k]);
+    else {
+      w.hub.position.y = w.lift;
+      w.steer.position.y = w.restY + w.lift;
+      if (w.front) w.steer.quaternion.setFromAxisAngle(m.kp[w.k], w.angle);
+    }
   }
   m.sw.quaternion.setFromAxisAngle(SW_AX, 2 * m.steerS);
   // DRS: the flap swings open about its pivot in ~0.2 s
