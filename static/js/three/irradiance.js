@@ -98,7 +98,7 @@ export const diffuseFieldGLSL=reliefGLSL+`
     specular*=1.0-0.38*mask;
     // Wide Lambertian return from the ground, incident predominantly
     // from below. Keep little of it on an upward-facing horizontal road.
-    vec3 terrain=mix(vec3(0.095,0.087,0.082),vec3(0.098,0.135,0.046),field.a);
+    vec3 terrain=mix(vec3(0.157,0.15,0.142),vec3(0.132,0.192,0.053),field.a);
     float projected=0.5-0.5*n.y;
     diffuse+=albedo*terrain*groundFlux*projected*weight*(1.0-0.62*mask);
   }`;

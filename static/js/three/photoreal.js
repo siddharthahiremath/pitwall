@@ -485,13 +485,13 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // the blades, across the mowing passes and into the distant field.
     float roots=vn(wp*0.23);
     float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(0.27,0.81,sod+0.038*tk.z+0.32*(drySeason-0.5));
-    g*=mix(vec3(0.58,0.85,0.49),vec3(1.78,0.87,0.48),dry);
-    g*=0.69+0.24*roots+0.068*tk.x;
+    float dry=smoothstep(0.36,0.84,sod+0.12*(1.-tk.z)+0.54*(drySeason-0.5));
+    g*=mix(vec3(0.71,1.17,0.31),vec3(1.95,1.03,0.48),dry);
+    g*=0.65+0.44*roots+0.095*tk.x;
     // Apply bleaching to the sampled albedo and the blade colour, so
     // straw and sandy track margins agree on either side of a LOD cut.
     vec3 straw=mix(vec3(1.05,1.00,0.58),vec3(1.48,0.96,0.48),dry);
-    float dust=(0.04+0.30*smoothstep(0.44,0.87,drySeason)+0.18*dry)*(0.73+0.27*tk.z);
+    float dust=(0.016+0.19*smoothstep(0.49,0.87,drySeason)+0.13*dry)*(0.73+0.27*tk.z);
     g=mix(g,straw*dot(g,vec3(0.21,0.72,0.07)),dust);
     return mix(g,vec3(1.22,0.63,0.81)*g,tk.y);
   #else
@@ -718,8 +718,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float shale=vn(wp*1.61+warp)-0.5;
       float wornStone=(mixGrade-0.5)+0.73*binder+0.58*(broken.b-0.5);
       float iron=veins+0.71*(patina-other)+0.56*(local.r-0.5)+0.68*shale;
-      vec3 mineralColour=vec3(0.103,-0.009,-0.109)*wornStone
-        +vec3(0.072,-0.033,0.059)*iron+vec3(0.082,0.023,-0.076)*ridge.b;
+      vec3 mineralColour=vec3(0.077,-0.007,-0.089)*wornStone
+        +vec3(0.054,-0.025,0.044)*iron+vec3(0.043,0.016,-0.048)*ridge.b;
       g *= 1.0+mineralColour*(1.0-0.58*uWetA);
       g *= 1.0 + vec3(0.27,0.25,0.21)*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
@@ -727,7 +727,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
       float wander=vn(vec2(sTr*0.14,2.5))-0.5;
       float lf = (lat + 7.5 + 0.075*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
-      g *= 1.0 + (lh - 0.5) * 0.14;
+      g *= 1.0 + (lh - 0.5) * 0.19;
       float jd = min(fract(lf), 1.0 - fract(lf)) * 3.75;                                          // metres to the nearest lengthways joint
       float seamWear = mix(0.32, 1.0, vn(vec2(sTr * 0.16, ln * 4.3)));
       float jointWidth=max(0.050,1.18*fwidth(lat));
@@ -758,7 +758,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       edgeZ = smoothstep(4.8, 7.2, abs(lat));                                                     // dust blown to the edges
       ${paving ? `
       float renewed=clamp(1.0-age+0.15*binder,0.0,1.0);
-      g*=mix(0.59,1.37,age)*mix(vec3(1.014,0.978,0.98),vec3(1.104,1.016,0.896),age);
+      g*=mix(0.56,1.52,age)*mix(vec3(.955,.987,1.025),vec3(1.045,1.016,.971),age);
       g*=1.0-0.042*renewed*polish;
       ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));
@@ -878,15 +878,19 @@ export function gravelMaterial(outer = 0, wet, seed=0) {
         float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
         // Quartz, sandstone and basalt have different reflected
         // colours. Keep the rock blend consistent across the circuit.
-        vec3 dryStone=mix(vec3(.89,.62,.37),vec3(.57,.58,.56),quartz*quartz);
+        // The underlying scan is already sand coloured. Neutralise its
+        // red cast on siliceous, light grey beds without losing flecks.
+        float silica=smoothstep(.08,.38,quartz);
+        vec3 dryStone=mix(vec3(.91,.657,.457),vec3(.723,.816,1.01),silica);
+        dryStone*=mix(1.,.72,smoothstep(.47,.96,quartz));
         g*=dryStone*mix(1.,.47,soaked);
         float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
         float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
         float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
         float stones=vn(wp*19.0+vec2(rake,0.0))-0.5;
-        g *= (0.92+0.109*ridge-0.12*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
-        g *= 1.0+stones*0.73*(1.0-smoothstep(0.021,0.112,soilFoot));
-        g *= 0.71+0.37*patches;
+        g *= (0.935+0.077*ridge-0.106*tracks-0.32*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+        g *= 1.0+stones*1.03*(1.0-smoothstep(0.034,0.128,soilFoot));
+        g *= 0.645+0.465*patches;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
       bumpFar: 0.55,
