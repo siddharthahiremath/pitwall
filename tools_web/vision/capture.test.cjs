@@ -18,6 +18,13 @@ const shot={
   target:[10,30],eye:[0,1.2,20],look:[0,0,0,1],fov:30,canvas:[960,540],scene:[960,540],
 };
 
+test("captures after warmup must use the same temporal sample",()=>{
+  const first={...shot,samples:21};
+  checkFrame(first,first);
+  checkFrame(first,shot); // Legacy runs recorded poses only.
+  assert.throws(()=>checkFrame({...first,samples:23},first),/temporal sample/);
+});
+
 test("the TV comparison allows different optics only at the same surveyed site",()=>{
   const tele={...shot,site:shot.eye,eye:[0,12,41],fov:6};
   assert.throws(()=>checkFrame(tele,shot));

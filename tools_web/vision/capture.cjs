@@ -68,6 +68,7 @@ function cameraControl(current,previous) {
 function checkFrame(a,b,lenses=false) {
   for(const key of ["index","shot","choice","driver","cars","time","canvas","scene","mode","locked"])
     assert.deepEqual(a[key],b[key],"Director frame "+a.index+" differs in "+key);
+  if(b.samples!=null)assert.equal(a.samples,b.samples,"Different temporal sample at "+a.index);
   // The production Director may choose another head at the same
   // surveyed TV site. Require the original base, driver and timing.
   const changing=lenses && a.shot==="tv";
@@ -132,6 +133,11 @@ async function setClock({fps,seed,epoch}) {
     state=(Math.imul(state,1664525)+1013904223)>>>0;
     return state/4294967296;
   };
+  // Asset warmup finishes on an arbitrary refresh. Rewind only the
+  // temporal sample sequence and discard that unrelated colour history.
+  // The first archived tick now always has the first subpixel offset.
+  v3.temporal.frame=0;
+  v3.temporal.uniforms.valid.value=false;
   const frames=window.archive;
   const first=frames[0].t;
   window.advance=(start,end,save=true)=>{
@@ -150,7 +156,7 @@ async function setClock({fps,seed,epoch}) {
     const {camera,renderer}=v3.gfx, subject=v3.frameCar, rt=v3.racePass.target;
     const canvas=renderer.domElement;
     if(!subject || renderer.getContext().isContextLost())throw Error("No subject or lost WebGL context");
-    return {index:end,mode:v3.cam,locked:S.locked??null,choice:v3.director.shot,shot:v3.audioShot,
+    return {index:end,samples:v3.temporal.frame,mode:v3.cam,locked:S.locked??null,choice:v3.director.shot,shot:v3.audioShot,
       driver:subject.id,cars:v3.cars.size,time,speed:subject.v,target:[subject.x,subject.y],
       eye:camera.position.toArray(),site:v3.tvSite?.toArray(),look:camera.quaternion.toArray(),fov:camera.fov,
       canvas:[canvas.width,canvas.height],scene:[rt.width,rt.height],
@@ -246,6 +252,7 @@ async function record(browser,cfg,file) {
       }
       const {png,...frame}=await page.evaluate(([first,last])=>window.advance(first,last),[start,i]);
       assert.deepEqual(errors.slice(0,2),[]);
+      assert.equal(frame.samples,i+1,"Expected one temporal sample for each Director tick");
       assert.deepEqual(frame.canvas,[width,height]);
       assert.deepEqual(frame.scene,frame.canvas);
       assert.equal(frame.cars,frames[0].c.length);
@@ -274,4 +281,4 @@ async function main() {
   finally {await browser.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={checkFrame,options,cameraControl,schedule};
+module.exports={checkFrame,options,cameraControl,schedule,record};
