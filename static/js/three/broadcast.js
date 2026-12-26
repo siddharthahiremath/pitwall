@@ -250,6 +250,15 @@ function buildMasts(scene, track, offset, clearOf) {
   return { positions, bulbs, glow };
 }
 
+// Archive frames include ERS power but no discrete warning switch.
+// Use high-speed harvesting under power as the dry derating cue. Run
+// both flash and wet-road reflection on the presentation clock.
+export function rearWarning(car,wet,clock,phase=0) {
+  const derating=car.ers< -25 && car.v>42 && car.thr>.72 && !(car.brk>.05);
+  if((wet<=.1 && !derating) || car.st==="boxed")return false;
+  return Math.cos(2*Math.PI*(clock*2+phase))>0;
+}
+
 // Integrate the narrow reflected lamp over a wider footprint along the
 // line of sight. Rough aggregate breaks the streak into separate glints.
 function wetLights(reflection) {
@@ -353,7 +362,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
       const nearby=field.filter(o=>o.d<85**2);
 
       lamps.forEach((lamp,i) => {
-        if (!nearby[i]) { lamp.w = 0; return; }
+        if (!nearby[i]?.c.warning) { lamp.w = 0; return; }
         const { c, d } = nearby[i], dx = Math.cos(c.h), dz = -Math.sin(c.h);
         head.set(c.x-2.85*dx,(c.altitude||0)+0.35,-c.y-2.85*dz);
         const facing = ((head.x-camera.position.x)*dx + (head.z-camera.position.z)*dz) / Math.max(0.1, head.distanceTo(camera.position));

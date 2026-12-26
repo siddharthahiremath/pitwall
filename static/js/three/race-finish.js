@@ -687,6 +687,32 @@ const unlitPanels = {
   bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
 };
 
+// The central lamp has three rows behind a dark red lens. The two
+// strips on the rear wing share its supply. Integrate the LED pattern
+// into a single source once individual emitters become subpixel.
+function warningLenses(material) {
+  material.color.setHex(0x490b12);
+  material.emissive.setHex(0xff1309);
+  material.roughness=.235;
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader="varying vec3 lensPoint;\n"+shader.vertexShader.replace(
+      "#include <begin_vertex>","#include <begin_vertex>\n lensPoint=position;");
+    shader.fragmentShader="varying vec3 lensPoint;\n"+shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",`#include <emissivemap_fragment>
+        bool strip=abs(lensPoint.z)>.25;
+        vec2 grid=strip ? vec2(0.,(lensPoint.y-.78)*51.5)
+                        : vec2(lensPoint.z,lensPoint.y-.334)*62.5;
+        float pixel=max(.001,length(fwidth(grid))*.5);
+        float core=length(fract(grid+.5)-.5);
+        float led=1.-smoothstep(.32-pixel,.32+pixel,core);
+        led=mix(led,strip ? .64 : .322,smoothstep(.23,.51,pixel));
+        float rear=smoothstep(.02,.75,dot(normalize(vNormal),normalize(vViewPosition)));
+        diffuseColor.rgb*=.45+.61*led;
+        totalEmissiveRadiance*=(.06+.94*led)*(.23+.77*rear);
+      `);
+  };
+}
+
 export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1) {
   const mats = m.mats;
   const design=bodyDesign(car);
@@ -698,6 +724,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
   if(lights) {
+    warningLenses(mats.rain);
     m.fittings=fitAero(m,design,hyper.receiveShadows,fairingMaterial(car.exhibition,printScale));
     hyper.receiveShadows(m.pod);
   }

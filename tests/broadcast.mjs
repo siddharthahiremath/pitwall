@@ -16,7 +16,7 @@ import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut, noseCrown } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
-import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
+import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
@@ -687,6 +687,20 @@ for (const pitch of [-0.006,0,0.003]) for(const roll of [-0.012,0,0.012]) {
   for(const z of [-0.98,0.98]) for(const [x,y] of [[2.84,0.026],[2.12,0.026],[-2.78,0.036]]) {
     const corner=body.localToWorld(new Vector3(x,y,z));
     assert.ok(corner.y+carDatum>0.0269,"braking and roll preserve endplate clearance");
+  }
+}
+{
+  const full=Object.freeze({v:76,thr:1,brk:0,ers:126,st:"track"});
+  const recover={...full,ers:-105};
+  const brake={...recover,thr:0,brk:.87};
+  assert.equal(rearWarning(brake,0,10),false,"braking alone is not a dry warning");
+  assert.equal(rearWarning(full,0,10),false);
+  assert.equal(rearWarning(recover,0,10),true);
+  assert.equal(rearWarning({...recover,v:30},0,10),false);
+  assert.equal(rearWarning({...full,st:"boxed"},.46,10),false);
+  for(const t of [10,10.5,10.25,10]) {
+    assert.equal(rearWarning(full,.46,t),t!==10.25);
+    assert.equal(rearWarning(recover,0,t,.5),t===10.25);
   }
 }
 const poses = motion();

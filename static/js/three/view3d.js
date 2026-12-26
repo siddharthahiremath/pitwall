@@ -2104,8 +2104,12 @@ function syncCars(cars, dt, clock) {
     c.transmission=m.transmission;
     if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2,m.nearAero);
     if (m.lodMeshes) finish?.suspension(m, c, dt, exposure);
-    if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
-    if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 13 : (c.brk || 0) > 0.1 ? 9 : m.mats ? 0.5 : 0;
+    // c is this frame's local modelPose copy. Share the lamp state
+    // with the wet-road pass without modifying the telemetry buffer.
+    if (broadcast) c.warning=broadcast.rearWarning(c,WX.wet,clock,m.stint?.value.w);
+    if (m.rainHalo) m.rainHalo.visible=WX.cover.value>.02 && (!broadcast || (WX.wet>.1 && c.warning));
+    if (m.brake) m.brake.material.emissiveIntensity = broadcast ? (c.warning ? 8 : 0)
+      : (c.brk || 0) > 0.1 ? 9 : m.mats ? 0.5 : 0;
     if (m.discMat) {   // brake discs heat up under hard braking at speed and cool on the straights
       m.heat = Math.max(0, Math.min(1, (m.heat || 0) + ((c.brk || 0) * Math.min(1, v / 60) * 1.6 - (m.heat || 0) * 0.45) * dt));
       // A rotor only glows at the hot end of its temperature range.
