@@ -10,6 +10,7 @@ with static/ served locally, as described in README.md.
     v/bin/python tools_web/shape_nova_hoop.py static/assets static/assets
     v/bin/python tools_web/shape_nova_flap.py static/assets static/assets
     v/bin/python tools_web/shape_nova_outlets.py static/assets static/assets
+    v/bin/python tools_web/shape_nova_foils.py static/assets static/assets
     node tools_web/bake_nova_visibility.cjs
 
 What it does (the model's own guide, F1_NOVA_Technical_Guide_v1.md, sections 4, 8 and 12):

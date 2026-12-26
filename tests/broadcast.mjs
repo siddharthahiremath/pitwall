@@ -1515,18 +1515,21 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   assert.ok(loads.load.value.length()<0.0001);
 }
 {
-  // Adjacent airfoils can have nearly coincident vertices while remaining
-  // topologically distinct. Move the trailing element without welding them.
+  // The two elements share a station in plan. Their 24 mm slot already
+  // exists in the exported mesh. Preserve it as the two surfaces flex.
   const wing=new BufferGeometry();
   wing.setAttribute("position",new Float32BufferAttribute([2.77,0.09,0.73,2.51,0.11,0.73,2.58,0.09,0.8,
-    2.51,0.11,0.73,2.34,0.164,0.73,2.4,0.12,0.8],3));
+    2.51,0.134,0.73,2.34,0.164,0.73,2.4,0.12,0.8],3));
   wing.setAttribute("normal",new Float32BufferAttribute(Array(6).fill([0,1,0]).flat(),3));
   wing.setIndex([0,1,2,3,4,5]);
   const result=fitSurface(wing,"LIVW_F1_Carbon",bodyDesign({owner:"Test"}),0).next();
   assert.ok(result.done);
   const g=result.value;
   assert.ok(g.attributes.position.getY(3)>g.attributes.position.getY(1)+0.008);
-  assert.equal(wing.attributes.position.getY(1),wing.attributes.position.getY(3));
+  const neutral=bodyGeometry(wing,bodyDesign({owner:"Test"}));
+  assert.deepEqual(g.attributes.position.array,neutral.attributes.position.array,
+    "applying the print does not open a second slot");
+  assert.ok(Math.abs(wing.attributes.position.getY(3)-wing.attributes.position.getY(1)-.024)<1e-6);
   assert.ok(g.attributes.wingPrint.getX(1)*180>411,"front element samples its own print strip");
   assert.ok(g.attributes.wingPrint.getX(3)*180<411,"the next element overlaps it only in plan");
   assert.equal(wing.attributes.wingPrint,undefined,"stock geometry is unchanged");

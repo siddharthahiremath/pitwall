@@ -121,22 +121,27 @@ function displace(d,x,y,z,out) {
     const span=((1-center)*ramp(2.012,2.142,x)+center*ramp(1.825,2.472,x))*ramp(.49,.355,y);
     const arch=ramp(0.687,0.14,s);
     const roll=ramp(0.752,0.986,s);
-    // A broad middle chord sheds load quickly as it reaches the tyre
-    // wake. Curl the outboard tip up into the foot of the endplate.
-    const throat=ramp(0.483,0.747,s)*(1-roll);
+    // The outer blades end at 965 mm and the endplate starts at
+    // 969 mm. Keep the plate tall while reducing the incidence of
+    // the flaps in front of the tyre. Carry the leading edge around
+    // the turn into the foot of the endplate.
+    const inboard=s<.967;
+    const wing=ramp(2.014,2.119,x);
+    const flap=inboard ? wing*ramp(2.551,2.412,x) : 0;
+    const curl=1-(.7+d.rake)*flap;
+    const throat=ramp(.43,.924,s)*(1-roll*curl);
     const clearance=0.016+0.027*arch+0.014*roll;
-    const chord=ramp(0.058,0.314,s)*(1-0.392*roll);
-    const incidence=0.458+0.32*d.rake+0.142*arch-0.142*throat;
+    const chord=ramp(0.058,0.314,s)*(1-0.392*roll*curl);
+    const incidence=0.458+0.32*d.rake+0.069*arch-0.131*throat;
     const camber=(y-0.091)*(incidence-1)*chord;
     const up=span*(clearance+camber-0.006*throat);
-    // Let the flaps rise into a taller endplate while keeping the
-    // leading edge down by the track. Stretch around the middle of
-    // the foil stack so the slots and their fasteners follow it.
+    // Seat each outward return in the inner skin of the endplate.
+    const reach=inboard ? .006*ramp(.61,.956,s)*span : 0;
     const tipInset=(.003+.022*d.rake)*ramp(.24,.92,s)*span;
     const rise=ramp(.41,.97,s);
-    const fence=rise*rise*ramp(2.014,2.119,x);
-    const lip=.45*fence*(y+up-.151);
-    return out.set(y+d.rise*nose+up+lip,z*(1-narrow-tipInset)+cheek);
+    const fence=rise*rise*wing;
+    const lip=.45*fence*(y+up-.151)*curl-.005*flap*roll;
+    return out.set(y+d.rise*nose+up+lip,z*(1-narrow-tipInset+reach)+cheek);
   }
 
   // Roll the edge down to a thin floor between the tunnels. Keep the

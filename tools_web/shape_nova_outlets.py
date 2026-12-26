@@ -1,6 +1,6 @@
 """Fit the cooling louvres to NOVA's cowling and shorten the rear brake vanes.
 
-Run on the output of shape_nova_flap.py, before bake_nova_visibility.cjs.
+Run on the output of shape_nova_flap.py, before shape_nova_foils.py.
 Work in metres and preserve the existing material batches and bone pivots.
 """
 import argparse

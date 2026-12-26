@@ -11,10 +11,9 @@ const reflector=0xb6c5cc, caliper=0x55504a, brow=0xeeeeed;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
 const bodies=new WeakMap(), uprights=new Map();
 
-// NOVA's three lower wing elements share one material. Index connectivity
-// identifies each foil even where their *projections* overlap. Lifting the
-// complete islands opens real slots without thickening the carbon skins.
-const separated=new WeakMap();
+// Use connectivity to identify each element even where its projection
+// overlaps the next. The physical slots are lofted in the exported mesh.
+const printedFoils=new WeakMap();
 // The plan view of one foil overlaps the next. Unroll the chord of
 // each separate section into a strip of the exhibition sheet, following
 // its actual sweep near the endplate. Distances are in NOVA metres.
@@ -70,8 +69,8 @@ export function wingRoots(source) {
   return g;
 }
 
-function openSlots(source,upper) {
-  if(separated.has(source))return separated.get(source);
+function printFoils(source,upper) {
+  if(printedFoils.has(source))return printedFoils.get(source);
   const p=source.attributes.position,index=source.index;
   if(!index)return source;
   const root=Int32Array.from({length:p.count},(_,i)=>i);
@@ -89,26 +88,16 @@ function openSlots(source,upper) {
     const id=find(i);
     edge[id]=Math.max(edge[id],p.getX(i));
   }
-  const raised=p.clone(), stations=new Float32Array(p.count);
+  const stations=new Float32Array(p.count);
   for(let i=0;i<p.count;i++) {
     const lead=edge[find(i)];
     const width=Math.abs(p.getZ(i));
     stations[i]=wingChord(upper,lead,p.getX(i),width);
-    if(lead<2.1 || lead>2.63)continue;
-    // The outboard flap has less incidence. Allow for the change of
-    // section so its slot stays open near the endplate too.
-    const wash=THREE.MathUtils.smoothstep(width,0.48,0.73)
-      *(1-THREE.MathUtils.smoothstep(width,0.816,0.97));
-    const gap=upper ? 0.042+0.007*wash : lead<2.42 ? 0.033+0.009*wash : 0.018+0.006*wash;
-    // The inboard 280 mm belongs to the nose mesh. Match its height
-    // and tangent where each removable flap meets the painted root.
-    const span=THREE.MathUtils.smoothstep(width,0.28,0.605);
-    raised.setY(i,p.getY(i)+gap*span);
   }
   const result=new THREE.BufferGeometry().setIndex(index);
   result.setAttribute("wingPrint",new THREE.BufferAttribute(stations,1));
-  for(const [key,a] of Object.entries(source.attributes))result.setAttribute(key,key==="position"?raised:a);
-  separated.set(source,result);
+  for(const [key,a] of Object.entries(source.attributes))result.setAttribute(key,a);
+  printedFoils.set(source,result);
   return result;
 }
 
@@ -140,7 +129,7 @@ export function* fitSurface(geo,name,design,lod) {
   if(name==="HLM_Livery" && lod===0)return helmetVents(geo);
   if(lod===2)return bodyGeometry(geo,design);
   const foil=name==="LIVW_F1_Carbon" || name==="LIVW_F1_Accent";
-  const source=foil ? openSlots(geo,name==="LIVW_F1_Accent") : geo;
+  const source=foil ? printFoils(geo,name==="LIVW_F1_Accent") : geo;
   return flexibleWing(yield* fitBody(source,design));
 }
 
