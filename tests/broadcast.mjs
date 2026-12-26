@@ -20,7 +20,7 @@ import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume,
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
-import { wheelBrow, cockpitRim, helmetVents, mirrorCap } from "./fairings.js";
+import { wheelBrow, cockpitRim, cowling, cockpitPad, mirrorVane, helmetVents, mirrorCap } from "./fairings.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
@@ -1240,6 +1240,22 @@ for(const side of [-1,1]) {
     if(z>0.04 && n.getY(i)>0.9 && p.getY(i)>0.554)covered++;
   }
   assert.ok(covered>4,"the upper fairing covers the inboard shoulder");
+  for(const part of [cowling,mirrorVane,cockpitPad]) {
+    const {position,normal,uv}=part(side).attributes;
+    let upper=0,inner=0;
+    for(let i=0;i<position.count;i++) {
+      assert.ok(position.getZ(i)*side>.18,"the driver's arms clear the return");
+      if(normal.getZ(i)*side<-.85)inner++;
+      if(normal.getY(i)<.86)continue;
+      upper++;
+      if(part===cockpitPad)continue;
+      const u=uv.getX(i)*768,v=uv.getY(i)*256;
+      assert.ok(u>512 && u<768,"the print stays clear of the brow and mirror");
+      assert.ok(part===mirrorVane ? v>156 && v<250 : v>0 && v<150);
+    }
+    if(part===cockpitPad)assert.ok(inner>38,"foam faces the driver");
+    else assert.ok(upper>32,"both printed faces are lit from above");
+  }
 }
 {
   const rim=cockpitRim();

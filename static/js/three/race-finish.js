@@ -800,7 +800,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
   if(lights) {
-    m.fittings=fitAero(m,design,hyper.receiveShadows,fairingMaterial(car.exhibition));
+    m.fittings=fitAero(m,design,hyper.receiveShadows,fairingMaterial(car.exhibition,printScale));
     hyper.receiveShadows(m.pod);
   }
   instruments(m);

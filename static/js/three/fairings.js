@@ -11,7 +11,7 @@ function loft(profiles,steps,point,reverse=false) {
     for(const profile of profiles) {
       const [x,y,z,u,v]=point(j/steps,profile);
       xyz.push(x,y,z);
-      uv.push(u/512,v/256);
+      uv.push(u/768,v/256);
     }
     if(!j)continue;
     for(let k=0;k<profiles.length-1;k++) {
@@ -30,7 +30,7 @@ function loft(profiles,steps,point,reverse=false) {
       for(let k=0;k<ring.length;k++) {
         const i=(end*profiles.length+k)*3;
         xyz.push(xyz[i],xyz[i+1],xyz[i+2]);
-        uv.push(80/512,17/256);
+        uv.push(80/768,17/256);
       }
       for(const [a,b,c] of faces) {
         if(reverse!==(end>0))indices.push(start+a,start+b,start+c);
@@ -149,16 +149,72 @@ export function cockpitRim() {
   });
 }
 
+// The cockpit edge rolls down into the sidepod. Wrap the inner edge
+// back inside the padded flange, keeping the driver's arms and shoulder
+// opening clear. Span runs from the headrest to the scuttle.
+export function cowling(side) {
+  const section=[
+    [-.024,.536,0],[-.025,.626,.01],[-.024,.661,.016],
+    [-.020,.67,.027],[-.012,.671,.043],[.002,.67,.086],[.021,.667,.146],
+    [.061,.661,.343],[.084,.657,.461],[.106,.648,.576],
+    [.123,.633,.659],[.138,.612,.741],[.155,.594,.819],
+    [.181,.582,.906],[.203,.567,.96],[.218,.535,1],
+  ];
+  return loft(section,27,(t,[lateral,h,k])=>{
+    const rear=1-THREE.MathUtils.smoothstep(t,0,.37);
+    const front=THREE.MathUtils.smoothstep(t,.63,1);
+    const root=.274-.024*rear-.048*front;
+    const x=-.195+.747*t-.158*k*front;
+    const y=h+.018*front-.018*k*rear+.016*rear*(1-k);
+    const z=root+lateral*(1-.18*front);
+    return [x,y,z*side,640+side*(k-.235)*152,12+132*(1-t)];
+  },side>0);
+}
+
+// Pad the inner return where the shoulder belts enter the tub. Keep
+// the upright foam edge inside the outer laminate all the way forward.
+export function cockpitPad(side) {
+  const rim=[[-.025,.476],[-.041,.542],[-.041,.636],
+    [-.039,.658],[-.034,.668],[-.029,.671],[-.024,.672],
+    [-.017,.664],[-.014,.63],[-.012,.548],[-.025,.476]];
+  return loft(rim,28,(t,[lateral,h])=>{
+    const rear=1-THREE.MathUtils.smoothstep(t,0,.37);
+    const front=THREE.MathUtils.smoothstep(t,.63,1);
+    const root=.274-.024*rear-.048*front;
+    const inset=.055*THREE.MathUtils.smoothstep(t,.815,.972);
+    return [-.195+.747*t,h+.018*front+.016*rear-inset,
+            (root+lateral*(1-.18*front))*side,0,0];
+  },side>0);
+}
+
+// Wide, thin inboard support below the mirror. Put the return under
+// the glass so it cannot intrude on the driver's reflected sightline.
+export function mirrorVane(side) {
+  const section=[
+    [.352,-.024,79],[.343,-.015,77],[.341,-.008,75],
+    [.348,-.003,73],[.371,0,68],[.429,.002,47],[.492,0,26],
+    [.518,-.006,17],[.518,-.011,16],[.498,-.015,19],
+    [.445,-.022,28],[.366,-.025,77],[.352,-.024,79],
+  ];
+  return loft(section,22,(t,[x,y,v])=>{
+    const h=.63+.062*THREE.MathUtils.smoothstep(t,0,.31)+.025*t;
+    const chord=.81-.30*t-.20*t*t;
+    return [.461+(x-.441)*chord,h+y*(.81+.19*t),(.218+.319*t)*side,
+            640+111*side*(2*t-1),157+1.08*v];
+  },side<0);
+}
+
 // One small atlas for the fittings shared by teammates. The unprinted
 // parts sample the white corner and keep their original vertex colours.
 const finishes=new Map();
-export function fairingMaterial(team) {
-  const key=team?.name ?? "stock";
+export function fairingMaterial(team,scale=1) {
+  const key=(team?.name ?? "stock")+":"+scale;
   if(finishes.has(key))return finishes.get(key);
   const sheet=document.createElement("canvas");
-  sheet.width=512; sheet.height=256;
+  sheet.width=768*scale; sheet.height=256*scale;
   const ctx=sheet.getContext("2d");
-  ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,512,256);
+  ctx.scale(scale,scale);
+  ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,768,256);
   ctx.fillStyle="#24242b"; ctx.fillRect(12,8,500,248);
   ctx.fillStyle=team?.body ?? "#282932"; ctx.fillRect(168,8,336,201);
   ctx.fillStyle="#121419"; ctx.fillRect(168,213,336,3);
@@ -169,7 +225,25 @@ export function fairingMaterial(team) {
     ctx.fillStyle=ink;
     ctx.fillText(label,x,y,width);
   };
+  ctx.fillStyle=team?.body ?? "#212329";
+  ctx.fillRect(512,0,256,256);
+  ctx.fillStyle="rgba(0,0,0,.55)";
+  ctx.fillRect(609,8,1,136);
+  ctx.fillRect(678,8,1,136);
   if(team?.name==="Ferrari") {
+    ctx.save();
+    ctx.translate(640,59);
+    ctx.scale(2.3,.75);
+    text("C",0,0,15,12,"#fffdf7");
+    text("CELSIUS",0,10,6,24,"#fffdf7");
+    ctx.restore();
+    ctx.save();
+    ctx.fillStyle="#fffaf8";
+    ctx.translate(640,209);
+    ctx.scale(1,1.42);
+    ctx.font="italic 900 24px Georgia";
+    ctx.fillText("Riva",0,0,70);
+    ctx.restore();
     for(const [radius,ink] of [[46,"#f9faff"],[41,"#0378bf"]]) {
       ctx.fillStyle=ink;
       ctx.beginPath(); ctx.arc(80,139,radius,0,Math.PI*2); ctx.fill();

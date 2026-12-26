@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { bodyGeometry, fitBody } from "./bodywork.js";
-import { cockpitRim, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
+import { cockpitRim, cowling, cockpitPad, mirrorVane, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
@@ -179,6 +179,9 @@ function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
   part(cockpitRim(),0xd6d5d4,0,0,0,true);
   for(const side of [-1,1]) {
+    part(cockpitPad(side),0x202024);
+    part(cowling(side),0xe2e1e1,0,0,0,true);
+    part(mirrorVane(side),0xdddcdb,0,0,0,true);
     part(mirrorCap(side,design.rake),0xe7e6e5,0,0,0,true);
     // Keep the fins at the sides of the glass. Both attach to the lower
     // lip, wrapping onto the nose of the housing below the top skin.
