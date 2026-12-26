@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 const test=require("node:test");
-const {checkFrame,options,cameraControl}=require("./capture.cjs");
+const {checkFrame,options,cameraControl,schedule}=require("./capture.cjs");
 
 test("render-only control imports both original cameras and enforces a strict match",()=>{
   const code=n=>"export function trackside(){\n  return "+n+";\n}\nexport function tvFraming(){\n  return "+n+";\n}";
@@ -17,6 +17,13 @@ const shot={
   index:20,mode:"auto",locked:null,choice:"tv",shot:"tv",driver:7,cars:22,time:2,speed:80,
   target:[10,30],eye:[0,1.2,20],look:[0,0,0,1],fov:30,canvas:[960,540],scene:[960,540],
 };
+
+test("captures after warmup must use the same temporal sample",()=>{
+  const first={...shot,samples:21};
+  checkFrame(first,first);
+  checkFrame(first,shot); // Legacy runs recorded poses only.
+  assert.throws(()=>checkFrame({...first,samples:23},first),/temporal sample/);
+});
 
 test("the TV comparison allows different optics only at the same surveyed site",()=>{
   const tele={...shot,site:shot.eye,eye:[0,12,41],fov:6};
@@ -43,4 +50,15 @@ test("capture records at 20 Hz with a one-second interval by default",()=>{
   assert.deepEqual([width,height,fps,every,seconds],[960,540,20,1,55]);
   assert.throws(()=>options(["--camera=tv",...args]));
   assert.throws(()=>options(["--every=0.37",...args]));
+  assert.deepEqual([...schedule(options(args))],Array.from({length:55},(_,i)=>(i+1)*20));
+});
+
+test("motion clips use the original replay ticks, including sub-second cuts",()=>{
+  const args=["--out=/tmp/motion","--fps=60","clip.json"];
+  const config=options(["--sequence=0-0.05,12.5-12.6",...args]);
+  assert.deepEqual([...schedule(config)],[0,1,2,750,751,752,753,754,755]);
+  for(const range of ["","1","-1-0","1-1.001","10-12,11-15","1-60","12-13,2-3"]) {
+    assert.throws(()=>options(["--sequence="+range,...args]));
+  }
+  assert.throws(()=>options(["--sequence=3-4","--every=0.5",...args]));
 });

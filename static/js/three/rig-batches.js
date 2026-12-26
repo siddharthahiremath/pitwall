@@ -86,7 +86,7 @@ export function fittingMaterial(mats,projection,point) {
     Object.assign(shader.uniforms,{
       trimTone:{value:mats.accent.color},bodyTone:{value:mats.paint.color},stripeTone:{value:mats.stripe.color},
     });
-    if(projected)shader.uniforms.livMap={value:mats.liv};
+    if(projected)shader.uniforms.livMap=mats.liv;
     shader.vertexShader=`
       attribute vec3 finish;
       uniform vec3 trimTone,bodyTone,stripeTone;

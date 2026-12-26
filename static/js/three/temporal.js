@@ -11,18 +11,18 @@ export const samples=Array.from({length:16},(_,i)=>{
 });
 
 // Four bilinear lobes and a centre tap approximate a separable cubic.
-// Use this only on accepted colour history, never on the signed depth.
+// Reconstruct colour only. The sign of depth identifies moving surfaces.
 const reconstruction=`
-  vec3 cubicHistory(vec2 uv,vec2 size) {
+  vec3 cubicHistory(sampler2D grid,vec2 uv,vec2 size) {
     vec2 f=fract(uv*size-0.5);
     vec2 w0=-0.5*f*(1.0-f)*(1.0-f),w3=-0.5*f*f*(1.0-f);
     vec2 w12=1.0-w0-w3;
     vec2 w2=f*(0.5+f*(2.0-1.5*f));
     vec2 c=uv+(w2/w12-f)/size;
     vec2 a=uv-(1.0+f)/size, b=uv+(2.0-f)/size;
-    vec3 sum=texture2D(history,c).rgb*w12.x*w12.y;
-    sum+=w12.y*(texture2D(history,vec2(a.x,c.y)).rgb*w0.x+texture2D(history,vec2(b.x,c.y)).rgb*w3.x);
-    sum+=w12.x*(texture2D(history,vec2(c.x,a.y)).rgb*w0.y+texture2D(history,vec2(c.x,b.y)).rgb*w3.y);
+    vec3 sum=texture2D(grid,c).rgb*w12.x*w12.y;
+    sum+=w12.y*(texture2D(grid,vec2(a.x,c.y)).rgb*w0.x+texture2D(grid,vec2(b.x,c.y)).rgb*w3.x);
+    sum+=w12.x*(texture2D(grid,vec2(c.x,a.y)).rgb*w0.y+texture2D(grid,vec2(c.x,b.y)).rgb*w3.y);
     return sum/(w12.x+w12.y-w12.x*w12.y);
   }
 `;
@@ -121,15 +121,34 @@ export class TemporalPass extends ShaderPass {
           }
           ${spray ? `
           vec4 cloud = texture2D(spray, source);
-          float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
-          c = c*(1.0-cloud.a) + cloud.rgb*(0.965+0.07*glint);` : ""}
+          // Never interpolate a distant plume onto a nearby wing. The
+          // half-resolution integration ends at the depth of each ray.
+          // At an occlusion edge choose rays that end on this surface.
+          if(cloud.a>.002) {
+            vec2 resolution=vec2(textureSize(spray,0));
+            vec2 grid=source*resolution-.5, phase=fract(grid);
+            vec4 adjacent=vec4(0.);
+            float coverage=0.;
+            for(int i=0;i<4;i++) {
+              vec2 d=vec2(i%2,i/2);
+              vec2 q=(floor(grid)+d+.5)/resolution;
+              vec2 w=mix(1.-phase,phase,d);
+              float limit=meters(texture2D(tDepth,q).r);
+              float same=1.-smoothstep(.05,.53,abs(limit-depth));
+              adjacent+=texture2D(spray,q)*same*w.x*w.y;
+              coverage+=same*w.x*w.y;
+            }
+            cloud=mix(cloud,adjacent/max(.001,coverage),smoothstep(.02,.31,coverage));
+          }
+          c = c*(1.0-cloud.a) + cloud.rgb;` : ""}
           vec3 lighting = c - original;
           vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5 + offsets.zw;
           float error2=dot(dist,dist);
           // At a cut or a disocclusion fall back to the spatial estimate.
-          vec3 spatial=texture2D(tDiffuse,source).rgb+lighting;
+          vec3 spatial=${motion ? "clamp(cubicHistory(tDiffuse,source,1.0/pixel),lo,hi)" : "texture2D(tDiffuse,source).rgb"}+lighting;
           float trust=0.0;
+          vec3 previous=spatial;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
             vec4 old = texture2D(history, uv);
             float matchDepth = 1.0 - smoothstep(0.005, 0.025, abs(abs(old.a) - prior.w) / prior.w);
@@ -159,11 +178,13 @@ export class TemporalPass extends ShaderPass {
                 old.rgb=sum/max(coverage,0.0001);
                 matchDepth=sqrt(coverage);
               }
-              else if(speed>0.04) old.rgb=cubicHistory(uv,size);
-              blend=mix(0.83,0.52,smoothstep(1.0,20.0,speed));
+              else if(speed>0.04) old.rgb=cubicHistory(history,uv,size);
+              blend=mix(0.82,0.49,smoothstep(1.0,20.0,speed));
             }` : ""}
             trust=matchDepth*blend;
-            if (surface.a<0.0) {
+            if (surface.a< -1.5) {
+              trust*=0.065;
+            } else if (surface.a<0.0) {
               float change=length(old.rgb-c);
               trust*=1.0-smoothstep(0.35,1.25,change);
             }
@@ -171,10 +192,14 @@ export class TemporalPass extends ShaderPass {
             // along a ray so that saturated wing edges keep their hue.
             vec3 mid=0.5*(lo+hi)+lighting, box=0.5*(hi-lo)+0.0004;
             vec3 delta=old.rgb-mid, outside=abs(delta)/box;
-            vec3 clipped=mid+delta/max(1.0,max(max(outside.x,outside.y),outside.z));
-            c=mix(c,clipped,trust*(1.0+0.22*error2));
+            previous=mid+delta/max(1.0,max(max(outside.x,outside.y),outside.z));
           }
-          c=max(vec3(0.0),mix(c,spatial,smoothstep(0.015,0.36,error2)*(1.0-smoothstep(0.12,0.71,trust))));
+          // Interpolate before merging with history. The previous sample
+          // already lives on the unjittered grid. At disocclusions the
+          // bounded current reconstruction carries the full exposure.
+          float centreWeight=smoothstep(0.10,0.68,trust)*(1.0-smoothstep(0.092,0.47,error2));
+          vec3 fresh=mix(spatial,c,centreWeight);
+          c=max(vec3(0.0),mix(fresh,previous,trust*(1.0+0.22*error2)));
           // Use the sign bit of history depth to carry the motion group
           // into the lens pass without a separate mask render target.
           gl_FragColor = vec4(c, ${motion ? "vehiclePixel ? -depth : depth" : "depth"});
@@ -200,13 +225,17 @@ export class TemporalPass extends ShaderPass {
     this.uniforms.valid.value = false;
     this.setSourceSize(w,h);
   }
-  setSourceSize(w,h) {
+  setSourceSize(w,h,samples=0) {
+    // MSAA already integrates silhouette coverage over a pixel. A
+    // second full pixel of motion softens small decals in a steady pan.
+    // Keep the entire sampling pattern for temporal upscaling.
+    this.jitterScale=samples>=4 && w>=this.extra.width && h>=this.extra.height ? 0.54 : 1;
     this.contact?.setSize(w,h);
     this.uniforms.pixel.value.set(1 / w, 1 / h);
   }
   jitter(camera) {
     const p = this.uniforms.pixel.value, sample=samples[this.frame++ % samples.length];
-    const dx=sample[0]*2*p.x, dy=sample[1]*2*p.y;
+    const dx=sample[0]*2*p.x*this.jitterScale, dy=sample[1]*2*p.y*this.jitterScale;
     this.uniforms.offsets.value.set(dx*0.5,dy*0.5,(this.dx??dx)*0.5,(this.dy??dy)*0.5);
     this.dx=dx;
     this.dy=dy;

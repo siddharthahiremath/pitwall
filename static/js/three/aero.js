@@ -3,7 +3,8 @@
 // travel with the sprung body. Each assembly is a single shared mesh.
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { bodyGeometry } from "./bodywork.js";
+import { bodyGeometry, fitBody } from "./bodywork.js";
+import { cockpitRim, cowling, cockpitPad, mirrorVane, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
@@ -13,6 +14,61 @@ const bodies=new WeakMap(), uprights=new Map();
 // identifies each foil even where their *projections* overlap. Lifting the
 // complete islands opens real slots without thickening the carbon skins.
 const separated=new WeakMap();
+// The plan view of one foil overlaps the next. Unroll the chord of
+// each separate section into a strip of the exhibition sheet, following
+// its actual sweep near the endplate. Distances are in NOVA metres.
+function wingChord(upper,lead,x,span) {
+  if(lead<2.1 || lead>2.8 || span<.27 || span>.97)return 0;
+  const s=THREE.MathUtils.clamp((span-.28)/.68,0,1);
+  const r=s*s, tip=r*r*r;
+  let rear,front,start,width;
+  if(upper) {
+    rear=2.168-.018*r-.018*tip;front=2.273-.021*r-.008*tip;
+    start=341;width=22;
+  } else if(lead<2.42) {
+    rear=2.248-.023*r-.006*tip;front=2.379-.026*r;
+    start=365;width=22;
+  } else if(lead<2.63) {
+    rear=2.354-.026*r;front=2.517-.020*r;
+    start=389;width=21;
+  } else {
+    rear=2.492-.021*r;front=2.782-.042*s;
+    start=412;width=39;
+  }
+  return (start+width*THREE.MathUtils.clamp((x-rear)/(front-rear),0,1))/180;
+}
+// The fixed 280 mm of each flap belongs to the nose, on the other
+// side of a material seam. Carry the foil's paint into the same slot
+// on the nose moulding before applying the team's camber and flex.
+const printedRoots=new WeakMap();
+export function wingRoots(source) {
+  if(printedRoots.has(source))return printedRoots.get(source);
+  const p=source.attributes.position;
+  const chart=new THREE.BufferAttribute(new Uint16Array(2*p.count),2,true);
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i);
+    if(x<2.14 || x>2.79)continue;
+    const span=Math.abs(p.getZ(i)), y=p.getY(i);
+    if(span<.09 || span>.286 || y>.36)continue;
+    // Overlapping chords are separated by height in the unloaded
+    // section. Interpolate through the fillet into the crash box.
+    const upper=x<2.248 || (x<2.273 && y>.25);
+    const second=x<2.354 || (x<2.38 && y>.167);
+    const third=x<2.491 || (x<2.518 && y>.105);
+    const lead=upper ? 2.273 : second ? 2.379 : third ? 2.517 : 2.782;
+    const edge=.148-.055*THREE.MathUtils.smoothstep(x,2.31,2.6);
+    const t=THREE.MathUtils.smoothstep(span,edge,edge+.041);
+    // The projection covers less than three metres forward. Store
+    // the station and its weight together in four bytes per vertex.
+    if(t>0)chart.setXY(i,wingChord(upper,lead,x,.28)/3,t);
+  }
+  const g=new THREE.BufferGeometry().setIndex(source.index);
+  for(const [key,a] of Object.entries(source.attributes))g.setAttribute(key,a);
+  g.setAttribute("rootPrint",chart);
+  printedRoots.set(source,g);
+  return g;
+}
+
 function openSlots(source,upper) {
   if(separated.has(source))return separated.get(source);
   const p=source.attributes.position,index=source.index;
@@ -32,15 +88,24 @@ function openSlots(source,upper) {
     const id=find(i);
     edge[id]=Math.max(edge[id],p.getX(i));
   }
-  const raised=p.clone();
+  const raised=p.clone(), stations=new Float32Array(p.count);
   for(let i=0;i<p.count;i++) {
     const lead=edge[find(i)];
+    const width=Math.abs(p.getZ(i));
+    stations[i]=wingChord(upper,lead,p.getX(i),width);
     if(lead<2.1 || lead>2.63)continue;
-    const gap=upper ? 0.025 : lead<2.42 ? 0.017 : 0.009;
-    const span=THREE.MathUtils.smoothstep(Math.abs(p.getZ(i)),0.28,0.47);
-    raised.setY(i,p.getY(i)+gap*(0.42+0.58*span));
+    // The outboard flap has less incidence. Allow for the change of
+    // section so its slot stays open near the endplate too.
+    const wash=THREE.MathUtils.smoothstep(width,0.48,0.73)
+      *(1-THREE.MathUtils.smoothstep(width,0.816,0.97));
+    const gap=upper ? 0.042+0.007*wash : lead<2.42 ? 0.033+0.009*wash : 0.018+0.006*wash;
+    // The inboard 280 mm belongs to the nose mesh. Match its height
+    // and tangent where each removable flap meets the painted root.
+    const span=THREE.MathUtils.smoothstep(width,0.28,0.605);
+    raised.setY(i,p.getY(i)+gap*span);
   }
   const result=new THREE.BufferGeometry().setIndex(index);
+  result.setAttribute("wingPrint",new THREE.BufferAttribute(stations,1));
   for(const [key,a] of Object.entries(source.attributes))result.setAttribute(key,key==="position"?raised:a);
   separated.set(source,result);
   return result;
@@ -70,16 +135,18 @@ function flexibleWing(geo) {
   return geo;
 }
 
-export function aeroSurface(geo,name,design,lod) {
+export function* fitSurface(geo,name,design,lod) {
+  if(name==="HLM_Livery" && lod===0)return helmetVents(geo);
   if(lod===2)return bodyGeometry(geo,design);
   const foil=name==="LIVW_F1_Carbon" || name==="LIVW_F1_Accent";
   const source=foil ? openSlots(geo,name==="LIVW_F1_Accent") : geo;
-  return flexibleWing(bodyGeometry(source,design));
+  return flexibleWing(yield* fitBody(source,design));
 }
 
 function assembly() {
   const pieces=[], colour=new THREE.Color(), up=new THREE.Vector3(0,1,0);
-  function part(g,tint,x=0,y=0,z=0) {
+  function part(g,tint,x=0,y=0,z=0,printed=false) {
+    if(!printed)g.attributes.uv.array.fill(0);
     colour.setHex(tint);
     const n=g.attributes.position.count;
     const rgb=new THREE.BufferAttribute(new Float32Array(n*3),3);
@@ -142,7 +209,26 @@ function assembly() {
 
 function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
+  part(cockpitRim(),0xd6d5d4,0,0,0,true);
   for(const side of [-1,1]) {
+    part(cockpitPad(side),0x202024);
+    part(cowling(side),0xe2e1e1,0,0,0,true);
+    part(mirrorVane(side),0xdddcdb,0,0,0,true);
+    part(mirrorCap(side,design.rake),0xe7e6e5,0,0,0,true);
+    // Keep the fins at the sides of the glass. Both attach to the lower
+    // lip, wrapping onto the nose of the housing below the top skin.
+    plate([[.427,.79],[.428,.72],[.472,.714],[.496,.733],
+      [.492,.768],[.473,.793]],.467*side,.004,carbon);
+    plate([[.37,.79],[.382,.753],[.407,.723],[.428,.714],
+      [.474,.714],[.496,.733],[.492,.768],[.473,.793],[.401,.797]],.633*side,.004,carbon);
+    // The shell of each mirror is 170 mm across. The small inboard
+    // adjuster, bright outer tab and lower return sit on its front
+    // face. The same deformation carries the glass and these fittings.
+    part(new THREE.BoxGeometry(.003,.019,.032),0x2a292c,.499,.749,.603*side);
+    part(new THREE.BoxGeometry(.003,.011,.024),0xb6c5cc,.501,.749,.603*side);
+    rod([.496,.747,.493*side],[.502,.747,.493*side],.004,alloy);
+    lip([[.491,.714,.466*side,.035,-.008],[.502,.715,.489*side,.063,-.006],
+      [.499,.715,.613*side,.06,-.006],[.489,.72,.637*side,.028,-.003]],carbon);
     // Original radiator recess at X=.235, Z=.435..644. The lip, splitter
     // and core are deformed with the skin, including the outer pinch.
     const ext=design.brow;
@@ -193,29 +279,39 @@ function bodyFittings(design) {
       side*0.981,0.009,carbon);
     plate([[2.123,0.039],[2.806,0.034],[2.786,0.042],[2.29,0.052],[2.124,0.073]],
       side*0.983,0.032,edge);
-    plate([[2.122,0.203],[2.175,0.223],[2.385,0.164],[2.498,0.122],[2.271,0.17],[2.124,0.178]],
+    plate([[2.122,0.145],[2.175,0.153],[2.385,0.094],[2.498,0.063],[2.271,0.101],[2.124,0.115]],
       side*0.987,0.015,carbon);
-    for (const [x,y] of [[2.16,0.2],[2.273,0.185],[2.38,0.149],[2.23,0.046],[2.674,0.041]])
+    for (const [x,y] of [[2.16,0.126],[2.273,0.113],[2.38,0.082],[2.23,0.046],[2.674,0.041]])
       part(new THREE.CylinderGeometry(0.005,0.006,0.01,6).rotateX(Math.PI/2),alloy,x,y,0.995*side);
+    // Small floor fences turn the incoming air around the front
+    // contact patch. Close the inboard foot with a short rolled lip.
+    plate([[2.33,.091],[2.524,.054],[2.721,.062],[2.76,.078],[2.448,.122],
+      [2.353,.168],[2.307,.167]],.779*side,.006,carbon);
+    lip([[2.68,.063,.827*side,.128,-.006],[2.713,.064,.881*side,.158,-.009],
+      [2.75,.074,.949*side,.172,-.009],[2.748,.097,.985*side,.16,-.014]],edge);
     // Lower floor-edge wing. Short tabs make the slot a physical opening.
     plate([[0.282,0.081],[0.214,0.071],[-0.66,0.087],[-0.988,0.107],[-1.226,0.147],
       [-1.13,0.146],[-0.93,0.116],[-0.61,0.102],[0.22,0.088],[0.318,0.123]],
       0.825*side,0.019,carbon);
-    for(const [x,y] of [[0.206,0.082],[-0.225,0.089],[-0.648,0.098],[-1.104,0.132]])
+    // The edge curls up into a short fence at the tunnel entrance, then
+    // steps down through a row of angled vanes under the sidepod.
+    plate([[0.439,0.071],[0.408,0.155],[0.372,0.162],[0.236,0.127],
+      [0.026,0.078],[0.047,0.067]],side*0.753,0.009,carbon);
+    for(let i=0;i<3;i++) {
+      const x=0.164-0.086*i;
+      lip([[x,0.116-i*0.01,side*0.785,0.102,-0.013],
+        [x-0.014,0.12-i*0.01,side*0.806,0.108,-0.018],
+        [x-0.039,0.135-i*0.015,side*0.83,0.099,-0.036]],carbon);
+    }
+    for(const [x,y] of [[0.206,0.082],[-0.225,0.089],[-0.648,0.098],[-1.104,0.132]]) {
       part(new THREE.BoxGeometry(0.038,0.009,0.075).rotateZ(-0.17),edge,x,y,0.797*side);
+      plate([[x+0.027,y],[x+0.012,y+0.045],[x-0.018,y+0.045],[x-0.011,y]],
+        0.819*side,0.009,alloy);
+      rod([x,y+0.031,0.81*side],[x,y+0.031,0.826*side],0.008,dark);
+    }
     // Tension stay to the top of the rear floor and its stud.
     rod([-1.374,0.388,0.232*side],[-1.196,0.19,0.773*side],0.005,edge);
     rod([-1.216,0.202,0.741*side],[-1.196,0.19,0.778*side],0.008,alloy);
-    // Bifurcated venturi exit, fences below the rising diffuser and
-    // a rolled carbon trailing edge. Keep the centre tunnel clear.
-    for(const [span,exit] of [[0.168,-2.635],[0.467,-2.609],[0.565,-2.631]]) {
-      plate([[exit,0.294],[exit+0.14,0.232],[-2.24,0.121],[-2.03,0.066],
-        [-2.245,0.061],[exit+0.073,0.079],[exit,0.145]],
-        side*span,0.006,carbon);
-      rod([exit,0.146,side*span],[exit,0.292,side*span],0.004,edge);
-    }
-    lip([[-2.667,0.30,side*0.049,0.044,-0.009],[-2.667,0.30,side*0.32,0.049,-0.014],
-      [-2.663,0.299,side*0.602,0.042,-0.01]],edge);
     // Inclined barge ahead of the rear tyre and staggered edge slots.
     for(let i=0;i<3;i++) {
       const x=-1.03-i*0.093,y=0.157+i*0.013;
@@ -224,7 +320,10 @@ function bodyFittings(design) {
     }
     // Outboard pushrod clevises and the short exposed sections of
     // polished link between the composites and machined joints.
-    rod([1.304,0.513,0.269*side],[1.521,0.218,0.653*side],0.014,carbon,0.01);
+    const pickup=[1.248,0.532,0.203*side], joint=[1.304,0.513,0.269*side];
+    rod(pickup,joint,0.018,alloy,0.012);
+    rod(joint,[1.521,0.218,0.653*side],0.014,carbon,0.01);
+    part(new THREE.SphereGeometry(0.016,10,6),edge,...joint);
     rod([1.507,0.237,0.628*side],[1.529,0.207,0.664*side],0.009,alloy);
     rod([1.727,0.246,0.546*side],[1.688,0.235,0.669*side],0.008,edge,0.006);
     part(new THREE.CylinderGeometry(0.014,0.014,0.026,8),alloy,1.69,0.235,0.66*side);
@@ -266,21 +365,18 @@ function upright(side) {
     [-0.178,0.218],[-0.175,0.139]],-0.015*side,0.051,0x55504a);
   for(const y of [0.125,0.17,0.215])
     rod([-0.142,y,-0.044*side],[-0.142,y,-0.034*side],0.014,edge);
-  // Inboard wheel wake deflector and support following the 360 mm tyre.
-  const arch=[];
-  for(const r of [0.378,0.369]) for(let i=0;i<=9;i++) {
-    const a=0.55+0.142*(r>0.37 ? i : 9-i);
-    arch.push([r*Math.cos(a),0.17+r*Math.sin(a)]);
-  }
-  plate(arch,-0.034*side,0.058,carbon);
-  plate([[-0.053,0.344],[0.036,0.322],[0.165,0.505],[0.087,0.54]],-0.047*side,0.008,edge);
-  rod([0,0.327,-0.018*side],[0.104,0.519,-0.046*side],0.009,carbon);
+  // Bridge from the brake duct to the underside of the curved brow.
+  // The inner lip clears the casing even at the shoulder of the slick.
+  part(wheelBrow(side),0xeeeeed,0,0,0,true);
+  plate([[-0.053,0.344],[0.036,0.322],[0.165,0.509],[0.087,0.541],[-0.066,0.537]],
+    -0.054*side,0.008,carbon);
+  rod([0,0.327,-0.018*side],[0.104,0.519,-0.054*side],0.009,edge);
   return finishGeometry();
 }
 
-export function fitAero(m,design,receive) {
+export function fitAero(m,design,receive,material=finish) {
   const add=(group,geometry)=>{
-    const mesh=new THREE.Mesh(geometry,finish);
+    const mesh=new THREE.Mesh(geometry,material);
     mesh.receiveShadow=true;
     mesh.matrixAutoUpdate=false;
     receive(mesh);

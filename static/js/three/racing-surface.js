@@ -2,6 +2,39 @@
 // longitudinal / lateral coordinates used by the game. Actual slides during
 // the race lay their own tyre marks over this in view3d.
 import * as THREE from "three";
+import { weathering } from "./surfaces.js";
+
+// The layout supplies points about four metres apart. Preserve those
+// exact stations and the timing of every gap. Insert Catmull-Rom samples
+// on bends for the visible road, paint and kerbs only. Each strip bases
+// its sample count on the same centreline, so adjacent edges still meet.
+export function bendRibbon(cl,s,length,a,b,mask) {
+  const n=cl.length;
+  const along=[], left=[], right=[], active=mask ? [] : null;
+  function between(points,i,t) {
+    if (!t) return points[i];
+    const p=points[(i+n-1)%n],q=points[i],r=points[(i+1)%n],u=points[(i+2)%n];
+    const k=t*(1-t)*0.5;
+    const component=d=>q[d]*(1-t)+r[d]*t+k*((2*q[d]-p[d]-r[d])*(1-t)+(2*r[d]-q[d]-u[d])*t);
+    return [component(0),component(1)];
+  }
+  for(let i=0;i<n;i++) {
+    const p=cl[(i+n-1)%n],q=cl[i],r=cl[(i+1)%n],u=cl[(i+2)%n];
+    const x=p[0]-q[0]-r[0]+u[0],y=p[1]-q[1]-r[1]+u[1];
+    // Squared midpoint error from the straight chord, scaled by 256.
+    const sag=x*x+y*y;
+    const pieces=sag>0.26 ? 4 : sag>0.017 ? 2 : 1;
+    const end=i+1<n ? s[i+1] : length;
+    for(let j=0;j<pieces;j++) {
+      const t=j/pieces;
+      along.push(s[i]+(end-s[i])*t);
+      left.push(between(a,i,t));
+      right.push(between(b,i,t));
+      active?.push(mask[i]);
+    }
+  }
+  return [along,left,right,active];
+}
 
 // Unlike the course, the pit lane is open. At either end its tangent
 // comes from the adjacent segment alone. Measure distance along the
@@ -295,12 +328,13 @@ export function edgePaint(half,wear,noise,wet) {
   const mat=new THREE.MeshStandardMaterial({color:0xd6d5ca,roughness:0.74});
   mat.onBeforeCompile=shader=>{
     shader.uniforms.edgeWear={value:wear};
+    shader.uniforms.paintBase=weathering();
     shader.uniforms.edgeWidth={value:half};
     shader.uniforms.edgeWet=wet;
     shader.vertexShader="attribute vec2 uvR; varying vec2 road, mark;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\nroad=uvR; mark=uv;");
     shader.fragmentShader=noise+`
-      uniform sampler2D edgeWear;
+      uniform sampler2D edgeWear,paintBase;
       uniform float edgeWidth, edgeWet;
       varying vec2 road, mark;
     `+shader.fragmentShader
@@ -308,7 +342,12 @@ export function edgePaint(half,wear,noise,wet) {
         float inward=edgeWidth-abs(mark.y);
         float coarse=vn(mark*vec2(0.62,23.0));
         float grain=vn(mark*vec2(73.0,106.0));
-        float close=1.0-smoothstep(0.014,0.10,fwidth(inward));
+        float close=1.0-smoothstep(0.012,0.069,length(fwidth(mark)));
+        // The sprayed stripe follows the coarse stones underneath it.
+        // Integrate speckles over the projected area before discarding
+        // the occasional bare patch at the very edge of the stripe.
+        vec3 fleck=texture2D(paintBase,mark/7.42).rgb;
+        float worn=smoothstep(.52,.91,.46*coarse+.54*fleck.g);
         float slip=0.009*(vn(vec2(mark.x*0.42,9.0))-0.5);
         float border=abs(inward-0.108+slip)+0.018*(coarse-0.5)+close*0.014*(grain-0.5);
         vec2 contact=texture2D(edgeWear,road).rg;
@@ -316,9 +355,9 @@ export function edgePaint(half,wear,noise,wet) {
         float missing=smoothstep(0.56,0.94,coarse*0.41+grain*0.59+rub*0.21);
         if(border>0.095 || missing*close>0.85) discard;
         float feather=smoothstep(0.083,0.108,border);
-        float chipped=mix(0.093,missing,close);
+        float chipped=mix(.078,missing,close)+.37*worn;
         float paintDamp=edgeWet*smoothstep(0.18,0.84,coarse*0.58+vn(mark*vec2(0.19,3.8))*0.42);
-        diffuseColor.rgb*=max(0.076,(0.86+0.19*coarse-0.29*feather)*
+        diffuseColor.rgb*=max(0.076,(0.739+0.22*coarse-0.38*feather+0.26*fleck.r)*
           (1.0-0.82*chipped)*(1.0-min(0.84,rub)));
         // Wet road paint darkens modestly and shifts slightly cooler in saturated
         // patches so track borders harmonize with damp tarmac without looking glossy-flat.

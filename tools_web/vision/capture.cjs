@@ -10,8 +10,8 @@ const { createHash } = require("node:crypto");
 function options(argv) {
   const {values,positionals}=require("node:util").parseArgs({
     args:argv, allowPositionals:true,
-    options:{...Object.fromEntries(["root","out","match","fps","seconds","width","every","control"].map(k=>[k,{type:"string"}])),
-      "compare-lenses":{type:"boolean"}}
+    options:{...Object.fromEntries(["root","out","match","fps","seconds","width","every","control","sequence"].map(k=>[k,{type:"string"}])),
+      "compare-lenses":{type:"boolean"},gp:{type:"boolean"}}
   });
   assert.ok(values.out && positionals.length,"Specify --out and at least one race clip");
   if(values.control)assert.ok(values.match && !values["compare-lenses"],"A camera control requires strict pose matching");
@@ -20,10 +20,33 @@ function options(argv) {
   assert.ok(Number.isInteger(width/16) && width>=640 && width<=1920);
   assert.ok(Number.isInteger(fps) && fps>=12 && fps<=60);
   assert.ok(seconds>1 && every>=0.25 && Number.isInteger(every*fps));
-  return {width,height:width*9/16,fps,seconds,every,files:positionals,
+  // Optional contiguous clips for inspecting motion at the capture frame
+  // rate. Ranges are in seconds and exclude the end. Always play through
+  // the gaps so the Director, shutter and exposure keep their history.
+  let sequence;
+  if (values.sequence!==undefined) {
+    assert.equal(values.every,undefined,"Choose a sequence or a fixed interval");
+    let next=0;
+    sequence=values.sequence.split(",").map(range=>{
+      assert.match(range,/^\d+(?:\.\d+)?-\d+(?:\.\d+)?$/);
+      const [start,end]=range.split("-").map(n=>Math.round(Number(n)*fps));
+      assert.ok(start>=next && end>start && end<=seconds*fps,"Invalid or overlapping sequence");
+      next=end;
+      return [start,end];
+    });
+  }
+  return {width,height:width*9/16,fps,seconds,every,sequence,files:positionals,gp:!!values.gp,
     control:values.control && path.resolve(values.control,"static"),
     dir:path.resolve(values.out),base:values.match && path.resolve(values.match),lenses:values["compare-lenses"],
     root:path.resolve(values.root || path.join(__dirname,"../.."),"static")};
+}
+
+function* schedule({fps,seconds,every,sequence}) {
+  if(sequence) {
+    for(const [begin,end] of sequence)for(let i=begin;i<end;i++)yield i;
+  } else {
+    for(let i=fps;i<=fps*seconds;i+=every*fps)yield i;
+  }
 }
 
 // For the rendering-only comparison, run the two original camera functions
@@ -45,6 +68,7 @@ function cameraControl(current,previous) {
 function checkFrame(a,b,lenses=false) {
   for(const key of ["index","shot","choice","driver","cars","time","canvas","scene","mode","locked"])
     assert.deepEqual(a[key],b[key],"Director frame "+a.index+" differs in "+key);
+  if(b.samples!=null)assert.equal(a.samples,b.samples,"Different temporal sample at "+a.index);
   // The production Director may choose another head at the same
   // surveyed TV site. Require the original base, driver and timing.
   const changing=lenses && a.shot==="tv";
@@ -109,9 +133,14 @@ async function setClock({fps,seed,epoch}) {
     state=(Math.imul(state,1664525)+1013904223)>>>0;
     return state/4294967296;
   };
+  // Asset warmup finishes on an arbitrary refresh. Rewind only the
+  // temporal sample sequence and discard that unrelated colour history.
+  // The first archived tick now always has the first subpixel offset.
+  v3.temporal.frame=0;
+  v3.temporal.uniforms.valid.value=false;
   const frames=window.archive;
   const first=frames[0].t;
-  window.advance=(start,end)=>{
+  window.advance=(start,end,save=true)=>{
     let time;
     for(let tick=start;tick<=end;tick++){
       now=100000+tick*1000/fps;
@@ -123,10 +152,11 @@ async function setClock({fps,seed,epoch}) {
       window.step(now);
       if(v3.cam!=="auto" || S.locked!=null || S.latest.pitReplay)throw Error("Manual or scripted camera");
     }
+    if(!save)return;
     const {camera,renderer}=v3.gfx, subject=v3.frameCar, rt=v3.racePass.target;
     const canvas=renderer.domElement;
     if(!subject || renderer.getContext().isContextLost())throw Error("No subject or lost WebGL context");
-    return {index:end,mode:v3.cam,locked:S.locked??null,choice:v3.director.shot,shot:v3.audioShot,
+    return {index:end,samples:v3.temporal.frame,mode:v3.cam,locked:S.locked??null,choice:v3.director.shot,shot:v3.audioShot,
       driver:subject.id,cars:v3.cars.size,time,speed:subject.v,target:[subject.x,subject.y],
       eye:camera.position.toArray(),site:v3.tvSite?.toArray(),look:camera.quaternion.toArray(),fov:camera.fov,
       canvas:[canvas.width,canvas.height],scene:[rt.width,rt.height],
@@ -146,6 +176,7 @@ async function record(browser,cfg,file) {
   const epoch=Date.UTC(2024,5,1,9)+(seed%25200000);
   const manifest={race,chunk,track:track.name,trackId:track.id,seed,epoch,width,height,fps,seconds,every,
     replay:createHash("sha256").update(input).digest("hex")};
+  if(cfg.sequence)Object.assign(manifest,{sequence:cfg.sequence,every:null});
   const folder=path.join(dir,race);
   const prior=base && JSON.parse(fs.readFileSync(path.join(base,race,"frames.json"),"utf8"));
   if(prior)assert.deepEqual(prior.manifest,manifest,"Replay setup differs");
@@ -153,9 +184,18 @@ async function record(browser,cfg,file) {
   const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:1});
   try {
     const errors=[];
-    page.on("pageerror",e=>errors.push(e.stack||e.message));
+    // The viewer intentionally falls back to 2D on a module or GPU
+    // failure. Report the original cause before the warm-up times out.
+    let signalError;
+    const failed=new Promise(resolve=>{signalError=resolve;});
+    function recordError(message) {
+      errors.push(message);
+      signalError();
+    }
+    page.on("pageerror",e=>recordError(e.stack||e.message));
     page.on("console",m=>{
-      if(/GL_INVALID|GL_OUT_OF_MEMORY|shader error|context lost|WebGL:.*INVALID|too many.*samplers|feedback loop/i.test(m.text()))errors.push(m.text());
+      if(/3D view unavailable|GL_INVALID|GL_OUT_OF_MEMORY|shader error|context lost|WebGL:.*INVALID|too many.*samplers|feedback loop/i.test(m.text()))
+        recordError(m.text());
     });
     page.setDefaultTimeout(90000);
     await page.addInitScript(prepare,{epoch,seed});
@@ -185,18 +225,34 @@ async function record(browser,cfg,file) {
       return r.fulfill({contentType:"application/javascript",body:original.replace(cue,
         cue+"\n  window.archive=frames; ingest(structuredClone(frames[1])); return;")});
     });
-    await page.goto(host+"/?broadcast=pit");
+    await page.goto(host+"/?broadcast=pit"+(cfg.gp ? "&grid=gp" : ""));
     await page.addStyleTag({content:"#tower,#card,#battle{visibility:hidden!important}"});
-    await page.waitForFunction(n=>window.archive && window.v3?.temporal?.frame>32 && v3.cars.size===n &&
-      Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length),frames[0].c.length);
+    await Promise.race([failed,page.waitForFunction(n=>window.archive && window.v3?.temporal?.frame>32 &&
+      v3.cars.size===n && Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length),
+      frames[0].c.length)]);
+    assert.deepEqual(errors.slice(0,2),[]);
     await page.evaluate(()=>{window.park=true;});
     await page.waitForFunction(()=>!!window.step);
     await page.evaluate(setClock,{fps,seed,epoch});
+    const grid=await page.evaluate(()=>Array.from(v3.cars,([id,m])=>[id,m.exhibition || null]));
+    if(cfg.gp) {
+      assert.equal(grid.length,22);
+      assert.ok(grid.every(([,team])=>team),"Exhibition paint did not load");
+      assert.equal(new Set(grid.map(([,team])=>team)).size,11);
+    } else assert.ok(grid.every(([,team])=>team===null),"Unexpected exhibition paint");
     const results=[];
     let start=0;
-    for(let i=fps;i<=fps*seconds;i+=every*fps){
+    for(const i of schedule(cfg)){
+      // Yield to the event loop on long prerolls. No unrendered ticks
+      // between motion clips, no extra frames written to the dataset.
+      while(i-start>fps) {
+        await page.evaluate(([first,last])=>window.advance(first,last,false),[start,start+fps-1]);
+        assert.deepEqual(errors.slice(0,2),[]);
+        start+=fps;
+      }
       const {png,...frame}=await page.evaluate(([first,last])=>window.advance(first,last),[start,i]);
       assert.deepEqual(errors.slice(0,2),[]);
+      assert.equal(frame.samples,i+1,"Expected one temporal sample for each Director tick");
       assert.deepEqual(frame.canvas,[width,height]);
       assert.deepEqual(frame.scene,frame.canvas);
       assert.equal(frame.cars,frames[0].c.length);
@@ -209,7 +265,7 @@ async function record(browser,cfg,file) {
       start=i+1;
     }
     if(prior)assert.equal(results.length,prior.frames.length);
-    fs.writeFileSync(path.join(folder,"frames.json"),JSON.stringify({manifest,frames:results},null,2)+"\n");
+    fs.writeFileSync(path.join(folder,"frames.json"),JSON.stringify({manifest,grid:cfg.gp?grid:null,frames:results},null,2)+"\n");
     const counts={};
     for(const f of results)counts[f.shot]=(counts[f.shot]||0)+1;
     console.log(race,track.name,counts);
@@ -225,4 +281,4 @@ async function main() {
   finally {await browser.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={checkFrame,options,cameraControl};
+module.exports={checkFrame,options,cameraControl,schedule,record};

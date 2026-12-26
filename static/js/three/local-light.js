@@ -3,38 +3,38 @@
 // in the mirrors without rendering six more faces per car.
 import * as THREE from "three";
 import { sitePoint } from "./venues.js";
+import { boardPlan, boardSpan } from "./barriers.js";
+import { slope } from "./relief.js";
 import { circuitLight } from "./circuit-light.js";
 
 const boardColours=[0x282933,0x23665c,0xb63d43,0x2d4464,0xe2bd54,0xd6d3c8]
   .map(hex=>new THREE.Color(hex));
+const exhibitionColours=[0x2a3351,0x0f997f,0xc52936,0x2879bd,0xe7b53c,0x6a2745]
+  .map(hex=>new THREE.Color(hex));
 const grey=new THREE.Color(0x959699);
-const fract=x=>x-Math.floor(x);
-const f=Math.fround;
-// Same panel groups and offset as night-circuit.barrier. We only need the
-// average colour of each design through the broad clearcoat lobe.
-function hash(a,b) {
-  let x=fract(f(a*f(123.34))),y=fract(f(b*f(456.21)));
-  const t=f(f(x*f(x+f(45.32)))+f(y*f(y+f(45.32))));
-  return fract(f(f(x+t)*f(y+t)));
-}
-
-export function bakeHorizon(track,runs,sections,trees) {
+const whiteRail=new THREE.Color(0xd5d4cb);
+export function bakeHorizon(track,runs,sections,trees,exhibition=false) {
+  const colours=exhibition ? exhibitionColours : boardColours;
   const {centerline:cl,heading,wall_left,wall_right}=track, n=cl.length;
-  const data=new Uint8Array(n*4*4);
-  const ids=new Map();
-  for (let i=0;i<n;i++) {
-    ids.set(wall_left[i],i);
-    ids.set(wall_right[i],n+i);
-  }
-  for(const [path] of runs) {
-    let u=0;
+  // Each pair of rows stores the left and right sightlines at the same
+  // station. Wall, skyline and banner have different angular extents.
+  const data=new Uint8Array(n*6*4);
+  const plan=boardPlan(track.scenery_seed);
+  for(const [path,closed,side,strip] of runs) {
+    const sign=side ?? (wall_left.includes(path[0]) ? 1 : -1);
+    const span=strip ?? boardSpan(path,closed,sign,(sign>0 ? wall_left : wall_right).indexOf(path[0]));
+    let u=span.offset;
     for(let i=0;i<path.length;i++) {
       const q=path[i],p=path[i-1];
-      if(i) u+=Math.hypot(q[0]-p[0],q[1]-p[1])/8.4;
-      const k=4*ids.get(q);
-      const col=hash(Math.floor(u/5),2)<0.32 ? grey :
-        boardColours[Math.floor(6*hash(Math.floor((u+1)/5),8.5))];
+      if(i) u+=Math.hypot(q[0]-p[0],q[1]-p[1])*span.scale;
+      const k=4*((span.first+i)%n+(sign<0 ? n : 0));
+      const row=plan[Math.floor(u/10)%plan.length];
+      const col=row===-3 ? whiteRail : colours[row] ?? grey;
       data[k]=255*col.r; data[k+1]=255*col.g; data[k+2]=255*col.b; data[k+3]=255;
+      if(row>=6) {
+        const high=colours[row-6], j=k+16*n;
+        data[j]=255*high.r; data[j+1]=255*high.g; data[j+2]=255*high.b; data[j+3]=255;
+      }
     }
   }
 
@@ -77,7 +77,7 @@ export function bakeHorizon(track,runs,sections,trees) {
       }
     }
   }
-  const tex=new THREE.DataTexture(data,n,4);
+  const tex=new THREE.DataTexture(data,n,6);
   tex.wrapS=THREE.RepeatWrapping;
   tex.magFilter=tex.minFilter=THREE.LinearFilter;
   tex.needsUpdate=true;
@@ -118,7 +118,9 @@ export function reflectionFrame(pass) {
 export function lightProbe() {
   return {
     ...screen,
-    roadLevel:{value:0}, trackProbe:{value:null},
+    rimCentre:{value:Array.from({length:4},()=>new THREE.Vector3())},
+    rimAxis:{value:Array.from({length:4},()=>new THREE.Vector3())},
+    roadPlane:{value:new THREE.Vector4(0,1,0,0)}, trackProbe:{value:null},
     trackBasis:{value:new THREE.Vector4()},
     trackStation:{value:new THREE.Vector4(0,0,0,0)},
     rivalFrame:{value:[new THREE.Vector4(),new THREE.Vector4()]},
@@ -126,6 +128,20 @@ export function lightProbe() {
     ...circuitLight,
   };
 }
+// Express the wheel centres and axles in the sprung shell's frame. Ignore
+// spin about the axle, but carry the actual kingpin rotation and damper
+// travel. No feedback from the paint shader to the pose or tyre dynamics.
+const inverseBody=new THREE.Quaternion();
+export function locateWheels(probe,body,wheels) {
+  inverseBody.copy(body.quaternion).invert();
+  for(let i=0;i<wheels.length;i++) {
+    const {steer,spin}=wheels[i];
+    probe.rimCentre.value[i].copy(spin.position).applyQuaternion(steer.quaternion)
+      .add(steer.position).sub(body.position).applyQuaternion(inverseBody);
+    probe.rimAxis.value[i].set(0,0,1).applyQuaternion(steer.quaternion).applyQuaternion(inverseBody);
+  }
+}
+
 const tint=new THREE.Color();
 function rival(u,i,car,d2) {
   const paint=u.rivalPaint.value[i];
@@ -138,8 +154,11 @@ function rival(u,i,car,d2) {
 export function locateProbe(u,track,map,car,field,enabled,close=false) {
   const station=u.trackStation.value;
   u.trackProbe.value=map;
-  u.roadLevel.value=car.altitude||0;
   if(!enabled || !map) { station.w=0; return; }
+  // A tangent plane through the contact patch, expressed in world XZ.
+  // Project reflection rays against the grade, including on a crest.
+  const {rise,bank}=slope(car.x,-car.y,0);
+  u.roadPlane.value.set(-rise,1,-bank,car.x*rise-car.y*bank-(car.altitude||0)-.02);
   const {length,centerline:cl,s,heading}=track, n=cl.length;
   // Telemetry s is stepped at network frequency. Use it only to choose the
   // correct branch at hairpins, then project the interpolated world pose.
@@ -173,7 +192,29 @@ export function locateProbe(u,track,map,car,field,enabled,close=false) {
 }
 
 export const nearbyGLSL=`
-  uniform float roadLevel;
+  uniform mat4 modelMatrix;
+  uniform vec3 rimCentre[4], rimAxis[4];
+
+  // Project the tyre onto the plane perpendicular to the reflected ray.
+  // This silhouette is the projected axle swept by an elliptical end
+  // cap. Erode it by the shoulder radius, then roll that edge back out.
+  float casing(vec3 to, vec3 axis, vec3 ray, float halfWidth, float spread) {
+    float travel=dot(ray,to);
+    if(travel<0.03 || travel>3.25) return 0.0;
+    vec3 delta=to-travel*ray;
+    float cosine=abs(dot(ray,axis));
+    float sine=sqrt(max(0.000001,1.0-cosine*cosine));
+    float along=abs(dot(delta,axis))/sine;
+    float across=sqrt(max(0.0,dot(delta,delta)-along*along));
+    const float roll=0.024, belt=0.36-roll;
+    float reach=cosine*sqrt(max(0.0,belt*belt-across*across));
+    vec2 gap=vec2(along-(halfWidth-roll)*sine-reach,across-belt);
+    float edge=min(0.0,max(gap.x,gap.y))+length(max(gap,0.0))-roll;
+    float width=0.006+spread*travel;
+    return (1.0-smoothstep(-width,width,edge))*min(1.0,0.32/width);
+  }
+
+  uniform vec4 roadPlane;
   uniform sampler2D trackProbe;
   uniform sampler2D paintHistory;
   uniform mat4 paintProjection;
@@ -230,7 +271,7 @@ export const nearbyGLSL=`
     return vec4(0.0);
   }
   vec4 stripSample(float station,float row,float spread) {
-    vec2 uv=vec2(station*trackStation.y,row);
+    vec2 uv=vec2(station*trackStation.y,(row+.5)/6.);
     vec2 stepUV=vec2(spread*trackStation.y,0.0);
     return texture2D(trackProbe,uv)*0.5
       +0.25*(texture2D(trackProbe,uv+stepUV)+texture2D(trackProbe,uv-stepUV));
@@ -242,7 +283,7 @@ export const nearbyGLSL=`
     bounce=vec3(0.0);
     if (trackStation.w<0.5) return light;
     vec3 origin=p;
-    p.y-=roadLevel;
+    p.y=dot(roadPlane,vec4(origin,1.));
     vec2 axis=trackBasis.zw, left=vec2(axis.y,-axis.x);
     vec2 base=p.xz-trackBasis.xy;
     float lateral=dot(base,left), run=dot(base,axis)+trackStation.x;
@@ -252,11 +293,11 @@ export const nearbyGLSL=`
     float wall=trackStation.z, facing=side>0.0 ? 1.0 : -1.0;
     float outside=lateral*facing < -wall ? -1.0 : 1.0;
     float railDistance=(wall*outside-lateral*facing)*inv;
-    float row=side>0.0 ? 0.125 : 0.375;
+    float row=side>0.0 ? 0.0 : 1.0;
     if (weight>0.0 && d.y<0.87) {
       float t=max(1.0,(wall+25.0-lateral*facing)*inv);
       float width=blur*t;
-      vec4 tree=stripSample(run+forward*t,row+0.5,min(14.0,width));
+      vec4 tree=stripSample(run+forward*t,row+2.,min(14.0,width));
       float height=tree.a*(wall+25.0);
       float hit=weight*smoothstep(0.0,3.0,height)*(1.0-smoothstep(height-width,height+width,p.y+t*d.y));
       hit*=smoothstep(-0.11,0.025,d.y);
@@ -266,10 +307,36 @@ export const nearbyGLSL=`
         float span=max(0.12,railDistance*blur);
         float occlusion=1.0-smoothstep(0.56-span,0.56+span,abs(h-0.56));
         float coverage=weight*occlusion*min(1.0,1.12/span);
-        vec4 panel=stripSample(run+forward*railDistance,outside>0.0 ? row : 0.5-row,min(9.0,span));
+        float hitSide=outside>0. ? row : 1.-row;
+        vec4 panel=stripSample(run+forward*railDistance,hitSide,min(9.0,span));
         light=mix(light,vec4((panel.rgb*1.24+0.057)*probeLight,1.0),panel.a*coverage);
+        if(abs(h-2.26)<.9+span) {
+          vec4 high=stripSample(run+forward*railDistance,hitSide+4.,min(9.,span));
+          float mesh=weight*(1.-smoothstep(.9-span,.9+span,abs(h-2.26)))*min(1.,1.8/span);
+          // Unprinted texels contain transparent black, including when
+          // interpolating the last few metres of a run.
+          light=light*(1.-high.a*mesh)+vec4(high.rgb*probeLight,high.a)*mesh;
+        }
       }
     }
+    #ifdef PITWALL_WORK_LINE
+      // The distant probe has no pavement. Use the projected track
+      // below the ray wherever the previous frame cannot supply it.
+      float spread=max(.041,blur);
+      float pitch=dot(roadPlane.xyz,d);
+      if(pitch<spread && p.y>0.) {
+        float t=min(36.,p.y/max(-pitch,.021));
+        vec2 uv=(p.xz+t*d.xz-fieldSpace.xy)*fieldSpace.zw;
+        vec4 field=textureLod(fieldMap,uv,0.);
+        float open=smoothstep(.08,.96,t);
+        vec3 road=groundAlbedo(field.a)*(groundFlux+roadBeam.rgb*open*sunTransmission(origin))*field.b;
+        float pavement=(1.-smoothstep(-spread,spread,pitch))*smoothstep(.04,.65,t);
+        // Keep the edge of a barrier between the paint and the road.
+        float transition=max(.21,t*spread);
+        if (railDistance>0.) pavement*=1.-weight*smoothstep(-transition,transition,t-railDistance);
+        light=mix(light,vec4(road,1.),pavement);
+      }
+    #endif
     float verge=smoothstep(5.7,8.2,abs(lateral));
     float down=max(0.0,-normalWS.y);
     bounce+=mix(vec3(0.072,0.064,0.058),vec3(0.064,0.095,0.039),verge)*down*probeLight;
@@ -333,11 +400,22 @@ export const nearbyGLSL=`
 export const coatReflection=`
   vec3 bounced;
   vec4 localLight=localRadiance(worldPoint,mirrorDir,spread,normal*mat3(viewMatrix),bounced);
+  if(trackStation.w>1.5) {
+    vec3 d=normalize(mirrorDir*mat3(modelMatrix));
+    float occlusion=0.0;
+    for(int i=0;i<4;i++) {
+      vec3 to=rimCentre[i]-bodyPoint;
+      float hit=casing(to,rimAxis[i],d,i<2 ? 0.153 : 0.203,spread);
+      occlusion=max(occlusion,hit);
+    }
+    localLight=mix(localLight,vec4(vec3(0.033,0.031,0.030)*probeLight,1.0),occlusion);
+  }
   float influence=0.91-0.52*dirt;
   clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.0-localLight.a*influence)
     +localLight.rgb*fresnel*influence;
   float baseWeight=influence*(1.0-roughnessFactor*0.79);
   reflectedLight.indirectSpecular=reflectedLight.indirectSpecular*(1.0-localLight.a*baseWeight)
-    +localLight.rgb*fresnel*baseWeight;
+    +localLight.rgb*baseWeight*EnvironmentBRDF(normal,-viewRay,material.specularColor,
+      material.specularF90,material.roughness);
   reflectedLight.indirectDiffuse+=material.diffuseColor*bounced;
 `;

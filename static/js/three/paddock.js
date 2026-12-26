@@ -129,9 +129,17 @@ function garageSigns(scene,boxes,frames,bays,screens) {
   scene.add(fascia);
   const seen=[];
   let next=-Infinity;
-  return function refresh(cars,now) {
+  return function refresh(cars,now,rigs) {
     if(now<next && now>next-2) return;
     next=now+1;
+    // Exhibition liveries are visual only. Read the resolved paint so
+    // a custom livery can opt out, even if it loaded after the car.
+    if(rigs && cars.some(c=>rigs.get(c.id)?.garage)) {
+      cars=cars.map(c=>{
+        const paint=rigs.get(c.id)?.garage;
+        return paint ? {...c,...paint} : c;
+      });
+    }
     screens?.update(cars);
     const teams=new Map();
     for(const c of cars) if(c.slot!=null && !teams.has(c.slot)) teams.set(c.slot,c);
@@ -611,14 +619,14 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
       }
     }
   }
-  function update(cars,now,camera,height) {
+  function update(cars,now,camera,height,rigs) {
     const focal=height*camera.projectionMatrix.elements[5]*0.5;
     for(const wing of sections) {
       wing.visible=wing.frames.some(m=>bayDetail(m,camera.position,focal,wing.visible));
       wing.reflected=wing.visible && wing.frames.some(m=>bayDetail(m,camera.position,0.36*focal,wing.reflected));
     }
     secondary(false);
-    signs(cars,now);
+    signs(cars,now,rigs);
   }
   update.secondary=secondary;
   return update;

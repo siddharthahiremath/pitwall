@@ -46,7 +46,7 @@ export function gravelBed() {
     }
     return mask;
   }
-  return {add, wheels};
+  return {add, wheels, contains};
 }
 
 // Reuse the smoke draw and pool. Low, rolling dust quickly loses the
@@ -72,9 +72,11 @@ export function disturbGravel(fx, c, mask, axles, ch, sh, dt, wetness) {
       if (dry > 0.01) {
         const life = 1.12 + Math.random()*0.85;
         const back = v*(0.04+0.08*Math.random()), out = side*Math.random()*1.6;
+        const vy=0.38+energy*Math.random()*1.4;
+        const size=0.62+Math.random()*0.44;
         pool.list.push({kind:1, x:wx,y:0.13,z:wz,
-          vx: -ch*back+sh*out, vz: sh*back+ch*out, vy:0.38+energy*Math.random()*1.4,
-          s:0.62+Math.random()*0.44, grow:1.24+energy*1.32, seed:Math.random(),
+          vx: -ch*back+sh*out, vz: sh*back+ch*out, vy,
+          s:size, initialArea:size*size, grow:1.24+energy*1.32, seed:Math.random(),
           life, max:life, intensity: dry*energy*(0.75+Math.random()*0.7)});
       }
       for (let k=0; k < 2 && pool.list.length < pool.cap; k++) {

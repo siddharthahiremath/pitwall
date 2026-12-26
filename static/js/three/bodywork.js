@@ -6,7 +6,7 @@ import { BufferGeometry, Vector2 } from "three";
 
 // Keep the lower T-cam's view of both mirrors clear of the halo. Move
 // the housings, optical surface and pickup point by the same amount.
-export const mirrorLift=0.005, mirrorOut=0.071;
+export const mirrorLift=0.005, mirrorOut=0.016;
 
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
 // nose width change, fin trailing height / sweep, mirror flick angle,
@@ -30,27 +30,88 @@ function ramp(a,b,x) {
   return f*f*(3-2*f);
 }
 
+function inFloorEdge(x,y,s) {
+  return x>-1.49 && x<0.56 && s>0.68 && y<0.34;
+}
+
 function displace(d,x,y,z,out) {
   const s = Math.abs(z);
+  // The side sensors are separate from the airbox moulding. Raise their
+  // stems and housings as a single piece, keeping the axes horizontal.
+  if(x< -0.34 && x> -0.439 && y>0.893 && y<0.939 && s>0.115 && s<0.205)
+    return out.set(y+0.039,z);
+  // Carry the airbox crown up to the base of the recorder. Fade into
+  // the original shoulder outside the intake and below the headrest.
+  let airboxLift=0, airboxInset=0;
+  if(x<-0.25 && x>-1.32 && s<0.17 && y>0.715) {
+    const lift=ramp(-1.32,-0.46,x)*ramp(-0.25,-0.346,x)
+      *ramp(0.715,0.909,y)*ramp(0.17,0.09,s);
+    airboxLift=0.081*lift;
+    // A narrow roof over the intake, with a wider base for the ducts.
+    airboxInset=0.20*ramp(0.75,0.937,y)*ramp(-1.04,-0.54,x)
+      *ramp(-0.25,-0.334,x)*ramp(0.169,0.106,s);
+  }
   // Retain clearance above the driver's sightline. The forward arc and
   // pillar share a profile that blends out at both rear stays.
   if(x>-0.325 && x<0.815 && y>0.675 && s<0.393) {
     const hoop=ramp(-0.325,0.412,x)*ramp(0.815,0.623,x)*ramp(0.393,0.371,s)
       *ramp(0.675,0.832,y)*Math.max(ramp(0.077,0.197,x),ramp(0.128,0.192,s));
     const crown=0.035+0.015*ramp(0.202,0.0,s)-0.15*(y-0.923)*ramp(0.814,0.885,y);
-    return out.set(y-hoop*crown,z*(1-0.15*hoop));
+    // The stays meet the shoulders well aft of the driver's arms.
+    // Taper towards the pads and lift the curved bridge over the
+    // centre post. Let the post merge gradually into the scuttle.
+    const arcY=y+airboxLift-hoop*crown;
+    const arcZ=s*(1-.15*hoop-airboxInset);
+    const stay=ramp(-.317,-.127,x)*ramp(.046,-.136,x)*ramp(.164,.212,s)*ramp(.683,.813,y);
+    const bridge=ramp(-.118,.149,x)*ramp(.806,.65,x)*ramp(.691,.83,y)
+      *Math.max(ramp(.077,.197,x),ramp(.168,.215,s));
+    const height=arcY+(.027-.17*(arcY-.889))*bridge-(.032+.14*(arcY-.86))*stay;
+    const side=arcZ-stay*(.039+.105*(arcZ-.26));
+    return out.set(height,Math.sign(z)*side);
   }
-  if(x>0.38 && x<0.56 && y>0.635 && s>0.381) {
+  if(x>0.34 && x<0.56 && y>0.635 && s>0.381) {
     const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);
     return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
   }
-  if (x > 1.22) {
-    const nose = ramp(1.22,1.67,x)*ramp(2.62,2.18,x)*ramp(0.17,0.32,y)*ramp(0.37,0.20,s);
-    // Raise the outboard mainplane and open the slots progressively
-    // toward the trailing edge. The inboard nose mounting stays fixed.
-    const wing=ramp(2.0,2.118,x)*ramp(0.276,0.55,s)*ramp(0.46,0.34,y);
-    const flap=ramp(0.067,0.30,y)*ramp(2.67,2.285,x);
-    return out.set(y+d.rise*nose+wing*(0.012+(0.009+0.093*d.rake)*flap),z*(1+d.width*nose));
+  // Blend from the wide cockpit flange to the slender crash structure.
+  // Pull the pickup points in with the shell. Blend out along each arm
+  // before the rocker and keep both kingpins in their original places.
+  if(x>0.805) {
+    const root=ramp(0.805,1.585,x);
+    const taper=root*ramp(0.385,0.185,s)*ramp(0.064,0.172,y);
+    const nose=ramp(1.22,1.67,x)*ramp(2.67,2.23,x)*taper;
+    const narrow=taper*(0.246-0.51*d.width+0.021*ramp(2.05,2.64,x));
+
+    // A gull-shaped mainplane. The centre arches under the crash box,
+    // dips by the flap adjuster and rolls up along the endplate. The
+    // four foils, their spacers and the fasteners follow one section.
+    // The nose bridges the centre of the mainplane. Bring its crown
+    // up gradually. The foil's short ramp alone would lift the skin
+    // faster than its longitudinal slope and fold the paint under it.
+    const center=ramp(.157,.293,y)*ramp(.333,.136,s);
+    const span=((1-center)*ramp(2.012,2.142,x)+center*ramp(1.825,2.472,x))*ramp(.49,.355,y);
+    const arch=ramp(0.687,0.14,s);
+    const roll=ramp(0.752,0.986,s);
+    // A broad middle chord sheds load quickly as it reaches the tyre
+    // wake. Curl the outboard tip up into the foot of the endplate.
+    const throat=ramp(0.483,0.747,s)*(1-roll);
+    const clearance=0.016+0.027*arch+0.014*roll;
+    const chord=ramp(0.058,0.314,s)*(1-0.392*roll);
+    const incidence=0.458+0.32*d.rake+0.142*arch-0.142*throat;
+    const camber=(y-0.091)*(incidence-1)*chord;
+    const up=span*(clearance+camber-0.006*throat);
+    const tipInset=(0.018+0.064*d.rake)*ramp(0.24,0.92,s)*span;
+    return out.set(y+d.rise*nose+up,z*(1-narrow-tipInset));
+  }
+
+  // Roll the edge down to a thin floor between the tunnels. Keep the
+  // leading scoop high and let the rear edge sweep up ahead of the tyre.
+  let floorLift=0;
+  if(inFloorEdge(x,y,s)) {
+    const edge=ramp(0.68,0.79,s)*ramp(0.34,0.174,y);
+    const floor=ramp(-1.49,-0.86,x)*ramp(0.22,-0.23,x);
+    const scoop=ramp(-0.09,0.38,x)*ramp(0.56,0.47,x);
+    floorLift=edge*(0.28*scoop-0.57*floor)*Math.max(0,y-0.055);
   }
 
   // Tuck the inlet under the upper lip. Blend to the sidepod shoulder
@@ -60,16 +121,98 @@ function displace(d,x,y,z,out) {
     *ramp(0.226,0.414,s)*ramp(0.81,0.693,s)*ramp(0.69,0.56,y);
   const top = ramp(0.32,0.539,deck);
   const intake=ramp(-0.19,0.19,x)*ramp(0.5,0.33,x)*ramp(0.43,0.637,s);
-  const pinch=d.pinch*intake*(1-1.35*ramp(0.407,0.548,y));
+  const pinch=d.pinch*intake*(0.68-0.92*ramp(0.404,0.558,y));
   const shoulder = pod*(d.lift*(0.2+0.8*top)-0.016*ramp(-0.46,0.08,x)+pinch);
   const cut = pod*(d.inset*(1-top)+0.019*top-0.57*d.pinch*intake);
   const engine = ramp(-2.13,-1.54,x)*ramp(-0.43,-0.91,x)*ramp(0.29,0.5,y)
     *ramp(0.0,0.14,s)*ramp(0.35,0.19,s);
-  return out.set(y+shoulder,z+Math.sign(z)*(d.waist*engine-cut));
+  // Open the radiator throat to the flanks of the monocoque. Its
+  // inboard corner starts lower, with a straighter upper lip above
+  // the undercut. Apply this to the internal baffles and core too.
+  const mouth=ramp(-0.85,0.14,x)*ramp(0.62,0.40,x)*ramp(0.235,0.391,y)*ramp(0.718,0.539,y);
+  const aperture=mouth*ramp(0.138,0.421,s)*ramp(0.821,0.688,s);
+  const span=ramp(0.395,0.683,s);
+  const flare=aperture*(-0.055+(0.109-0.55*d.pinch)*span);
+  const lip=aperture*(0.023+0.013*span+(0.012+0.026*span)*ramp(0.56,0.399,y));
+  return out.set(y+shoulder+floorLift+airboxLift+lip,
+    z*(1-airboxInset)+Math.sign(z)*(d.waist*engine-cut+flare));
+}
+
+// NOVA's cowl and nose meet at a return only a few millimetres deep.
+// The vertices on the outer skin inherited the cut faces' normals and
+// sky visibility. Fit a common tangent across the seam before bending
+// the shell to suit each chassis. Distances are in metres.
+const crowns=new WeakMap();
+export function noseCrown(geo) {
+  if(crowns.has(geo))return crowns.get(geo);
+  const {position:p,normal:n,skyAccess:ao}=geo.attributes;
+  let normal,sky,position;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i);
+    if(x<.997 || (x>1.117 && x<1.94) || x>2.28)continue;
+    const y=p.getY(i),z=p.getZ(i),s=Math.abs(z);
+    if(s>.261)continue;
+    const sq=z*z;
+    let w,nx,nz;
+    if(x<1.117) {
+      // The shoulder turns much more sharply outside 220 mm.
+      const edge=Math.max(0,s-.22);
+      const skin=.6234-.233*(x-1.05)-sq*(.07+sq*(5+245*sq))-1380*edge**3;
+      w=ramp(.997,1.043,x)*ramp(1.117,1.062,x)*ramp(.259,.245,s)
+        *ramp(.017+edge*.5,.005+edge*.31,Math.abs(y-skin));
+      nx=.233;
+      nz=z*(.14+sq*(20+1470*sq))+Math.sign(z)*4140*edge**2;
+    } else if(x<2.09) {
+      const skin=.384-.204*(x-2)-sq*(.28+52*sq);
+      w=ramp(1.94,1.986,x)*ramp(2.09,2.02,x)*ramp(.161,.12,s)*ramp(.012,.003,Math.abs(y-skin));
+      nx=.204;
+      nz=z*(.56+208*sq);
+    } else {
+      // Tuck the centre of the raised mainplane return under the tip.
+      // Only the inboard end intersects the crash structure.
+      const skin=.338-.294*(x-2.175)-sq*(.27+77*sq);
+      w=ramp(2.105,2.169,x)*ramp(2.27,2.218,x)*ramp(.162,.105,s)*ramp(-.012,-.001,y-skin);
+      nx=.294;
+      nz=z*(.54+308*sq);
+      if(w>0 && y>skin) {
+        position??=p.clone();
+        position.setY(i,y-.985*w*(y-skin));
+      }
+    }
+    if(!w)continue;
+    normal??=n.clone();
+    const k=w/Math.hypot(nx,1,nz);
+    const a=(1-w)*n.getX(i)+k*nx,b=(1-w)*n.getY(i)+k,c=(1-w)*n.getZ(i)+k*nz;
+    const inv=1/Math.max(1e-9,Math.hypot(a,b,c));
+    normal.setXYZ(i,a*inv,b*inv,c*inv);
+    if(ao) {
+      sky??=ao.clone();
+      sky.setX(i,Math.max(ao.getX(i),w*.85));
+    }
+  }
+  let result=geo;
+  if(normal) {
+    result=new BufferGeometry().setIndex(geo.index);
+    for(const [key,a] of Object.entries(geo.attributes))result.setAttribute(key,a);
+    result.setAttribute("normal",normal);
+    if(sky)result.setAttribute("skyAccess",sky);
+    if(position)result.setAttribute("position",position);
+  }
+  crowns.set(geo,result);
+  return result;
 }
 
 const profiles = new WeakMap();
 export function bodyGeometry(source,design) {
+  const task=fitBody(source,design);
+  let result;
+  do { result=task.next(); } while(!result.done);
+  return result.value;
+}
+
+// The largest shell has more than 70,000 split vertices. Give the rig
+// loader bounded chunks to schedule. Only complete geometry is shared.
+export function* fitBody(source,design) {
   let shapes = profiles.get(source);
   if (!shapes) profiles.set(source,shapes=new Map());
   if (shapes.has(design)) return shapes.get(design);
@@ -79,8 +222,13 @@ export function bodyGeometry(source,design) {
   const step=0.0005;
   let points, normals;
   for (let i=0;i<position.count;i++) {
+    if(i && !(i%4096)) {
+      yield;
+      if(shapes.has(design)) return shapes.get(design);
+    }
     const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
-    if (x<=2 && (y<=0.14 || x<=-2.13 || (x>=0.815 && x<=1.22) || Math.abs(z)>=0.81)) continue;
+    const floor=inFloorEdge(x,y,Math.abs(z));
+    if (!floor && x<=2 && (y<=0.14 || x<=-2.13 || Math.abs(z)>=0.81)) continue;
     displace(design,x,y,z,p);
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();

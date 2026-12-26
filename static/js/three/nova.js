@@ -128,7 +128,14 @@ function mergePlain(list, keepRe, isBody, coarse) {
     if (it.geo.attributes.skyAccess) g.setAttribute("skyAccess", it.geo.attributes.skyAccess);
     if (it.geo.index) g.setIndex(it.geo.index);
     const n = g.getAttribute("position").count, col = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { col[i * 3] = m.color.r; col[i * 3 + 1] = m.color.g; col[i * 3 + 2] = m.color.b; }
+    // Fold the exhaust's heat tint and soot into the existing metal
+    // batch. BufferAttribute accessors also unpack normalised glTF bytes.
+    const tint=it.geo.getAttribute("color");
+    for (let i=0; i<n; i++) {
+      col[3*i]=m.color.r*(tint ? tint.getX(i) : 1);
+      col[3*i+1]=m.color.g*(tint ? tint.getY(i) : 1);
+      col[3*i+2]=m.color.b*(tint ? tint.getZ(i) : 1);
+    }
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));
     (groups.get(key) || groups.set(key, { metal, rough, helmet, geos: [] }).get(key)).geos.push(g);
   }
@@ -204,9 +211,21 @@ function liveryMat(pal, liv) {
   const m = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.35, roughness: 0.3, clearcoat: 1, clearcoatRoughness: PAINT.clearcoatRoughness, envMapIntensity: PAINT.envMapIntensity });
   m.userData.xray = { value: 0 };
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, { livMask: { value: maskTex }, livMap: { value: liv }, cPri: { value: pal.primary }, cSec: { value: pal.secondary }, cTer: { value: pal.tertiary }, xray: m.userData.xray });
-    sh.vertexShader = "varying vec3 vLivP;\nvarying vec3 vLivN;\nvarying vec2 vMaskUv;\n" + sh.vertexShader.replace("#include <begin_vertex>",
-      "#include <begin_vertex>\n  vLivP = " + FIT_GLSL("position") + ";\n  vLivN = normal;\n  vMaskUv = uv;");
+    Object.assign(sh.uniforms, { livMask: { value: maskTex }, livMap: liv, cPri: { value: pal.primary }, cSec: { value: pal.secondary }, cTer: { value: pal.tertiary }, xray: m.userData.xray });
+    sh.vertexShader = `
+      varying vec3 vLivP, vLivN;
+      varying vec2 vMaskUv;
+      #ifdef PW_GP_PRINT
+        attribute vec2 rootPrint;
+      #endif
+    ` + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      vLivP = ${FIT_GLSL("position")};
+      vLivN = normal;
+      vMaskUv = uv;
+      #ifdef PW_GP_PRINT
+        vLivP.x=mix(vLivP.x,3.*rootPrint.x,rootPrint.y);
+      #endif
+    `);
     sh.fragmentShader = `uniform sampler2D livMask; uniform vec3 cPri, cSec, cTer; uniform float xray; varying vec2 vMaskUv;
 ${liv ? liveryGLSL : "varying vec3 vLivP;\nvarying vec3 vLivN;\n"}
 ` + sh.fragmentShader
@@ -231,9 +250,18 @@ ${liv ? liveryGLSL : "varying vec3 vLivP;\nvarying vec3 vLivN;\n"}
 function wingLivery(base, liv, pivot) {
   const m = base.clone();
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.livMap = { value: liv };
-    sh.vertexShader = "varying vec3 vLivP;\nvarying vec3 vLivN;\n" + sh.vertexShader.replace("#include <begin_vertex>",
-      `#include <begin_vertex>\n  vLivP = ${FIT_GLSL(`(position + vec3(${f4(pivot.x)}, ${f4(pivot.y)}, ${f4(pivot.z)}))`)};\n  vLivN = normal;`);
+    sh.uniforms.livMap = liv;
+    sh.vertexShader = `varying vec3 vLivP;
+      varying vec3 vLivN;
+      #ifdef PW_FOIL_PRINT
+        attribute float wingPrint;
+      #endif
+    ` + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      vLivP = ${FIT_GLSL(`(position + vec3(${f4(pivot.x)}, ${f4(pivot.y)}, ${f4(pivot.z)}))`)};
+      vLivN = normal;
+      #ifdef PW_FOIL_PRINT
+        if(wingPrint>0.)vLivP.x=wingPrint;
+      #endif`);
     sh.fragmentShader = liveryGLSL + sh.fragmentShader.replace("#include <map_fragment>",
       "#include <map_fragment>\n  { vec4 lv = livSample(vLivP, vLivN); diffuseColor.rgb = diffuseColor.rgb * (1.0 - lv.a) + lv.rgb; }");
   };
@@ -244,7 +272,10 @@ const ZERO = new THREE.Vector3();
 const flat = (c, o = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.32, metalness: 0.1, clearcoat: 0.8, clearcoatRoughness: 0.08, ...o });
 
 /** Per-car materials. Paint follows the team colour; tyre stripe, brake discs and rain light are live per car. */
-function carMaterials(color, liv) {
+function carMaterials(color, sheet) {
+  // Wings, fairings and body share a sampler. Changing the painted
+  // sheet on a close-up must not rebuild the car or recompile shaders.
+  const liv=sheet ? {value:sheet} : null;
   const pal = palette(color);
   const suit = pal.primary.clone().multiplyScalar(0.55);
   return {
@@ -267,7 +298,7 @@ function matFor(name, src, M, part = "body") {
     const key = orig + "|" + part;
     if (!M.wings.has(key)) {
       const mat = wingLivery(base, M.liv, pivotOf(part) || ZERO);
-      M.detailWing?.(mat);
+      M.detailWing?.(mat,part,orig);
       M.wings.set(key, mat);
     }
     return M.wings.get(key);
@@ -285,6 +316,8 @@ function matFor(name, src, M, part = "body") {
   if (name === "DRV_Glove" && M.gloves) return M.gloves;
   if (name === "DRV_Suit") return M.suit;
   if (name === "HLM_Livery") return M.helmet;
+  if (name === "HLM_Visor" && M.shield) return M.shield;
+  if (name === "HLM_VisorStrip" && M.brow) return M.brow;
   return src && src.name && src.name.startsWith("NOVA_") ? src : sharedMat(src);
 }
 
@@ -317,13 +350,13 @@ export function buildNova(m, color, liv, detailRig) {
   }
   m.parts = groups; m.drs = drs; m.sw = sw; m.inside = null; m.tub = [];
   m.lodMeshes = [[], [], []]; m.lod = -1;
+  m.assembling=null;
   m.discMat = M.disc; m.brake = { material: M.rain };
   detailRig?.(m); // apply material hooks before the visibility wrapper, including for already loaded levels
   for (let i = proto.best; i < 3; i++) addLod(m, i);
   m.dirty = false;
 }
-function addLod(m, i) {
-  const P = proto && proto.lods[i]; if (!P || m.lodMeshes[i].length) return;
+function* assemble(m, i, P) {
   const batch=i>0 && !!m.fittings;
   const fittings=()=>{
     if(i===2)return m.mats.fixedFinish??=fittingMaterial(m.mats,liveryGLSL,FIT_GLSL("position"));
@@ -338,29 +371,53 @@ function addLod(m, i) {
       const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
       const material = packed ? fittings() : hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
       const shape = slick && m.casing ? m.casing(part.slice(5),i) :
-        m.shape && (part === "body" || part === "tub") ? m.shape(geo,name,i) : geo;
+        m.shape && (part === "body" || part === "tub") ? (yield* m.shape(geo,name,i)) : geo;
       const mesh = new THREE.Mesh(shape, shape.attributes.skyAccess ? PAINT.shade(material) : material);
       mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
       // Keep the hands on the wheel in the driver's view.
       if (name.startsWith("HLM_")) mesh.userData.helmet = true;
-      if (part === "tub" || name === "F1_Interior") { mesh.userData.solid = mesh.material; m.tub.push(mesh); }   // goes glassy in X-ray
+      if (part === "tub" || name === "F1_Interior") mesh.userData.solid = mesh.material;   // goes glassy in X-ray
       mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
-      mesh.userData.part = i === 0 && mesh.userData.helmet && m.parts.head ? "head" : part;
-      m.lodMeshes[i].push(mesh);
+      mesh.userData.part = mesh.userData.helmet && m.parts.head ? "head" : part;
+      yield mesh;
     }
   }
-  // novaLod checks streamed levels every frame, including a newly available better match.
+}
+function addLod(m,i,stage) {
+  const source=proto?.lods[i];
+  if (!source || m.lodMeshes[i].length) return;
+  // A close car can arrive in the middle of a pan on Low. Fit one
+  // chassis over several ticks while the complete middle rig stays on
+  // screen. Publish its parts together so there is never half a car.
+  const task=(stage && m.assembling) || {parts:[],stream:assemble(m,i,source)};
+  const deadline=stage ? performance.now()+1.9 : Infinity;
+  for (;;) {
+    const {value,done}=task.stream.next();
+    if (done) break;
+    if (value) task.parts.push(value);
+    if (stage && performance.now()>deadline) {
+      m.assembling=task;
+      return;
+    }
+  }
+  if (stage) {
+    task.ready ??= stage(task.parts);
+    if (!task.ready()) {m.assembling=task;return;}
+    m.assembling=null;
+  }
+  for(const mesh of task.parts) if(mesh.userData.solid)m.tub.push(mesh);
+  m.lodMeshes[i]=task.parts;
 }
 /** A newly arrived LOD level: give it to every built car. */
 export function novaLodArrived(cars, i) { for (const m of cars) if (m.lodMeshes) addLod(m, i); }
 
 /** Choose the level of detail from k = metres of world per half screen height at the car. */
-export function novaLod(m, k, forceHi, hideHelmet = false, best = 0) {
+export function novaLod(m, k, forceHi, hideHelmet = false, best = 0, stage = null) {
   let want = Math.max(best, forceHi ? 0 : k < (m.lod === 0 ? 7.5 : 6) ? 0 : k < (m.lod === 1 ? 46 : 40) ? 1 : 2);
   if (want===0 && !m.lodMeshes[0].length) {
     proto.requestClose?.();
     proto.requestClose=null;
-    addLod(m,0);
+    addLod(m,0,stage);
   }
   // fall back to whatever has streamed in
   const have = (i) => m.lodMeshes[i].length > 0;

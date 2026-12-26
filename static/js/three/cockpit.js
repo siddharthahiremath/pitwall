@@ -20,6 +20,7 @@ function lcdType() {
   ctx.font="bold 72px Arial, sans-serif";
   ctx.fillText("DRS",128,211);
   ctx.fillText("KM/H",384,211);
+  ctx.fillText("RPM",640,211);
   return new THREE.CanvasTexture(c);
 }
 
@@ -46,17 +47,27 @@ function display(gauges,pedals) {
       }
     `+shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
         vec2 px=max(fwidth(dial),vec2(0.0001));
-        vec2 p=(dial-vec2(0.02,0.17))/vec2(0.31,0.79);
-        vec2 q=(dial-vec2(0.375,0.30))/vec2(0.20,0.68);
+        vec2 p=(dial-vec2(0.016,0.20))/vec2(0.298,0.71);
+        vec2 q=(dial-vec2(0.368,0.472))/vec2(0.15,0.442);
+        // Use the same current engine speed as the LED ladder. Render
+        // in the LCD atlas so the car still has just one panel draw.
+        float rpm=floor(gauges.z*${RPM_MAX.toFixed(1)}+0.5);
+        vec2 t=(dial-vec2(0.37,0.223))/vec2(0.082,0.203);
+        float revs=digit(t,rpm/10000.0)*step(10000.0,rpm)
+          +digit(t-vec2(1,0),rpm/1000.0)+digit(t-vec2(2,0),rpm/100.0)
+          +digit(t-vec2(3,0),rpm/10.0)+digit(t-vec2(4,0),rpm);
+        float tach=ink((dial-vec2(0.790,0.217))/vec2(0.19,0.196),vec2(512,0),vec2(256,96));
         float speed=digit(q,gauges.x/100.0)*step(100.0,gauges.x)
           +digit(q-vec2(1,0),gauges.x/10.0)*step(10.0,gauges.x)
           +digit(q-vec2(2,0),gauges.x);
         float drs=ink((dial-vec2(0.02,0.01))/vec2(0.31,0.18),vec2(0),vec2(256,96));
-        float units=ink((dial-vec2(0.50,0.195))/vec2(0.33,0.19),vec2(256,0),vec2(256,96));
+        float units=ink((dial-vec2(0.822,0.54))/vec2(0.165,0.207),vec2(256,0),vec2(256,96));
         float split=smoothstep(0.35-px.x,0.35+px.x,dial.x);
         vec3 lcd=mix(vec3(0.019,0.038,0.063),vec3(0.002,0.006,0.011),split);
-        lcd+=digit(p,gauges.y)*vec3(2.15,1.58,0.43)+speed*vec3(1.55,1.85,2.0);
-        lcd+=units*vec3(0.48,0.68,0.8);
+        lcd+=digit(p,gauges.y)*vec3(1.67,1.26,0.38)+speed*vec3(1.11,1.35,1.41);
+        lcd+=revs*vec3(0.5,1.0,0.69)+(units+tach)*vec3(0.42,0.63,0.75);
+        float rule=smoothstep(0.0,px.y+0.006,abs(dial.y-0.45));
+        lcd+=vec3(0.09,0.2,0.32)*(1.0-rule)*split;
         if(dial.x<0.35 && dial.y<0.19) {
           lcd=mix(vec3(0.008,0.014,0.022)+drs*vec3(0.22,0.32,0.4),
                   vec3(0.04,1.65,0.38)*(1.0-drs),gauges.w);
@@ -69,7 +80,9 @@ function display(gauges,pedals) {
           lcd*=smoothstep(0.0,0.022+px.y,abs(dial.y-0.11));
         }
         if(dial.y>0.95) lcd=dial.x<gauges.z?vec3(0.08,0.66,1.1):vec3(0.04);
-        diffuseColor.rgb=lcd+vec3(0.016,0.019,0.023)*pow(max(dial.y,0.0),4.0);`)
+        vec2 edge=min(dial,1.0-dial);
+        float frame=smoothstep(0.0,0.026,min(edge.x,edge.y));
+        diffuseColor.rgb=lcd*frame+vec3(0.023,0.033,0.047)*pow(max(dial.y,0.0),4.0);`)
       // Negative alpha flags live digits in the HDR scene. Geometry still
       // follows the steering column but changes to the reading are immediate.
       .replace("#include <opaque_fragment>","#include <opaque_fragment>\ngl_FragColor.a=-1.0;");
@@ -397,15 +410,23 @@ function glass(feed) {
     shader.vertexShader="varying vec3 glassUV;\n"+shader.vertexShader
       .replace("#include <begin_vertex>",`#include <begin_vertex>
         float side=sign(position.z);
-        glassUV=vec3(0.5-(position.z-${(0.5505+mirrorOut).toFixed(4)}*side)/0.149,(position.y-${(0.714+mirrorLift).toFixed(4)})/0.0628,side);`);
+        glassUV=vec3(0.5-(position.z-${(0.55+mirrorOut).toFixed(4)}*side)/0.149,(position.y-${(0.723+mirrorLift).toFixed(4)})/0.0628,side);`);
     shader.fragmentShader="varying vec3 glassUV; uniform bool hasRear; uniform sampler2D rearImage;\n"+shader.fragmentShader
       .replace("#include <opaque_fragment>",`
         if(hasRear) {
-          vec2 q=clamp(glassUV.xy,vec2(0.005),vec2(0.995));
+          // A shallow convex lens compresses the outer field and the
+          // ferrule shades its rounded corners. Stay inside this eye.
+          vec2 offset=glassUV.xy-0.5;
+          vec2 radius=offset*vec2(1.0,0.43);
+          vec2 q=clamp(0.5+offset*(0.925+0.34*dot(radius,radius)),vec2(0.006,0.012),vec2(0.994,0.988));
           vec2 uv=vec2((q.x+step(0.0,glassUV.z))*0.5,q.y);
           vec3 reflection=texture2D(rearImage,uv).rgb;
-          float rim=smoothstep(0.91,1.0,max(abs(q.x*2.0-1.0),abs(q.y*2.0-1.0)));
-          outgoingLight=reflection*vec3(0.67,0.72,0.74)*(1.0-0.63*rim)+outgoingLight*0.055;
+          vec2 edge=abs(radius)-vec2(0.429,0.142);
+          float dist=min(max(edge.x,edge.y),0.0)+length(max(edge,0.0))-0.060;
+          float aa=max(0.006,fwidth(dist));
+          float bevel=smoothstep(-aa-0.023,0.002,dist)*(1.0-smoothstep(0.0,aa,dist));
+          vec3 glass=reflection*vec3(0.61,0.68,0.71)+outgoingLight*(0.041+0.10*bevel);
+          outgoingLight=mix(glass,vec3(0.009,0.011,0.013),smoothstep(-aa,aa,dist));
         }
         #include <opaque_fragment>`);
   };
@@ -450,7 +471,7 @@ export function mirrors(balanced=false,low=false) {
       const body=model.body.matrixWorld;
       for(const side of [-1,1]) {
         if(!both && side!==older) continue;
-        camera.position.set(0.429,0.746+mirrorLift,(0.5505+mirrorOut)*side).applyMatrix4(body);
+        camera.position.set(0.429,0.754+mirrorLift,(0.55+mirrorOut)*side).applyMatrix4(body);
         camera.up.set(0,1,0).transformDirection(body);
         aim.set(-1,-0.012,side*0.34).transformDirection(body).add(camera.position);
         camera.lookAt(aim);

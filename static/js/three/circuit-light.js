@@ -10,9 +10,24 @@ export const circuitLight = {
   workLine:{value:new THREE.Vector4()},
   workSize:{value:new THREE.Vector3()},
   groundFlux:{value:new THREE.Vector3()},
+  roadBeam:{value:new THREE.Vector4(0,0,0,1)},
   fieldSpace:{value:new THREE.Vector4()},
   fieldMap:{value:null},
 };
+
+// Both the road material and the light that bounces off it use the
+// same mix of dark binder and pale aggregate.
+export function roadTint(seed) {
+  return .58+1.37*((seed>>>4)&255)/255;
+}
+
+export function pavementLight(key,sun,seed,wet) {
+  // Direct horizontal irradiance divided by pi, before the albedo of
+  // the surface. Leave the diffuse sky and pit lights to groundFlux.
+  const flux=key.intensity*Math.max(sun.y,0)*sun.day/Math.PI;
+  const {r,g,b}=key.color;
+  circuitLight.roadBeam.value.set(r*flux,g*flux,b*flux,roadTint(seed)*(1-.56*wet));
+}
 
 export function lightCircuit(track,bounds,sections,crowns,low) {
   const {map,transform}=bakeIrradiance(track,bounds,sections,crowns,low);
