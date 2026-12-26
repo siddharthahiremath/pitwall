@@ -595,7 +595,7 @@ export function sprayMist(cap, noise) {
   return new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2), material, cap);
 }
 
-export { TemporalPass } from "./temporal.js";
+export { SurfaceResolve, TemporalPass } from "./temporal.js";
 export { volumeClouds } from "./atmosphere.js";
 
 // Adapt the static probe to cloud cover without regenerating a cube map.

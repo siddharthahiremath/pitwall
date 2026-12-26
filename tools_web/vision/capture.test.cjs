@@ -25,6 +25,13 @@ test("captures after warmup must use the same temporal sample",()=>{
   assert.throws(()=>checkFrame({...first,samples:23},first),/temporal sample/);
 });
 
+test("record actual geometry samples independently of the matched camera and output",()=>{
+  const current={...shot,raster:[1920,1080],msaa:0};
+  checkFrame(current,{...shot,raster:[960,540],msaa:4});
+  assert.throws(()=>checkFrame({...current,scene:[748,421]},shot),/scene/);
+  assert.throws(()=>checkFrame({...current,canvas:[1920,1080]},shot),/canvas/);
+});
+
 test("the TV comparison allows different optics only at the same surveyed site",()=>{
   const tele={...shot,site:shot.eye,eye:[0,12,41],fov:6};
   assert.throws(()=>checkFrame(tele,shot));

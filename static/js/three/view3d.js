@@ -1028,7 +1028,15 @@ class RacePass extends RenderPass {
     // the current adaptive scale. Four RGBA16F + depth samples per pixel
     // fit below 24 MiB at 960x540. Fixed UHD already supersamples.
     const fits=MOBILE ? gov.reconstruct && w*h<=960*540 : w*h<=2560*1440;
-    const samples=!gfx.uhd && fits ? this.samples : 0;
+    this.shading=gov.shading;
+    if (this.shading>1) {
+      this.coverage ??= new hyper.SurfaceResolve();
+      this.coverage.setSize(w,h,this.shading);
+    } else if (this.coverage) {
+      this.coverage.dispose();
+      this.coverage=null;
+    }
+    const samples=!this.coverage && !gfx.uhd && fits ? this.samples : 0;
     if (this.target.samples!==samples) {
       this.target.dispose();
       this.target.samples=samples;
@@ -1038,7 +1046,8 @@ class RacePass extends RenderPass {
     v3.ao?.setSize(Math.ceil(w * scale), Math.ceil(h * scale));
   }
   render(renderer, write, read) {
-    super.render(renderer, write, this.target);
+    super.render(renderer, write, this.coverage?.source ?? this.target);
+    if (this.coverage) this.coverage.render(renderer,this.target,this.coverage.source);
     v3.mist?.render(renderer, camera, this.target.width, this.target.height);
     // RenderPass writes to the composer's read buffer (no swap).
     // Without AO the temporal resolve can sample the scene directly.
@@ -3176,10 +3185,19 @@ function resizeView(adaptiveRatio) {
   const [width, height] = gfx.uhd ? uhdSize(r.width, r.height, uhdLimit) : [r.width, r.height];
   if (broadcast && !gfx.uhd) {
     const scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
-    const budget = broadcast.limits(width, height, Math.min(MOBILE ? 1.5 : 2,window.devicePixelRatio || 1), scale, MOBILE || BALANCED, MOBILE);
+    const budget = broadcast.limits(width, height, Math.min(MOBILE ? 1.5 : 2,window.devicePixelRatio || 1),
+      scale, MOBILE || BALANCED, MOBILE, uhdLimit);
     // Start at the ceiling on resize or an explicit preference change.
-    if (adaptiveRatio == null || width !== drawWidth || height !== drawHeight || gov.max !== budget.max) adaptiveRatio = budget.max;
-    Object.assign(gov, budget);
+    if (adaptiveRatio == null || width !== drawWidth || height !== drawHeight || gov.max !== budget.max) {
+      adaptiveRatio = budget.max;
+      Object.assign(gov, budget);
+      if (!v3.temporal || v3.ao) gov.shading=1;
+      gov.peak=gov.shading;
+      gov.tried=1;
+      if(gov.shading>1) gov.at=performance.now();
+    }
+  } else {
+    gov.shading=1;
   }
   const ratio = gfx.uhd ? 1 : adaptiveRatio;
   camera.aspect = r.width / r.height;
@@ -3188,7 +3206,7 @@ function resizeView(adaptiveRatio) {
   const resized = drawWidth !== width || drawHeight !== height;
   const outputChanged = resized || renderer.getPixelRatio() !== output;
   const ratioChanged = drawRatio !== ratio;
-  if (!outputChanged && !ratioChanged) return;
+  if (!outputChanged && !ratioChanged && v3.racePass.shading===gov.shading) return;
   drawWidth = width; drawHeight = height; drawRatio = ratio;
   // Assigning canvas.width/height clears the drawing buffer even when
   // the dimensions haven't changed. Keep presentation stable while the
@@ -3205,7 +3223,7 @@ function resizeView(adaptiveRatio) {
   if (v3.temporal) {
     v3.racePass.setSize(width*ratio,height*ratio);
     const target=v3.racePass.target;
-    v3.temporal.setSourceSize(target.width,target.height,target.samples);
+    v3.temporal.setSourceSize(target.width,target.height,target.samples,!!v3.racePass.coverage);
   }
   if (mbRT) mbRT.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
 }
@@ -3213,16 +3231,16 @@ window.addEventListener("resize", onResize);
 if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
 
 // quality governor: scale render resolution with measured frame time (ignores throttled/background frames)
-const gov = v3.gov = {ema:16,at:0};
+const gov = v3.gov = {ema:16,at:0,shading:1};
 function govern(dt, now) {
   if (gfx.uhd || document.hidden) return;
   const next = broadcast.adapt(gov,dt,now,drawRatio);
-  if (next !== drawRatio) resizeView(next);
+  if (next !== drawRatio || gov.shading!==v3.racePass.shading) resizeView(next);
 }
 function applyQuality() {
   if (!renderer) return;
   v3.shadows.setEnabled(gfx.shadows);
-  resizeView(gov.max);
+  resizeView();
 }
 // Changing the effective level changes streamed geometry and GPU targets.
 // Only a switch that changes the rig needs to rebuild the scene.

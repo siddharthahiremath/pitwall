@@ -33,7 +33,7 @@ import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 import { driverPose } from "./helmet.js";
-import { TemporalPass, samples as jitterPattern } from "./temporal.js";
+import { SurfaceResolve, TemporalPass, samples as jitterPattern } from "./temporal.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 
 import { readFileSync } from "node:fs";
@@ -666,14 +666,42 @@ for (const [w,h,dpr] of [[390,844,1.5],[844,390,1.5],[1024,576,1],[960,540,1]]) 
 assert.ok(!limits(1920,1080,1,0.8,true,true).reconstruct);
 assert.ok(limits(1920,1080,1,1,true).reconstruct);
 assert.ok(!limits(2560,1440,2,1.25,false).reconstruct);
-const gov = { ...budget, ema: 16.67, at: 0 };
+assert.equal(budget.shading,1.5,"stay within the UHD shading budget at high DPI");
+assert.equal(compact.shading,1);
+assert.equal(limits(1280,720,1,1,true).shading,1);
+assert.equal(limits(2560,1440,2,1.25,false).shading,1);
+assert.equal(limits(2100,720,1,1,false,false,4096).shading,1.5);
+assert.equal(limits(3000,480,1,1,false,false,4096).shading,1);
+const full={...limits(1920,1080,1,1,false),ema:16.67,at:0,peak:2,tried:1};
+assert.equal(full.shading,2);
+let scale=full.max;
+for(let i=1;i<=120;i++) scale=adapt(full,1/60,i*1000/60,scale);
+assert.ok(full.shading===2 && scale===full.max);
+for(let i=1;i<=140;i++) {
+  scale=adapt(full,0.05,2000+i*50,scale);
+  if(i===10)assert.ok(scale===full.max && full.shading===1.5);
+  if(i===35)assert.ok(scale===full.max && full.shading===1);
+}
+assert.equal(scale,full.min);
+assert.equal(full.shading,1);
+for(let i=1;i<=1600;i++) scale=adapt(full,1/60,9000+i*1000/60,scale);
+assert.equal(scale,full.max);
+assert.equal(full.shading,2,"recover shaded samples after stable native presentation");
+for(let i=1;i<=140;i++) scale=adapt(full,0.05,36000+i*50,scale);
+for(let i=1;i<=1800;i++) scale=adapt(full,1/60,43000+i*1000/60,scale);
+assert.equal(scale,full.max);
+assert.equal(full.shading,1,"avoid oscillating between allocations after a failed probe");
+// Exercise the native MSAA fallback separately, including Low and
+// battery caps where shading density can't be reduced any further.
+const nativeBudget = { ...budget, shading: 1 };
+const gov = { ...nativeBudget, ema: 16.67, at: 0 };
 let ratio = budget.max;
 for (let i=1; i<=95; i++) ratio = adapt(gov,0.05,i*50,ratio,false);
 assert.equal(ratio,budget.min);
 assert.equal(adapt(gov,1,3000,ratio,false),ratio);
 for (let i=1; i<=540; i++) ratio = adapt(gov,1/60,3000+i*1000/60,ratio,false);
 assert.ok(ratio > budget.min && ratio <= budget.max);
-const capped = {...budget,ema:1000/30,at:0,aoOff:false};
+const capped = {...nativeBudget,ema:1000/30,at:0,aoOff:false};
 for (let i=0;i<151;i++) {
   const interval = i%40===32 ? 2/30 : 1/30;
   assert.equal(adapt(capped,interval,i*1000/30,1,true),1);
@@ -682,7 +710,7 @@ assert.equal(capped.aoOff,false,"isolated hitches at 30 Hz preserve AO and resol
 let reduced=1;
 for(let i=0;i<10;i++) reduced=adapt(capped,0.048,6000+i*48,reduced);
 assert.ok(reduced<1 && !capped.aoOff,"retain contact shading under load");
-const cappedStartup={...budget,ema:1000/30,at:0};
+const cappedStartup={...nativeBudget,ema:1000/30,at:0};
 let recovering=budget.max;
 for(let i=0;i<90;i++)
   recovering=adapt(cappedStartup,i===40 ? 1/60 : 1/30,10000+i*1000/30,recovering);
@@ -691,6 +719,15 @@ for(let i=0;i<10;i++) recovering=adapt(cappedStartup,0.05,13000+i*50,recovering)
 assert.ok(recovering<budget.max,"sustained overload reduces resolution even on battery");
 for(let i=0;i<850;i++) recovering=adapt(cappedStartup,1/30,13500+i*1000/30,recovering);
 assert.equal(recovering,budget.max,"a capped browser recovers from the startup drop");
+const retina={...budget,peak:budget.shading,tried:1,ema:1000/30,at:0};
+for(let i=0;i<10;i++) recovering=adapt(retina,0.05,10000+i*50,recovering);
+assert.equal(retina.shading,1);
+assert.equal(recovering,budget.max,"drop shaded samples before resolution at 30 Hz");
+for(let i=0;i<60;i++) recovering=adapt(retina,0.05,10500+i*50,recovering);
+assert.ok(recovering<budget.max);
+for(let i=0;i<1570;i++) recovering=adapt(retina,1/30,13500+i*1000/30,recovering);
+assert.equal(recovering,budget.max);
+assert.equal(retina.shading,1.5);
 const lowCap={...limits(1920,1080,1,0.8,true),at:0,ema:1000/30};
 let lowScale=lowCap.min, allocations=0;
 for(let i=0;i<780;i++) {
@@ -700,11 +737,11 @@ for(let i=0;i<780;i++) {
 }
 assert.equal(lowScale,lowCap.max);
 assert.equal(allocations,3,"recover Low resolution within one clip without a fourth resize");
-const uneven={...budget,ema:1000/30,at:0};
+const uneven={...nativeBudget,ema:1000/30,at:0};
 let variableScale=budget.min;
 for(let i=0;i<600;i++) variableScale=adapt(uneven,i%2 ? 0.035 : 0.032,i*33.5,variableScale);
 assert.equal(variableScale,budget.min,"irregular rendering is not proof of a display cap");
-const target={...budget,ema:16,at:0};
+const target={...nativeBudget,ema:16,at:0};
 let adaptive=budget.max;
 for(let i=1;i<=100;i++) adaptive=adapt(target,i%3===0 ? 2/60 : 1/60,i*22,adaptive);
 assert.ok(adaptive<budget.max,"sustained missed 60 Hz frames reduce scene resolution");
@@ -916,8 +953,8 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   assert.equal(sum.length(),0,"a full sample cycle is centred on the output pixel");
   pass.setSize(1280,720);
   assert.equal(pass.uniforms.valid.value,false,"resizing the display resets history");
-  const footprint=(w,h,samples)=>{
-    pass.setSourceSize(w,h,samples);
+  const footprint=(w,h,samples,full=false)=>{
+    pass.setSourceSize(w,h,samples,full);
     let total=0;
     for(const _ of jitterPattern) {
       camera.updateProjectionMatrix();
@@ -930,6 +967,19 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   const native=footprint(1280,720,0);
   const msaa=footprint(1280,720,4);
   assert.ok(msaa>0 && msaa<native,"reduce double sampling on multisampled geometry");
+  const resolve=new SurfaceResolve();
+  resolve.setSize(1280,720,2);
+  assert.deepEqual([resolve.source.width,resolve.source.height,resolve.source.samples],[2560,1440,0]);
+  assert.equal(resolve.uniforms.depth.value,resolve.source.depthTexture);
+  resolve.setSize(1079,641,1.5);
+  assert.deepEqual([resolve.source.width,resolve.source.height],[1619,962]);
+  assert.deepEqual(resolve.uniforms.scale.value.toArray(),[1619/1079,962/641]);
+  const shaded=footprint(1280,720,0,true);
+  assert.ok(shaded>0 && shaded<msaa && pass.uniforms.supersampled.value);
+  assert.ok(Math.abs(footprint(960,540,0,true)-native)<1e-9);
+  assert.ok(!pass.uniforms.supersampled.value);
+  assert.equal(footprint(1280,720,4),msaa,"the MSAA fallback restores the original pattern");
+  resolve.dispose();
   assert.ok(Math.abs(footprint(960,540,4)-native)<1e-9,
     "a subnative source still needs the whole pixel for reconstruction");
   pass.dispose();

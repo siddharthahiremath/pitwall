@@ -3,6 +3,62 @@ import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { CopyShader } from "three/addons/shaders/CopyShader.js";
 import { ContactLight, resolveLight } from "./contact-light.js";
 
+// Shade paint, tread and the road at each point inside a pixel. Resolve
+// in linear light before computing motion or air scatter.
+export class SurfaceResolve extends ShaderPass {
+  constructor() {
+    super({
+      name:"SurfaceResolve",
+      uniforms:{tDiffuse:{value:null},depth:{value:null},scale:{value:new THREE.Vector2()}},
+      vertexShader:CopyShader.vertexShader,
+      fragmentShader:`
+        varying vec2 vUv;
+        uniform sampler2D tDiffuse, depth;
+        uniform vec2 scale;
+        // Each quadrant of a display pixel covers at most one source
+        // texel per axis in length. Map its area on either side of a
+        // texel boundary to the weights of a single bilinear fetch.
+        vec2 box(vec2 centre) {
+          vec2 edge=floor(centre+.5);
+          return edge+clamp((centre-edge)*(2./scale),-.5,.5);
+        }
+        void main() {
+          vec2 lo=(gl_FragCoord.xy-.25)*scale, hi=(gl_FragCoord.xy+.25)*scale;
+          ivec2 p=ivec2(lo), q=ivec2(hi);
+          float a=texelFetch(depth,p,0).x;
+          float b=texelFetch(depth,ivec2(q.x,p.y),0).x;
+          float c=texelFetch(depth,ivec2(p.x,q.y),0).x;
+          float d=texelFetch(depth,q,0).x;
+          // The second nearest sample is a real surface. A single
+          // foreground corner cannot pull the road up to the car.
+          gl_FragDepth=min(min(max(a,b),max(c,d)),max(min(a,b),min(c,d)));
+          if(all(equal(scale,vec2(2.)))) {
+            // One linear fetch averages the four aligned texels.
+            gl_FragColor=texture2D(tDiffuse,vUv);
+          } else {
+            vec2 unit=1./vec2(textureSize(tDiffuse,0));
+            vec2 s=box(lo)*unit, t=box(hi)*unit;
+            gl_FragColor=.25*(texture2D(tDiffuse,s)+texture2D(tDiffuse,t)
+              +texture2D(tDiffuse,vec2(s.x,t.y))+texture2D(tDiffuse,vec2(t.x,s.y)));
+          }
+        }`,
+    });
+    this.material.depthFunc=THREE.AlwaysDepth;
+    this.source=new THREE.WebGLRenderTarget(1,1,{
+      type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(1,1),
+    });
+    this.uniforms.depth.value=this.source.depthTexture;
+  }
+  setSize(w,h,scale) {
+    this.source.setSize(Math.round(scale*w),Math.round(scale*h));
+    this.uniforms.scale.value.set(this.source.width/w,this.source.height/h);
+  }
+  dispose() {
+    this.source.dispose();
+    super.dispose();
+  }
+}
+
 // Centred, stratified offsets in source pixels. Adjacent frames cover
 // different quadrants, including on a stationary onboard camera.
 export const samples=Array.from({length:16},(_,i)=>{
@@ -35,7 +91,7 @@ export class TemporalPass extends ShaderPass {
       uniforms: {
         tDiffuse: { value: null }, tDepth: { value: null }, history: { value: null },
         pixel: { value: new THREE.Vector2() }, valid: { value: false },
-        offsets:{value:new THREE.Vector4()},
+        offsets:{value:new THREE.Vector4()}, supersampled:{value:false},
         invVP: { value: null }, prevVP: { value: null }, rain: { value: 0 }, time: { value: 0 },
         eye: { value: new THREE.Vector3() },
         airLight: { value: new THREE.Color(0,0,0) },
@@ -57,7 +113,7 @@ export class TemporalPass extends ShaderPass {
         uniform vec3 airLight;
         uniform vec4 sunRay;
         uniform float airDensity;
-        uniform bool valid;
+        uniform bool valid, supersampled;
         uniform float rain, time, cameraNear, cameraFar;
         float meters(float z) { return cameraNear * cameraFar / mix(cameraFar, cameraNear, z); }
         void main() {
@@ -179,7 +235,8 @@ export class TemporalPass extends ShaderPass {
                 matchDepth=sqrt(coverage);
               }
               else if(speed>0.04) old.rgb=cubicHistory(history,uv,size);
-              blend=mix(0.82,0.49,smoothstep(1.0,20.0,speed));
+              blend=supersampled ? mix(0.63,0.32,smoothstep(0.3,12.0,speed))
+                                 : mix(0.82,0.49,smoothstep(1.0,20.0,speed));
             }` : ""}
             trust=matchDepth*blend;
             if (surface.a< -1.5) {
@@ -197,7 +254,8 @@ export class TemporalPass extends ShaderPass {
           // Interpolate before merging with history. The previous sample
           // already lives on the unjittered grid. At disocclusions the
           // bounded current reconstruction carries the full exposure.
-          float centreWeight=smoothstep(0.10,0.68,trust)*(1.0-smoothstep(0.092,0.47,error2));
+          float useCentre=supersampled ? smoothstep(0.38,0.82,trust) : smoothstep(0.10,0.68,trust);
+          float centreWeight=useCentre*(1.0-smoothstep(0.092,0.47,error2));
           vec3 fresh=mix(spatial,c,centreWeight);
           c=max(vec3(0.0),mix(fresh,previous,trust*(1.0+0.22*error2)));
           // Use the sign bit of history depth to carry the motion group
@@ -225,11 +283,13 @@ export class TemporalPass extends ShaderPass {
     this.uniforms.valid.value = false;
     this.setSourceSize(w,h);
   }
-  setSourceSize(w,h,samples=0) {
-    // MSAA already integrates silhouette coverage over a pixel. A
-    // second full pixel of motion softens small decals in a steady pan.
+  setSourceSize(w,h,samples=0,supersampled=false) {
+    // MSAA integrates the silhouette. Full shading also samples small
+    // markings within the surface, so a steady pan needs less history.
     // Keep the entire sampling pattern for temporal upscaling.
-    this.jitterScale=samples>=4 && w>=this.extra.width && h>=this.extra.height ? 0.54 : 1;
+    const native=w>=Math.floor(this.extra.width) && h>=Math.floor(this.extra.height);
+    this.uniforms.supersampled.value=native && supersampled;
+    this.jitterScale=!native ? 1 : supersampled ? 0.32 : samples>=4 ? 0.54 : 1;
     this.contact?.setSize(w,h);
     this.uniforms.pixel.value.set(1 / w, 1 / h);
   }

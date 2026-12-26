@@ -154,12 +154,13 @@ async function setClock({fps,seed,epoch}) {
     }
     if(!save)return;
     const {camera,renderer}=v3.gfx, subject=v3.frameCar, rt=v3.racePass.target;
-    const canvas=renderer.domElement;
+    const canvas=renderer.domElement, geometry=v3.racePass.coverage?.source ?? rt;
     if(!subject || renderer.getContext().isContextLost())throw Error("No subject or lost WebGL context");
     return {index:end,samples:v3.temporal.frame,mode:v3.cam,locked:S.locked??null,choice:v3.director.shot,shot:v3.audioShot,
       driver:subject.id,cars:v3.cars.size,time,speed:subject.v,target:[subject.x,subject.y],
       eye:camera.position.toArray(),site:v3.tvSite?.toArray(),look:camera.quaternion.toArray(),fov:camera.fov,
       canvas:[canvas.width,canvas.height],scene:[rt.width,rt.height],
+      raster:[geometry.width,geometry.height],msaa:geometry.samples,
       png:canvas.toDataURL("image/png").split(",")[1]};
   };
 }
