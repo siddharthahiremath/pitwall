@@ -1,0 +1,293 @@
+"""Train a small binary classifier on whole race frames. Class 1 is Pitwall.
+
+The default run never opens a test photograph or capture. The loaded tensor
+contains pixels only. No filenames, metadata, labels or shot IDs enter the net.
+"""
+import argparse
+from collections import Counter
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+from torch import nn
+from sklearn.metrics import roc_auc_score
+
+HERE = Path(__file__).parent
+WIDTH = 192
+SEEDS = (13, 43, 71)
+FINAL_SEEDS = (97, 127, 181, 227, 293)
+
+
+@dataclass(frozen=True)
+class Frame:
+    key: str
+    venue: str
+    split: str
+    sim: int
+    path: Path
+    shot: str = "photo"
+    sha256: str = ""
+    selection: tuple = ()
+
+
+def director_digest(rows):
+    """Match decisions in both train and evaluation even across separate runs."""
+    decisions = [(r.key, r.shot, r.selection) for r in rows if r.sim]
+    return hashlib.sha256(json.dumps(decisions, allow_nan=False).encode()).hexdigest()
+
+
+def input_digest(rows):
+    """Identify the exact input files, independent of local paths."""
+    items = [(r.key, r.sha256) for r in rows]
+    return hashlib.sha256(json.dumps(items).encode()).hexdigest()
+
+
+def check_splits(rows):
+    venues, keys = {}, set()
+    for row in rows:
+        if row.split not in ("train", "dev", "test"):
+            raise ValueError(f"Bad split for {row.key}")
+        if row.key in keys:
+            raise ValueError(f"Duplicate example {row.key}")
+        keys.add(row.key)
+        if venues.setdefault((row.sim, row.venue), row.split) != row.split:
+            raise ValueError(f"{row.venue} occurs on both sides of a split")
+
+
+def check_manifest(index):
+    """Check *all* partitions without opening held-out images or manifests."""
+    seen, groups = set(), {}
+    for key, fields in (("photos", ("track", "by", "race")), ("clips", ("track", "seed"))):
+        for row in index[key]:
+            split = row["split"]
+            if split not in ("train", "dev", "test"):
+                raise ValueError(f"Unknown split {split}")
+            for field in fields:
+                group = (key, field, row[field])
+                if groups.setdefault(group, split) != split:
+                    raise ValueError(f"Overlap across splits {group}")
+            for field in ("id" if key == "photos" else "race", "sha256"):
+                item = (key, field, row[field])
+                if item in seen:
+                    raise ValueError(f"Duplicate item {item}")
+                seen.add(item)
+
+
+def dataset(index, photos, captures, split, shots):
+    # Use every scheduled image for the camera cohort, independent of the
+    # image itself, driver, position, quality, speed or network prediction.
+    check_manifest(index)
+    examples = []
+    for photo in index["photos"]:
+        if photo["split"] not in ("train", split):
+            continue
+        path = photos / f"{photo['id']}.jpg"
+        if hashlib.sha256(path.read_bytes()).hexdigest() != photo["sha256"]:
+            raise ValueError(f"Photo checksum mismatch {path}")
+        examples.append(Frame(str(photo["id"]), photo["track"], photo["split"], 0, path,
+                              sha256=photo["sha256"]))
+    for clip in index["clips"]:
+        if clip["split"] not in ("train", split):
+            continue
+        folder = captures / clip["race"]
+        meta = json.loads((folder / "frames.json").read_text())
+        h = meta["manifest"]
+        for field in ("track", "chunk", "race"):
+            if h[field] != clip[field]:
+                raise ValueError(f"Mismatched {field} for {folder}")
+        if h["trackId"] != f"gen-{clip['seed']}" or h["replay"] != clip["sha256"]:
+            raise ValueError(f"Replay mismatch for {folder}")
+        seed = int.from_bytes(hashlib.sha256(clip["race"].encode()).digest()[:4], "little")
+        if h["seed"] != seed or h["epoch"] != 1717232400000 + seed % 25200000:
+            raise ValueError(f"Unexpected capture seed or time of day for {folder}")
+        if [h[k] for k in ("width", "height", "fps", "seconds", "every")] != [960, 540, 20, 55, 1]:
+            raise ValueError(f"Nonstandard capture settings for {folder}")
+        schedule = list(range(h["fps"], int(h["seconds"] * h["fps"])+1, round(h["every"] * h["fps"])))
+        if [f["index"] for f in meta["frames"]] != schedule:
+            raise ValueError(f"Incomplete capture {folder}")
+        for f in meta["frames"]:
+            if f["mode"] != "auto" or f["locked"] is not None or f["cars"] != 22 or f["driver"] is None:
+                raise ValueError(f"Manual framing in {folder}")
+            if f["file"] != f"{f['index']:05d}.png" or f["canvas"] != [960, 540] or f["scene"] != f["canvas"]:
+                raise ValueError(f"Invalid canvas or frame name in {folder}")
+            digest = f.get("sha256", "")
+            if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+                raise ValueError(f"Missing or invalid frame checksum in {folder}")
+            if shots == "tv" and f["shot"] != "tv":
+                continue
+            site = (f.get("site") or f["eye"])[::2] if f["shot"] == "tv" else None
+            selection = (f["choice"], f["driver"], f["time"], f["target"], f["speed"], site)
+            examples.append(Frame(clip["race"] + "/" + f["file"], clip["track"], clip["split"],
+                                  1, folder / f["file"], f["shot"], digest, selection))
+    check_splits(examples)
+    return examples
+
+
+def pixels(frame, width=WIDTH):
+    """Fit the stills to the Director's native aspect. Never reframe the sim."""
+    data = frame.path.read_bytes()
+    if frame.sha256 and hashlib.sha256(data).hexdigest() != frame.sha256:
+        raise ValueError(f"Frame checksum mismatch {frame.path}")
+    image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError(f"Unreadable frame {frame.path}")
+    h, w = image.shape[:2]
+    if frame.sim and (w, h) != (960, 540):
+        raise ValueError(f"Expected 960x540 canvas, got {w}x{h}")
+    dh, dw = min(h, round(w*9/16)), min(w, round(h*16/9))
+    y, x = (h - dh)//2, (w - dw)//2
+    image = image[y:y+dh, x:x+dw]
+    return cv2.resize(image, (width, width*9//16), interpolation=cv2.INTER_AREA)[:, :, ::-1]
+
+
+def network(scale=1):
+    # Global pooling keeps the parameter count independent of image size.
+    layers = []
+    prev = 3
+    for i, ch in enumerate([8, 12, 16, 24]):
+        n = scale*ch
+        layers.extend([nn.Conv2d(prev, n, 5 if not i else 3, stride=2 if not i else 1,
+                                 padding=2 if not i else 1, bias=False),
+                       nn.BatchNorm2d(n), nn.SiLU()])
+        if i:
+            layers.append(nn.AvgPool2d(2))
+        prev = n
+    return nn.Sequential(*layers, nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(prev, 1))
+
+
+def restore_model(checkpoint, scale=1):
+    """Read numeric tensors only, with strict key and shape checks."""
+    net = network(scale)
+    with np.load(checkpoint, allow_pickle=False) as saved:
+        net.load_state_dict({k: torch.from_numpy(v) for k, v in saved.items()})
+    return net.eval()
+
+
+def metrics(y, scores):
+    y = np.asarray(y)
+    scores = np.asarray(scores)
+    tn = np.mean(scores[y == 0] < 0)
+    tp = np.mean(scores[y == 1] >= 0)
+    return {"balanced_accuracy": float((tp+tn)/2), "auc": float(roc_auc_score(y, scores)),
+            "real_recall": float(tn), "sim_recall": float(tp)}
+
+
+def batches(labels, rng, half=24):
+    # Equal weight for both classes. Shuffle whole sets before repeating.
+    sets = [np.where(labels == c)[0] for c in (0, 1)]
+    if not all(len(v) for v in sets):
+        raise ValueError("Both real and simulated images are required")
+    n = int(np.ceil(max(map(len, sets))/half)) * half
+    sides = [np.concatenate([rng.permutation(v) for _ in range((n+len(v)-1)//len(v))])[:n]
+             for v in sets]
+    return np.concatenate([v.reshape(-1, half) for v in sides], axis=1)
+
+
+@torch.inference_mode()
+def predict(model, x):
+    model.eval()
+    return torch.cat([model(b).flatten() for b in x.split(64)]).cpu().numpy()
+
+
+def fit(x, labels, seed, epochs, scale=1):
+    rng = np.random.default_rng(seed)
+    torch.manual_seed(seed)
+    net = network(scale).to(x.device, memory_format=torch.channels_last)
+    loss = nn.BCEWithLogitsLoss()
+    opt = torch.optim.AdamW(net.parameters(), lr=0.003, weight_decay=0.01)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, epochs, eta_min=0.00015)
+    targets = torch.tensor(labels, device=x.device, dtype=torch.float32)
+    # Fixed budget, no stopping, threshold selection or checkpoint search
+    # on either validation or test frames.
+    for _ in range(epochs):
+        for idx in torch.from_numpy(batches(labels, rng)).to(x.device):
+            xb, yb = torch.index_select(x, 0, idx), torch.index_select(targets, 0, idx)
+            opt.zero_grad(set_to_none=True)
+            err = loss(net(xb).flatten(), yb)
+            err.backward()
+            opt.step()
+        sched.step()
+    return net
+
+
+def load(rows, width, device):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        arr = np.stack(list(pool.map(lambda r: pixels(r, width), rows)))
+    x = torch.from_numpy(arr).to(device=device, dtype=torch.float32).permute(0, 3, 1, 2)
+    return (x/255 - 0.45)/0.25, np.array([r.sim for r in rows])
+
+
+def run(args):
+    torch.set_num_threads(4)
+    cv2.setNumThreads(1)
+    index = json.loads(args.index.read_text())
+    split, seeds = ("test", FINAL_SEEDS) if args.final else ("dev", SEEDS)
+    rows = dataset(index, args.photos, args.captures, split, args.shots)
+    train = [r for r in rows if r.split == "train"]
+    val = [r for r in rows if r.split == split]
+    if any(not a for a in (train, val)):
+        raise ValueError("Need training and evaluation rows")
+    args.out.mkdir(exist_ok=True, parents=True)
+    stats = {k: Counter(f.shot for f in rows if f.split == k) for k in ("train", split)}
+    settings = dict(width=args.width, scale=args.scale, epochs=args.epochs, split=split,
+                    manifest_sha256=hashlib.sha256(args.index.read_bytes()).hexdigest(),
+                    director_sha256=director_digest(rows), scenes=args.shots, counts=stats)
+    if args.fixed:
+        if args.fixed.resolve() == args.out.resolve():
+            raise ValueError("Keep the baseline weights separate from transfer scores")
+        prior = json.loads((args.fixed / "results.json").read_text())
+        if prior.get("fixed") or any(prior[k] != v for k, v in settings.items()):
+            raise ValueError("Train the baseline on the same scenes with the same settings")
+        if [r.key for r in val] != [p["key"] for p in prior["predictions"]]:
+            raise ValueError("Changed evaluation frames")
+    print(args.device, args.shots, stats, flush=True)
+    x, y = load(train, args.width, args.device)
+    v, truth = load(val, args.width, args.device)
+    details = []
+    predictions = []
+    for seed in seeds:
+        if args.fixed:
+            net = restore_model(args.fixed / f"seed-{seed}.npz", args.scale).to(args.device)
+        else:
+            net = fit(x, y, seed, args.epochs, args.scale)
+        train_scores = predict(net, x)
+        scores = predict(net, v)
+        run_stats = dict(seed=seed, train=metrics(y, train_scores), evaluation=metrics(truth, scores))
+        details.append(run_stats)
+        predictions.append(scores)
+        print(seed, "train", round(run_stats["train"]["balanced_accuracy"], 3),
+              *[f"{k} {s:.4f}" for k, s in run_stats["evaluation"].items()], flush=True)
+        if not args.fixed:
+            np.savez(args.out / f"seed-{seed}.npz", **{k: t.cpu().numpy() for k, t in net.state_dict().items()})
+    summary = {k: float(np.mean([s["evaluation"][k] for s in details])) for k in details[0]["evaluation"]}
+    nparams = sum(p.numel() for p in net.parameters())
+    out = dict(parameters=nparams, **settings, fixed=bool(args.fixed), seeds=details, mean=summary,
+               training_sha256=prior["training_sha256"] if args.fixed else input_digest(train),
+               evaluation_sha256=input_digest(val))
+    for i, row in enumerate(val):
+        rec = asdict(row)
+        rec.pop("path")
+        out.setdefault("predictions", []).append({**rec, "logits": [float(p[i]) for p in predictions]})
+    (args.out / "results.json").write_text(json.dumps(out, indent=2, allow_nan=False) + "\n")
+    print(nparams, "parameters", {k: round(v, 4) for k, v in summary.items()}, flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--index", type=Path, default=HERE / "manifest.json")
+    p.add_argument("--photos", type=Path, required=True)
+    p.add_argument("--captures", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--device", default="cpu", choices=("cpu", "mps", "cuda"))
+    p.add_argument("--shots", choices=("tv", "all"), default="tv")
+    p.add_argument("--width", type=int, default=WIDTH)
+    p.add_argument("--scale", type=int, default=1)
+    p.add_argument("--epochs", type=int, default=28)
+    p.add_argument("--fixed", type=Path, help="For a transfer check only, reuse weights from a baseline directory")
+    p.add_argument("--final", action="store_true", help="Evaluate the reserved circuits with fresh seeds")
+    run(p.parse_args())

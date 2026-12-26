@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
 import { skyField, cloudPhotoGLSL } from "./cycle.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
-import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear } from "./wear.js";
+import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, wheelBands } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
@@ -12,6 +12,13 @@ import { instruments, updateDashboard } from "./cockpit.js";
 export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
 export { loadPanels } from "./wear.js";
+
+// Team-mates share the same vinyl, rear wing lettering and clear finish.
+function factoryStyle(car) {
+  const name=String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
+  const team=Array.from(name).reduce((n,c)=>(31*n+c.charCodeAt(0))>>>0,0);
+  return {name,style:team%3,scheme:team%5,satin:[0.87,0.42,0.95,0.17,0.56][team%5]};
+}
 
 // Paint the template in projection space, in px at the garage template's
 // native scale. Keep the sidepod opening (x=47..72) and cooling louvres
@@ -22,10 +29,20 @@ export function raceTrim(car, scale=1.5) {
   const ctx=canvas.getContext("2d");
   ctx.scale(scale,scale);
   const number=String(car.num ?? (car.slot ?? 0)+1);
-  const name=String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
+  const {name,style,scheme}=factoryStyle(car);
   const ink="#0d1219", white="#eceae2", alloy="#b0b6b8", signal="#ffc525";
-  const style = Array.from(name).reduce((hash,c)=>(hash*31+c.charCodeAt(0))>>>0,0)%3;
   const line = [white,signal,"#d7e1e8"][style];
+  const paint=new THREE.Color(car.color || "#c61625");
+  const flash=paint.r>paint.g*1.6 && paint.r>paint.b
+    ? "#ffd43f" : ["#eb3614","#ffcf07","#05dce4"][style];
+  const panelInk=["#152e54","#17346b",ink,white,"#131e2c"][scheme];
+  // Airbox, sidepod and wing endplates carry separate colour fields.
+  // Use the team colour on the broad faces, with a safety colour to
+  // mark the outside of a wing seen through spray or traffic.
+  const enamel=car.color || "#c61625";
+  const tip=[enamel,flash,white,enamel,flash][scheme];
+  const badge=style===2 ? "#e93a15" : "#f14b0e";
+  const lettering=scheme===3 ? ink : white;
   const partner = ["VECTOR","APEX","NOVA"][style];
   function label(text,x,y,h,w,color=white,border=0,angle=0) {
     ctx.save();
@@ -64,12 +81,39 @@ export function raceTrim(car, scale=1.5) {
     ctx.translate(LIV.ox + LIV.sc*(side===1 ? -LIV.x0 : LIV.x1),row+LIV.sc*LIV.y1);
     ctx.save();
     ctx.scale(side,1);
+    // Printed colour separations. Leave the shoulder, airbox, cockpit and
+    // nose in team paint, with a darker field under the sidepod wordmark.
+    if(scheme===1 || scheme===4) {
+      panel(panelInk,[[-287,-99],[-115,-81],[49,-99],[26,-59],[-188,-32],[-281,-46]]);
+      panel(flash,[[-246,-75],[-116,-84],[49,-99],[-7,-90],[-145,-78]]);
+    } else if(scheme!==2) {
+      panel(panelInk,[[-258,-66],[-204,-96],[29,-98],[-8,-59],[-196,-47]]);
+      panel(flash,[[-222,-88],[-188,-98],[-27,-99],[-157,-93]]);
+    }
+    if(scheme!==4) {
+      panel(panelInk,[[-299,-123],[-47,-193],[-99,-119],[-237,-88]]);
+      panel(flash,[[-281,-118],[-122,-162],[-153,-139],[-203,-113]]);
+    }
     // Two separate graphic sweeps follow the diffuser and the airbox.
     panel(ink,[[-350,-81],[-232,-62],[-119,-53],[78,-62],[218,-28],[-350,0]]);
+    panel(flash,[[-304,-71],[-185,-60],[-95,-58],[33,-62],[174,-37],[13,-52],[-160,-51]]);
     panel(line,[[-350,-84],[-218,-62],[-103,-51],[-210,-57]]);
     panel(ink,[[-294,-137],[-79,-170],[-159,-122],[-260,-101],[-297,-99]]);
+    panel(flash,[[-289,-123],[-181,-129],[-105,-155],[-168,-125],[-277,-111]]);
     panel(line,[[-279,-101],[-169,-123],[-84,-169],[-106,-150],[-171,-120]]);
+    // A contrasting supplier mark in the triangular area behind the
+    // race number. Leave the cooling inlet and sponsor script clear.
+    panel(badge,[[-269,-116],[-208,-144],[-175,-137],[-198,-115],[-246,-106]]);
+    panel(white,[[-250,-114],[-211,-136],[-220,-123],[-192,-133],[-207,-120]]);
+    if(scheme===0 || scheme===1) {
+      panel(flash,[[-131,-97],[8,-106],[34,-99],[-42,-97]]);
+      panel(badge,[[97,-72],[164,-77],[150,-57],[121,-56]]);
+    }
     panel(ink,[[-500,-197],[-398,-197],[-398,-144],[-489,-165]]);
+    panel(tip,[[-500,-198],[-398,-198],[-400,-183],[-456,-175],[-485,-145]]);
+    panel(line,[[-487,-140],[-454,-174],[-405,-182],[-451,-170]]);
+    panel(enamel,[[337,-39],[430,-36],[446,-4],[382,-7]]);
+    panel(tip,[[401,-40],[449,-38],[443,-15],[396,-9],[424,-28]]);
     bars(-455,-88,2.9,12,line);
     bars(-75,-134,2.2,11,line);
     bars(119,-58,2.2,7,white);
@@ -94,14 +138,26 @@ export function raceTrim(car, scale=1.5) {
     panel(white,[[84,-109],[77,-96],[92,-96]]);
     panel("#1455b0",[[84,-107],[78.5,-97],[90.5,-97]]);
     panel(signal,[[85,-106],[81,-101],[84,-101],[83,-97],[88,-103],[85,-103]]);
+    // A two-colour roundel above the sill and partner plates on the
+    // removable nose. Mip-filter together with the rest of the vinyl.
+    for(const [r,c] of [[19,ink],[17,white],[14,flash],[10,ink]]) {
+      ctx.fillStyle=c;
+      ctx.beginPath();ctx.arc(-168,-77,r,0,Math.PI*2);ctx.fill();
+    }
+    bars(-168,-77,2.5,11,white);
+    panel(ink,[[166,-85],[245,-73],[234,-55],[161,-62]]);
+    bars(182,-71,3.6,13,flash);
+    panel(line,[[-292,-94],[-238,-97],[-224,-91],[-282,-86]]);
     ctx.restore();
-    label(number,-143*side,-109,32,52,white,1.9,-0.18*side);
-    label(partner,-209*side,-91,12.5,59,white,0.85,-0.215*side);
-    label(name,-60*side,-78,30,152,white,1.35,-0.112*side);
+    label(number,-143*side,-109,32,52,white,2.4,-0.18*side);
+    label(partner,-213*side,-94,14.5,66,white,1.25,-0.215*side);
+    label(name,-60*side,-78,32,159,lettering,scheme===3 ? 0 : 1.6,-0.09*side);
     label("PITWALL",-45*side,-47,10.5,67,white);
     label("RACING",13*side,-48,7.5,36,alloy);
-    label("NOVA",124*side,-78,15,58,white,0.9);
+    label("NOVA",124*side,-78,16,58,white,1.4);
     label("MOTORSPORT",128*side,-66,6.5,48);
+    label(partner,213*side,-67,11,39,white,0,0.12*side);
+    label("MOTION",-221*side,-72,9,45,white,0.4,-0.14*side);
     label("VECTOR",403*side,-26,8,31);
     label("PW", -474*side,-148,13,30);
     ctx.restore();
@@ -110,6 +166,16 @@ export function raceTrim(car, scale=1.5) {
   for (const side of [-1,1]) {
     ctx.save();
     ctx.scale(1,side);
+    if(scheme!==2) {
+      panel(panelInk,[[-255,102],[-151,76],[41,81],[64,113],[-9,126],[-207,138]]);
+      panel(flash,[[-256,100],[-185,78],[51,80],[16,87],[-158,85]]);
+    }
+    if(scheme===0 || scheme===4) {
+      panel(panelInk,[[123,0],[314,0],[299,21],[155,40]]);
+      panel(white,[[138,35],[291,20],[215,32],[140,42]]);
+    }
+    panel(ink,[[-259,23],[-61,15],[-145,42],[-254,66]]);
+    panel(flash,[[-237,34],[-96,20],[-145,30],[-249,51]]);
     // The inner sill moves inboard towards the front of the cockpit.
     // Keep the print on the top of the laminate and the isolators clear.
     panel(ink,[[-46,44],[57,44],[96,18],[118,18],[133,24],[94,54],[29,68],[-56,64]]);
@@ -122,7 +188,12 @@ export function raceTrim(car, scale=1.5) {
     panel(line,[[-159,129],[-15,127],[49,125],[-9,132]]);
     panel(ink,[[102,54],[237,36],[339,21],[375,28],[210,47]]);
     panel(line,[[153,49],[254,33],[323,25],[183,47]]);
+    panel(flash,[[146,43],[284,21],[358,18],[233,34],[135,48]]);
+    panel(flash,[[334,16],[441,22],[449,31],[386,26],[343,20]]);
     panel(ink,[[354,55],[444,58],[460,174],[372,196],[383,153]]);
+    panel(tip,[[374,197],[390,171],[437,157],[451,194]]);
+    panel(enamel,[[341,63],[397,59],[378,86],[368,150]]);
+    panel(line,[[386,169],[448,143],[446,149],[394,168]]);
     panel(line,[[372,191],[385,109],[398,57],[381,183]]);
     // Black margins around the real louvres avoid the look of a sticker
     // running over a hole in the surface.
@@ -130,19 +201,22 @@ export function raceTrim(car, scale=1.5) {
     ctx.restore();
     label(partner,107,side*33,9.5,24,white,0,Math.PI/2);
     label(name,44,side*56,8.4,36,white,0.4,side<0 ? 0 : Math.PI);
-    label("PITWALL",-9,side*103,19,95,white,1.3,side<0 ? Math.PI : 0);
-    label("NOVA",-192,side*104,15,60,white,1.05,side<0 ? Math.PI : 0);
+    label("PITWALL",-9,side*103,23,109,lettering,scheme===3 ? 0 : 1.3,side<0 ? Math.PI : 0);
+    label("NOVA",-192,side*104,17,61,lettering,scheme===3 ? 0 : 1.05,side<0 ? Math.PI : 0);
   }
   ctx.rotate(-Math.PI/2);
   label(number,0,266,53,51,white,2);
   label("NOVA",0,212,15,54,white,1);
   label(partner,0,163,12,59,white,1);
-  bars(0,324,3.7,15,line);
+  label("MOTION",0,300,10,41,white,0.8);
+  bars(0,324,3.7,15,flash);
   for (const side of [-1,1]) {
     label(partner,side*124,421,20,99,white);
     bars(side*85,-448,3.5,17,line);
   }
-  return prepTexture(new THREE.CanvasTexture(canvas));
+  const trim=prepTexture(new THREE.CanvasTexture(canvas));
+  if(scale>=1) trim.anisotropy=8;
+  return trim;
 }
 
 // One print sheet per rig. The two strips at the top wrap around the
@@ -153,22 +227,27 @@ function chassisPrint(car,scale) {
   canvas.height=256*scale;
   const ctx=canvas.getContext("2d");
   ctx.scale(scale,scale);
-  const team=String(car.owner || car.name || "NOVA").split("#")[0].toUpperCase().slice(0,15);
+  const {name:team,scheme:plate}=factoryStyle(car);
   ctx.textAlign="center";
   ctx.textBaseline="middle";
   ctx.lineJoin="round";
   ctx.lineWidth=5;
   ctx.strokeStyle="#11131a";
+  // DRS ink is applied only by the standard trim shader. A dark field
+  // gives the white team name a consistent ground through the flap arc.
+  const colour=car.color || "#ffca33";
+  ctx.fillStyle=["#151924","#bd2914",colour,"#eb5410","#0a364c"][plate];
+  ctx.fillRect(0,64,512,64);
   for (const [y,text] of [[32,"PITWALL"],[96,team]]) {
     ctx.save();
     ctx.translate(256,y);
     ctx.font='italic 900 43px Arial, sans-serif';
-    ctx.scale(Math.min(1.45,320/ctx.measureText(text).width),1);
+    ctx.scale(Math.min(y===96 ? 1.88 : 1.45,356/ctx.measureText(text).width),1);
     ctx.strokeText(text,0,2);
     ctx.fillStyle="#f0f0eb";
     ctx.fillText(text,0,2);
     ctx.restore();
-    ctx.fillStyle=car.color || "#ffca33";
+    ctx.fillStyle=y===96 && plate===2 ? "#f5f0ea" : colour;
     for (const x of [24,454]) {
       ctx.save();
       ctx.translate(x,y);
@@ -207,10 +286,12 @@ function chassisPrint(car,scale) {
 // Build the droplet profile in millimetres, then differentiate it in the
 // screen-space tangent frame. Fade subpixel features to roughness instead of
 // allowing them to sparkle across the whole car on long lenses.
-function weatherPaint(shader, noise, lights, wear, print, probe) {
+function weatherPaint(shader, noise, lights, wear, print, probe, satin) {
   bodySurface(shader,wear,print);
   Object.assign(shader.uniforms,lights,probe,skyField);
+  shader.uniforms.satinFinish={value:satin};
   shader.fragmentShader = noise + cloudPhotoGLSL + `
+    uniform float satinFinish;
     ${probe ? nearbyGLSL : ""}
     uniform vec4 bankCenter[8];
     uniform vec2 bankAxis[8];
@@ -242,7 +323,13 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
       metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
-      roughnessFactor = clamp(roughnessFactor+0.13-0.048*carbon+0.17*dirt
+      float satinWeight=satinFinish*(1.0-paintWet)*(1.0-carbon)*(1.0-fitting);
+      // A diffuse film scatters the highlight over the panel. The white
+      // lettering and carbon parts have their own underlying reflectance.
+      float pigmentRange=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)
+                 -min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+      diffuseColor.rgb*=1.0-0.23*satinWeight*smoothstep(0.07,0.58,pigmentRange);
+      roughnessFactor = clamp(roughnessFactor+0.078+0.13*satinWeight+0.026*carbon+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
     `)
@@ -255,9 +342,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.130+0.042*carbon+0.034*streaks+0.25*dirt+0.048*layup+variance
+      material.clearcoatRoughness = clamp(0.107+0.23*satinWeight+0.065*carbon+0.034*streaks+0.25*dirt+0.048*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.78-0.36*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      material.clearcoat = (0.78-0.32*satinWeight-0.36*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -324,7 +411,7 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint) {
   helmet.clearcoat = 0.34;
   helmet.clearcoatRoughness = 0.22;
   helmet.onBeforeCompile = shader => {
-    shader.uniforms.trim = {value:pal.secondary};
+    shader.uniforms.trim = {value:new THREE.Color(stint.value.w<0.5 ? 0xffe633 : 0xe4f4fd)};
     shader.uniforms.racePrint = {value:print};
     shader.uniforms.headSeed = {value:stint.value.w};
     shader.vertexShader = "varying vec3 shell;\n"+shader.vertexShader
@@ -480,11 +567,13 @@ function wheelDisc(m,wet) {
   discProfile ??= new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72).rotateX(Math.PI/2);
   const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x333335, metalness:0.29, roughness:0.54 });
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint});
+    Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint,
+      hubInk:{value:m.trim ? m.mats.pal.primary : new THREE.Color(0x1b1b1b)}});
     shader.vertexShader = "varying vec2 hub;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\n hub=position.xy;");
-    shader.fragmentShader = `
+    shader.fragmentShader = wheelBands+`
       uniform float rotationBlur,discWet;
+      uniform vec3 hubInk;
       uniform vec4 stint;
       varying vec2 hub;
     `+shader.fragmentShader
@@ -493,15 +582,15 @@ function wheelDisc(m,wet) {
         float a = atan(hub.y,hub.x);
         float px = max(0.0001,fwidth(r));
         float spinning = smoothstep(0.02,0.45,rotationBlur);
-        float lip = smoothstep(0.219,0.223,r);
+        float lip = ringCoverage(r-0.225,0.006,px);
         float lock = 1.0-smoothstep(0.031,0.034,r);
-        float machined = lip+lock+0.55*(1.0-smoothstep(0.002,0.004,abs(r-0.047)));
+        float machined = lip+lock+0.55*ringCoverage(r-0.047,0.003,px);
         float lathe = sin(r*1470.0)*(1.0-smoothstep(0.0008,0.004,px));
         float weave = sin((hub.x-hub.y)*980.0)*sin((hub.x+hub.y)*980.0);
         float dust = 0.5+0.5*sin(r*238.0+1.5*sin(41.0*r+stint.w));
         float rotor = mix(sin(6.0*a+stint.w),0.0,spinning);
         float slots = smoothstep(0.18,0.52,cos(44.0*a+19.0*r));
-        float outlet = (1.0-smoothstep(0.004,0.006+px,abs(r-0.198)))*mix(0.38+0.62*slots,0.61,spinning);
+        float outlet = ringCoverage(r-0.198,0.005,px)*mix(0.38+0.62*slots,0.61,spinning);
         vec2 bolt = vec2(fract(1.27324*a+0.5)-0.5,r-0.060)*vec2(0.047,1.0);
         float recess = 1.0-smoothstep(0.002,0.004+px,length(bolt));
         float spline = mix(smoothstep(0.0,0.7,cos(a*18.0)),0.38,spinning);
@@ -509,20 +598,27 @@ function wheelDisc(m,wet) {
         float finish = 0.64+0.14*lathe+0.20*weave*detail+0.16*rotor+0.32*stint.x*dust;
         // The circumferential rubbing bands survive a fast shutter.
         float lipShade=smoothstep(0.058,0.093,r)*(1.0-smoothstep(0.163,0.195,r));
-        float vents=1.0-smoothstep(0.006,0.012+px,abs(r-0.079));
+        float vents=ringCoverage(r-0.079,0.009,px);
         float ports=mix(smoothstep(-0.26,0.53,cos(a*18.0+r*44.0)),0.455,spinning);
         float slot=1.0-0.94*vents*ports;
         diffuseColor.rgb *= finish*(1.0-0.91*outlet)*(1.0-0.8*recess*detail)
           *slot*(0.48+0.68*lipShade);
         diffuseColor.rgb += vec3(0.041,0.031,0.018)*lipShade*dust*stint.x;
-        diffuseColor.rgb += vec3(0.28,0.27,0.24)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
+        // Painted annulus on the fairing, with an exposed alloy lip.
+        float annulus=ringCoverage(r-0.184,0.006,px);
+        float pin=ringCoverage(r-0.104,0.003,px);
+        float keeper=ringCoverage(r-0.044,0.005,px);
+        diffuseColor.rgb=mix(diffuseColor.rgb,hubInk*(0.93-0.44*stint.x*dust),annulus*0.68);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.89,0.72,0.09),keeper*0.79);
+        diffuseColor.rgb+=vec3(0.071,0.066,0.063)*pin;
+        diffuseColor.rgb += vec3(0.51,0.48,0.43)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor = clamp(0.43+0.10*dust+0.19*outlet+0.24*vents*ports-0.18*machined-0.12*discWet,0.23,0.87);
       `)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-        metalnessFactor = mix(0.19,0.79,machined);
+        metalnessFactor = mix(0.19,0.74,clamp(machined-0.66*keeper,0.0,1.0));
       `);
   };
   return new THREE.Mesh(discProfile,material);
@@ -561,7 +657,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
       shader.uniforms.paintWet = wet;
       shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;
     }
-    weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print,m.probe);
+    weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print,m.probe,m.trim ? factoryStyle(car).satin : 0);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
   mats.detailWing = mat=>detailPanel(mat,m.stint,wet,true,m.trim ? m.print : null);
@@ -569,9 +665,16 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   if (m.trim) {
     // Keep bright complementary accents small on the default paint job.
     // Custom liveries use the same underlying palette as the garage.
-    mats.pal.primary.multiplyScalar(0.78);
+    // An emissive screen swatch is brighter than a coloured base coat.
+    // Reserve room for sky reflections on vivid enamel, preserving hue
+    // and the lightness of neutral liveries. Mix a little binder into
+    // the pigment so a saturated channel never has zero reflectance.
+    const coat=mats.pal.primary;
+    const range=Math.max(coat.r,coat.g,coat.b)-Math.min(coat.r,coat.g,coat.b);
+    const binder=0.01*range;
+    coat.multiplyScalar(0.87/(1+0.57*range)).addScalar(binder);
     mats.paint.color.copy(mats.pal.primary);
-    mats.pal.secondary.setHex(0x191c20);
+    mats.pal.secondary.setHex(0x1c2128);
     mats.accent.color.copy(mats.pal.secondary);
   }
   // The shell, visor and visor strip are independent materials. Rotate

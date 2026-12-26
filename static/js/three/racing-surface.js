@@ -3,6 +3,33 @@
 // the race lay their own tyre marks over this in view3d.
 import * as THREE from "three";
 
+// Unlike the course, the pit lane is open. At either end its tangent
+// comes from the adjacent segment alone. Measure distance along the
+// actual path so shoulder paint follows both the entry and the exit.
+export function pitRibbon(path) {
+  const pos=[], uv=[], indices=[];
+  let length=0;
+  for(let i=0;i<path.length;i++) {
+    const [x,y]=path[i], a=path[Math.max(0,i-1)], b=path[Math.min(path.length-1,i+1)];
+    const dx=b[0]-a[0], dy=b[1]-a[1], span=Math.hypot(dx,dy)||1;
+    if(i) {
+      length+=Math.hypot(x-a[0],y-a[1]);
+      const k=2*i;
+      indices.push(k-2,k-1,k,k-1,k+1,k);
+    }
+    for(const side of [6,-10]) {
+      pos.push(x-side*dy/span,0.015,-y-side*dx/span);
+      uv.push(length,side);
+    }
+  }
+  const road=new THREE.BufferGeometry();
+  road.setAttribute("position",new THREE.Float32BufferAttribute(pos,3));
+  road.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  road.setIndex(indices);
+  road.computeVertexNormals();
+  return {road,length};
+}
+
 // Relax a closed path towards minimum integrated squared curvature. With
 // uniform spacing, each term is the squared second difference in world XY.
 // The minimizer for one point uses neighbours at ±1 and ±2. Project it
@@ -47,13 +74,13 @@ function pavingPlan(length,seed) {
   const plan=[];
   for(let i=0;i<count;i++) {
     const dist=(i+0.27+0.46*sample())*length/count;
-    const age=0.41+0.35*sample();
+    const age=0.31+0.52*sample();
     const repair=sample()<0.20 ? Math.floor(sample()*4) : -1;
     const stagger=Math.min(5,length/(count*8));
     const runs=Array.from({length:4},(_,pass)=>{
       const raw=pass===repair
-        ? Math.max(0.26,age-0.13-0.07*sample())
-        : Math.min(0.84,Math.max(0.34,age+(sample()-0.5)*0.068));
+        ? Math.max(0.16,age-0.19-0.12*sample())
+        : Math.min(0.91,Math.max(0.26,age+(sample()-0.5)*0.15));
       return {
         start:dist+(sample()-0.5)*stagger,
         value:Math.round(255*raw),
@@ -121,7 +148,7 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
     const off1=(0.46+0.24*Math.sin(u*3+ph1))*spread;
     const off2=-(0.50+0.26*Math.cos(u*5+ph2))*spread;
     const off3=(1.05*Math.sin(u*7+ph3)+0.32*curvSign[i])*spread;
-    const intensity=Math.min(1.12,0.20+0.44*cLoad+0.41*bLoad+0.19*eLoad)
+    const intensity=Math.min(1.12,0.31+0.44*cLoad+0.41*bLoad+0.19*eLoad)
       *(0.87+0.08*Math.sin(u*17+ph4)+0.05*Math.cos(u*31+ph5));
     const twinSharp=1.35+1.15*Math.max(cLoad,bLoad)-0.32*eLoad;
     const washWidth=0.22/(1+0.45*eLoad+0.22*(1-cLoad));
@@ -153,7 +180,7 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
   // inside tyre can lock by itself. Other marks have a second, fainter run.
   function trace(start,metres,pathOffset,slip,side,strength,widthScale=1) {
     const steps=Math.max(2,Math.ceil(metres*w/length));
-    const breadth=(0.13+0.13*random())*widthScale;
+    const breadth=(0.155+0.12*random())*widthScale;
     for(let k=0;k<=steps;k++) {
       const i=((start+k)%w+w)%w,t=k/steps;
       const mid=lane[i]+pathOffset+slip*t*t+side*0.795;
@@ -202,12 +229,12 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
     }
   }
   // Off-line runs and braking corrections remain visible between turns.
-  for(let run=0;run<Math.round(length/76);run++) {
+  for(let run=0;run<Math.round(length/45);run++) {
     const i=Math.floor(random()*w), side=random()<0.5?-1:1;
     const off=5.2*(random()-0.5), slip=(random()-0.5)*2.2;
     const metres=4+random()*32;
-    trace(i,metres,off,slip,side,28+60*random());
-    if(random()<0.36) trace(i,metres,off,slip,-side,24+36*random());
+    trace(i,metres,off,slip,side,46+90*random());
+    if(random()<0.36) trace(i,metres,off,slip,-side,36+56*random());
   }
   // Fluid, oil and clutch-dust stains: concentrate along the starting grid
   // launch zone and heavy-load traction exits, with sparse off-line spots.

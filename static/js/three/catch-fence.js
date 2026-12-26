@@ -18,17 +18,19 @@ export function tyreStack() {
   return g;
 }
 
-function wireMaterial() {
+function wireMaterial(boards) {
   const mat=new THREE.MeshStandardMaterial({
     color:0x717782,metalness:0.33,roughness:0.63,
     transparent:true,side:THREE.DoubleSide,depthWrite:false,
   });
   mat.forceSinglePass=true;
   mat.onBeforeCompile=shader=>{
+    if(boards)shader.uniforms.printedMesh={value:boards};
     shader.vertexShader="varying vec2 fence;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\nfence=uv;");
     shader.fragmentShader=`
       varying vec2 fence;
+      ${boards ? "uniform sampler2D printedMesh;" : ""}
       // Integral of a periodic pulse train. A pixel spanning several
       // diamonds converges to the actual fraction occupied by wire.
       vec2 strands(vec2 x) {
@@ -39,6 +41,26 @@ function wireMaterial() {
       vec2 fw=max(vec2(0.012),fwidth(diamond));
       vec2 wire=clamp((strands(diamond+0.5*fw)-strands(diamond-0.5*fw))/fw,0.0,1.0);
       diffuseColor.a=(wire.x+wire.y-wire.x*wire.y)*0.87;
+      ${boards ? `
+      // Perforated sponsor scrims fixed between two tension cables.
+      // Leave the intervening sections as open chain link.
+      float bay=floor(fence.x/55.0);
+      float row=mod(5.0*bay+3.0,6.0);
+      float height=(fence.y-1.36)/1.80;
+      vec2 panel=vec2((gl_FrontFacing?1.0:-1.0)*fence.x/13.75,(row+0.06+0.88*height)/6.0);
+      vec3 vinyl=texture2D(printedMesh,panel).rgb;
+      if(mod(bay,5.0)<3.0 && height>0.0 && height<1.0) {
+        float hem=1.0-smoothstep(0.012,0.026,min(height,1.0-height));
+        // Tension falls between eyelets along both hems. Let the folds
+        // fade when one pixel covers more than one lacing interval.
+        float pitch=fence.x*1.82;
+        float tuck=fract(pitch)-0.5;
+        float fold=sin(6.283185*tuck+sin(height*11.0))*exp(-abs(tuck)*4.5);
+        float fine=1.0-smoothstep(0.12,0.67,fwidth(pitch));
+        float tie=1.0-smoothstep(0.018,0.062,abs(tuck));
+        float value=0.97+fine*(0.13*fold-0.28*tie*hem)-0.33*hem;
+        diffuseColor=vec4(vinyl*value,0.94);
+      }` : ""}
     `);
   };
   return mat;
@@ -62,7 +84,7 @@ function steelwork() {
   return geometry;
 }
 
-export function catchFence(scene,runs) {
+export function catchFence(scene,runs,boards) {
   const panels=[], cables=[], posts=[];
   for(const [points,closed,side] of runs) {
     const n=points.length;
@@ -110,7 +132,7 @@ export function catchFence(scene,runs) {
   const steel=new THREE.MeshStandardMaterial({color:0x868a8b,roughness:0.57,metalness:0.34,side:THREE.DoubleSide});
   const uprights=new THREE.InstancedMesh(steelwork(),steel,posts.length);
   posts.forEach((m,i)=>uprights.setMatrixAt(i,m));
-  const web=new THREE.Mesh(mergeGeometries(panels),wireMaterial());
+  const web=new THREE.Mesh(mergeGeometries(panels),wireMaterial(boards));
   const tension=new THREE.Mesh(mergeGeometries(cables),steel);
   web.userData.noAO=true;
   tension.userData.noAO=true;

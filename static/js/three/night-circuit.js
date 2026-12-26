@@ -16,6 +16,16 @@ export { startingGrid, gantry } from "./starting-grid.js";
 
 export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
   const { centerline: cl, s, half_width: hw, kerb, length } = track;
+  // Kerb paint and the colour of the synthetic turf immediately behind
+  // it are site finishes. Leave all relief, tyre contacts and pit gaps
+  // on the original profile, stopping short of the first gravel strip.
+  const colours=[
+    [0xc61a13,0x007c48], [0xcd200e,0x3683b8], [0x232738,0x9a1d1d],
+    [0xca4811,0x34343d], [0xb61012,0x008448], [0x155596,0x2678a4],
+    [0xd22513,0x4f8835], [0xb8190c,0x009765],
+  ];
+  const [stripe,verge]=colours[(track.scenery_seed>>>16)%colours.length];
+  const apron=track.type==="street" ? 1.95 : 0.62+1.38*((track.scenery_seed>>>9)&31)/31;
   const pieces = [];
   for (const sign of [-1,1]) {
     const mask=kerbMask(track,sign,nearPit), profile=kerbProfile;
@@ -25,14 +35,18 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
       pieces.push(strip(cl,s,length,sign*(hw+u*kerb),sign*(hw+v*kerb),y,h,
         { mask, edge0: k === 1 ? edge : null }));
     }
+    pieces.push(strip(cl,s,length,sign*(hw+kerb),sign*(hw+kerb+apron),0.007,0.005,{ mask }));
   }
   const mat = new THREE.MeshStandardMaterial({ roughness:0.55 });
   mat.onBeforeCompile = shader => {
     shader.uniforms.kerbWet = wet;
     shader.uniforms.finishScan = weathering();
+    shader.uniforms.stripeTint={value:new THREE.Color(stripe)};
+    shader.uniforms.apronTint={value:new THREE.Color(verge)};
+    shader.uniforms.apronEdge={value:new THREE.Vector2(hw+kerb,apron)};
     shader.vertexShader = "varying vec2 kerbUV;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n kerbUV=uv;");
-    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet; uniform sampler2D finishScan;\n"+shader.fragmentShader
+    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet; uniform sampler2D finishScan; uniform vec3 stripeTint,apronTint; uniform vec2 apronEdge;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec2 q = vec2(kerbUV.x,abs(kerbUV.y));
         float edge = abs(fract(q.x*0.33)-0.5);
@@ -47,9 +61,26 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
         float block=abs(fract(q.x/6.0+0.5)-0.5)*6.0;
         float joint=(1.0-smoothstep(0.012,0.032+w,block))*(1.0-smoothstep(0.04,0.16,w));
         float age=h21(vec2(floor(q.x/6.0),floor(kerbUV.y*0.04)));
-        vec3 paint = mix(vec3(0.69,0.68,0.61),vec3(0.54,0.024,0.022),red);
+        vec3 paint = mix(vec3(0.69,0.68,0.61),stripeTint,red);
+        float turf=q.y-apronEdge.x;
+        float softness=max(fwidth(turf),0.006);
+        if(turf>0.0) {
+          float border=abs(turf-apronEdge.y+0.11);
+          float line=1.0-smoothstep(0.055-softness,0.055+softness,border);
+          float warn=abs(fract(q.x*0.40-0.30*turf)-0.5);
+          float ribWidth=clamp(2.0*w,0.006,0.24);
+          float hatch=(1.0-smoothstep(0.081-ribWidth,0.081+ribWidth,warn))
+            *smoothstep(0.21,0.23,border)*(1.0-smoothstep(0.42,0.44,border));
+          paint=mix(apronTint,vec3(0.73,0.72,0.66),max(line,hatch));
+          seam=0.0;
+          joint*=0.28;
+        }
+        // Mineral filler shows through the thin coloured top coat on
+        // the trafficked kerb. Older concrete blocks bleach unevenly.
+        float chalk=(0.045+0.106*age+0.127*wear)*(1.0-0.71*kerbWet);
+        paint=mix(paint,vec3(0.31,0.286,0.268),chalk);
         paint*=(0.75+0.29*age)*(1.14-0.32*chips);
-        paint=mix(paint,vec3(0.124,0.117,0.106),smoothstep(0.68,0.91,wear));
+        paint=mix(paint,vec3(0.124,0.117,0.106),smoothstep(0.57,0.88,wear));
         diffuseColor.rgb = mix(paint,vec3(0.043),fill)*(1.0-0.58*seam)*(1.0-0.69*joint);
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
@@ -59,6 +90,120 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
   mesh.userData.cover = true;
   mesh.receiveShadow = true;
   scene.add(mesh);
+}
+
+// Only put a stencil on an uninterrupted section of mown verge. Use
+// the same exclusions as the gravel beds, pit entrance and pit exit.
+export function vergeBlocks(track,side,gravel,nearPit) {
+  const n=track.s.length, edge=side>0 ? track.left : track.right;
+  const blocks=[];
+  const seed=track.scenery_seed>>>0;
+  const step=Math.max(1,Math.round((96+(seed>>>15)%24)/track.spacing));
+  const first=((seed>>>9)+(side===1 ? 0 : Math.round(step/2)))%step;
+  const span=Math.max(2,Math.round(45/track.spacing));
+  for(let start=first;start+span<n;start+=step) {
+    let free=true;
+    for(let j=start;j<=start+span;j++) {
+      if(gravel[j] || nearPit(edge[j])) { free=false;break; }
+    }
+    if(free)blocks.push([start,start+span]);
+  }
+  return blocks;
+}
+
+// Infill between painted bays. A street venue uses continuous drainage
+// blocks. Other circuits can have a reinforced shoulder on one bank.
+// This strip starts beyond the kerb and the full two-metre grass verge.
+export function vergeInfill(track,side,bed,nearPit,painted) {
+  const edge=side>0 ? track.left : track.right;
+  const mask=new Uint8Array(edge.length);
+  if(track.type!=="street" && !(track.scenery_seed & (side>0 ? 64 : 128)))return mask;
+  for(let i=0;i<edge.length;i++) {
+    if(bed[i] || painted[i])continue;
+    const next=(i+1)%edge.length;
+    if(!nearPit(edge[i]) && !nearPit(edge[next]))mask[i]=1;
+  }
+  return mask;
+}
+
+export function vergeArt(scene,track,strip,merge,beds,nearPit,atlas,noise,wet) {
+  const {centerline,s,length,half_width,kerb,wall}=track;
+  const inner=half_width+kerb+3.6,outer=Math.min(inner+5.9,wall-1.5);
+  if(outer-inner<2.5)return;
+  const pieces=[];
+  for(const [side,bed] of beds) {
+    const spans=vergeBlocks(track,side,bed,nearPit);
+    const mask=new Uint8Array(s.length);
+    for(const [start,end] of spans)mask.fill(1,start,end);
+    // Negative V stores the lateral distance in metres instead of a
+    // sponsor row. Both finishes use the same contour and draw call.
+    const infill=vergeInfill(track,side,bed,nearPit,mask);
+    if(infill.includes(1))pieces.push(strip(centerline,s,length,side*inner,side*outer,0.008,0.008,
+      {mask:infill,sv:-side}));
+    if(!spans.length)continue;
+    const part=strip(centerline,s,length,side*inner,side*outer,0.008,0.008,{mask});
+    const uv=part.attributes.uv;
+    for(const [start,end] of spans) {
+      const rows=[1,3,2,5,1,4,2,4,0];
+      const design=rows[((track.scenery_seed>>>7)+Math.floor(start/8))%rows.length];
+      for(let i=start;i<=end;i++) {
+        const t=(s[i]-s[start])/(s[end]-s[start]);
+        for(let j=0;j<2;j++)uv.setXY(2*i+j,side>0 ? t : 1-t,design+j*0.99);
+      }
+    }
+    pieces.push(part);
+  }
+  if(!pieces.length)return;
+  const paint=new THREE.MeshStandardMaterial({map:atlas,roughness:0.93});
+  paint.onBeforeCompile=shader=>{
+    shader.uniforms.turfWet=wet;
+    const mixes=[0x535353,0x5e5c5c,0x777671,0x46494c,0x8e8675];
+    shader.uniforms.vergeMix={value:new THREE.Color(mixes[(track.scenery_seed>>>6)%mixes.length])};
+    shader.uniforms.vergeSpan={value:new THREE.Vector2(inner,outer)};
+    shader.fragmentShader=noise+"uniform float turfWet; uniform vec3 vergeMix; uniform vec2 vergeSpan;\n"+shader.fragmentShader
+      .replace("#include <map_fragment>",`
+        if(vMapUv.y<0.0) {
+          vec2 p=vec2(vMapUv.x,-vMapUv.y-vergeSpan.x);
+          float across=vergeSpan.y-vergeSpan.x;
+          float aggregate=vn(p*23.0)-0.5;
+          float chips=vn(p*6.0+aggregate*0.31)-0.5;
+          float damp=vn(p*vec2(0.32,1.37)+0.24*chips);
+          vec2 width=max(vec2(0.003),fwidth(p));
+          vec2 joint=abs(fract(p*vec2(1.25,2.5)+0.5)-0.5)*vec2(0.8,0.4);
+          vec2 grout=(1.0-smoothstep(vec2(0.0),width+0.012,joint))*0.012/(width+0.012);
+          float pores=(1.0-smoothstep(0.025,0.14,length(width)))*aggregate;
+          float rubber=vn(vec2(p.x*0.074,p.y*6.0+sin(p.x*0.093)+chips*0.2));
+          float flecks=1.0+0.58*pores+0.24*chips-0.18*damp-0.42*max(grout.x,grout.y);
+          vec3 base=vergeMix*flecks*(0.94+0.19*rubber-0.34*turfWet);
+          float stripe=abs(p.y-0.22);
+          float white=1.0-smoothstep(0.045,0.064+width.y,stripe);
+          float grate=1.0-smoothstep(0.11,0.13+width.y,abs(across-p.y-0.28));
+          float drain=0.5+0.5*cos(131.0*p.x)*(1.0-smoothstep(0.012,0.046,width.x));
+          base=mix(base,vec3(0.52,0.50,0.44),white*(0.73+0.32*chips-0.33*damp));
+          diffuseColor.rgb*=mix(base,vec3(0.018+0.049*drain),grate);
+        } else {
+        vec2 q=vec2(vMapUv.x,fract(vMapUv.y));
+        float row=floor(vMapUv.y);
+        float logo=clamp((q.x-0.07)/0.86,0.005,0.995);
+        vec3 ink=texture2D(map,vec2(logo,(row+0.07+0.86*q.y)/6.0)).rgb;
+        float dash=abs(fract((q.x+0.051*q.y)*43.0)-0.5);
+        float tip=min(q.x,1.0-q.x);
+        float bars=(1.0-smoothstep(0.05,0.07,tip))*smoothstep(0.065,0.10,dash);
+        float edge=min(q.y,1.0-q.y);
+        float line=1.0-smoothstep(0.019,0.036,edge);
+        float fibre=vn(q*vec2(334.0,43.0));
+        float pass=vn(q*vec2(2.4,17.0));
+        float tufts=smoothstep(0.59,0.92,fibre*0.72+0.28*pass);
+        ink=mix(ink,vec3(0.68,0.67,0.65),max(line,bars*0.61));
+        ink=mix(ink,vec3(0.12,0.127,0.043),0.08+0.48*tufts);
+        diffuseColor.rgb*=ink*(0.58+0.39*fibre+0.26*pass-0.29*turfWet);
+        }
+      `);
+  };
+  const panels=new THREE.Mesh(merge(pieces),markTrack(paint));
+  panels.userData.cover=true;
+  panels.receiveShadow=true;
+  scene.add(panels);
 }
 
 // Break up the repeating panels with expansion joints, rain streaks,
@@ -293,32 +438,57 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
 
 // Six original panel designs. Change the sponsor by runs of boards,
 // keeping all the barriers in the same draw and texture atlas.
-export function signs() {
+export function signs(seed=0) {
   const sheet = document.createElement("canvas");
   sheet.width = 1024; sheet.height = 768;
   const ctx = sheet.getContext("2d");
   const designs = [
-    ["#151922","#ed3733","PITWALL","RACING"],
-    ["#005c50","#e8d3a0","APEX","MOTORSPORT"],
-    ["#c92328","#ffffff","NOVA","///"],
-    ["#182b4f","#8dc9ed","VECTOR","ENGINEERING"],
-    ["#ebcf44","#b32226","PITWALL","GP"],
-    ["#e6e3d8","#161f30","P W","GRAND PRIX"],
+    ["#111c34","#e93d28","PITWALL","RACING"],
+    [seed&8 ? "#008546" : "#057c42","#f5db5b","APEX","MOTORSPORT"],
+    [seed&4 ? "#db250a" : "#c4191a","#ffffff","NOVA","ENERGY"],
+    [seed&1 ? "#095ca7" : "#03748b","#9deffa","VECTOR","ENGINEERING"],
+    [seed&16 ? "#ffd709" : "#ffae08","#b71c0a","PITWALL","GP"],
+    [seed&2 ? "#dbdcd9" : "#dd4716",seed&2 ? "#193143" : "#f5f0ea","MOTION","GRAND PRIX"],
   ];
   designs.forEach(([base,accent,name,tag],i)=>{
     ctx.save();
     ctx.translate(0,i*128);
     ctx.fillStyle = base; ctx.fillRect(0,0,1024,128);
     ctx.fillStyle = accent;
-    ctx.transform(1,0,-0.34,1,22,0);
-    for (let j=0;j<3;j++) ctx.fillRect(86+j*29,29,21,70);
+    ctx.strokeStyle=accent;
+    if(name==="PITWALL") {
+      ctx.transform(1,0,-0.34,1,22,0);
+      for (let j=0;j<3;j++) ctx.fillRect(70+j*32,23,23,82);
+    } else if(name==="NOVA") {
+      // Broken ring on the red energy hoarding.
+      ctx.lineWidth=13;
+      for(let j=0;j<3;j++) {
+        const start=j*2*Math.PI/3-0.38;
+        ctx.beginPath();ctx.arc(133,64,40,start,start+1.81);ctx.stroke();
+      }
+      ctx.beginPath();ctx.arc(133,64,17,0,2*Math.PI);ctx.fill();
+    } else if(name==="APEX") {
+      ctx.beginPath();
+      for(const [x,y] of [[66,102],[139,20],[182,102],[147,102],[133,63],[103,102]])ctx.lineTo(x,y);
+      ctx.closePath();ctx.fill();
+    } else if(name==="VECTOR") {
+      ctx.lineWidth=15;
+      for(const x of [91,125]) {
+        ctx.beginPath();ctx.moveTo(x,26);ctx.lineTo(x+44,64);ctx.lineTo(x,102);ctx.stroke();
+      }
+    } else {
+      ctx.lineWidth=11;
+      for(const y of [42,64,86]) {
+        ctx.beginPath();ctx.moveTo(64,y+10);ctx.bezierCurveTo(116,y-38,114,y+34,180,y-9);ctx.stroke();
+      }
+    }
     ctx.fillStyle = i<4 ? "#f2f3f0" : accent;
     ctx.textBaseline = "middle";
-    ctx.font = "900 85px Arial, sans-serif";
-    ctx.fillText(name,205,68,468);
+    ctx.font = i===1 ? "bold 106px Georgia, serif" : "900 100px Arial, sans-serif";
+    ctx.fillText(name,207,68,468);
     ctx.fillStyle = accent;
-    ctx.font = "bold 38px Arial, sans-serif";
-    ctx.fillText(tag,706,68,247);
+    ctx.font = i===4 ? "900 89px Arial, sans-serif" : "bold 51px Arial, sans-serif";
+    ctx.fillText(tag,687,68,268);
     ctx.restore();
   });
   const tex = new THREE.CanvasTexture(sheet);
