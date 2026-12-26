@@ -643,7 +643,8 @@ assert.equal(poses.uniforms.carThen.value[0].x,90);
 // Never drop its motion, nor reorder the wake and rain-light candidates.
 const pack=Array.from({length:5},(_,id)=>({c:{id,x:110+id,y:20,h:0}}));
 poses.update(pack,car);
-assert.deepEqual(poses.uniforms.carNow.value.map(p=>p.x),[90,110,111,112]);
+assert.equal(poses.uniforms.activeCars.value,6);
+assert.deepEqual(poses.uniforms.carNow.value.slice(0,6).map(p=>p.x),[90,110,111,112,113,114]);
 assert.equal(pack[0].c.id,0);
 {
   const cars=new Map();
@@ -663,10 +664,33 @@ assert.equal(pack[0].c.id,0);
 }
 car.x=91;
 poses.update([pack[2],{c:car},pack[0],pack[1]],car);
-assert.deepEqual(poses.uniforms.carThen.value.map(p=>p.x),[90,112,110,111]);
+assert.deepEqual(poses.uniforms.carThen.value.slice(0,4).map(p=>p.x),[90,112,110,111]);
 poses.update([],car);
 assert.equal(poses.uniforms.carNow.value[0].x,91);
 assert.equal(poses.uniforms.carNow.value[1].x,1e6);
+{
+  const frame=motion(true), u=frame.uniforms;
+  const field=Array.from({length:22},(_,i)=>({c:{id:i,x:i%2 ? 3 : -3,y:20+i*7,h:0}}));
+  const head=new PerspectiveCamera(51,16/9,.1,400);
+  // The distant rival starts just outside the right-hand edge. The
+  // preceding transform must survive both culling and reordering.
+  const entry=field[4].c;
+  entry.x=47;
+  frame.update(field,field[0].c,head);
+  assert.equal(u.activeCars.value,21);
+  const inside=field[21].c;
+  const old=inside.y;
+  inside.y+=2;
+  entry.x=39;
+  frame.update([...field].reverse(),field[0].c,head);
+  assert.equal(u.activeCars.value,22);
+  assert.equal(u.carNow.value[0].y,-20);
+  assert.equal(u.carThen.value[1].y,-old);
+  assert.equal(u.carThen.value[18].x,47);
+  assert.equal(u.groundFrame.value.length,4);
+  frame.update([],null,head);
+  assert.equal(u.activeCars.value,0);
+}
 // Even a few millimetres of heave can move a close instrument several
 // pixels. Confirm the previous position includes bank, pitch and heave.
 {

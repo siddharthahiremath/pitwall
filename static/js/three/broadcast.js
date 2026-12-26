@@ -346,9 +346,11 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
           light.intensity = b ? 1450 * power * (1 - smooth(b.d, limit - 12, limit)) : 0;
         }
       }
-      const nearby = cars.map(c => ({ c, d: (c.x-target.x)**2 + (c.y+target.z)**2 }))
-        .filter(o => o.d < 85**2).sort((a,b) => a.d-b.d);
-      motion.update(nearby,subject);
+      const field = cars.map(c => ({ c, d: (c.x-target.x)**2 + (c.y+target.z)**2 }))
+        .sort((a,b) => a.d-b.d);
+      motion.update(field,subject,camera);
+      // Rain jets and lamps have a shorter reach than a telephoto lens.
+      const nearby=field.filter(o=>o.d<85**2);
 
       lamps.forEach((lamp,i) => {
         if (!nearby[i]) { lamp.w = 0; return; }
@@ -383,7 +385,11 @@ export function markTrack(material) {
 // Locate the steering column and the four upright assemblies in the
 // followed car's local frame. Their travel differs from the sprung body.
 export function motion(mobile = false) {
-  const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
+  // The four closest contact patches are independent of the field of
+  // motion. A fifth car moving with the pack must not smear like the road.
+  const capacity=32;
+  const frustum=new THREE.Frustum(), vp=new THREE.Matrix4(), bounds=new THREE.Sphere();
+  const poses = () => Array.from({ length: capacity }, () => new THREE.Vector4());
   const current = poses(), previous = poses();
   const uniforms = { carNow: { value: current }, carThen: { value: previous }, heat: {value:new THREE.Vector2()} };
   const lastBody=new THREE.Matrix4();
@@ -394,7 +400,8 @@ export function motion(mobile = false) {
   uniforms.partDelta={value:matrices()};
   uniforms.trackParts={value:false};
   const footprints=[];
-  uniforms.groundFrame={value:current.map(()=>new THREE.Matrix4())};
+  uniforms.activeCars={value:0};
+  uniforms.groundFrame={value:current.slice(0,4).map(()=>new THREE.Matrix4())};
   uniforms.footprintMap={value:null};
   uniforms.footprintOpacity={value:new THREE.Vector4(0,0,0,0)};
   let tracked=false;
@@ -403,11 +410,12 @@ export function motion(mobile = false) {
   uniforms.openingPan={value:new THREE.Vector2()};
   const ids = new Array(current.length);
   const old = poses();
-  const slots = new Array(current.length);
+  const slots = new Array(current.length), outside=new Array(current.length);
   return {
     uniforms, shutter, maxTaps: mobile ? 14 : 32,
     glsl: reliefGLSL+`
-      uniform vec4 carNow[4], carThen[4];
+      uniform int activeCars;
+      uniform vec4 carNow[${capacity}], carThen[${capacity}];
       uniform mat4 bodyDelta;
       uniform bool trackBody;
       uniform bool trackParts;
@@ -420,9 +428,10 @@ export function motion(mobile = false) {
       bool vehiclePixel = false;
       vec4 priorSurface(vec4 world, bool canMove) {
         if (!canMove || world.y < 0.026 || world.y > 12.0) return world;
-        for (int i = 0; i < 4; i++) {
-          vec4 a = carNow[i], b = carThen[i];
+        for (int i = 0; i < activeCars; i++) {
+          vec4 a = carNow[i];
           vec2 p = world.xz - a.xy;
+          if(dot(p,p)>11.25)continue;
           vec2 local = vec2(dot(p,a.zw), dot(p,vec2(-a.w,a.z)));
           if (abs(local.x + 0.13) < 3.04 && abs(local.y) < 1.025) {
             float localHeight=world.y-altitude(world.xz);
@@ -445,6 +454,7 @@ export function motion(mobile = false) {
               }
               return bodyDelta*world;
             }
+            vec4 b=carThen[i];
             world.xz = b.xy + b.zw*local.x + vec2(-b.w,b.z)*local.y;
             world.y=localHeight+altitude(world.xz);
             break;
@@ -477,13 +487,13 @@ export function motion(mobile = false) {
         prev.copy(inverse).invert();
       }
     },
-    // Project the same patch for all four motion slots. A flat mesh
+    // Project the same patch for the four closest subjects. A flat mesh
     // can disappear inside a raised kerb or move away from a rival
     // during a fast pan. All rigs share one contact texture.
     projectFootprints(models) {
       const alpha=uniforms.footprintOpacity.value;
       alpha.set(0,0,0,0);
-      for(let i=0;i<ids.length;i++) {
+      for(let i=0;i<Math.min(4,uniforms.activeCars.value);i++) {
         const m=models.get(ids[i]);
         if(!m?.shadow?.visible || !m.g.visible || !(m.lod<2))continue;
         m.g.updateWorldMatrix(true,false);
@@ -499,17 +509,32 @@ export function motion(mobile = false) {
       footprints.length=0;
       uniforms.footprintOpacity.value.set(0,0,0,0);
     },
-    update(nearby, subject) {
-      // The T-cam looks twenty metres down the road. Cars around that
-      // point can fill the entire motion budget on a packed grid. Reserve
-      // the first transform for the chassis carrying the camera, without
-      // changing the distance order used by spray and wet lamp reflections.
-      let n=0;
-      if(subject) slots[n++]=subject;
-      for(const {c} of nearby) {
-        if(n===slots.length) break;
-        if(c.id!==subject?.id) slots[n++]=c;
+    update(field,subject,camera) {
+      // Cull once per frame on the CPU. Keep the preceding transforms
+      // for cars just outside the frame so they have velocity on entry.
+      // The camera vehicle retains slot zero, including on a forward
+      // onboard where its centre is behind the lens.
+      let n=0,hidden=0;
+      if(camera) {
+        camera.updateMatrixWorld();
+        frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+        bounds.radius=3.65;
       }
+      if(subject)slots[n++]=subject;
+      for(const {c} of field) {
+        if(n===slots.length)break;
+        if(c.id===subject?.id)continue;
+        if(camera) {
+          bounds.center.set(c.x,(c.altitude??altitude(c.x,-c.y))+.59,-c.y);
+          if(!frustum.intersectsSphere(bounds)) {
+            if(hidden<capacity)outside[hidden++]=c;
+            continue;
+          }
+        }
+        slots[n++]=c;
+      }
+      uniforms.activeCars.value=n;
+      for(let i=0;i<hidden && n<capacity;i++)slots[n++]=outside[i];
       for(let i=0;i<current.length;i++) old[i].copy(current[i]);
       for (let i=0; i<current.length; i++) {
         if(i>=n) { current[i].set(1e6,1e6,1,0); continue; }
