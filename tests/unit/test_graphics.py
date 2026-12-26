@@ -78,7 +78,7 @@ def test_broadcast(tmp_path):
         shutil.copy(static / "js" / (module + ".js"), tmp_path)
     shutil.copy(static / "fixtures/pit-replay.json", tmp_path)
     shutil.copy(static / "fixtures/director-replay.json", tmp_path)
-    for module in ("broadcast", "grid-paint", "frame-budget", "cycle", "circuit-light", "local-light", "aero", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",
+    for module in ("broadcast", "grid-paint", "hyper", "woodland", "atmosphere", "frame-budget", "cycle", "circuit-light", "local-light", "aero", "fairings", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",
                    "wear", "paddock", "starting-grid", "ride", "rollhoop", "cockpit", "bodywork", "racing-surface", "catch-fence", "barriers", "gravel", "terrain", "night-circuit",
                    "traffic", "relief", "shadow-geometry", "irradiance", "surfaces", "canopy", "rig-batches", "photoreal", "puddles", "waves", "wet-road", "temporal", "sensor", "contact-light"):
         shutil.copy(static / "js/three" / (module + ".js"), rendering)
@@ -87,10 +87,12 @@ def test_broadcast(tmp_path):
     shutil.copy(static / "vendor/three/examples/jsm/utils/BufferGeometryUtils.js", tmp_path)
     for module in ("ShaderPass.js", "Pass.js"):
         shutil.copy(static / "vendor/three/examples/jsm/postprocessing" / module, tmp_path)
-    shutil.copy(static / "vendor/three/examples/jsm/shaders/CopyShader.js", tmp_path)
+    for asset in ("shaders/CopyShader", "objects/Reflector", "loaders/RGBELoader"):
+        shutil.copy(static / ("vendor/three/examples/jsm/" + asset + ".js"), tmp_path)
     (tmp_path / "package.json").write_text(json.dumps({
         "type": "module", "name": "three",
-        "exports": {".": "./three.module.min.js", "./addons/utils/*": "./*", "./addons/postprocessing/*": "./*", "./addons/shaders/*": "./*"},
+        "exports": {".": "./three.module.min.js", "./addons/utils/*": "./*", "./addons/postprocessing/*": "./*", "./addons/shaders/*": "./*",
+                    "./addons/loaders/*": "./*", "./addons/objects/*": "./*"},
     }))
     shutil.copy(static.parent / "tests/broadcast.mjs", rendering)
     subprocess.run(["node", "broadcast.mjs"], cwd=rendering, check=True)

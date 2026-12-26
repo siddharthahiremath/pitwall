@@ -141,14 +141,12 @@ function components(yellow,design) {
     for(const dx of [-0.062,0.062]) {
       part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,0.033*s);
     }
-    // The two castings of the halo meet on a split normal at each
-    // shoulder. Seat a tapered collar over the joint on the measured
-    // elliptical section. The inner ridge stops the seam catching sun.
-    const profile=[[0.032,-0.014],[0.037,-0.010],[0.038,-0.008],
-      [0.038,0.006],[0.039,0.007],[0.039,0.009],[0.037,0.011],[0.031,0.013]];
-    const collar=new THREE.LatheGeometry(profile.map(([r,y])=>new THREE.Vector2(r,y)),40);
-    collar.scale(0.85,1,1).rotateZ(Math.PI/2).rotateY(0.528*s);
-    part(collar,0x252730,0.397,0.885,0.082*s);
+    // Join each probe shaft (120 mm from centre) to the intake fairing.
+    // The three parts share the same transverse axis.
+    part(new THREE.CylinderGeometry(0.012,0.019,0.055,12).rotateX(s*Math.PI/2),
+      black,-0.39,0.954,0.102*s);
+    part(new THREE.CylinderGeometry(0.0125,0.0125,0.004,12).rotateX(Math.PI/2),
+      grey,-0.39,0.954,0.124*s);
     // Mirror fairing, two bridges over the air gap and the trailing
     // adjusters on the glass. Vary the incidence with the sidepod.
     const mirror=(geo,tint,x,y,z)=>part(geo,tint,x,y+mirrorLift,z+s*mirrorOut);

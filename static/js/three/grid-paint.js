@@ -262,18 +262,18 @@ export function drawExhibition(ctx,layout,team,number) {
     }
     ctx.restore();
     const x=side;
-    text(number,-96*x,-128,43,29,name==="Mercedes" ? band : milk,-0.11*x,2.1);
+    text(number,(papaya ? -86 : -96)*x,-128,43,29,name==="Mercedes" ? band : milk,-0.11*x,2.1);
     if(papaya) {
       ctx.save();
-      ctx.translate(-179*x,-113);
+      ctx.translate(-162*x,-118);
       ctx.rotate(-.19*x);
-      text(engine,-9,0,80,21);
+      text(engine,-11,0,73,20);
       ctx.fillStyle="#70cc3c";
-      ctx.beginPath(); ctx.arc(46,5,12,Math.PI,2*Math.PI); ctx.fill();
+      ctx.beginPath(); ctx.arc(40,5,11,Math.PI,2*Math.PI); ctx.fill();
       for(const sign of [-1,1]) {
-        dot(black,46+sign*5,-.4,1.3);
+        dot(black,40+sign*5,-.4,1.3);
         ctx.save();
-        ctx.translate(46+sign*6,-4); ctx.rotate(sign*.5);
+        ctx.translate(40+sign*6,-4); ctx.rotate(sign*.5);
         rect("#70cc3c",-1,-8,2,9);
         ctx.restore();
       }
@@ -327,19 +327,19 @@ export function drawExhibition(ctx,layout,team,number) {
   }
   if(name==="Ferrari") {
     rect(black,320,-207,144,414);
-    shape(body,[[320,-33],[352,-30],[430,-21],[436,-12],[436,12],[430,21],[352,30],[320,33]]);
+    shape(body,[[320,-28],[352,-23],[419,-14],[425,-9],[425,9],[419,14],[352,23],[320,28]]);
     rect(black,-506,-198,102,396);
   }
   ctx.rotate(-Math.PI/2);
   if(name==="Ferrari") {
     text(number,0,241,49,42,milk,0,1.5);
     text("UniCredit",0,205,52,11);
-    text("Santander",0,174,58,10);
+    text("Santander",0,182,56,9);
     shell(0,289,19);
     for(const [str,y,w,h] of [["IBM",321,41,17],["aws",341,38,15],["bitdefender",359,39,8],
         ["VISTAJET",376,34,7],["UniCredit",394,33,7]])text(str,0,y,w,h);
-    rect(accent,-3.9,409,7.8,12);
-    text("S",0,415,6,8,black);
+    rect(accent,-3.9,407,7.8,12);
+    text("S",0,413,6,8,black);
     for(const sign of [-1,1]) {
       const x=sign*109;
       // The upper flap spans 344–362 px and overlaps the next plane

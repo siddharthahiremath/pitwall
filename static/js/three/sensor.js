@@ -43,7 +43,12 @@ const response=`
     float peak=max(c.r,max(c.g,c.b));
     if(peak>0.59) {
       float white=1.0-0.1681/(peak-0.18);
-      c=mix(c*(white/peak),vec3(white),1.0-1.0/(1.0+0.23*(peak-white)));
+      // At the start of the knee, a bright single channel can still be
+      // diffuse pigment. Let the common energy in all three channels
+      // drive the approach to paper white under specular illumination.
+      float neutral=min(c.r,min(c.g,c.b));
+      float over=(peak-white)*smoothstep(0.06,0.66,neutral);
+      c=mix(c*(white/peak),vec3(white),over/(4.0+over));
     }
     gl_FragColor=sRGBTransferOETF(vec4(c,1.0));
   }`;

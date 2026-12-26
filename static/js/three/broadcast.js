@@ -145,7 +145,7 @@ export function lighting(renderer, scene) {
     // a sunlit 18% card should read about 2 stops above open shade.
     const clear=direct*(1-cover)*smooth(y,0.08,0.54);
     key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover)+2.52*clear;
-    hemi.color.setRGB(0.62+0.102*day,0.762,1.0+0.046*day).lerp(warmth,dusk*(0.38-0.17*cover));
+    hemi.color.setRGB(0.62+0.20*day,0.762+0.04*day,1.0-0.034*day).lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214,0.23).multiplyScalar(1-0.55*day);
     hemi.intensity=0.44+day*(0.67+0.56*cover)-0.31*clear+1.05*highCloud*(1-rainCloud);
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);

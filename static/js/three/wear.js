@@ -196,6 +196,27 @@ export function bodySurface(shader, wear, print, hoop) {
     ${haloTrim}
     vec2 skin = vec2(p.x+0.18*p.y+0.17*p.z,p.y-0.86*abs(p.z)+0.21*p.x);
     float footprint = max(0.00001,length(fwidth(p)));
+    // The mainplane runs continuously below the crash structure.
+    // Wrap its carbon return up around the underside of the nose.
+    if(p.x>2.45 && abs(p.z)<0.16) {
+      float skirt=0.108+0.036*smoothstep(2.51,2.76,p.x)
+        +0.023*smoothstep(0.073,0.122,abs(p.z));
+      float mask=1.0-smoothstep(skirt-footprint,skirt+footprint,p.y);
+      mask*=smoothstep(2.45,2.626,p.x)*(1.0-smoothstep(0.106,0.156,abs(p.z)));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.013,0.014,0.019),mask);
+      carbon=mix(carbon,0.92,mask);
+    }
+    // The return inside the intake is bare carbon, with a fine exposed
+    // edge around the rim. Keep this on the shell behind the driver.
+    if(p.y>0.757 && p.x< -0.27 && p.x> -0.61 && abs(p.z)<0.145) {
+      float band=p.x+0.52*p.y;
+      float lip=smoothstep(0.045,0.074,band)*smoothstep(0.757,0.828,p.y);
+      float seam=(1.0-smoothstep(0.002,0.004+footprint,abs(band-0.052)))
+                *min(1.0,0.006/footprint)*smoothstep(0.776,0.831,p.y);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.012,0.014,0.018),lip);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.33,0.295,0.272),seam);
+      carbon=mix(carbon,0.95,lip);
+    }
     ${joints}
     vec2 engraved=vec2(0.0);
     float recess=0.0;
@@ -471,7 +492,7 @@ export function tyreCasing(wheel,lod) {
 
 export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
-    name:"Race rubber",color:0x343333,roughness:0.66,envMapIntensity:0.76,
+    name:"Race rubber",color:0x302e2e,roughness:0.59,envMapIntensity:0.86,
   });
   m.wheelState={value:Array.from({length:4},()=>new THREE.Vector4())};
   m.contact={value:Array.from({length:4},()=>new THREE.Vector4())};
@@ -555,17 +576,30 @@ export function tyreMaterial(m, wet) {
       // Tyre circumference is about 2.26 m. This second exposure
       // integrates the larger patches along the turning belt instead
       // of stretching the same line across the whole contact band.
-      vec2 patchUv=vec2(angle+0.27,z*0.53+stint.w);
-      vec2 run=vec2(min(0.014,beltMotion.x/18.85),0.0);
-      vec4 coarse=(texture2D(transfer,patchUv-run)+texture2D(transfer,patchUv)+
-                   texture2D(transfer,patchUv+run))/3.0;
+      vec2 patchUv=vec2(angle+0.27,z*0.57+stint.w);
+      vec2 run=vec2(min(0.024,beltMotion.x/18.85),0.0);
+      // Each of the three taps integrates one third of the belt travel.
+      // Keep the derivatives continuous where atan wraps at the axle.
+      vec2 across=dFdx(patchUv), along=dFdy(patchUv);
+      across.x-=round(across.x);
+      along.x-=round(along.x);
+      // Add the exposure footprint along the belt without widening it
+      // across the tyre. Factor the resulting 2x2 covariance into two
+      // gradients so anisotropic sampling follows the tread in a turn.
+      vec2 travel=vec2(across.x,along.x), width=vec2(across.y,along.y);
+      float extent=max(length(width),1e-7);
+      float shear=dot(travel,width)/extent;
+      across=vec2(shear,extent);
+      along=vec2(sqrt(max(0.0,dot(travel,travel)-shear*shear)+run.x*run.x),0.0);
+      vec4 coarse=(textureGrad(transfer,patchUv-run,across,along)+textureGrad(transfer,patchUv,across,along)+
+                   textureGrad(transfer,patchUv+run,across,along))/3.0;
       // A long pan erases small pits before it erases larger patches.
       // The shutter travels a fraction of the circumference even at
       // race speed. Retain the low-frequency torn rubber on fast heads.
       float smear=smoothstep(.044,.47,beltMotion.x);
-      float scuff=(grit.a-0.5)*(.93-.8*spin)+(coarse.a-0.5)*(1.69-.81*spin-.61*smear);
-      float rubberGrit=grain*(coarse.b-.073)*(1.26-1.02*smear);
-      float tear=grain*(smoothstep(0.15,0.61,coarse.r)*(1.0-spin)+
+      float scuff=(grit.a-0.5)*(1.02-.95*spin)+(coarse.a-0.5)*(1.66-.23*spin-.80*smear);
+      float rubberGrit=grain*(coarse.b-.073)*(1.65-1.09*smear);
+      float tear=grain*(smoothstep(0.083,0.55,coarse.r)*(1.0-0.78*smear)+
                         smoothstep(0.23,0.71,grit.b)*(1.0-0.96*spin));
       float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
       // The central contact band is scoured smooth. Rolled-up rubber
@@ -619,7 +653,7 @@ export function tyreMaterial(m, wet) {
       float grooves = (1.0-smoothstep(0.066*treadDepth,0.13*treadDepth+0.01,channel))+0.78*slash;
       grooves = min(1.0,grooves)*tread*treadDepth*(1.0-smoothstep(0.004,0.024,fwidth(z)));
       diffuseColor.rgb *= 1.0-0.84*grooves;
-      float relief = tread*(0.00053*scuff+0.00083*pickup+0.00048*tear+0.00051*rubberGrit+0.00021*polish*grain-0.0027*grooves)
+      float relief = tread*(0.00075*scuff+0.00112*pickup-0.00076*tear-0.00064*rubberGrit+0.00021*polish*grain-0.0027*grooves)
         + 0.00024*mould;
     `)
     .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
@@ -631,7 +665,7 @@ export function tyreMaterial(m, wet) {
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
       roughnessFactor -= tread*(0.18*polish+film*0.34+stint.z*0.035);
-      roughnessFactor += loaded*(0.13*scuff+0.073*tear+0.008+0.13*rubberGrit);
+      roughnessFactor += loaded*(0.156*scuff+0.115*tear+0.014+0.167*rubberGrit);
       roughnessFactor += tread*(0.094*scrub+0.035*(ripple-0.5)+0.041*shoulder)*grain;
       // Mould release leaves a satin band on the sidewall, while the
       // crown becomes glossier along the contact strip.
@@ -648,7 +682,7 @@ export function tyreMaterial(m, wet) {
       // is still warm bounce from the pavement on the vertical rubber.
       reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(0.076,0.071,0.065)*openSky;
       reflectedLight.indirectSpecular*=0.12+0.88*openSky;
-      reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.31*loaded);
+      reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.14*loaded);
       // Fade both sides of the tyre into the dark contact line. The
       // moving tyre remains the source of light and relief variation.
       float crown=.71+.29*smoothstep(.14,.44,treadProfile.z);

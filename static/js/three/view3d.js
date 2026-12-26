@@ -1200,7 +1200,7 @@ function renderMotionBlur(sel, dt) {
     const lag=THREE.MathUtils.clamp((previous-depth)*Math.exp(-dt*18),-1.9,1.9);
     u.carDepth.value=v3.focusPull=depth+lag;
   } else v3.focusPull=null;
-  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos,broadcast ? directDaylight() : 0,v3.stop);
+  if (hyper) hyper.focusLens(u,camera,v3.audioShot,!!focusPos,broadcast ? directDaylight() : 0,v3.stop,!!broadcast);
   v3.rainFX?.update(camera, u);
 }
 function nearestIdx(pts, x, y) { let b = 0, bd = 1e18; for (let i = 0; i < pts.length; i++) { const d = (pts[i][0] - x) ** 2 + (pts[i][1] - y) ** 2; if (d < bd) { bd = d; b = i; } } return b; }

@@ -18,6 +18,8 @@ import { exhibitionTeam, exhibitionWings } from "./grid-paint.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
+import { focusLens } from "./hyper.js";
+import { wheelBrow, cockpitRim } from "./fairings.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
@@ -634,6 +636,26 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
 
 const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
 {
+  // Hold the framing constant for a box zoom and a larger gate. The
+  // 200 mm lens focuses 75 m away at f/2.8 for the wide-open check.
+  const fov=2*Math.atan(5.4/400)*180/Math.PI;
+  const camera=new PerspectiveCamera(fov,16/9,0.1,500);
+  const u={carDepth:{value:75},aperture:{value:new Vector2()}};
+  focusLens(u,camera,"tv",true,0,0,true);
+  const {x,y}=u.aperture.value;
+  assert.ok(Math.abs(y-200**2/(2*2.8*(75000-200)*5.4))<1e-7);
+  assert.ok(Math.abs(x*camera.aspect-y)<1e-7);
+  focusLens(u,camera,"tv",true,1,5,true);
+  assert.ok(u.aperture.value.y>0 && u.aperture.value.y<y);
+  focusLens(u,camera,"tv",true);
+  assert.ok(u.aperture.value.y>4*y);
+  for(const [shot,tracking] of [["tcam",true],["tv",false]]) {
+    focusLens(u,camera,shot,tracking,1,1,true);
+    assert.equal(u.aperture.value.length(),0);
+  }
+  assert.equal(camera.fov,fov);
+}
+{
   const sensor=new SensorPass(), hdr={}, target={};
   const draws=[];
   let active;
@@ -1029,6 +1051,29 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
 }
 assert.equal(designs.size,4);
 assert.equal(bodyDesign({owner:"Team",num:1}),bodyDesign({name:"team#2",num:2}));
+// The fairings move with the existing pivots, without intersecting a
+// hot tyre or the steering rim. Check both windings using the normals.
+for(const side of [-1,1]) {
+  const {position:p,normal:n,uv}=wheelBrow(side).attributes;
+  let covered=0;
+  for(let i=0;i<p.count;i++) {
+    const z=side*p.getZ(i),radius=Math.hypot(p.getX(i),p.getY(i)-0.17);
+    if(z>=0.125-0.153)assert.ok(radius>0.371);
+    assert.ok(uv.getX(i)>0 && uv.getX(i)<1 && uv.getY(i)>0 && uv.getY(i)<1);
+    if(z>0.04 && n.getY(i)>0.9 && p.getY(i)>0.554)covered++;
+  }
+  assert.ok(covered>4,"the upper fairing covers the inboard shoulder");
+}
+{
+  const rim=cockpitRim();
+  const {position:p,normal:n}=rim.attributes;
+  let top=0;
+  for(let i=0;i<p.count;i++) {
+    if(Math.abs(p.getZ(i))<0.19)assert.ok(p.getX(i)>0.488);
+    if(n.getY(i)>0.9 && p.getY(i)>0.688)top++;
+  }
+  assert.ok(top>40);
+}
 function aeroRig(design) {
   const body=new Object3D();
   const wheels=["FL","FR","RL","RR"].map(k=>({k,front:k[0]==="F",steer:new Object3D()}));

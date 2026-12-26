@@ -232,15 +232,19 @@ export function tvFov(distance, aspect) {
   return THREE.MathUtils.clamp(2 * Math.atan2(halfHeight, distance) * 180 / Math.PI, 1.5, 85);
 }
 
-export function focusLens(u, camera, shot, hasCar, daylight=0, stop=0) {
-  // A trackside telephoto stops down from f/2.8 at night. Panning
-  // cameras need smaller apertures to compensate for a longer shutter. A 24 mm sensor and the focus distance set the
-  // infinity blur radius. The shutter integrates the disc per depth.
-  const focal = 0.012 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+export function focusLens(u, camera, shot, hasCar, daylight=0, stop=0, broadcast=false) {
+  // Recover the focal length from the Director's field of view. A 2/3"
+  // broadcast zoom covers 9.6 x 5.4 mm in 16:9. Treating the same view
+  // as a 24 mm high gate makes the defocus disc over four times too wide.
+  const fieldCamera=broadcast && shot==="tv";
+  const gate=fieldCamera ? 0.0054 : 0.024;
+  const focal=0.5*gate/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
   const focus = u.carDepth.value;
   const tracking = hasCar && ["tv", "chase", "orbit", "parade"].includes(shot);
-  const fStop=shot==="tv" ? 2.8+daylight*(5.2+stop) : 2.8;
-  const radius = tracking ? focal * focal / (2 * fStop * Math.max(0.1, focus - focal) * 0.024) : 0;
+  // Panning heads stop down further for the longer exposure. The shutter
+  // integrates this infinity radius at each actual surface depth.
+  const fStop=2.8+daylight*(fieldCamera ? 3.43+0.41*stop : 0);
+  const radius=tracking ? focal*focal/(2*fStop*Math.max(0.1,focus-focal)*gate) : 0;
   u.aperture.value.set(radius / camera.aspect, radius);
 }
 
@@ -371,6 +375,7 @@ export function canopy(stand, material, merge) {
 
 // Two concentric shadow maps. The second light only supplies depth, so adding
 // coverage can't change the amount of sunlight or the weather response.
+const broadcastRadius=11, defaultRadius=44;
 let stadium=false;
 export function shadowRanges(scene, light, mobile, broadcast = false) {
   stadium=broadcast;
@@ -415,7 +420,7 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
     update(focus) {
       right.crossVectors(light.up,sun).normalize();
       up.crossVectors(sun,right);
-      place(light, broadcast && wide ? 11 : 44, focus);
+      place(light, broadcast && wide ? broadcastRadius : defaultRadius, focus);
       if (wide) place(far, broadcast ? 158 : 256, focus);
     },
     setEnabled(enabled) { light.castShadow = enabled; far.castShadow = wide && enabled; },
@@ -424,7 +429,7 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
 
 // Blend before either map's edge. In the overlap use a single visibility value
 // rather than multiplying shadows, which would leave a dark band.
-const shadowGLSL = `
+const shadowGLSL = span => `
 #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
   float edgeBlend(vec4 coord) {
     vec2 d = abs(coord.xy / coord.w * 2.0 - 1.0);
@@ -443,7 +448,7 @@ const shadowGLSL = `
     }
     return sum / 12.0;
   }
-  // The broadcast near cascade covers 22 metres and spans 899 metres in depth.
+  // Use the actual near cascade width. Both cameras span 899 metres in depth.
   // Estimate the caster-to-receiver distance with four taps, then open
   // the kernel with that distance. A tyre touching the road keeps its
   // edge while a fence or tree several metres above casts a soft shadow.
@@ -461,7 +466,7 @@ const shadowGLSL = `
       separation+=delta*hit;
       blocked+=hit;
     }
-    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/22.0,0.0,3.25);
+    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/${span}.0,0.0,3.25);
     // Sub-texel penumbrae retain Three's bilinear PCF. Larger ones use
     // the same tap budget distributed over a disc in light space.
     if (radius<0.78) return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
@@ -532,7 +537,7 @@ export function receiveShadows(mesh) {
           `);
       }
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n" + shadowGLSL)
+        .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n" + shadowGLSL(2*(stadium ? broadcastRadius : defaultRadius)))
         .replace("#include <lights_fragment_begin>", stadium ?
           "vec3 receiverPoint=cameraPosition-vViewPosition*mat3(viewMatrix);\n"+dayLighting : lighting)
         .replace(/getShadow\(directionalShadowMap\[0\], directionalLightShadows\[0\][^)]*\)/, "trackShadow()");

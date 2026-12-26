@@ -10,6 +10,7 @@ import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
+import { fairingMaterial } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
 export { onCar, mountedView } from "./rollhoop.js";
@@ -523,7 +524,7 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim) {
         vec4 ink=texture2D(racePrint,mark/vec2(512.0,256.0));
         if (abs(crown.x)<0.077 && abs(crown.y)<0.054 && shell.y>0.816)
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
-        vec2 intake=vec2(abs(shell.z)-0.039,shell.x+0.023);
+        vec2 intake=vec2(abs(shell.z)-0.057,shell.x+0.039);
         float vent=length(intake*vec2(2.5,1.0));
         if (shell.y>0.806) {
           diffuseColor.rgb=mix(diffuseColor.rgb,dark,1.0-smoothstep(0.011,0.014,vent));
@@ -749,7 +750,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
   if(lights) {
-    m.fittings=fitAero(m,design,hyper.receiveShadows);
+    m.fittings=fitAero(m,design,hyper.receiveShadows,fairingMaterial(car.exhibition));
     hyper.receiveShadows(m.pod);
   }
   instruments(m);

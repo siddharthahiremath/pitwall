@@ -616,8 +616,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
   const paving=lanes && rubberTex.isDataTexture;
   const wet=wetRoadSurface({paving,normalGain:paving ? 1.24 : 1.08});
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: ASPHALT_TILE, bumpNear: 0.49, bumpFar: 0.16, rubber: rubberTex,
-    bumpScale: wet.bumpScale, tile2: 1.37,
+    normal, tile: paving ? 3.18 : ASPHALT_TILE, bumpNear: paving ? 0.81 : 0.49, bumpFar: 0.16, rubber: rubberTex,
+    bumpScale: wet.bumpScale, tile2: paving ? 1.83 : 1.37,
    
     post: (paving ? `
       // A dry, burnished line picks up the sky at low viewing angles.
@@ -661,10 +661,15 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // paving variation and rubber streaks intact.
       float age=rb.a;
       float polish=clamp(1.05*rb.r+0.72*rb.g,0.0,1.0);
-      float aggregate=clamp(0.415+0.20*age-0.21*polish+0.13*(mixGrade-0.5),0.32,0.84);
-      aggregateBump=clamp(0.455+0.14*age-0.23*polish+0.12*(mixGrade-0.5),0.31,0.86);
+      float aggregate=clamp(0.772+0.216*age-0.243*polish+0.125*(mixGrade-0.5),0.53,0.99);
+      aggregateBump=clamp(0.716+0.186*age-0.248*polish+0.132*(mixGrade-0.5),0.48,0.96);
       vec3 asphaltMean=textureLod(map,vec2(0.5),11.0).rgb;
-      g=mix(asphaltMean*mix(1.22,1.0,uWetA),g,aggregate);
+      g=mix(asphaltMean*mix(1.31,1.0,uWetA),g,aggregate);
+      // Exposed chip faces range from dark basalt to pale quartz. Use
+      // the scanned aggregate itself so highlights follow the stones.
+      vec3 chipsRGB=ga-gb;
+      float stone=dot(chipsRGB,vec3(0.21,0.72,0.07));
+      g*=max(0.29,1.0+8.8*stone*aggregate*(1.0-polish*0.44));
       ` : ""}
       g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
@@ -683,10 +688,10 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       vec3 broken=texture2D(surfaceAge,chips).rgb;
       vec3 local=texture2D(surfaceAge,chips,1.63).rgb;
       vec3 ridge=broken-local;
-      float speckle=(broken.g-0.5)*0.083+ridge.g*0.47+ridge.r*0.22;
+      float speckle=(broken.g-0.5)*0.114+ridge.g*0.92+ridge.r*0.39;
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
-      g *= max(0.094, 1.0 + gritFade*((coarseChip-0.5)*0.085-0.054*pore+0.007)
-               + mineral*(stoneVis*(fineChip-0.5)*0.32+speckle));
+      g *= max(0.094, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
+               + mineral*(stoneVis*(fineChip-0.5)*0.49+speckle));
       // Warm stone chips sit in cooler binder. Keep the two colours
       // registered with the grain and larger changes in local paving.
       // The weak iron and olive tints vary independently of lightness.
@@ -734,7 +739,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       edgeZ = smoothstep(4.8, 7.2, abs(lat));                                                     // dust blown to the edges
       ${paving ? `
       float renewed=clamp(1.0-age+0.15*binder,0.0,1.0);
-      g*=mix(0.55,1.38,age)*mix(vec3(0.947,0.976,1.035),vec3(1.042,1.006,0.966),age);
+      g*=mix(0.59,1.37,age)*mix(vec3(1.014,0.978,0.98),vec3(1.104,1.016,0.896),age);
       g*=1.0-0.042*renewed*polish;
       ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));

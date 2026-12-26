@@ -1,0 +1,137 @@
+// Non-spinning wheel brows and the returned front edge of the cockpit.
+// These share the fitting batches, including their steering and heave.
+import * as THREE from "three";
+
+// Both strips have a rolled edge. Keep the bends in the geometry so they
+// catch the light as the car passes a tower or drives into a shadow.
+function loft(profiles,steps,point,reverse=false) {
+  const xyz=[],uv=[],indices=[];
+  for(let j=0;j<=steps;j++) {
+    for(const profile of profiles) {
+      const [x,y,z,u,v]=point(j/steps,profile);
+      xyz.push(x,y,z);
+      uv.push(u/512,v/256);
+    }
+    if(!j)continue;
+    for(let k=0;k<profiles.length-1;k++) {
+      const a=(j-1)*profiles.length+k,b=a+profiles.length;
+      if(reverse)indices.push(a,a+1,b,b,a+1,b+1);
+      else indices.push(a,b,a+1,b,b+1,a+1);
+    }
+  }
+  // Close each cut face with its own normals. The brow's section is
+  // concave where it folds below the tyre shoulder.
+  if(profiles[0][0]===profiles.at(-1)[0] && profiles[0][1]===profiles.at(-1)[1]) {
+    const ring=profiles.slice(0,-1).map(([x,y])=>new THREE.Vector2(x,y));
+    const faces=THREE.ShapeUtils.triangulateShape(ring,[]);
+    for(const end of [0,steps]) {
+      const start=xyz.length/3;
+      for(let k=0;k<ring.length;k++) {
+        const i=(end*profiles.length+k)*3;
+        xyz.push(xyz[i],xyz[i+1],xyz[i+2]);
+        uv.push(80/512,17/256);
+      }
+      for(const [a,b,c] of faces) {
+        if(reverse!==(end>0))indices.push(start+a,start+b,start+c);
+        else indices.push(start+c,start+b,start+a);
+      }
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
+  g.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Relative to the lower ball joint. Leave space for the hot tread and
+// sidewall under compression. Turn the lip down inboard of the tyre.
+export function wheelBrow(side) {
+  const profile=[
+    [-0.058,0.326],[-0.058,0.378],[-0.057,0.390],[-0.054,0.396],[-0.048,0.399],
+    [-0.042,0.400],[0,0.401],[0.051,0.400],[0.072,0.399],[0.078,0.397],
+    [0.080,0.394],[0.078,0.391],[0.048,0.392],[0,0.393],[-0.041,0.392],
+    [-0.049,0.389],[-0.051,0.378],[-0.051,0.326],[-0.058,0.326],
+  ];
+  return loft(profile,30,(t,[z,r])=>{
+    const angle=1.06+t*1.31;
+    const taper=Math.pow(Math.abs(2*t-1),6);
+    const width=z-0.046*taper*THREE.MathUtils.smoothstep(z,-0.04,0.08);
+    const radius=r-0.005*taper;
+    const u=80+side*THREE.MathUtils.clamp((z-0.011)*910,-59,59);
+    const v=r>=0.396 ? Math.min(236,Math.max(18,139+(angle-1.951)*359)) : 17;
+    return [Math.cos(angle)*radius,0.17+Math.sin(angle)*radius,width*side,u,v];
+  },side<0);
+}
+
+export function cockpitRim() {
+  // Span coordinates are symmetric about the centre post. Tuck both
+  // corners into the existing shell and keep the return ahead of the
+  // steering wheel. The far edge meets the shell below the pitot.
+  const rows=[
+    [0.030,-0.036,235],[0.004,-0.020,235],[-0.004,-0.011,230],
+    [-0.003,-0.004,217],[0,0,207],[0.01,0.002,202],[0.04,0.004,182],
+    [0.09,0.006,148],[0.15,0.005,107],[0.20,0.002,72],
+    [0.25,-0.004,38],[0.29,-0.018,28],[0.32,-0.054,20],
+  ];
+  return loft(rows,40,(s,[dx,dy,v])=>{
+    const k=s*2-1;
+    return [0.543-0.086*k*k+dx,0.692-0.018*k*k-0.047*k**6+dy,0.267*k,336+153*k,v];
+  });
+}
+
+// One small atlas for the fittings shared by teammates. The unprinted
+// parts sample the white corner and keep their original vertex colours.
+const finishes=new Map();
+export function fairingMaterial(team) {
+  const key=team?.name ?? "stock";
+  if(finishes.has(key))return finishes.get(key);
+  const sheet=document.createElement("canvas");
+  sheet.width=512; sheet.height=256;
+  const ctx=sheet.getContext("2d");
+  ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,512,256);
+  ctx.fillStyle="#24242b"; ctx.fillRect(12,8,500,248);
+  ctx.fillStyle=team?.body ?? "#282932"; ctx.fillRect(168,8,336,201);
+  ctx.fillStyle="#121419"; ctx.fillRect(168,213,336,3);
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  const text=(label,x,y,size,width,ink)=>{
+    ctx.font="900 "+size+"px Arial, sans-serif";
+    ctx.fillStyle=ink;
+    ctx.fillText(label,x,y,width);
+  };
+  if(team?.name==="Ferrari") {
+    for(const [radius,ink] of [[46,"#f9faff"],[41,"#0378bf"]]) {
+      ctx.fillStyle=ink;
+      ctx.beginPath(); ctx.arc(80,139,radius,0,Math.PI*2); ctx.fill();
+    }
+    ctx.font="italic 900 61px Arial, sans-serif";
+    ctx.fillStyle="#ffffff"; ctx.fillText("hp",79,134,69);
+    text("PERONI",336,131,43,185,"#faf8f5");
+    text("NASTRO AZZURRO",336,156,15,165,"#faf8f5");
+    text("0.0%",336,179,26,85,"#faf8f5");
+  } else if(team) {
+    ctx.fillStyle=team.band;
+    ctx.fillRect(22,110,116,8);
+    text(team.halo,80,141,37,106,"#faf9f7");
+    text(team.engine,336,145,44,200,team.ink);
+    ctx.fillStyle=team.accent;
+    ctx.fillRect(262,179,148,4);
+  }
+  for(const sign of [-1,1]) {
+    const x=336+sign*121;
+    ctx.fillStyle="#15161a"; ctx.fillRect(x,39,1,159);
+    for(const y of [100,183]) {
+      ctx.fillStyle="#211f22"; ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="#c2c2bb"; ctx.fillRect(x-2,y-1,4,1);
+    }
+  }
+  const map=new THREE.CanvasTexture(sheet);
+  map.colorSpace=THREE.SRGBColorSpace;
+  map.flipY=false;
+  map.anisotropy=8;
+  const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:0.435,metalness:0.16});
+  finishes.set(key,mat);
+  return mat;
+}

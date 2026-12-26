@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { bodyGeometry } from "./bodywork.js";
+import { cockpitRim, wheelBrow } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
@@ -36,9 +37,13 @@ function openSlots(source,upper) {
   for(let i=0;i<p.count;i++) {
     const lead=edge[find(i)];
     if(lead<2.1 || lead>2.63)continue;
-    const gap=upper ? 0.025 : lead<2.42 ? 0.017 : 0.009;
-    const span=THREE.MathUtils.smoothstep(Math.abs(p.getZ(i)),0.28,0.47);
-    raised.setY(i,p.getY(i)+gap*(0.42+0.58*span));
+    // The outboard flap has less incidence. Allow for the change of
+    // section so its slot stays open near the endplate too.
+    const gap=upper ? 0.042 : lead<2.42 ? 0.033 : 0.018;
+    // The inboard 280 mm belongs to the nose mesh. Match its height
+    // and tangent where each removable flap meets the painted root.
+    const span=THREE.MathUtils.smoothstep(Math.abs(p.getZ(i)),0.28,0.605);
+    raised.setY(i,p.getY(i)+gap*span);
   }
   const result=new THREE.BufferGeometry().setIndex(index);
   for(const [key,a] of Object.entries(source.attributes))result.setAttribute(key,key==="position"?raised:a);
@@ -79,7 +84,8 @@ export function aeroSurface(geo,name,design,lod) {
 
 function assembly() {
   const pieces=[], colour=new THREE.Color(), up=new THREE.Vector3(0,1,0);
-  function part(g,tint,x=0,y=0,z=0) {
+  function part(g,tint,x=0,y=0,z=0,printed=false) {
+    if(!printed)g.attributes.uv.array.fill(0);
     colour.setHex(tint);
     const n=g.attributes.position.count;
     const rgb=new THREE.BufferAttribute(new Float32Array(n*3),3);
@@ -142,6 +148,7 @@ function assembly() {
 
 function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
+  part(cockpitRim(),0xd6d5d4,0,0,0,true);
   for(const side of [-1,1]) {
     // The shell of each mirror is 170 mm across. The small inboard
     // adjuster, bright outer tab and lower return sit on its front
@@ -252,7 +259,10 @@ function bodyFittings(design) {
     }
     // Outboard pushrod clevises and the short exposed sections of
     // polished link between the composites and machined joints.
-    rod([1.304,0.513,0.269*side],[1.521,0.218,0.653*side],0.014,carbon,0.01);
+    const pickup=[1.248,0.532,0.203*side], joint=[1.304,0.513,0.269*side];
+    rod(pickup,joint,0.018,alloy,0.012);
+    rod(joint,[1.521,0.218,0.653*side],0.014,carbon,0.01);
+    part(new THREE.SphereGeometry(0.016,10,6),edge,...joint);
     rod([1.507,0.237,0.628*side],[1.529,0.207,0.664*side],0.009,alloy);
     rod([1.727,0.246,0.546*side],[1.688,0.235,0.669*side],0.008,edge,0.006);
     part(new THREE.CylinderGeometry(0.014,0.014,0.026,8),alloy,1.69,0.235,0.66*side);
@@ -294,21 +304,18 @@ function upright(side) {
     [-0.178,0.218],[-0.175,0.139]],-0.015*side,0.051,0x55504a);
   for(const y of [0.125,0.17,0.215])
     rod([-0.142,y,-0.044*side],[-0.142,y,-0.034*side],0.014,edge);
-  // Inboard wheel wake deflector and support following the 360 mm tyre.
-  const arch=[];
-  for(const r of [0.378,0.369]) for(let i=0;i<=9;i++) {
-    const a=0.55+0.142*(r>0.37 ? i : 9-i);
-    arch.push([r*Math.cos(a),0.17+r*Math.sin(a)]);
-  }
-  plate(arch,-0.034*side,0.058,carbon);
-  plate([[-0.053,0.344],[0.036,0.322],[0.165,0.505],[0.087,0.54]],-0.047*side,0.008,edge);
-  rod([0,0.327,-0.018*side],[0.104,0.519,-0.046*side],0.009,carbon);
+  // Bridge from the brake duct to the underside of the curved brow.
+  // The inner lip clears the casing even at the shoulder of the slick.
+  part(wheelBrow(side),0xeeeeed,0,0,0,true);
+  plate([[-0.053,0.344],[0.036,0.322],[0.165,0.509],[0.087,0.541],[-0.066,0.537]],
+    -0.054*side,0.008,carbon);
+  rod([0,0.327,-0.018*side],[0.104,0.519,-0.054*side],0.009,edge);
   return finishGeometry();
 }
 
-export function fitAero(m,design,receive) {
+export function fitAero(m,design,receive,material=finish) {
   const add=(group,geometry)=>{
-    const mesh=new THREE.Mesh(geometry,finish);
+    const mesh=new THREE.Mesh(geometry,material);
     mesh.receiveShadow=true;
     mesh.matrixAutoUpdate=false;
     receive(mesh);
