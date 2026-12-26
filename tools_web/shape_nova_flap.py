@@ -1,6 +1,6 @@
 """Separate NOVA's hinged rear flap from the fixed returns on the endplates.
 
-Run on the output of shape_nova_hoop.py, then bake_nova_visibility.cjs.
+Run on the output of shape_nova_hoop.py, then shape_nova_outlets.py.
 The short Gurney strip stays on the actuator. Both returns join the existing
 carbon batch so the split doesn't cost any draws. Measurements are metres.
 """

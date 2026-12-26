@@ -268,12 +268,6 @@ function bodyFittings(design) {
       lip([[x,y,side*0.526,0.036,-0.015],[x,y+0.004,side*0.578,0.039,-0.019],
         [x-0.003,y-0.01,side*0.627,0.037,-0.012]],carbon);
     }
-    // Shadowed throat behind the inclined outlet vanes on the engine cover.
-    for(let i=0;i<6;i++) {
-      const z=[0.153,0.155,0.159,0.164,0.169,0.173][i];
-      const g=new THREE.BoxGeometry(0.037,0.067,0.006).rotateX(-0.272*side);
-      part(g,dark,-1.587+0.05*i,0.53+i*0.014,side*(z-0.006));
-    }
     // Slot-gap separators connect the four individual aerofoils, leaving
     // the daylight between them clear. The tips sweep back outboard.
     for(const [span,x,y] of [[0.40,2.49,0.097],[0.65,2.482,0.103],[0.836,2.474,0.108]]) {
