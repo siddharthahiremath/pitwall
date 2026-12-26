@@ -1748,6 +1748,7 @@ function loadCar() {
     carProto = true;
     for (const [, m] of v3.cars) { if (!m.lodMeshes) m.dirty = true; }
     novaLodArrived([...v3.cars.values()], lod);
+    if (settleUntil !== Infinity) settleUntil = performance.now() + SETTLE_MS;
   }, MOBILE ? 1 : 0, finish?.loadVisibility());   // phones never select the 1 MB close-up model
 }
 // Each model owns its paint, trim and instrument materials. The streamed
@@ -2966,12 +2967,102 @@ function renderDecision(sel, cars) {
   drawDecisionReadout(ctx, d, x, y);
 }
 
+// ---------------------------------------------------------- first draws
+// A new program costs twice: linking it, then the pipeline the driver builds the first
+// time it is drawn. On a first visit that is about 120 programs, up to half a second
+// each, and drawing them all in one frame froze the page until the last was done.
+// Link them a few per frame, and let them into the picture a few per frame. Until then
+// their objects wait on a layer that no camera sees.
+const WAITING = 31, SETTLE_MS = 10000, WAIT_MS = 20000;
+const drawn = new WeakSet();   // programs that have been let in
+const waiting = new Map();     // object -> { mask: its own layers, since }
+const links = new Set();       // meshes whose programs haven't been submitted yet
+let linking = [];              // programs in flight
+let effects = null;            // the post effects, until the first frame can use them
+let settleUntil = Infinity;    // stop looking for new programs this long after the last model arrived
+let batch = 4, unculled = [];
+const programOf = (m) => renderer.properties.get(m).currentProgram;
+const programsOf = (o) => Array.isArray(o.material) ? o.material.filter(Boolean).map(programOf) : [programOf(o.material)];
+const isReady = (o) => programsOf(o).every((p) => p?.isReady());
+
+// Chrome links in the background. WebKit answers "is it ready?" only after everything
+// submitted before it, so the limit is on programs in flight, not on submissions.
+function submitLinks(limit) {
+  linking = linking.filter((p) => !p.isReady());
+  if (!links.size || linking.length >= limit) return;
+  const saved = renderer.getRenderTarget(), programs = renderer.info.programs, lights = [];
+  scene.traverseVisible((o) => { if (o.isLight) lights.push(o); });
+  const lit = Object.assign(Object.create(scene), { traverseVisible: (visit) => lights.forEach(visit) });
+  let count = 0;
+  for (const o of links) {
+    if (++count > 64 || linking.length >= limit) break;
+    links.delete(o);
+    const before = programs.length;
+    // Programs depend on the target's colour space.
+    renderer.setRenderTarget(o.userData.toScreen ? null : composer.readBuffer);
+    renderer.compile({ traverse: (visit) => visit(o), traverseVisible() {} }, camera, lit);
+    linking.push(...programs.slice(before));
+  }
+  renderer.setRenderTarget(saved);
+}
+
+/** One mesh for each material the composer's passes draw with. */
+function effectMeshes() {
+  const quad = new THREE.PlaneGeometry(2, 2), last = composer.passes.at(-1);
+  return composer.passes.flatMap((pass) => {
+    const found = [pass, ...Object.values(pass)].flatMap((v) => v?.isMaterial ? v
+      : Array.isArray(v) ? v.filter((m) => m?.isMaterial) : v?.material?.isMaterial ? v.material : []);
+    return [...new Set(found)].map((m) => Object.assign(new THREE.Mesh(quad, m), { userData: { toScreen: pass === last } }));
+  });
+}
+
+/** Moves the queue along by one frame. False until there is something to draw. */
+function stagePrograms(now, frameMs) {
+  for (const o of unculled) o.frustumCulled = true;
+  unculled = [];
+  if (now > settleUntil) return true;
+  if (!effects) {
+    effects = Object.assign(effectMeshes(), { since: now });
+    effects.forEach((o) => links.add(o));
+  }
+  if (settleUntil === Infinity || waiting.size) settleUntil = now + SETTLE_MS;
+  scene.traverseVisible((o) => {
+    if (!o.material || waiting.has(o)) return;
+    if (!o.layers.isEnabled(0) && o.layers.isEnabled(WAITING)) o.layers.set(0);   // cloned from an object that was waiting
+    if (programsOf(o).every((p) => drawn.has(p))) return;
+    waiting.set(o, { mask: o.layers.mask, since: now });
+    o.layers.set(WAITING);
+  });
+  // Keep frames short enough to follow the race, but long enough that a slow machine still gets through the queue.
+  if (frameMs < 150) batch = Math.min(batch * 2, 64); else if (frameMs > 400) batch = Math.max(1, batch >> 1);
+  submitLinks(batch);
+  if (effects.length) {
+    if (!effects.every(isReady) && now < effects.since + WAIT_MS) return false;
+    effects.length = 0;
+  }
+  let room = batch;
+  for (const [o, { mask, since }] of waiting) {
+    const novel = o.visible ? programsOf(o).filter((p) => !drawn.has(p)) : [];   // hidden again: it can come back later
+    if (novel.length) {
+      if (!novel.every(Boolean)) links.add(o);   // new here, or given another material while it waited
+      if (room <= 0 || (now - since < WAIT_MS && !novel.every((p) => p?.isReady()))) continue;
+      room -= novel.length;
+      for (const p of novel) if (p) drawn.add(p);
+      // Draw it now even if it is out of shot, or the first cut to it would stall instead.
+      if (o.frustumCulled) { o.frustumCulled = false; unculled.push(o); }
+    }
+    o.layers.mask = mask;
+    waiting.delete(o);
+  }
+  return true;
+}
+
 function loop(now) {
   requestAnimationFrame(loop);
   const rawDt = (now - lastT) / 1000, dt = Math.min(0.1, rawDt); lastT = now;
   if (!v3.on || signingIn.length || settingUp.length) return;
   if (S.latest?.track_id && S.latest.track_id !== S.trackId) return;
-  if (v3.built) govern(rawDt, now);
+  if (v3.built && !waiting.size) govern(rawDt, now);
   if (!v3.built) { if (T) build(); else return; }
 
   const simNow = now / 1000 * S.clock.rate + S.clock.offset;
@@ -3028,6 +3119,7 @@ function loop(now) {
     }
   }
   updateGantry();
+  if (!stagePrograms(now, rawDt * 1000)) return;
   const onboard = broadcast && TIER==="high" && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
   const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
   if (secondary) {
