@@ -124,6 +124,36 @@ function pavingPlan(length,seed) {
   return plan;
 }
 
+// Small pieces of hot rubber are swept off the line and come to rest
+// towards the outside of bends. Carry the load out of the corner in
+// metres. Sampling the stations keeps the distribution independent of
+// the resolution of the wear texture and of the road tessellation.
+export function rubberBanks({length,s,curvature},line,uv) {
+  const n=line.length;
+  const banks=new Float32Array(n*2);
+  for(let i=0;i<n;i++) {
+    let j=i;
+    for(const behind of [0,8,18,32,50,74,104]) {
+      const distance=s[i]-behind;
+      while(j>i-n && s[(j+n)%n]+(j<0 ? -length : 0)>distance)j--;
+      const c=curvature[(j+n)%n];
+      const side=c>0 ? 0 : 1;  // Positive curvature puts the outside on the right.
+      const deposit=Math.min(1,Math.abs(c)*71)*Math.exp(-behind/56);
+      banks[2*i+side]=Math.max(banks[2*i+side],deposit);
+    }
+  }
+  const out=new THREE.BufferAttribute(new Float32Array(3*uv.count),3);
+  for(let i=0,k=0;i<uv.count;i++) {
+    const dist=uv.getX(i)*length;
+    while(k<n-1 && s[k+1]<=dist)k++;
+    const b=(k+1)%n, t=(dist-s[k])/((b ? s[b] : length)-s[k]);
+    const mix=(x,y)=>x+t*(y-x);
+    out.setXYZ(i,uv.getY(i)*20-10-mix(line[k],line[b]),
+      mix(banks[2*k],banks[2*b]),mix(banks[2*k+1],banks[2*b+1]));
+  }
+  return out;
+}
+
 // R: rubbered groove, G: braking/exit scrub, B: fluid stains, A: surface age.
 // One filtered texture replaces the fixed circuit bake. The datums are at
 // texel centres. U wraps at the timing line and V spans -10..10 metres.

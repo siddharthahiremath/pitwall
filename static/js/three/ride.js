@@ -120,7 +120,9 @@ export function applyRide(m,car,frameDt,sampleWheel,clock) {
     }
     w.slip=fresh ? slip : w.slip+(slip-w.slip)*-Math.expm1(-dt*31);
     const rate=roll*(1+w.slip)/radius;
-    w.phase=fresh ? 0 : (w.phase+0.5*(rate+w.rate)*dt)%(2*Math.PI);
+    // A change of mesh resets the suspension sampler, but the same
+    // wheel keeps turning. Only a discontinuity in the replay restarts it.
+    w.phase=reset || w.phase==null ? 0 : (w.phase+0.5*(rate+w.rate)*dt)%(2*Math.PI);
     w.rate=rate;
     if (!w.front) driven+=Math.abs(rate)*radius;
     rotation+=Math.abs(rate);

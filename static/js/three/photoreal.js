@@ -400,8 +400,10 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, bed=f
     if (uniforms) Object.assign(sh.uniforms, uniforms);
     if (rubber) sh.uniforms.rubber = { value: rubber };
     sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWP;" + (rubber ? "\nattribute vec2 uvR; varying vec2 vUvR;" : ""))
-      .replace("#include <fog_vertex>", "#include <fog_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;" + (rubber ? "\nvUvR = uvR;" : ""));
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWP;" + (rubber ? "\nattribute vec2 uvR; varying vec2 vUvR;" : "")
+        + (rubber?.isDataTexture ? "\nattribute vec3 banks; varying vec3 vBanks;" : ""))
+      .replace("#include <fog_vertex>", "#include <fog_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;" + (rubber ? "\nvUvR = uvR;" : "")
+        + (rubber?.isDataTexture ? "\nvBanks=banks;" : ""));
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWP; uniform sampler2D nrmTex;" + (rubber ? "\nuniform sampler2D rubber; varying vec2 vUvR;" : "") + GLSL_NOISE + defs)
       .replace("#include <map_fragment>", `
@@ -622,6 +624,56 @@ float crackAt(vec2 p, float cs, float freq) {
   float w = max(0.006, fwidth(across) * 0.9);
   return step(freq, h) * env * (1.0 - smoothstep(0.0, w, abs(across))) * (0.006 / w);
 }`;
+// A stationary, irregular flake in each occupied patch of road. Enlarge
+// each principal axis by the pixel footprint and preserve projected area.
+// A long-lens pan can then resolve chips without flickering on a distant
+// straight. This runs only on the track proper.
+const looseRubber = `
+varying vec3 vBanks;
+float flake(vec2 r) {
+  return 1.0-smoothstep(.51,1.51,dot(r,r));
+}
+vec3 looseChips(vec3 bed, vec2 p, float offLine, float patchiness, vec3 light, out float marb) {
+  marb=0.;
+  vec2 dx=dFdx(p),dy=dFdy(p);
+  float footprint=dot(dx,dx)+dot(dy,dy);
+  // The tyre-swept corridor stays bare. Along the outside of a turn,
+  // narrow loose rows break up into groups, then thin out on the exit.
+  float drift=vn(p*.73);
+  float across=abs(vBanks.x)+.43*(drift-.5);
+  float loading=vBanks.x<0.0 ? vBanks.y : vBanks.z;
+  float bank=smoothstep(1.15,2.62,across)*(1.-.68*smoothstep(3.6,7.4,across));
+  float density=bank*(.13+1.32*loading)*sqrt(offLine)*
+    smoothstep(.30,.89,.67*drift+.33*patchiness);
+  if(footprint>.021 || density<.004)return bed;
+  vec2 tile=p*8.0;
+  vec2 cell=floor(tile);
+  float chance=h21(cell);
+  float amount=smoothstep(chance-.017,chance+.017,density)*(1.-smoothstep(.004,.021,footprint));
+  if(amount<.001)return bed;
+  vec2 centre=.235+.53*vec2(h21(cell+.25),h21(cell+.5));
+  float r=h21(cell+.75);
+  float angle=6.2831853*h21(cell+vec2(.25,.5));
+  vec2 axis=vec2(cos(angle),sin(angle));
+  mat2 turn=mat2(axis.x,-axis.y,axis.y,axis.x);
+  vec2 size=vec2(.007+.024*r,.004+.010*h21(cell+vec2(.5,.25)));
+  vec2 a=turn*dx,b=turn*dy;
+  vec2 radius=sqrt(size*size+.31*(a*a+b*b));
+  amount*=size.x*size.y/(radius.x*radius.y);
+  vec2 q=turn*((fract(tile)-centre)*.125);
+  vec2 norm=q/radius;
+  // A raised lip catches the sky. The short shadow travels with the sun.
+  vec2 sun=turn*light.xz;
+  float cover=flake(norm);
+  vec2 lean=sun*min(.015,size.y*.61/max(.20,light.y));
+  float shade=flake((q+lean)/(radius*1.13));
+  float edge=clamp(.48*dot(norm,sun)+.18*norm.x,0.,.48);
+  vec3 chip=vec3(.014,.013,.015)+vec3(.067)*edge;
+  marb=amount*cover;
+  return mix(bed*(1.-.43*amount*shade),chip,marb);
+}
+`;
+
 export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength = 0, reflection, field = trackUniforms() } = {}) {
   const { map, normal } = surfaceMaps(trackLen ? "circuit" : "lane");
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
@@ -644,7 +696,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       reflectedLight.directSpecular*=1.+.31*glaze;
     ` : "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);") + (reflection?.post || ""),
     uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
-    defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + puddleGLSL + wet.defs + (reflection?.defs || ""),
+    defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + (paving ? looseRubber : "") + puddleGLSL + wet.defs + (reflection?.defs || ""),
     albedo: `
       // Mottling between individual crushed stones and whole paving passes
       // remains legible under a short shutter at racing speed.
@@ -811,8 +863,15 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
       float dustNoise = mix(0.45, 1.0, fbm(wp * 0.38 + 7.0));
       g = mix(g, g * vec3(1.12, 1.085, 1.03), (edgeZ * 0.85 + 0.11) * offLine * dustNoise);        // subtle off-line dust and grit
+      ${paving ? `
+      vec3 incidentSun=vec3(0.);
+      #if NUM_DIR_LIGHTS > 0
+        incidentSun=directionalLights[0].direction*mat3(viewMatrix);
+      #endif
+      float marb;
+      g=looseChips(g,wp,offLine,dustNoise,incidentSun,marb);` : `
       float marb = smoothstep(0.82, 0.94, vn(wp * 36.0)) * smoothstep(0.42, 0.82, fbm(wp * 0.8)) * offLine * (0.22 + 0.78 * edgeZ);   // rubber crumbs
-      g *= 1.0 - 0.76 * marb * (1.0 - smoothstep(0.018,0.072,foot));
+      g *= 1.0 - 0.76 * marb * (1.0 - smoothstep(0.018,0.072,foot));`}
       float ck = clamp(crackAt(wp, 7.0, 0.80) + 0.55 * crackAt(wp * 1.37 + 40.0, 3.1, 0.88), 0.0, 1.0) * (1.0 - smoothstep(0.014,0.06,foot));
       g *= 1.0 - 0.46 * ck;
       ${pitLength ? `

@@ -476,6 +476,8 @@ function buildCircuit() {
   };
   const asphalt = new THREE.Mesh(strip(cl, T.s, L, hw, -hw, 0.02, 0.02,
     { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right, divisions:6, bend:true }), aspMat);
+  if (nightCircuit) asphalt.geometry.setAttribute("banks",
+    nightCircuit.rubberBanks(T,racingLine,asphalt.geometry.attributes.uvR));
   if (v3.reflection) v3.roads = [asphalt];
   // Local pore saturation and standing water are applied in the shader.
   WX.mats = [[aspMat, 0.9, 0.76, 0.16, 0.105], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]

@@ -13,7 +13,7 @@ import { gravelBed, disturbGravel } from "./gravel.js";
 import { trapPrints } from "./trap-prints.js";
 import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
-import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
+import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut, noseCrown } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
@@ -369,6 +369,23 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
     assert.ok(Math.abs(line[i]-line[(i+1)%line.length])<1,"no step across the timing line");
   }
   assert.ok(Math.max(...line)>4 && Math.min(...line)<-4);
+  {
+    // One left-hander just before the finish, a right-hander half a
+    // lap later. Both deposits must peak outside, decay on the exit and
+    // wrap without a jump, even between stations of the road ribbon.
+    const s=Array.from({length:64},(_,i)=>8*i);
+    const layout={length:512,s,curvature:s.map((_,i)=>i===63 ? .022 : i===31 ? -.024 : 0)};
+    const uv=new Float32BufferAttribute([0,.5, .125,.5, 31/64,.5, 63/64,.5, 63.5/64,.75, 1,.5],2);
+    const b=rubberBanks(layout,s.map(()=>1),uv);
+    assert.equal(b.getX(0),-1);
+    assert.equal(b.getX(4),4);
+    assert.equal(b.getY(3),1);
+    assert.equal(b.getZ(3),0);
+    assert.equal(b.getY(2),0);
+    assert.equal(b.getZ(2),1);
+    assert.ok(b.getY(3)>b.getY(4) && b.getY(4)>b.getY(0) && b.getY(0)>b.getY(1));
+    assert.deepEqual(b.array.slice(0,3),b.array.slice(-3));
+  }
   const map=circuitWear(track,true), repeat=circuitWear(track,true);
   assert.deepEqual(map.image.data,repeat.image.data);
   const high=circuitWear(track), ages=new Set();
@@ -1783,6 +1800,19 @@ for (const fps of [30, 60, 120]) {
 }
 for (const samples of rideSamples.slice(1))
   samples.forEach((value,i)=>assert.ok(Math.abs(value-rideSamples[0][i])<0.001));
+
+{
+  // A car dropping behind the battle and coming back into focus must
+  // show the same tyre lettering as if it had stayed on the close rig.
+  const close=testRig(), switching=testRig();
+  for(const [i,lod] of [0,1,2,2,1,0].entries()) {
+    const car={x:i*1.1,y:0,v:55,str:0};
+    switching.lod=lod;
+    for(const rig of [close,switching])applyRide(rig,car,.02,null,i*.02);
+    assert.deepEqual(switching.wheels.map(w=>w.phase),close.wheels.map(w=>w.phase));
+  }
+  assert.ok(switching.wheels.every(w=>w.phase>0));
+}
 
 {
   const m=testRig();
