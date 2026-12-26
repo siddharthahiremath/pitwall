@@ -16,18 +16,23 @@ const response=`
     if (glassWet>0.001) {
       float h=texture2D(visor,vUv).r;
       if(h>0.001) {
+        // The wet patch in front of the objective intercepts just part
+        // of the entrance pupil. Integrate rays through its curved surface
+        // and let the remaining light arrive from the original direction.
         vec2 px=vec2(1.0/640.0,0.0), py=vec2(0.0,1.0/360.0);
         vec2 n=vec2(texture2D(visor,vUv-px).r-texture2D(visor,vUv+px).r,
                     texture2D(visor,vUv-py).r-texture2D(visor,vUv+py).r);
-        vec2 bend=n*vec2(0.068/aspect,0.068);
-        vec3 light=texture2D(tDiffuse,vUv-bend).rgb*0.44;
-        light+=0.28*(texture2D(tDiffuse,vUv-0.78*bend).rgb+texture2D(tDiffuse,vUv-1.21*bend).rgb);
-        float rim=smoothstep(0.06,0.46,length(n));
-        float glint=pow(max(0.0,dot(normalize(vec3(n,0.15)),vec3(-0.42,0.82,0.38))),8.0);
-        light=light*(1.0-0.27*rim)+vec3(0.78,0.88,1.0)*(glint*0.47+0.046*rim);
-        scene=mix(scene,light,(0.58+0.34*glassWet)*smoothstep(0.0,0.15,h));
+        vec2 scale=vec2(1./aspect,1.);
+        vec2 centre=vUv-scale*n*.29;
+        vec2 ray=vec2(1.,0.);
+        vec3 light=vec3(0.);
+        for(int j=0;j<12;j++) {
+          float r=(.024+.067*h)*sqrt((float(j)+.5)/12.);
+          light+=texture2D(tDiffuse,centre+scale*ray*r).rgb;
+          ray=mat2(-.737369,.67549,-.67549,-.737369)*ray;
+        }
+        scene=mix(scene,light/12.,min(.86,h*(1.05+.86*glassWet)));
       }
-      scene=mix(scene,vec3(0.55,0.63,0.69),glassWet*glassWet*0.095);
     }
     return scene;
   }

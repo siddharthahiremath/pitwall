@@ -87,6 +87,7 @@ const fragment = `
     if (a >= b) discard;
 
     vec3 axis = segment / len;
+    vec3 toLens=-segment/max(.0001,length(segment));
     // A faint, old lobe spans several neighbours. It needs fewer
     // samples than the dense core directly behind the contact patch.
     int samples = density < 0.048 ? 3 : 7;
@@ -134,7 +135,16 @@ const fragment = `
         tau=shell*shell*foldsDust*(.26+1.32*wisps);
         shade=.62+.55*top-.19*curl.z;
       }
-      vec3 scatter = illumination*shade + max(0.,sourceLight)*vec3(0.57,0.014,0.004)/(0.40+r2*(1.0+0.31*r2));
+      vec3 scatter=illumination*shade;
+      if(sourceLight>0.) {
+        // A narrow rearward beam lights the droplets between the lamp
+        // and the following car. Water predominantly scatters forwards.
+        vec3 beam=d*inversesqrt(.001+r2);
+        float cone=smoothstep(.28,.94,-dot(beam.xz,current.yz));
+        float mu=clamp(dot(beam,toLens),0.,1.);
+        float phase=.08+4.8*pow(mu,8.);
+        scatter+=vec3(1.,.011,.003)*cone*phase/(.36+r2*(1.+.46*r2));
+      }
       sum = mix(sum,vec4(scatter,1.0),1.0-exp(-tau*pathLength));
     }
     gl_FragColor = sum;

@@ -689,8 +689,8 @@ export function rearLamp(body, cover) {
         varying float gain;
         void main() {
           float r2 = dot(offset,offset);
-          float glare = 3.5 * exp(-r2 * 109.0) + 0.29 * exp(-r2 * 7.0);
-          gl_FragColor = vec4(vec3(1.0,0.026,0.008) * glare * gain,1.0);
+          float glare = 14.53 * exp(-r2 * 97.0) + 1.68 * exp(-r2 * 14.0);
+          gl_FragColor = vec4(vec3(1.0,0.008,0.004) * glare * gain,1.0);
         }`,
     });
     rainHalo = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);

@@ -2141,7 +2141,10 @@ function syncCars(cars, dt, clock) {
     // with the wet-road pass without modifying the telemetry buffer.
     if (broadcast) c.warning=broadcast.rearWarning(c,WX.wet,clock,m.stint?.value.w);
     if (m.rainHalo) m.rainHalo.visible=WX.cover.value>.02 && (!broadcast || (WX.wet>.1 && c.warning));
-    if (m.brake) m.brake.material.emissiveIntensity = broadcast ? (c.warning ? 8 : 0)
+    // The dry energy-recovery pulse uses the lower output. The rain
+    // setting has to remain visible through a dense wake.
+    const warningIntensity=8+82*THREE.MathUtils.smoothstep(WX.wet,.1,.35);
+    if (m.brake) m.brake.material.emissiveIntensity = broadcast ? (c.warning ? warningIntensity : 0)
       : (c.brk || 0) > 0.1 ? 9 : m.mats ? 0.5 : 0;
     if (m.discMat) {   // brake discs heat up under hard braking at speed and cool on the straights
       m.heat = Math.max(0, Math.min(1, (m.heat || 0) + ((c.brk || 0) * Math.min(1, v / 60) * 1.6 - (m.heat || 0) * 0.45) * dt));

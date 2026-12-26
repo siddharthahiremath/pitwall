@@ -629,6 +629,10 @@ assert.equal(wakeFlux(driver,[{...ahead,h:Math.PI}],1),0);
 const visor=visorFilm();
 assert.ok(visor.update(driver,[ahead],"cockpit",1/60,0,0.8,16/9)>0);
 assert.ok(visor.texture.image.data.some(x=>x>0));
+// At most a 7.5 px bead crosses a pupil of radius 12. Even two
+// overlapping droplets must leave the direct image visible.
+for (let i=0;i<15;i++) visor.update(driver,[ahead],"cockpit",1/60,1,1,16/9);
+assert.ok(visor.texture.image.data.every(v=>v<=Math.ceil(245*7.5**2/(12**2+7.5**2))));
 assert.equal(visor.update(driver,[ahead],"tv",1/60,0.6,1,16/9),0);
 assert.equal(visor.update(driver,[],"tcam",1/60,0,0,16/9),0);
 
@@ -772,6 +776,10 @@ function wake(y, water) {
   car.warning=true;
   volume.update([car],camera,0.9,[],1,false,water);
   assert.equal(lamp.getW(0),1,"existing droplets scatter the current lamp state");
+  for(let i=0;i<volume.mesh.count;i++) {
+    assert.equal(flow[i*4+1],1,"the light cone follows the tangent of the wake");
+    assert.ok(Math.abs(flow[i*4+2])<1e-6);
+  }
   car.x += 60;
   volume.update([car],camera,0.9,[],1,false,water);
   assert.equal(volume.mesh.count,0, "a teleport clears old spray");
