@@ -324,7 +324,9 @@ function chassisPrint(car,scale) {
   ctx.beginPath(); ctx.moveTo(418,164); ctx.lineTo(397,200); ctx.lineTo(416,197);
   ctx.lineTo(408,222); ctx.lineTo(433,185); ctx.lineTo(416,186); ctx.closePath();
   ctx.fillStyle="#15161c"; ctx.fill();
-  return prepTexture(new THREE.CanvasTexture(canvas));
+  const tex=prepTexture(new THREE.CanvasTexture(canvas));
+  tex.anisotropy=scale>=2 ? 8 : 4;
+  return tex;
 }
 
 // Build the droplet profile in millimetres, then differentiate it in the
@@ -491,7 +493,7 @@ function faceShield(mats,print,seed) {
   };
   mats.brow=new THREE.MeshStandardMaterial({color:0x11151c,roughness:.29});
   mats.brow.onBeforeCompile=shader=>{
-    shader.uniforms.browLogo={value:print};
+    shader.uniforms.browLogo=print;
     shader.vertexShader="varying vec3 capPos;\n"+shader.vertexShader.replace(
       "#include <begin_vertex>","#include <begin_vertex>\n capPos=position;");
     shader.fragmentShader="varying vec3 capPos; uniform sampler2D browLogo;\n"+shader.fragmentShader
@@ -514,7 +516,7 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe) {
   helmet.clearcoatRoughness = 0.105;
   helmet.onBeforeCompile = shader => {
     shader.uniforms.trim = {value:new THREE.Color(trim?.flash ?? (stint.value.w<0.5 ? 0xffe633 : 0xe4f4fd))};
-    shader.uniforms.racePrint = {value:print};
+    shader.uniforms.racePrint = print;
     shader.uniforms.headSeed = {value:stint.value.w};
     shader.vertexShader = "varying vec3 shell;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n shell=position;");
@@ -814,6 +816,20 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   mats.livery.envMapIntensity = 0.84;
   if(car.exhibition)mats.livery.defines.PW_GP_PRINT=1;
   m.print=chassisPrint(car,printScale);
+  // One uniform is shared by the hoop, shields, helmet and rear flap.
+  // Reserve the fine sheet for the onboard subject, including through
+  // changes of mesh level and any later shader compilations.
+  const print={value:m.print};
+  m.printDetail=active=>{
+    if(active && !m.closePrint) {
+      m.closePrint=chassisPrint(car,2*printScale);
+      print.value=m.closePrint;
+    } else if(!active && m.closePrint) {
+      print.value=m.print;
+      m.closePrint.dispose();
+      m.closePrint=null;
+    }
+  };
   const trim=car.exhibition && exhibitionTrim(car.exhibition,car.num);
   m.probe=lights ? lightProbe() : null;
   layer(mats.livery,"satin",shader=>{
@@ -821,7 +837,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
       shader.uniforms.paintWet = wet;
       shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;
     }
-    weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim?.hoop);
+    weatherPaint(shader,noise,lights || unlitPanels,m.stint,print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim?.hoop);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
   mats.detailWing = (mat,part,source)=>{
@@ -830,7 +846,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
       if(source==="F1_Carbon" || source==="F1_Accent")mat.defines.PW_FOIL_PRINT=1;
       if(source==="F1_Paint")mat.defines.PW_ENDPLATE=1;
     }
-    return detailPanel(mat,m.stint,wet,true,m.trim ? m.print : null,!!car.exhibition);
+    return detailPanel(mat,m.stint,wet,true,m.trim ? print : null,!!car.exhibition);
   };
 
   if (m.trim) {
@@ -860,8 +876,8 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   m.head.scale.set(1.045,1.015,1.095);
   m.body.add(m.head);
   m.head.add(m.parts.head);
-  faceShield(m.mats,m.print,seed);
-  helmet(m.mats,wet,m.airSpeed,time,m.print,m.stint,trim,m.probe);
+  faceShield(m.mats,print,seed);
+  helmet(m.mats,wet,m.airSpeed,time,print,m.stint,trim,m.probe);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;
   hyper?.receiveShadows(cover);

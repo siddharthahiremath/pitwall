@@ -7,7 +7,7 @@ import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } f
 import { terrain } from "./terrain.js";
 import { crownGeometry } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
-import { catchFence, tyreStack } from "./catch-fence.js";
+import { catchFence, tyreFacing, tyreStack } from "./catch-fence.js";
 import { barrierPlan } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
 import { setTrackField } from "./photoreal.js";
@@ -150,13 +150,28 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   const line = y => Array.from({length:32},(_,i)=>[i*4,y]);
   const track = {centerline:line(0),wall_left:line(22),wall_right:line(-22),
     curvature:line(0).map((_,i)=>i===15 ? -0.02 : 0)};
-  const {walls,stacks} = barrierPlan(track,([x])=>x===56);
+  const {walls,stacks,belts} = barrierPlan(track,([x])=>x===56);
   assert.deepEqual(walls[1],track.wall_right);
   assert.deepEqual(track.wall_left,line(22),"collision polyline remains unmodified");
   assert.equal(walls[0][15][1],22.71);
   assert.equal(walls[0][14][1],22);
   const stack = tyreStack();
   stack.computeBoundingBox();
+  const facing = tyreFacing(belts).geometry;
+  const {position,uv} = facing.attributes;
+  assert.equal(belts.length,2,"apron stops on each side of the pit opening");
+  assert.equal(facing.index.count,belts.reduce((n,run)=>n+6*(run.length-1),0));
+  for(let i=0;i<facing.index.count;i+=3) {
+    const ids=[0,1,2].map(j=>facing.index.getX(i+j));
+    const xs=ids.map(j=>position.getX(j));
+    assert.ok(Math.max(...xs)<=52 || Math.min(...xs)>=60,"no apron across the pit");
+    for(const j of ids) {
+      assert.equal(position.getZ(j),-22,"apron on surveyed collision line");
+      assert.ok(position.getY(j)>0 && position.getY(j)<stack.boundingBox.max.y);
+    }
+    const us=ids.map(j=>uv.getX(j));
+    assert.equal(Math.max(...us)-Math.min(...us),4,"continuous metre spacing");
+  }
   assert.ok(stacks.length>40);
   for (let i = 0; i < stacks.length; i++) {
     const [x,y] = stacks[i];

@@ -522,7 +522,7 @@ function buildCircuit() {
   nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T), rubTex);
   nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
   const nearPit = pitNear(T);
-  const { walls, stacks } = barrierPlan(T, nearPit);
+  const { walls, stacks, belts } = barrierPlan(T, nearPit);
   const exhibition=finish?.exhibitionReplay(PQ);
   // barriers with PITWALL boards + catch fence
   {
@@ -853,6 +853,7 @@ function buildCircuit() {
       if (!chunks.has(key)) chunks.set(key, []);
       chunks.get(key).push(pt);
     }
+    if (nightCircuit && belts.length) scene.add(nightCircuit.tyreFacing(belts,T.scenery_seed));
     const tyreMat = std({ map: tyreTex, roughness: 0.9 });
     for (const pts of chunks.values()) {
       const tw = new THREE.InstancedMesh(stack, tyreMat, pts.length), m4 = new THREE.Matrix4();
@@ -1907,6 +1908,8 @@ function discardCarParts(m) {
   m.closeTrim?.dispose();
   m.closeTrim=null;
   m.trim?.dispose();
+  m.printDetail?.(false);
+  m.printDetail=null;
   m.print?.dispose();
 }
 // Distant cars subtend only a few pixels in the mirror atlas and the
@@ -2051,6 +2054,7 @@ function syncCars(cars, dt, clock) {
       const closeUp=isSel && k<(m.lod===0 ? 4.1 : 3.35);
       const mid=MOBILE ? !(onboard || closeUp) : !isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18));
       novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0,MOBILE ? stageCloseUp : null);
+      if (m.printDetail && (onboard || (!isSel && m.closePrint))) m.printDetail(onboard);
       if (MOBILE && m.trim) {
         if (!isSel && m.closeTrim) {
           m.mats.liv.value=m.trim;

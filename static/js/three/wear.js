@@ -204,7 +204,7 @@ export function bodySurface(shader, wear, print, hoop) {
   }
   shader.uniforms.rimCoat={value:rim};
   if(panelAtlas)shader.uniforms.panelAtlas=panelAtlas;
-  shader.uniforms.chassisPrint = {value:print};
+  shader.uniforms.chassisPrint = print;
   shader.uniforms.transfer = {value:transferMap()};
   shader.uniforms.stint = wear;
   shader.vertexShader="varying vec3 bodyPoint;\n"+shader.vertexShader
@@ -323,7 +323,7 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
   mat.envMapIntensity = 0.73;
   if (coat) { mat.clearcoat = 0.13; mat.clearcoatRoughness = 0.39; }
   layer(mat, carbonFlap ? "carbonFlap" : print ? "flap" : wing ? "aero" : "panel", shader=>{
-    if (print) shader.uniforms.chassisPrint = {value:print};
+    if (print) shader.uniforms.chassisPrint = print;
     shader.uniforms.transfer = {value:transferMap()};
     shader.uniforms.stint = wear;
     shader.uniforms.panelWet = wet;
