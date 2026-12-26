@@ -104,13 +104,12 @@ const haloTrim=`
     if (abs(band-0.02)<0.002) colour=vec3(0.32);
     float screw=length(vec2(band,(angle-0.85)*0.036));
     if(screw<0.006) colour=vec3(screw<0.003 ? 0.023 : 0.43);
-    // Use arc length around the halo instead of the flat livery
-    // projection for the twill. Compress the weave near its silhouette.
-    float radial=0.036*angle;
-    float cloth=1.0-smoothstep(0.0011,0.004,arcPixel);
-    float warp=sin(735.0*(arc+radial));
-    float weft=sin(735.0*(arc-radial));
-    colour*=1.23+0.32*cloth*warp*weft;
+    // Follow the tows around the tube. A two-over-two twill has a
+    // diagonal rib. Integrate both directions over the pixel, including
+    // the turn around the underside where the fibres foreshorten.
+    vec2 tow=vec2(arc+.035*angle,arc-.035*angle)*1490.;
+    vec2 weave=cos(tow)*(1.-smoothstep(vec2(.93),vec2(3.1),fwidth(tow)));
+    colour*=1.045+dot(weave,vec2(.106,.046))*(1.-.71*lacquer);
     #ifdef PW_GP_PRINT
       // Elliptical coordinates on the bridge. Measured from the
       // unloaded tube, the top of each section rolls towards the
@@ -132,13 +131,20 @@ const haloTrim=`
       float u=sign(p.z)*(0.067-arc)*1280.0;
       float v=sign(p.z)*(angle-0.76)*47.0;
     #endif
-    if(abs(u)<255.0 && abs(v)<30.0) {
+    // Keep the texture footprint continuous through the edge of a
+    // printed strip. The stencil is antialiased independently of the ink.
+    vec2 local=vec2(u,v);
+    vec2 dx=dFdx(local),dy=dFdy(local);
+    vec2 width=clamp(.5*(abs(dx)+abs(dy)),.15,2.);
+    vec2 mask=1.-smoothstep(vec2(254.,30.)-width,vec2(254.,30.)+width,abs(local));
+    if(mask.x*mask.y>.001) {
       #ifdef PW_GP_PRINT
-        vec2 mark=vec2(256.,32.)+vec2(u,v);
+        vec2 mark=vec2(256.,32.)+local;
       #else
-        vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+vec2(u,v);
+        vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+local;
       #endif
-      vec4 decal=texture2D(chassisPrint,mark/vec2(512.0,256.0));
+      const vec2 unit=vec2(1./512.,1./256.);
+      vec4 decal=textureGrad(chassisPrint,mark*unit,dx*unit,dy*unit)*(mask.x*mask.y);
       // Reduce the print at grazing angles where it foreshortens into
       // a bright, broken line on the underside of the tube.
       float facingEye=max(0.0,dot(normalize(vNormal),normalize(vViewPosition)));
@@ -304,7 +310,7 @@ export function bodySurface(shader, wear, print, hoop) {
     float bead = max(0.0,1.0-dot(point,point)*mix(9.0,54.0,h21(id-2.1)));
     float film = paintWet*(1.0-smoothstep(0.001,0.009,footprint));
     float weave = sin(1050.0*(skin.x+skin.y))*sin(1050.0*(skin.x-skin.y));
-    float thread = weave*carbon*(1.0-smoothstep(0.0014,0.0049,footprint));
+    float thread = weave*carbon*(1.-haloFinish)*(1.0-smoothstep(0.0014,0.0049,footprint));
     diffuseColor.rgb *= 1.0+0.16*thread;
     // A dry wrap has fine peel and follows the tool marks on the panel.
     // Under a water film these small normal variations are less apparent.
