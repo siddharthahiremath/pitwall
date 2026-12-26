@@ -663,21 +663,43 @@ function wake(y, water) {
   assert.equal(center.filter(age=>age<0.25).length,6,"low sheet below the diffuser");
   assert.ok(center.filter(age=>age>0.5).length >= 8,"the tail merges and fades below the density cutoff");
   assert.ok(flow.some((value,i) => i%4 === 0 && value > 1),"old spray survives at speed");
-  const data = geometry.attributes.plume.array.slice(0,3*count);
+  const data = geometry.attributes.plume.array.slice(0,4*count);
   assert.ok(instanceMatrix.array.every(Number.isFinite));
   assert.ok(data.every(Number.isFinite));
+  const lamp=geometry.attributes.plume;
+  assert.equal(lamp.getW(0),0);
+  car.warning=true;
+  volume.update([car],camera,0.9,[],1,false,water);
+  assert.equal(lamp.getW(0),1,"existing droplets scatter the current lamp state");
   car.x += 60;
   volume.update([car],camera,0.9,[],1,false,water);
   assert.equal(volume.mesh.count,0, "a teleport clears old spray");
   car.x += 6;
   volume.update([car],camera,0,[],1,false);
   assert.equal(volume.mesh.count,0, "dry track");
-  return data.filter((_,i) => i%3 === 2);
+  return data.filter((_,i) => i%4 === 2);
 }
 assert.deepEqual(wake(0),wake(815), "optical depth is independent of world origin");
 assert.deepEqual(wake(0),wake(-630));
 const damp = wake(0,()=>0), pooled = wake(0,()=>1);
 assert.ok(Math.max(...pooled) > Math.max(...damp)*1.7, "puddles feed denser spray");
+{
+  const volume=sprayVolume(null,{value:10});
+  const grit={kind:1,x:1,y:.24,z:3,vx:0,vz:0,life:1,max:1.3,seed:.7,intensity:1,s:.96,initialArea:.56};
+  function sample(p) {
+    volume.update([],camera,0,[],null,false,null,[p,{kind:2}]);
+    const {geometry,count,instanceMatrix}=volume.mesh;
+    assert.equal(count,1,"the dust is volumetric and the stones stay separate");
+    assert.equal(geometry.attributes.plume.getW(0),-1);
+    const basis=new Matrix4().fromArray(instanceMatrix.array);
+    const opacity=geometry.attributes.plume.getZ(0);
+    return [opacity,opacity*basis.determinant()];
+  }
+  const [density,mass]=sample(grit);
+  const [faded,dispersed]=sample({...grit,s:1.5,vx:-8,vz:4});
+  assert.ok(density>faded && faded>0);
+  assert.ok(Math.abs(mass-dispersed)<1e-6);
+}
 
 for (const pitch of [-0.006,0,0.003]) for(const roll of [-0.012,0,0.012]) {
   const body=new Object3D();

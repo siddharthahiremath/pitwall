@@ -565,7 +565,7 @@ export function motion(mobile = false) {
 // foreground there would keep each tree, spectator and railing razor sharp.
 const shutter = `
   uniform mat4 groundFrame[4];
-  uniform sampler2D footprintMap,groundScene;
+  uniform sampler2D footprintMap,groundScene,airborne;
   uniform vec3 groundEye;
   uniform vec4 footprintOpacity;
   // Reject distant fragments before transforming. A contact print
@@ -594,6 +594,13 @@ const shutter = `
       alpha=max(alpha,footprintOpacity[i]*coverage);
     }
     return 1.0-alpha;
+  }
+  // Contact shadows affect incident light below the car. The front
+  // part of the dust or spray cloud scatters light above that shadow.
+  vec3 shadowSurface(vec3 light,float shade) {
+    if(shade>=1.)return light;
+    vec3 fog=texture2D(airborne,vUv-offsets.xy).rgb;
+    return light-(1.-shade)*max(light-fog,vec3(0.));
   }
   // Heat refraction grows with the path length close to hot tarmac.
   // Offset the exposure samples together, leaving temporal history stable.

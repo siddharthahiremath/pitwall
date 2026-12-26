@@ -1081,6 +1081,7 @@ function build() {
       v3.mb.uniforms.groundScene={value:race.target.texture};
       v3.mb.uniforms.groundEye={value:camera.position};
       v3.mist = broadcast.sprayVolume(race.target.depthTexture, TIME, WX.daylight);
+      v3.mb.uniforms.airborne={value:v3.mist.texture};
       v3.visor = visor.visorFilm();
       v3.jets = broadcast.tyreJets(scene,TIME,MOBILE,PIV);
     }
@@ -1852,7 +1853,7 @@ function updateFx(cars, dt) {
     if (!pool.pts.visible) return;
     const P = pool.pts.geometry.attributes.position.array, A = pool.pts.geometry.attributes.a.array, S = pool.pts.geometry.attributes.sz.array;
     const Seed = pool.pts.geometry.attributes.seed.array, Kind = pool.pts.geometry.attributes.kind.array, Rot = pool.pts.geometry.attributes.rot.array;
-    let n = 0;
+    let n = 0, active = 0;
     for (const p of pool.list) {
       p.life -= dt; if (p.life <= 0) continue;
       const stone = p.kind === 2, dust = p.kind === 1;
@@ -1873,6 +1874,10 @@ function updateFx(cars, dt) {
       }
       p.y = Math.max(0.05, nextY);
       p.z += p.vz * dt; p.s += (p.grow ?? grow) * dt;
+      pool.list[active++] = p;
+      // The depth-aware volume pass owns the airborne fraction. Keep
+      // the individual stones and fallback sprites in the point batch.
+      if (dust && v3.mist) continue;
       const k = p.life / p.max;
       P[n * 3] = p.x; P[n * 3 + 1] = p.y+altitude(p.x,p.z); P[n * 3 + 2] = p.z;
       // A dust puff entrains air as it rises. Holding its opacity
@@ -1881,9 +1886,9 @@ function updateFx(cars, dt) {
       const dilution=dust && pool===fx.smoke ? 1/(1+0.78*(p.s*p.s-p.initialArea)) : 1;
       A[n] = stone ? 0.88 : fade(k) * (p.intensity ?? 1) * dilution;
       S[n] = p.s * (p.kind ? lensScale : 1);
-      Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
+      Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; n++;
     }
-    pool.list.length = n;
+    pool.list.length = active;
     pool.pts.geometry.setDrawRange(0, n);
     for (const k of ["position", "a", "sz", "seed", "kind", "rot"]) pool.pts.geometry.attributes[k].needsUpdate = true;
   };
@@ -3273,8 +3278,9 @@ function loop(now) {
   v3.audience?.update(camera,canvas.height,sel);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
   v3.jets?.(nearby, WX.wet, v3.water.puddleAt);
-  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase", v3.water.puddleAt);
   if (hyper) updateFx(cars, dt);
+  v3.mist?.update(cars, camera, WX.wet, v3.night.lights, sel?.id, curShot() === "chase",
+    v3.water.puddleAt, fx.smoke.list);
   renderCrews(now);
   TIME.value = now / 1000;
   if (v3.trees) v3.trees.update(camera.position,canvas.height*camera.projectionMatrix.elements[5]/2);

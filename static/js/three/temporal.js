@@ -121,8 +121,26 @@ export class TemporalPass extends ShaderPass {
           }
           ${spray ? `
           vec4 cloud = texture2D(spray, source);
-          float glint = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711,0.00584))+time*11.0));
-          c = c*(1.0-cloud.a) + cloud.rgb*(0.965+0.07*glint);` : ""}
+          // Never interpolate a distant plume onto a nearby wing. The
+          // half-resolution integration ends at the depth of each ray.
+          // At an occlusion edge choose rays that end on this surface.
+          if(cloud.a>.002) {
+            vec2 resolution=vec2(textureSize(spray,0));
+            vec2 grid=source*resolution-.5, phase=fract(grid);
+            vec4 adjacent=vec4(0.);
+            float coverage=0.;
+            for(int i=0;i<4;i++) {
+              vec2 d=vec2(i%2,i/2);
+              vec2 q=(floor(grid)+d+.5)/resolution;
+              vec2 w=mix(1.-phase,phase,d);
+              float limit=meters(texture2D(tDepth,q).r);
+              float same=1.-smoothstep(.05,.53,abs(limit-depth));
+              adjacent+=texture2D(spray,q)*same*w.x*w.y;
+              coverage+=same*w.x*w.y;
+            }
+            cloud=mix(cloud,adjacent/max(.001,coverage),smoothstep(.02,.31,coverage));
+          }
+          c = c*(1.0-cloud.a) + cloud.rgb;` : ""}
           vec3 lighting = c - original;
           vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5 + offsets.zw;

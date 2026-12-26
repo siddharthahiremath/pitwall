@@ -1316,7 +1316,7 @@ export function makeMotionBlur(lens = false, motion) {
           vec2 origin = refractTrack(depth, world.xyz);
           if (any(notEqual(origin, vUv))) c.rgb = texture2D(tDiffuse, origin).rgb;
           float shade=groundTransmission(world.xyz,car);
-          if(len<0.0003 && disk.y<0.00045){gl_FragColor=vec4(shade*c.rgb,1.0);return;}
+          if(len<0.0003 && disk.y<0.00045){gl_FragColor=vec4(shadowSurface(c.rgb,shade),1.0);return;}
         #endif
         #ifdef LENS
           if (len < 0.0003 && disk.y < 0.00045) { gl_FragColor = c; return; }
@@ -1325,7 +1325,7 @@ export function makeMotionBlur(lens = false, motion) {
         #endif
         if (len > maxLen) v *= maxLen / len;
         #ifdef MAX_EXPOSURE_TAPS
-        gl_FragColor = vec4(shade*expose(origin, c.rgb, car, depth, v, disk), 1.0);
+        gl_FragColor = vec4(shadowSurface(expose(origin, c.rgb, car, depth, v, disk),shade),1.0);
         #else
         vec3 acc = c.rgb; float wsum = 1.0;
         float j = h(vUv * 1731.0) - 0.5;
