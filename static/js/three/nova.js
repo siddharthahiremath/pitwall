@@ -373,7 +373,8 @@ function* assemble(m, i, P) {
       const slick = name === "F1_Rubber" && part.startsWith("spin_") && m.mats.slick;
       const material = packed ? fittings() : hub ? PAINT.hub : slick || matFor(name, src, m.mats, part);
       const shape = slick && m.casing ? m.casing(part.slice(5),i) :
-        m.shape && (part === "body" || part === "tub") ? (yield* m.shape(geo,name,i)) : geo;
+        m.shape && (part === "body" || part === "tub" || part==="drs")
+          ? (yield* m.shape(geo,name,i,part==="drs" ? DRS_P : null)) : geo;
       const mesh = new THREE.Mesh(shape, shape.attributes.skyAccess ? PAINT.shade(material) : material);
       mesh.castShadow = i < 2; mesh.receiveShadow = i === 0; mesh.visible = false;
       // Keep the hands on the wheel in the driver's view.

@@ -739,7 +739,8 @@ function warningLenses(material) {
 export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1) {
   const mats = m.mats;
   const design=bodyDesign(car);
-  m.shape=(geo,name,lod)=>{
+  m.shape=(geo,name,lod,pivot)=>{
+    if(pivot)return fitBody(geo,design,pivot);
     const panel=car.exhibition ? exhibitionWings(geo) : geo;
     const root=name==="F1_Livery" && car.exhibition ? wingRoots(panel) : panel;
     const source=name==="F1_Livery" ? noseCrown(root) : root;
@@ -798,7 +799,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     // Only the accent mesh carries the DRS print. This also works in
     // the flattened far rig where the flap no longer has its own pivot.
     const foil=m.trim && source==="F1_Accent";
-    return detailPanel(mat,m.stint,wet,true,foil ? print : null,!!car.exhibition && foil);
+    return detailPanel(mat,m.stint,wet,true,foil ? print : null,!!car.exhibition && foil,design.rearDrop);
   };
 
   if (m.trim) {

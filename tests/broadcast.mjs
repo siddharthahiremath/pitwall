@@ -14,7 +14,7 @@ import { trapPrints } from "./trap-prints.js";
 import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks } from "./racing-surface.js";
-import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut, noseCrown } from "./bodywork.js";
+import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
@@ -1527,6 +1527,41 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   }
 }
 assert.equal(designs.size,4);
+{
+  // Exhibition garages keep a common shape through changes in the
+  // underlying start list. The far mesh stores a closed, static flap.
+  const exhibition={name:"Ferrari"};
+  assert.equal(bodyDesign({owner:"A",exhibition}),bodyDesign({owner:"B",exhibition}));
+  assert.equal(bodyDesign({owner:"A",exhibition}),bodyDesign({owner:"Ferrari"}));
+  const frame=new BufferGeometry();
+  const pivot=new Vector3(-3.089,1.018,0);
+  const stations=[[-3.089,1.034,0],[-2.873,.946,.47],[-2.851,.959,.47],
+    [-2.851,.959,-.47],[-3.041,.634,.55],[-2.82,.48,.25]];
+  frame.setAttribute("position",new Float32BufferAttribute(stations.flat(),3));
+  frame.setAttribute("normal",new Float32BufferAttribute(stations.flatMap(()=>[0,1,0]),3));
+  const hinged=frame.clone().translate(-pivot.x,-pivot.y,0);
+  const tips=new Set();
+  for(const d of designs){
+    const full=bodyGeometry(frame,d).attributes;
+    const task=fitBody(hinged,d,pivot).next();
+    assert.ok(task.done);
+    const local=task.value.attributes;
+    const y=i=>full.position.getY(i);
+    for(let j=0;j<stations.length;j++){
+      const a=new Vector3().fromBufferAttribute(full.position,j);
+      const b=new Vector3().fromBufferAttribute(local.position,j).add(pivot);
+      assert.ok(a.distanceTo(b)<1e-6,"the two coordinate frames agree");
+      assert.ok(Math.abs(new Vector3().fromBufferAttribute(full.normal,j).length()-1)<1e-6);
+    }
+    assert.ok(Math.abs(y(2)-y(1)-.013)<1e-6,"the slot stays open");
+    assert.equal(y(2),y(3));
+    assert.equal(y(0),frame.attributes.position.getY(0));
+    assert.equal(y(5),frame.attributes.position.getY(5));
+    assert.ok(y(4)>.61 && y(4)<.634);
+    tips.add(y(2));
+  }
+  assert.equal(tips.size,designs.size);
+}
 {
   // A streamed close-up stays private between slices. Another car with
   // the same design may finish it while the original is off screen.

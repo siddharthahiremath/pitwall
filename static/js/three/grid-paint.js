@@ -299,7 +299,7 @@ export function alternateFlap(ctx,name) {
 export function maranelloFlap(ctx) {
   const {shape}=printTools(ctx,"Ferrari");
   shape(milk,[[-148,-32],[148,-32],[179,32],[-179,32]]);
-  for(const sign of [-1,1])hpRoundel(ctx,sign*68,0,34,26);
+  for(const sign of [-1,1])hpRoundel(ctx,sign*59,0,26,21);
 }
 
 // The nose cap lies between the fixed wing roots. Lay the roundel
@@ -789,6 +789,17 @@ export function drawExhibition(ctx,layout,team,number) {
     rect(black,320,-207,144,414);
     shape(body,[[320,-36],[352,-30],[418,-27],[458,-22],[458,22],[418,27],[352,30],[320,36]]);
     rect(black,-506,-198,102,396);
+    // The moving flap has its own sheet. The red lower element and
+    // the two thin arcs follow the leading edge of the mainplane.
+    rect(body,-473,-106,61,212);
+    for(const sign of [-1,1]) {
+      ctx.save();
+      ctx.scale(1,sign);
+      shape(black,[[-479,0],[-468,0],[-465,42],[-458,91],[-458,107],[-479,107]]);
+      shape(milk,[[-465,0],[-463,0],[-460,42],[-453,95],[-455,95],[-462,42]]);
+      shape(accent,[[-462,0],[-460,0],[-457,42],[-450,95],[-452,95],[-459,42]]);
+      ctx.restore();
+    }
   }
   ctx.rotate(-Math.PI/2);
   if(print)print.nose();

@@ -326,14 +326,18 @@ export function bodySurface(shader, wear, print, trim) {
 
 // The underside of the front wing, endplates, mirror stalks and halo
 // are separate materials. Give these the same satin base and edge pickup.
-export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
+export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false, rearDrop=0) {
   const coat = mat.isMeshPhysicalMaterial;
   mat.roughness = coat ? 0.51 : 0.49;
   mat.metalness = coat ? 0.04 : 0.08;
   mat.envMapIntensity = 0.87;
   if (coat) { mat.clearcoat = 0.13; mat.clearcoatRoughness = 0.39; }
   layer(mat, carbonFlap ? "carbonFlap" : print ? "flap" : wing ? "aero" : "panel", shader=>{
-    if (print) shader.uniforms.chassisPrint = print;
+    if (print) {
+      shader.uniforms.chassisPrint=print;
+      // Convert NOVA metres to height in the existing livery template.
+      shader.uniforms.tipDrop={value:rearDrop*1.011/1.065};
+    }
     shader.uniforms.transfer = {value:transferMap()};
     shader.uniforms.stint = wear;
     shader.uniforms.panelWet = wet;
@@ -345,12 +349,15 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
       uniform sampler2D transfer;
       uniform vec4 stint;
       uniform float panelWet;
-      ${print ? "uniform sampler2D chassisPrint;" : ""}
+      ${print ? "uniform sampler2D chassisPrint; uniform float tipDrop;" : ""}
       ${wing ? "" : "varying vec3 panelPos;"}
     ` + shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 surfaceP = ${wing ? "vLivP" : "panelPos"};
         ${print ? `
+        // Project the print in the blank's original coordinates.
+        float u=min(1.,abs(surfaceP.z)*1.978/(2.212*.55));
+        if(surfaceP.x< -2.53)surfaceP.y+=tipDrop*u*u*(1.55-.55*u*u);
         // Follow the chord of the arched flap in the livery sheet.
         // At the centre the leading edge is (-2.605,.928) and the
         // trailing edge (-2.756,1.044). Both rise towards the tips.

@@ -10,16 +10,16 @@ export const mirrorLift=0.005, mirrorOut=0.016;
 
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
 // nose width change, fin trailing height / sweep, mirror flick angle,
-// outer intake pinch and inlet extension. Lengths are in metres.
+// outer intake pinch, inlet extension and rear wing tip drop. Lengths are in metres.
 const designs = [
-  { lift: 0.048, inset: 0.067, waist: -0.024, rise: -0.035, width: -0.14, tip: 0.76, sweep: 0.18, rake: 0.07, pinch:0.046, brow:0.036 },
-  { lift:-0.029, inset: 0.016, waist:  0.019, rise:  0.019, width:  0.12, tip: 0.61, sweep: 0.05, rake: 0.19, pinch:0.004, brow:0.009 },
-  { lift: 0.016, inset: 0.089, waist:  0.012, rise: -0.013, width:  0.04, tip: 0.82, sweep: 0.29, rake: 0.13, pinch:0.024, brow:0.073 },
-  { lift:-0.048, inset: 0.052, waist: -0.016, rise:  0.008, width: -0.09, tip: 0.69, sweep:-0.07, rake: 0.24, pinch:0.032, brow:0.015 },
+  { lift: 0.048, inset: 0.067, waist: -0.024, rise: -0.035, width: -0.14, tip: 0.76, sweep: 0.18, rake: 0.07, pinch:0.046, brow:0.036, rearDrop:0.032 },
+  { lift:-0.029, inset: 0.016, waist:  0.019, rise:  0.019, width:  0.12, tip: 0.61, sweep: 0.05, rake: 0.19, pinch:0.004, brow:0.009, rearDrop:0.018 },
+  { lift: 0.016, inset: 0.089, waist:  0.012, rise: -0.013, width:  0.04, tip: 0.82, sweep: 0.29, rake: 0.13, pinch:0.024, brow:0.073, rearDrop:0.041 },
+  { lift:-0.048, inset: 0.052, waist: -0.016, rise:  0.008, width: -0.09, tip: 0.69, sweep:-0.07, rake: 0.24, pinch:0.032, brow:0.015, rearDrop:0.050 },
 ];
 
 export function bodyDesign(car) {
-  const name = String(car.owner || car.name || car.slot || "").split("#")[0].toLowerCase();
+  const name = String(car.exhibition?.name || car.owner || car.name || car.slot || "").split("#")[0].toLowerCase();
   let hash = 2166136261;
   for (let i=0;i<name.length;i++) hash = Math.imul(hash ^ name.charCodeAt(i),16777619);
   return designs[(hash >>> 12) % designs.length];
@@ -36,6 +36,15 @@ function inFloorEdge(x,y,s) {
 
 function displace(d,x,y,z,out) {
   const s = Math.abs(z);
+  // Roll both rear elements through the same spanwise curve. Keep
+  // the centre actuator at the factory pivot. The endplates, gurney
+  // strip and lamp rails follow the mainplane into the swept tips.
+  if(x< -2.13) {
+    const u=Math.min(1,s/.55);
+    const bow=u*u*(1.55-.55*u*u);
+    const weight=ramp(.565,.754,y)*ramp(-2.27,-2.49,x)*ramp(.653,.562,s);
+    return out.set(y-d.rearDrop*bow*weight,z);
+  }
   // The side sensors are separate from the airbox moulding. Raise their
   // stems and housings as a single piece, keeping the axes horizontal.
   if(x< -0.34 && x> -0.439 && y>0.893 && y<0.939 && s>0.115 && s<0.205)
@@ -217,13 +226,16 @@ export function bodyGeometry(source,design) {
 
 // The largest shell has more than 70,000 split vertices. Give the rig
 // loader bounded chunks to schedule. Only complete geometry is shared.
-export function* fitBody(source,design) {
+export function* fitBody(source,design,pivot) {
   let shapes = profiles.get(source);
   if (!shapes) profiles.set(source,shapes=new Map());
   if (shapes.has(design)) return shapes.get(design);
 
   const {position,normal} = source.attributes;
   const p=new Vector2(), dx=new Vector2(), dy=new Vector2(), dz=new Vector2();
+  // The articulated flap is stored relative to its hinge. Shape it in
+  // the same car frame as the fixed element, then restore the pivot.
+  const dx0=pivot?.x ?? 0, dy0=pivot?.y ?? 0;
   const step=0.0005;
   let points, normals;
   for (let i=0;i<position.count;i++) {
@@ -231,14 +243,14 @@ export function* fitBody(source,design) {
       yield;
       if(shapes.has(design)) return shapes.get(design);
     }
-    const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
+    const x=position.getX(i)+dx0, y=position.getY(i)+dy0, z=position.getZ(i);
     const floor=inFloorEdge(x,y,Math.abs(z));
-    if (!floor && x<=2 && (y<=0.14 || x<=-2.13 || Math.abs(z)>=0.81)) continue;
+    if (!floor && x<=2 && (y<=0.14 || (x<=-2.13 && y<=.565) || Math.abs(z)>=0.81)) continue;
     displace(design,x,y,z,p);
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();
     normals ??= normal.clone();
-    points.setXYZ(i,x,p.x,p.y);
+    points.setXYZ(i,position.getX(i),p.x-dy0,p.y);
     // Apply the cofactor of the deformation gradient to the original
     // split normal. Rebuilding normals per triangle loses the smooth
     // shading across separate materials, UV cuts and hard creases.
