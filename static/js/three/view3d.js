@@ -956,7 +956,7 @@ function buildCircuit() {
 // WebGL's MAX_SAMPLES is not a guarantee for half-float HDR. Pick a
 // shared sample count for both attachments before creating the target.
 function geometrySamples(gl) {
-  if (MOBILE || !gl.getInternalformatParameter) return 0;
+  if (!gl.getInternalformatParameter) return 0;
   const counts=format=>gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES) || [];
   const depth=counts(gl.DEPTH_COMPONENT24);
   const supported=counts(gl.RGBA16F);
@@ -1008,9 +1008,11 @@ class RacePass extends RenderPass {
       w=Math.max(1,Math.floor(drawWidth*drawRatio));
       h=Math.max(1,Math.floor(drawHeight*drawRatio));
     }
-    // Bound multisample storage to a 1440p frame. Fixed 4K has its own
-    // spatial oversampling and the same temporal resolve.
-    const samples=gfx.uhd || w*h>2560*1440 ? 0 : this.samples;
+    // Derive Low's MSAA allowance from the stable output size, never
+    // the current adaptive scale. Four RGBA16F + depth samples per pixel
+    // fit below 24 MiB at 960x540. Fixed UHD already supersamples.
+    const fits=MOBILE ? gov.reconstruct && w*h<=960*540 : w*h<=2560*1440;
+    const samples=!gfx.uhd && fits ? this.samples : 0;
     if (this.target.samples!==samples) {
       this.target.dispose();
       this.target.samples=samples;
@@ -1898,6 +1900,8 @@ function discardCarParts(m) {
     m.body.geometry.dispose();
     m.body.material.dispose();
   }
+  m.closeTrim?.dispose();
+  m.closeTrim=null;
   m.trim?.dispose();
   m.print?.dispose();
 }
@@ -1982,6 +1986,30 @@ function sampleWheel(car,forward,right,out) {
   }
   out.water=v3.water?.puddleAt(x,-y,WX.wet) ?? 0;
 }
+// The first appearance of a glass mirror or a steering display should
+// not synchronously link a shader halfway through a pan. Compile the
+// streamed rig against the real lights and HDR format, off the scene.
+function stageCloseUp(parts) {
+  const group=new THREE.Group(), saved=renderer.getRenderTarget();
+  group.add(...parts);
+  try {
+    for(const part of parts)hyper?.receiveShadows(part);
+    renderer.setRenderTarget(v3.racePass.target);
+    const materials=renderer.compile(group,camera,scene);
+    const programs=new Set();
+    for(const mat of materials) {
+      const variants=renderer.properties.get(mat).programs;
+      if (variants)for (const program of variants.values()) programs.add(program);
+    }
+    return () => {
+      for(const p of programs) if (p.program && !p.isReady()) return false;
+      return true;
+    };
+  } finally {
+    renderer.setRenderTarget(saved);
+    group.clear();
+  }
+}
 function syncCars(cars, dt, clock) {
   const seen = new Set(), exposure = v3.exposure = exposureSeconds();
   const focus=cars.find(c=>c.id===S.selected);
@@ -2011,12 +2039,24 @@ function syncCars(cars, dt, clock) {
       // On a telephoto shot, metres from the focus plane matter as well as
       // projected size. Reserve the full rig for cars in the actual battle.
       const separation=focus ? Math.hypot(c.x-focus.x,c.y-focus.y) : 0;
-      // Stream the articulated wheel and hands for onboard shots on Low.
+      // On Low keep one full rig in the picture. A long-lens close-up
+      // needs the same wing profiles and lettering as an onboard shot.
       m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
       const onboard=isSel && (curShot()==="cockpit" || curShot()==="tcam");
-      const mid=MOBILE ? !onboard : !isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18));
-      novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0);
+      const closeUp=isSel && k<(m.lod===0 ? 4.1 : 3.35);
+      const mid=MOBILE ? !(onboard || closeUp) : !isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18));
+      novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0,MOBILE ? stageCloseUp : null);
+      if (MOBILE && m.trim) {
+        if (!isSel && m.closeTrim) {
+          m.mats.liv.value=m.trim;
+          m.closeTrim.dispose();
+          m.closeTrim=null;
+        } else if (closeUp && !m.closeTrim) {
+          m.closeTrim=finish.raceTrim(finish.showCar(c,cars),1);
+          m.mats.liv.value=m.closeTrim;
+        }
+      }
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
           mesh.castShadow = mesh.receiveShadow = true;
@@ -3078,7 +3118,7 @@ function resizeView(adaptiveRatio) {
   const [width, height] = gfx.uhd ? uhdSize(r.width, r.height, uhdLimit) : [r.width, r.height];
   if (broadcast && !gfx.uhd) {
     const scale = Math.max(0.5, Math.min(1.5, gfx.resolution));
-    const budget = broadcast.limits(width, height, Math.min(MOBILE ? 1.5 : 2,window.devicePixelRatio || 1), scale, MOBILE || BALANCED);
+    const budget = broadcast.limits(width, height, Math.min(MOBILE ? 1.5 : 2,window.devicePixelRatio || 1), scale, MOBILE || BALANCED, MOBILE);
     // Start at the ceiling on resize or an explicit preference change.
     if (adaptiveRatio == null || width !== drawWidth || height !== drawHeight || gov.max !== budget.max) adaptiveRatio = budget.max;
     Object.assign(gov, budget);
@@ -3099,7 +3139,7 @@ function resizeView(adaptiveRatio) {
   // Spend the adaptive budget on the scene, MSAA and indirect light.
   // The HDR history and lens can then stay on the same display grid.
   // Cap storage on low-memory devices and above 1440p supersampling.
-  const reconstruct=broadcast && v3.temporal && !MOBILE && width*height*output*output<=2560*1440+1;
+  const reconstruct=broadcast && v3.temporal && !gfx.uhd && gov.reconstruct;
   const post=reconstruct ? output : ratio;
   if (gfx.uhd) composer.setPixelRatio(post);
   if (resized) composer.setSize(width, height);

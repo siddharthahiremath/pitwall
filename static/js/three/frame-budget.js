@@ -1,13 +1,20 @@
 // Keep the final colour pass on a stable pixel grid as the scene adapts.
 // The scale slider can still supersample or request fewer output pixels.
-export function limits(width, height, dpr, scale, mobile) {
-  const pixels = mobile ? 1920*1080 : 2560*1440;
-  const max = scale*Math.min(dpr,Math.sqrt(pixels/Math.max(1,width*height)));
+export function limits(width, height, dpr, scale, constrained, low=false) {
+  const area=Math.max(1,width*height);
+  const pixels = constrained ? 1920*1080 : 2560*1440;
+  const requested = scale*Math.min(dpr,Math.sqrt(pixels/area));
+  // Keep thin suspension and lettering on the display grid, including
+  // small displays with a device pixel ratio of one. Allow the same
+  // geometry floor as before under load. An explicit underscale wins.
+  const ceiling=low ? 960*540 : 2560*1440;
+  const native=low && scale>=0.8 ? Math.min(1,Math.sqrt(ceiling/area)) : 0;
+  const max=Math.max(native,requested);
   // Preserve extra line resolution for the cockpit instruments and wings
   // on desktop, even during sustained load. Keep Low's memory budget.
-  const min=mobile ? Math.min(max*0.76,Math.max(0.68,max*0.56))
+  const min=constrained ? Math.min(requested*0.76,Math.max(0.68,requested*0.56))
     : Math.min(max*0.83,Math.max(0.78,max*0.62));
-  return {max,min};
+  return {max,min,reconstruct:area*max*max<=ceiling+1};
 }
 
 // Prefer 60 Hz. Learn a platform's frame cap before treating repeated

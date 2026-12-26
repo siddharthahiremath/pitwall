@@ -3,7 +3,7 @@
 // travel with the sprung body. Each assembly is a single shared mesh.
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { bodyGeometry } from "./bodywork.js";
+import { bodyGeometry, fitBody } from "./bodywork.js";
 import { cockpitRim, wheelBrow } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
@@ -78,11 +78,11 @@ function flexibleWing(geo) {
   return geo;
 }
 
-export function aeroSurface(geo,name,design,lod) {
+export function* fitSurface(geo,name,design,lod) {
   if(lod===2)return bodyGeometry(geo,design);
   const foil=name==="LIVW_F1_Carbon" || name==="LIVW_F1_Accent";
   const source=foil ? openSlots(geo,name==="LIVW_F1_Accent") : geo;
-  return flexibleWing(bodyGeometry(source,design));
+  return flexibleWing(yield* fitBody(source,design));
 }
 
 function assembly() {

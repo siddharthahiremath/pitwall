@@ -8,8 +8,8 @@ export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, hoopDecals, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
-import { bodyDesign, bodyGeometry } from "./bodywork.js";
-import { aeroSurface, fitAero } from "./aero.js";
+import { bodyDesign, fitBody } from "./bodywork.js";
+import { fitSurface, fitAero } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
@@ -757,7 +757,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   const design=bodyDesign(car);
   m.shape=(geo,name,lod)=>{
     const source=car.exhibition ? exhibitionWings(geo) : geo;
-    return lights ? aeroSurface(source,name,design,lod) : bodyGeometry(source,design);
+    return lights ? fitSurface(source,name,design,lod) : fitBody(source,design);
   };
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);

@@ -126,6 +126,15 @@ function displace(d,x,y,z,out) {
 
 const profiles = new WeakMap();
 export function bodyGeometry(source,design) {
+  const task=fitBody(source,design);
+  let result;
+  do { result=task.next(); } while(!result.done);
+  return result.value;
+}
+
+// The largest shell has more than 70,000 split vertices. Give the rig
+// loader bounded chunks to schedule. Only complete geometry is shared.
+export function* fitBody(source,design) {
   let shapes = profiles.get(source);
   if (!shapes) profiles.set(source,shapes=new Map());
   if (shapes.has(design)) return shapes.get(design);
@@ -135,6 +144,10 @@ export function bodyGeometry(source,design) {
   const step=0.0005;
   let points, normals;
   for (let i=0;i<position.count;i++) {
+    if(i && !(i%4096)) {
+      yield;
+      if(shapes.has(design)) return shapes.get(design);
+    }
     const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
     const floor=inFloorEdge(x,y,Math.abs(z));
     if (!floor && x<=2 && (y<=0.14 || x<=-2.13 || Math.abs(z)>=0.81)) continue;

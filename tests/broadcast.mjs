@@ -27,7 +27,7 @@ import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
-import { aeroSurface, fitAero } from "./aero.js";
+import { fitSurface, fitAero } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 import { TemporalPass, samples as jitterPattern } from "./temporal.js";
@@ -457,6 +457,19 @@ assert.equal(visor.update(driver,[],"tcam",1/60,0,0,16/9),0);
 const budget = limits(1920,1080,2,1,false);
 assert.equal(budget.max,4/3);
 assert.equal(limits(1920,1080,1,1,false).max,1);
+const compact=limits(848,477,1,0.8,true,true);
+assert.equal(compact.max,1);
+assert.equal(compact.min,0.8*0.76,"retain Low's minimum scene cost");
+assert.ok(compact.reconstruct);
+assert.equal(limits(848,477,1,0.5,true,true).max,0.5);
+for (const [w,h,dpr] of [[390,844,1.5],[844,390,1.5],[1024,576,1],[960,540,1]]) {
+  const {max,reconstruct}=limits(w,h,dpr,0.8,true,true);
+  assert.ok(reconstruct);
+  assert.ok(Math.floor(w*max)*Math.floor(h*max)*4*12<=24*1024*1024);
+}
+assert.ok(!limits(1920,1080,1,0.8,true,true).reconstruct);
+assert.ok(limits(1920,1080,1,1,true).reconstruct);
+assert.ok(!limits(2560,1440,2,1.25,false).reconstruct);
 const gov = { ...budget, ema: 16.67, at: 0 };
 let ratio = budget.max;
 for (let i=1; i<=95; i++) ratio = adapt(gov,0.05,i*50,ratio,false);
@@ -1081,7 +1094,9 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
     2.51,0.11,0.73,2.34,0.164,0.73,2.4,0.12,0.8],3));
   wing.setAttribute("normal",new Float32BufferAttribute(Array(6).fill([0,1,0]).flat(),3));
   wing.setIndex([0,1,2,3,4,5]);
-  const g=aeroSurface(wing,"LIVW_F1_Carbon",bodyDesign({owner:"Test"}),0);
+  const result=fitSurface(wing,"LIVW_F1_Carbon",bodyDesign({owner:"Test"}),0).next();
+  assert.ok(result.done);
+  const g=result.value;
   assert.ok(g.attributes.position.getY(3)>g.attributes.position.getY(1)+0.008);
   assert.equal(wing.attributes.position.getY(1),wing.attributes.position.getY(3));
   assert.equal(g.morphTargetsRelative,true);
@@ -1089,6 +1104,22 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   assert.equal(wing.morphAttributes.position,undefined);
 }
 assert.equal(designs.size,4);
+{
+  // A streamed close-up stays private between slices. Another car with
+  // the same design may finish it while the original is off screen.
+  const panel=new BufferGeometry();
+  panel.setAttribute("position",new Float32BufferAttribute(new Float32Array(3*9500).fill(0.44),3));
+  panel.setAttribute("normal",new Float32BufferAttribute(new Float32Array(3*9500).fill(0.57),3));
+  const team=bodyDesign({owner:"Test"});
+  const streamed=fitSurface(panel,"F1_Livery",team,0);
+  assert.equal(streamed.next().done,false);
+  assert.equal(streamed.next().done,false);
+  const fitted=bodyGeometry(panel,team);
+  const end=streamed.next();
+  assert.ok(end.done);
+  assert.equal(end.value,fitted);
+  assert.equal(fitSurface(panel,"F1_Livery",team,0).next().value,fitted);
+}
 assert.equal(bodyDesign({owner:"Team",num:1}),bodyDesign({name:"team#2",num:2}));
 // The fairings move with the existing pivots, without intersecting a
 // hot tyre or the steering rim. Check both windings using the normals.

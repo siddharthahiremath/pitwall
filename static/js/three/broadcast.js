@@ -593,7 +593,20 @@ const shutter = `
       sum += tap.rgb;
       weight += 1.0;
     }
-    return sum / weight;
+    vec3 integrated=sum/weight;
+    // Linear sampling and the geometry resolve already integrate thin
+    // silhouettes. A single depth sample can still land on the road.
+    // Keep that coverage at the edge of the moving foreground instead
+    // of spreading a mixed pixel over the whole background exposure.
+    if(pan && weight<taps-0.2) {
+      ivec2 p=clamp(ivec2(origin*pixels),ivec2(1),size-ivec2(2));
+      vec4 crossZ=vec4(texelFetch(tDiffuse,p+ivec2(1,0),0).a,
+        texelFetch(tDiffuse,p-ivec2(1,0),0).a,
+        texelFetch(tDiffuse,p+ivec2(0,1),0).a,
+        texelFetch(tDiffuse,p-ivec2(0,1),0).a);
+      if(any(lessThan(crossZ,vec4(0.0)))) integrated=mix(integrated,center,0.87);
+    }
+    return integrated;
   }`;
 
 // Map the existing event weights to rigs a TV crew can actually operate.
