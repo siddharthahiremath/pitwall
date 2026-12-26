@@ -8,7 +8,7 @@ const grid=[
   ["Ferrari",   "#cc0716",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
   ["Mercedes",  "#171d20","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
   ["Red Bull",  "#122041","#ee0930","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
-  ["McLaren",   "#f8790d",black,    "#63b0dc",black,"android",   "VELO",      "Chrome",       "DARKTRACE",  "DP WORLD", [4,81],0.83],
+  ["McLaren",   "#ff7906",black,    "#ec6414",black,"Chrome",    "CISCO",     "android",      "DARKTRACE",  "DP WORLD", [4,81],0.63],
   ["Alpine",    "#1565c8","#f79bc1","#113358","#084778","ALPINE","BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
   ["Aston",     "#006753","#b2dc08","#023e3c",milk, "aramco",    "cognizant", "PERONI",       "aramco",     "JCB",      [14,18],0.05],
   ["Haas",      "#dfdfda",black,    "#da1127","#e91a2b","MoneyGram","HAAS",    "Haas",         "HAAS",       "MG",       [20,27],0.29],
@@ -38,7 +38,7 @@ const helmets={
 
 // Paint, radius, half-width, secondary ring and retention collar.
 export const exhibitionBands={
-  McLaren:      [0xe77811,.128,.030,0x17191e,0x838883],
+  McLaren:      [0xe77811,.127,.024,0xa5c624,0xc4ec25],
   Mercedes:     [0x009881,.147,.003,0x176652,0x99aa9f],
   Ferrari:      [0xc41522,.136,.047,0xffce09,0xc6f810],
   "Red Bull":   [0xce1024,.201,.006,0xd6ef22,0xd6ef22],
@@ -157,7 +157,7 @@ export function exhibitionWings(source) {
 // intake and the number. Endplate, sill, sidepod and cockpit markings.
 const partners={
   Ferrari: ["Ray-Ban","aws","CEVA","PUMA","BANG & OLUFSEN","VISTAJET"],
-  McLaren: ["OKX","DP WORLD","Chrome","DEWALT","webex","Richard Mille"],
+  McLaren: ["DP WORLD","OKX","Dropbox","DEWALT","webex","RICHARD MILLE"],
   Mercedes: ["IWC","AMD","INEOS","CrowdStrike","TeamViewer","G42"],
   "Red Bull": ["BYBIT","Mobil 1","HONDA","RAUCH","TAG HEUER","telcel"],
   Alpine: ["Castrol","E-Tech","BINANCE","MAPFRE","Microsoft","bp"],
@@ -254,8 +254,24 @@ export function hoopDecals(ctx,team) {
     for(const side of [-1,1])text("Bitdefender",side*204,side<0 ? 10 : 1,36,11);
     return;
   }
+  if(name==="McLaren") {
+    // The centre insert is narrower than the two curved rails.
+    // Keep the mark on the insert and put the wordmark on the rail.
+    ctx.fillStyle=black;
+    ctx.beginPath();ctx.arc(0,8,13,Math.PI,2*Math.PI);ctx.fill();
+    for(const s of [-1,1]) {
+      dot(body,s*6.1,2,1.7);
+      ctx.save();ctx.translate(s*6.4,-2);ctx.rotate(.47*s);
+      rect(black,-1,-9,2,9);
+      ctx.restore();
+      text("android",s*77,1,64,19,black);
+      text("McLaren",s*147,2,58,17);
+      text("DP WORLD",s*209,0,50,15);
+    }
+    return;
+  }
   const [tip,side,upper]=partners[name];
-  const dark=name==="McLaren" || name==="Racing Point";
+  const dark=name==="Racing Point";
   const panel=dark ? body : black, ink=dark ? black : milk;
   rect(panel,-66,-32,132,64);
   text(halo,0,0,99,28,ink);
@@ -302,6 +318,16 @@ export function drawExhibition(ctx,layout,team,number) {
   const {shape,rect,dot,text,shell}=printTools(ctx,name);
   const [endplate,lower,upper,sill,scoop,mirror]=partners[name];
   const papaya=name==="McLaren";
+  function oxxo(x,y,width,tilt) {
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(tilt);
+    ctx.scale(width/44,width/44);
+    rect(black,-21,-10,42,1.4);
+    rect(black,-21,8,42,1.4);
+    text("OXXO",0,.2,44,15,black);
+    ctx.restore();
+  }
   const light=["Haas","AlphaTauri"].includes(name);
   const noseInk=light || name==="Racing Point" ? black : milk;
   const podWidth=pod==="CEVA" ? 94 : pod==="BWT" ? 128 : 154;
@@ -335,22 +361,22 @@ export function drawExhibition(ctx,layout,team,number) {
       shape(band,[[-246,-63],[-98,-54],[21,-59],[-50,-50],[-180,-54]]);
       shape(band,[[252,-67],[324,-54],[305,-50],[310,-39],[289,-49]]);
       chargingBull(ctx,team);
-    } else if(name==="McLaren" || name==="Alfa" || name==="Williams") {
+    } else if(papaya) {
+      // Carbon tub and upper intake, with the papaya stripe wrapping
+      // from the airbox to the tail and around the sidepod lip.
+      rect(black,-391,-214,512,199);
+      shape(body,[[-347,-91],[-224,-145],[-173,-190],[-61,-193],[-64,-151],
+        [-146,-145],[-223,-125],[-168,-76],[-205,-41],[-336,-68]]);
+      shape(body,[[-305,-134],[-202,-126],[-156,-82],[-212,-50],[-344,-76]]);
+      shape(body,[[115,-175],[394,-127],[426,-41],[215,-84],[118,-103]]);
+      shape(black,[[62,-103],[126,-99],[321,-55],[342,-26],[-43,-20]]);
+      shape(body,[[-42,-141],[62,-133],[146,-131],[283,-83],[126,-103],[57,-108],[-40,-123]]);
+    } else if(name==="Alfa" || name==="Williams") {
       shape(name==="Williams" ? "#0b1738" : band,
         [[-327,-90],[-182,-79],[-85,-105],[63,-106],[15,-58],[-177,-37],[-332,-64]]);
       shape(band,[[-280,-98],[-117,-82],[38,-101],[-69,-80],[-122,-77]]);
       shape(name==="Williams" ? band : accent,[[-299,-75],[-193,-62],[-11,-57],[125,-65],
         [51,-58],[-103,-50],[-217,-60]]);
-      if(papaya) {
-        // Carbon around the shoulder and intake, papaya down the flank,
-        // and a thin blue keyline above the outer floor.
-        shape(black,[[-301,-119],[-143,-156],[-65,-139],[-75,-105],[-213,-85],[-328,-86]]);
-        shape(body,[[-243,-60],[-165,-90],[-35,-102],[29,-100],[26,-66],[-116,-50]]);
-        shape(accent,[[-212,-64],[-113,-52],[8,-60],[-114,-48]]);
-        rect(black,-74,-216,84,49);
-        rect(black,362,-53,102,39);
-        shape(body,[[364,-51],[438,-40],[458,-18],[361,-20]]);
-      }
       if(name==="Alfa") {
         rect(milk,-184,-84,4,23);
         rect("#389548",-188,-84,4,23);
@@ -413,52 +439,64 @@ export function drawExhibition(ctx,layout,team,number) {
     if(name==="Red Bull") {
       text(number,-79*x,-144,30,24,milk,-.13*x,1.4);
       text("Red Bull",-138*x,-97,64,13,band,-.11*x,1.2);
-    } else text(number,(papaya ? -86 : -96)*x,-128,43,29,name==="Mercedes" ? band : milk,-0.11*x,2.1);
+    } else if(!papaya)text(number,-96*x,-128,43,29,name==="Mercedes" ? band : milk,-0.11*x,2.1);
     if(papaya) {
       ctx.save();
-      ctx.translate(-162*x,-118);
-      ctx.rotate(-.19*x);
-      text(engine,-11,0,73,20);
-      ctx.fillStyle="#70cc3c";
-      ctx.beginPath(); ctx.arc(40,5,11,Math.PI,2*Math.PI); ctx.fill();
-      for(const sign of [-1,1]) {
-        dot(black,40+sign*5,-.4,1.3);
-        ctx.save();
-        ctx.translate(40+sign*6,-4); ctx.rotate(sign*.5);
-        rect("#70cc3c",-1,-8,2,9);
-        ctx.restore();
-      }
+      ctx.translate(-137*x,-128);
+      ctx.rotate(-.13*x);
+      text(engine,3,0,100,24);
       ctx.restore();
+      oxxo(-96*x,-165,39,-.07*x);
+      text(number,-241*x,-87,27,21,milk,-.12*x,1.4);
+      text("DELL Technologies",-253*x,-68,56,9,black);
     } else if(name!=="Red Bull")text(engine,-171*x,-114,100,18,milk,-.19*x,.7);
     ctx.save();
     ctx.translate(inset.dx*x,inset.dy);
     if(papaya) {
+      ctx.save(); ctx.scale(x,1);
+      shape(body,[[-57,-106],[45,-109],[32,-88],[-23,-73],[-48,-82]]);
+      shape(body,[[-110,-77],[-195,-96],[-239,-60],[-177,-51]]);
+      ctx.restore();
+      oxxo(-20*x,-93,41,-.08*x);
       ctx.save();
-      ctx.translate(-52*x,-77);
-      ctx.rotate(-.1*x);
-      text(pod,8,0,92,30,black);
-      for(let j=0;j<3;j++) {
-        const u=-62+5*j;
-        shape(black,[[u,-10],[u+3,-10],[u+11,0],[u+3,10],[u,10],[u+8,0]]);
+      ctx.translate(-82*x,-68);
+      ctx.rotate(-.153*x);
+      // The nine uprights taper around the taller pylons.
+      ctx.strokeStyle=milk;ctx.lineCap="round";ctx.lineWidth=2.6;
+      for(const [j,h] of [3,7,13,7,3,7,13,7,3].entries()) {
+        const u=(j-4)*6.25;
+        ctx.beginPath();ctx.moveTo(u,-7-h/2);ctx.lineTo(u,-7+h/2);ctx.stroke();
       }
+      text("C I S C O",0,7,49,14);
       ctx.restore();
     } else {
       if(name==="Ferrari")shell(-117*x,-69,16);
       text(pod,(name==="Ferrari" ? -32 : -56)*x,-77,podWidth,podHeight,ink,-.075*x);
     }
-    text(nose,-180*x,-62,50,11,milk,-0.16*x,0.98);
-    if(papaya)rect("#f9bf15",-164*x-22,-52,44,11);
-    text(sill,-164*x,-46,41,10,papaya ? black : milk);
-    text(team.name,-87*x,-42,59,7.6,milk);
+    if(papaya) {
+      text("cadence",-181*x,-75,41,9,black,-.15*x);
+      rect("#f9bf15",-159*x-20,-51,40,10);
+      text(sill,-159*x,-46,38,9.5,black);
+    } else {
+      text(nose,-180*x,-62,50,11,milk,-0.16*x,0.98);
+      text(sill,-164*x,-46,41,10,milk);
+      text(team.name,-87*x,-42,59,7.6,milk);
+    }
     ctx.restore();
-    text(endplate,-443*x,-114,56,papaya ? 18 : 13,milk,0,.5);
+    text(endplate,-443*x,-114,56,papaya ? 11 : 13,milk,0,.5);
     text(lower,-443*x,-137,47,10);
     text(upper,-443*x,-158,55,10);
-    text(scoop,33*x,-105,41,9,noseInk,-.01*x,.55);
-    text(mirror,133*x,-79,45,8.7,noseInk,.05*x);
-    text(nose,207*x,-68,50,12,noseInk,.095*x);
-    text(name==="Ferrari" ? "Santander" : papaya ? pod : nose,389*x,-40,
-      papaya ? 49 : 43,papaya ? 13 : 10,papaya ? black : milk,0,.42);
+    if(papaya) {
+      text(mirror,103*x,-92,56,8);
+      text(nose,102*x,-82,47,8);
+      text("Jack Daniel's",237*x,-90,51,9,black,.15*x);
+      oxxo(383*x,-40,38,0);
+    } else {
+      text(scoop,33*x,-105,41,9,noseInk,-.01*x,.55);
+      text(mirror,133*x,-79,45,8.7,noseInk,.05*x);
+      text(nose,207*x,-68,50,12,noseInk,.095*x);
+      text(name==="Ferrari" ? "Santander" : nose,389*x,-40,43,10,milk,0,.42);
+    }
     ctx.restore();
   }
   ctx.save();
@@ -469,7 +507,7 @@ export function drawExhibition(ctx,layout,team,number) {
     ctx.scale(1,sign);
     rect(black,-155,88,76,32);
     rect(black,355,papaya ? 34 : 61,101,152);
-    rect(black,-501,57,97,140);
+    rect(black,-503,0,99,197);
     shape(band,[[-320,81],[-186,126],[-73,130],[52,110],[8,138],[-164,159],[-314,115]]);
     shape(name==="Aston" || name==="Mercedes" ? band : name==="Ferrari" ? "#a2081a" : accent,
       [[129,43],[212,35],[403,15],[357,24],[247,37],[137,51]]);
@@ -478,7 +516,13 @@ export function drawExhibition(ctx,layout,team,number) {
       shape(accent,[[299,13],[391,8],[420,16],[332,19],[305,24]]);
       shape(band,[[265,36],[302,22],[329,17],[299,32],[281,32]]);
     }
-    if(name==="McLaren" || name==="Alfa" || name==="Haas" || name==="AlphaTauri")
+    if(papaya) {
+      shape(black,[[-348,50],[-187,38],[-109,18],[97,44],[176,56],
+        [221,87],[67,204],[-139,192],[-229,105]]);
+      shape(body,[[-267,66],[-152,65],[-176,106],[-233,153]]);
+      shape(black,[[-96,0],[92,0],[127,39],[-109,36]]);
+    }
+    if(name==="Alfa" || name==="Haas" || name==="AlphaTauri")
       shape(band,[[-206,82],[-94,86],[59,77],[12,123],[-152,118]]);
     ctx.restore();
     text(papaya ? "OKX" : engine,-21,sign*101,104,18,name==="McLaren" || name==="Haas" || name==="AlphaTauri" ? milk : noseInk,sign<0 ? Math.PI : 0,0.7);
@@ -532,15 +576,15 @@ export function drawExhibition(ctx,layout,team,number) {
       rect(band,x-34,391,68,2);
     }
   } else {
-    const darkTip=papaya;
-    text(number,0,254,48,45,noseInk,0,1.5);
-    text(upper,0,294,43,10,darkTip ? black : noseInk);
-    text(nose,0,206,49,14,noseInk);
-    text(team.halo,0,164,58,12,noseInk);
-    text(pod,0,318,36,12,darkTip ? black : noseInk);
-    text(endplate,0,343,39,12,darkTip ? black : noseInk);
-    text(sill,0,367,32,9,darkTip ? black : noseInk);
-    text(lower,0,390,32,8,darkTip ? black : noseInk);
+    const tipInk=papaya ? black : noseInk;
+    text(number,0,254,48,45,tipInk,0,1.5);
+    text(upper,0,294,43,10,tipInk);
+    text(nose,0,206,49,14,tipInk);
+    text(team.halo,0,164,58,12,tipInk);
+    text(pod,0,318,36,12,tipInk);
+    text(endplate,0,343,39,12,tipInk);
+    text(sill,0,367,32,9,tipInk);
+    text(lower,0,390,32,8,tipInk);
     for(const sign of [-1,1]) {
       if(papaya) {
         // The outboard end of the upper foil sweeps toward the axle.
@@ -552,7 +596,7 @@ export function drawExhibition(ctx,layout,team,number) {
         rect(black,52,364,141,3);
         rect(accent,53,388,140,1.7);
         ctx.restore();
-        text("VELO",sign*103,352,76,21,black);
+        text("DP WORLD",sign*103,352,84,15,black);
         text(mirror,sign*105,376,73,11,black);
         text("McLAREN",sign*111,429,92,19);
       } else {

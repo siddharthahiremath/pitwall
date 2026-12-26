@@ -225,7 +225,7 @@ export function fairingMaterial(team,scale=1) {
     ctx.fillStyle=ink;
     ctx.fillText(label,x,y,width);
   };
-  ctx.fillStyle=team?.body ?? "#212329";
+  ctx.fillStyle=team?.name==="McLaren" ? team.band : team?.body ?? "#212329";
   ctx.fillRect(512,0,256,256);
   ctx.fillStyle="rgba(0,0,0,.55)";
   ctx.fillRect(609,8,1,136);

@@ -269,6 +269,15 @@ function chassisPrint(car,scale) {
       ctx.restore();
       continue;
     }
+    if(car.exhibition && team==="McLaren" && y===96) {
+      ctx.fillStyle=car.exhibition.body;ctx.fillRect(-256,-32,512,64);
+      ctx.fillStyle=car.exhibition.band;
+      ctx.font="bold 39px Arial";
+      ctx.scale(1.32,1);
+      ctx.fillText(text,0,2,288);
+      ctx.restore();
+      continue;
+    }
     if(car.exhibition && team==="Ferrari" && y===96) {
       for(const x of [-134,134]) {
         ctx.fillStyle="#f3f2ee";

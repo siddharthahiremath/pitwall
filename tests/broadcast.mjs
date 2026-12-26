@@ -1165,6 +1165,13 @@ assert.ok(mount.geometry.boundingBox.max.y<1.16);
 const cap=mount.geometry.attributes.color;
 assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
   cap.getX(i)>0.6 && cap.getY(i)>0.6 && cap.getZ(i)<0.1),"retain car one’s yellow identifier");
+{
+  const marked=num=>instrumentPod({num,exhibition:{name:"McLaren"}}).geometry.attributes.color;
+  const a=marked(4),b=marked(81);
+  const lit=(c,i)=>c.getX(i)>.6 && c.getY(i)>.6 && c.getZ(i)<.1;
+  assert.ok(Array.from({length:a.count},(_,i)=>i).some(i=>lit(a,i) && !lit(b,i)));
+  assert.equal(a.count,b.count);
+}
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
 assert.ok(front.fov>50 && front.fov<52);

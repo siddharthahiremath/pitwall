@@ -174,7 +174,7 @@ function components(yellow,design) {
 }
 
 export function instrumentPod(car,design=bodyDesign(car)) {
-  const yellow = !!((car.num ?? car.slot ?? 0) & 1);
+  const yellow = car.exhibition?.name==="McLaren" ? car.num===4 : !!((car.num ?? car.slot ?? 0) & 1);
   if(!variants.has(design)) variants.set(design,new Map());
   const caps=variants.get(design);
   if(!caps.has(yellow)) caps.set(yellow,components(yellow,design));
