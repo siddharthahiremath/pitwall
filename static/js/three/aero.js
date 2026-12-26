@@ -7,6 +7,7 @@ import { bodyGeometry, fitBody } from "./bodywork.js";
 import { cockpitRim, cowling, cockpitPad, mirrorVane, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
+const reflector=0xb6c5cc, caliper=0x55504a, brow=0xeeeeed;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
 const bodies=new WeakMap(), uprights=new Map();
 
@@ -150,7 +151,16 @@ function assembly() {
     colour.setHex(tint);
     const n=g.attributes.position.count;
     const rgb=new THREE.BufferAttribute(new Float32Array(n*3),3);
-    for(let i=0;i<n;i++) rgb.setXYZ(i,colour.r,colour.g,colour.b);
+    // Carbon skins and machined pins share a draw, but each has its
+    // own specular lobe. Keep these two scalars constant per piece.
+    const surface=new THREE.Uint8BufferAttribute(new Uint8Array(n*2),2,true);
+    const metal=tint===alloy || tint===reflector || tint===caliper;
+    const roughness=metal ? .365 : tint===edge ? .49 : printed && tint!==brow ? .42 : .565;
+    for(let i=0;i<n;i++) {
+      rgb.setXYZ(i,colour.r,colour.g,colour.b);
+      surface.setXY(i,roughness,metal ? .82 : .035);
+    }
+    g.setAttribute("surface",surface);
     g.setAttribute("color",rgb);
     g.translate(x,y,z);
     pieces.push(g);
@@ -225,7 +235,7 @@ function bodyFittings(design) {
     // adjuster, bright outer tab and lower return sit on its front
     // face. The same deformation carries the glass and these fittings.
     part(new THREE.BoxGeometry(.003,.019,.032),0x2a292c,.499,.749,.603*side);
-    part(new THREE.BoxGeometry(.003,.011,.024),0xb6c5cc,.501,.749,.603*side);
+    part(new THREE.BoxGeometry(.003,.011,.024),reflector,.501,.749,.603*side);
     rod([.496,.747,.493*side],[.502,.747,.493*side],.004,alloy);
     lip([[.491,.714,.466*side,.035,-.008],[.502,.715,.489*side,.063,-.006],
       [.499,.715,.613*side,.06,-.006],[.489,.72,.637*side,.028,-.003]],carbon);
@@ -287,8 +297,11 @@ function bodyFittings(design) {
     // contact patch. Close the inboard foot with a short rolled lip.
     plate([[2.33,.091],[2.524,.054],[2.721,.062],[2.76,.078],[2.448,.122],
       [2.353,.168],[2.307,.167]],.779*side,.006,carbon);
-    lip([[2.68,.063,.827*side,.128,-.006],[2.713,.064,.881*side,.158,-.009],
-      [2.75,.074,.949*side,.172,-.009],[2.748,.097,.985*side,.16,-.014]],edge);
+    // Each station starts on the trailing side of the roll. Follow
+    // the swept leading edge (X=2.75 to 2.74) up to the end plate.
+    lip([[2.632,.067,.778*side,.105,.012],[2.614,.066,.827*side,.121,.012],
+      [2.597,.069,.881*side,.135,.013],[2.579,.070,.949*side,.149,.015],
+      [2.565,.073,.966*side,.165,.016],[2.563,.08,.981*side,.17,.016]],carbon);
     // Lower floor-edge wing. Short tabs make the slot a physical opening.
     plate([[0.282,0.081],[0.214,0.071],[-0.66,0.087],[-0.988,0.107],[-1.226,0.147],
       [-1.13,0.146],[-0.93,0.116],[-0.61,0.102],[0.22,0.088],[0.318,0.123]],
@@ -362,12 +375,12 @@ function upright(side) {
     rod([x,y,-0.012*side],[x,y,0.025*side],0.005,alloy);
   }
   plate([[-0.153,0.088],[-0.103,0.099],[-0.099,0.246],[-0.148,0.262],
-    [-0.178,0.218],[-0.175,0.139]],-0.015*side,0.051,0x55504a);
+    [-0.178,0.218],[-0.175,0.139]],-0.015*side,0.051,caliper);
   for(const y of [0.125,0.17,0.215])
     rod([-0.142,y,-0.044*side],[-0.142,y,-0.034*side],0.014,edge);
   // Bridge from the brake duct to the underside of the curved brow.
   // The inner lip clears the casing even at the shoulder of the slick.
-  part(wheelBrow(side),0xeeeeed,0,0,0,true);
+  part(wheelBrow(side),brow,0,0,0,true);
   plate([[-0.053,0.344],[0.036,0.322],[0.165,0.509],[0.087,0.541],[-0.066,0.537]],
     -0.054*side,0.008,carbon);
   rod([0,0.327,-0.018*side],[0.104,0.519,-0.054*side],0.009,edge);
@@ -377,7 +390,7 @@ function upright(side) {
 export function fitAero(m,design,receive,material=finish) {
   const add=(group,geometry)=>{
     const mesh=new THREE.Mesh(geometry,material);
-    mesh.receiveShadow=true;
+    mesh.castShadow=mesh.receiveShadow=true;
     mesh.matrixAutoUpdate=false;
     receive(mesh);
     group.add(mesh);

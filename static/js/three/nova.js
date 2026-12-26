@@ -118,7 +118,9 @@ function mergePlain(list, keepRe, isBody, coarse) {
     if (PAINT.raceDetail && it.name==="DRV_Glove" && !coarse) { keep.push(it); continue; }
     if (PAINT.raceDetail && it.name === "F1_Rubber" && !isBody) { keep.push(it); continue; }
     if ((keepRe.test(it.name) && (isBody || it.name !== "F1_Interior")) || !m || !m.color) { keep.push(it); continue; }
-    const metal = (m.metalness ?? 0) > 0.5, rough = coarse ? !metal : (m.roughness ?? 0.5) > 0.48;
+    const metal = (m.metalness ?? 0) > 0.5;
+    const duct = PAINT.raceDetail && !isBody && it.name==="F1_Carbon";
+    const rough = coarse ? !metal : duct || (m.roughness ?? 0.5) > 0.48;
     // Keep the visor rim and balaclava out of the body batches. The
     // onboard camera sits inside them, and the entire helmet turns.
     const helmet=it.name.startsWith("HLM_") || it.name==="DRV_Balaclava";

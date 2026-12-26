@@ -81,18 +81,20 @@ function loft(profiles,steps,point,reverse=false) {
 // sidewall under compression. Turn the lip down inboard of the tyre.
 export function wheelBrow(side) {
   const profile=[
-    [-0.058,0.326],[-0.058,0.378],[-0.057,0.390],[-0.054,0.396],[-0.048,0.399],
-    [-0.042,0.400],[0,0.401],[0.051,0.400],[0.072,0.399],[0.078,0.397],
-    [0.080,0.394],[0.078,0.391],[0.048,0.392],[0,0.393],[-0.041,0.392],
-    [-0.049,0.389],[-0.051,0.378],[-0.051,0.326],[-0.058,0.326],
+    [-.058,.326],[-.058,.356],[-.054,.371],[-.047,.382],[-.035,.392],[-.019,.399],
+    [.002,.405],[.023,.409],[.043,.412],[.066,.414],[.078,.414],[.080,.413],
+    [.078,.411,true],[.042,.406,true],[.003,.399,true],[-.017,.393,true],[-.032,.386,true],[-.042,.378,true],
+    [-.048,.368,true],[-.051,.356,true],[-.051,.326,true],[-.058,.326,true],
   ];
-  return loft(profile,30,(t,[z,r])=>{
-    const angle=1.06+t*1.31;
+  return loft(profile,30,(t,[z,r,under])=>{
+    const angle=1.29+t*1.08;
     const taper=Math.pow(Math.abs(2*t-1),6);
     const width=z-0.046*taper*THREE.MathUtils.smoothstep(z,-0.04,0.08);
-    const radius=r-0.005*taper;
-    const u=80+side*THREE.MathUtils.clamp((z-0.011)*910,-59,59);
-    const v=r>=0.396 ? Math.min(236,Math.max(18,139+(angle-1.951)*359)) : 17;
+    const radius=r-.004*taper;
+    const u=80+side*THREE.MathUtils.clamp((z-0.013)*965,-59,59);
+    // Fold the UV back into bare carbon at the very tip. A radial
+    // threshold also picks up the underside of a cambered vane.
+    const v=under ? 17 : Math.min(236,Math.max(18,139+(angle-1.951)*359));
     return [Math.cos(angle)*radius,0.17+Math.sin(angle)*radius,width*side,u,v];
   },side<0);
 }
@@ -364,6 +366,13 @@ export function fairingMaterial(team,scale=1) {
   map.flipY=false;
   map.anisotropy=8;
   const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:0.435,metalness:0.16});
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader="attribute vec2 surface; varying vec2 fittingSurface;\n"+shader.vertexShader
+      .replace("#include <color_vertex>","#include <color_vertex>\n fittingSurface=surface;");
+    shader.fragmentShader="varying vec2 fittingSurface;\n"+shader.fragmentShader
+      .replace("#include <roughnessmap_fragment>","float roughnessFactor=fittingSurface.x;")
+      .replace("#include <metalnessmap_fragment>","float metalnessFactor=fittingSurface.y;");
+  };
   finishes.set(key,mat);
   return mat;
 }
