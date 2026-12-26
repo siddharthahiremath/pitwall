@@ -1214,7 +1214,30 @@ const glass=new BufferGeometry();
 glass.setAttribute("position",new Float32BufferAttribute([0.438,0.754,-0.55,0.438,0.754,0.55],3));
 glass.setAttribute("normal",new Float32BufferAttribute([-1,0,0,-1,0,0],3));
 const noses = new Set();
+// Stations sampled along the NOVA mould, from the centre insert to
+// either side of the driver's head. Measure the fitted part through
+// the actual forward lens. The mirror test below checks the outer edge.
+const arch=new BufferGeometry();
+const stations=[[.449,.938,.002],[.195,.905,.256],[-.043,.914,.287],[-.070,.855,.311]];
+const rails=stations.flatMap(([x,y,z])=>[x,y,-z,x,y,z]);
+arch.setAttribute("position",new Float32BufferAttribute(rails,3));
+arch.setAttribute("normal",new Float32BufferAttribute(rails.map((_,i)=>Number(i%3===1)),3));
 for (const design of designs) {
+  const fitted=bodyGeometry(arch,design).attributes.position;
+  let span=0;
+  for(let i=0;i<fitted.count;i+=2) {
+    const a=new Vector3().fromBufferAttribute(fitted,i);
+    const b=new Vector3().fromBufferAttribute(fitted,i+1);
+    assert.equal(a.y,b.y);
+    assert.equal(a.z,-b.z);
+    if(i>1)assert.ok(b.z>.21,"the stays clear the helmet");
+    a.project(forwardLens);
+    b.project(forwardLens);
+    assert.ok(b.x-a.x>span && a.x>-1 && b.x<1,"the hoop widens to both visible pads");
+    span=b.x-a.x;
+    if(i===0)assert.ok(a.y>.10 && a.y<.21,"the bridge clears the steering wheel");
+  }
+  assert.ok(span>1.39 && span<1.65);
   const mirrors=bodyGeometry(glass,design).attributes.position;
   assert.ok(Math.abs(mirrors.getZ(1)-0.55-mirrorOut)<1e-6);
   assert.ok(Math.abs(mirrors.getY(0)-0.754-mirrorLift)<1e-6);

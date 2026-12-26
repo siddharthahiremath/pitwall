@@ -57,7 +57,17 @@ function displace(d,x,y,z,out) {
     const hoop=ramp(-0.325,0.412,x)*ramp(0.815,0.623,x)*ramp(0.393,0.371,s)
       *ramp(0.675,0.832,y)*Math.max(ramp(0.077,0.197,x),ramp(0.128,0.192,s));
     const crown=0.035+0.015*ramp(0.202,0.0,s)-0.15*(y-0.923)*ramp(0.814,0.885,y);
-    return out.set(y+airboxLift-hoop*crown,z*(1-0.15*hoop-airboxInset));
+    // The stays meet the shoulders well aft of the driver's arms.
+    // Taper towards the pads and lift the curved bridge over the
+    // centre post. Let the post merge gradually into the scuttle.
+    const arcY=y+airboxLift-hoop*crown;
+    const arcZ=s*(1-.15*hoop-airboxInset);
+    const stay=ramp(-.317,-.127,x)*ramp(.046,-.136,x)*ramp(.164,.212,s)*ramp(.683,.813,y);
+    const bridge=ramp(-.118,.149,x)*ramp(.806,.65,x)*ramp(.691,.83,y)
+      *Math.max(ramp(.077,.197,x),ramp(.168,.215,s));
+    const height=arcY+(.027-.17*(arcY-.889))*bridge-(.032+.14*(arcY-.86))*stay;
+    const side=arcZ-stay*(.039+.105*(arcZ-.26));
+    return out.set(height,Math.sign(z)*side);
   }
   if(x>0.34 && x<0.56 && y>0.635 && s>0.381) {
     const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);

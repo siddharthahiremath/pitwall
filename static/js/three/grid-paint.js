@@ -7,7 +7,7 @@ const grid=[
   // halo, rear plane, nose, car numbers and satin fraction.
   ["Ferrari",   "#cc0716",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
   ["Mercedes",  "#171d20","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
-  ["Red Bull",  "#0f1933","#e21132","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
+  ["Red Bull",  "#122041","#ee0930","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
   ["McLaren",   "#f8790d",black,    "#63b0dc",black,"android",   "VELO",      "Chrome",       "DARKTRACE",  "DP WORLD", [4,81],0.83],
   ["Alpine",    "#1565c8","#f79bc1","#113358","#084778","ALPINE","BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
   ["Aston",     "#006753","#b2dc08","#023e3c",milk, "aramco",    "cognizant", "PERONI",       "aramco",     "JCB",      [14,18],0.05],
@@ -219,24 +219,64 @@ export function hoopDecals(ctx,team) {
   const {text,shell,dot,rect}=printTools(ctx,name);
   if(name==="Ferrari") {
     rect(milk,-30,-32,60,64);
-    dot("#187cb6",0,0,17);
-    text("hp",0,0,30,21);
+    ctx.save();
+    ctx.scale(.75,1);
+    dot("#187cb6",0,0,17.5);
+    text("hp",0,0,30,23);
+    ctx.restore();
     shell(-74,0,13);
     text("SCUDERIA",76,-8,47,11);
     text("FERRARI APP",76,8,52,11);
-    text("aws",-152,0,52,27);
-    text("RICHARD MILLE",170,0,89,18);
+    text("aws",-138,-6,35,24);
+    ctx.strokeStyle=milk;
+    ctx.lineWidth=1.3;
+    ctx.beginPath();ctx.moveTo(-156,4);ctx.quadraticCurveTo(-140,15,-122,5);
+    ctx.stroke();
+    text("RICHARD MILLE",146,0,73,15);
+    for(const side of [-1,1])text("Bitdefender",side*204,side<0 ? 10 : 1,36,11);
     return;
   }
   const [tip,side,upper]=partners[name];
   const dark=name==="McLaren" || name==="Racing Point";
   const panel=dark ? body : black, ink=dark ? black : milk;
   rect(panel,-66,-32,132,64);
-  text(halo,0,0,112,29,ink);
+  text(halo,0,0,99,28,ink);
   text(tip,-122,0,78,25,milk,0,1);
   text(side,122,0,84,23,milk,0,1);
   text(upper,205,0,58,20,milk,0,1);
-  text(upper,-205,0,58,20,milk,0,1);
+  text(upper,-201,8,50,17,milk,0,1);
+}
+
+// Draw the muscular outline and negative space between the legs on
+// the side sheet. The cover narrows as it meets the fin. The shoulder
+// has more usable height than the legs at the tail of the car.
+function chargingBull(ctx,team) {
+  ctx.save();
+  ctx.translate(-242,-123);
+  ctx.scale(1,.93);
+  const outline=new Path2D(
+    "M4 3 Q18 0 24 -7 C30 -17 43 -17 56 -13 C65 -12 72 -19 84 -25 "+
+    "C93 -31 104 -34 116 -27 Q123 -22 127 -24 L124 -19 L133 -23 "+
+    "Q130 -17 134 -15 L141 -11 Q148 -8 146 -15 Q151 -10 145 -6 "+
+    "L149 0 L147 3 L140 3 L134 -1 L126 1 L119 -3 L115 -3 "+
+    "Q111 1 105 3 L93 8 L99 11 L104 10 L108 13 L102 14 L91 13 "+
+    "L85 8 L89 2 L82 2 Q76 3 67 1 Q59 1 51 -1 Q45 4 32 5 "+
+    "L29 12 L20 13 L14 11 L9 11 L12 7 L24 8 L27 1 Q30 -2 35 -4 "+
+    "Q29 -6 22 0 Q15 4 4 3 Z");
+  ctx.fillStyle=team.band;
+  ctx.strokeStyle=team.accent;
+  ctx.lineWidth=2.2;
+  ctx.stroke(outline);
+  ctx.fill(outline);
+  ctx.fill(new Path2D("M26 -9 Q17 -6 13 -10 Q8 -14 2 -12 Q9 -17 16 -13 Q20 -10 29 -12 Z "+
+    "M36 2 L31 8 Q26 14 17 16 L14 19 L23 19 L33 14 L42 3 Z "+
+    "M115 -5 Q116 3 125 3 L133 6 L130 11 L126 8 Q115 8 108 1 Z"));
+  ctx.fillStyle=team.accent;
+  ctx.fill(new Path2D("M119 -19 Q127 -14 129 -17 Q131 -20 137 -20 Q135 -17 134 -14 "+
+    "Q125 -10 119 -19 Z M134 -8 L139 -7 L137 -5 Z M98 -19 Q89 -5 98 1 Q85 -4 98 -19 Z "+
+    "M48 -11 Q51 -6 47 -3 Q49 -7 43 -10 Z M67 -9 Q75 -6 84 -7 Q76 -3 67 -9 Z "+
+    "M117 -13 Q121 -7 125 -6 Q119 -5 117 -13 Z"));
+  ctx.restore();
 }
 
 export function drawExhibition(ctx,layout,team,number) {
@@ -272,16 +312,11 @@ export function drawExhibition(ctx,layout,team,number) {
       }
       rect(accent,-127,-220,92,58);
     } else if(name==="Red Bull") {
-      dot(accent,-143,-129,40);
-      shape(accent,[[258,-71],[462,-52],[466,-12],[344,-20],[305,-30]]);
+      dot(accent,-132,-134,35);
+      shape(accent,[[246,-71],[342,-46],[341,-25],[303,-30],[279,-53]]);
       shape(band,[[-246,-63],[-98,-54],[21,-59],[-50,-50],[-180,-54]]);
-      shape(band,[[281,-68],[350,-56],[324,-52],[332,-35],[307,-46]]);
-      // A charging silhouette follows the engine cover.
-      shape(band,[[-245,-128],[-216,-126],[-201,-141],[-171,-142],[-151,-136],
-        [-132,-145],[-118,-139],[-108,-147],[-102,-142],[-111,-135],
-        [-98,-124],[-103,-119],[-117,-122],[-133,-116],[-125,-105],
-        [-138,-111],[-158,-123],[-185,-120],[-221,-106],[-228,-107],
-        [-200,-127],[-210,-131],[-224,-123]]);
+      shape(band,[[252,-67],[324,-54],[305,-50],[310,-39],[289,-49]]);
+      chargingBull(ctx,team);
     } else if(name==="McLaren" || name==="Alfa" || name==="Williams") {
       shape(name==="Williams" ? "#0b1738" : band,
         [[-327,-90],[-182,-79],[-85,-105],[63,-106],[15,-58],[-177,-37],[-332,-64]]);
@@ -348,7 +383,10 @@ export function drawExhibition(ctx,layout,team,number) {
     }
     ctx.restore();
     const x=side;
-    text(number,(papaya ? -86 : -96)*x,-128,43,29,name==="Mercedes" ? band : milk,-0.11*x,2.1);
+    if(name==="Red Bull") {
+      text(number,-79*x,-144,30,24,milk,-.13*x,1.4);
+      text("Red Bull",-138*x,-97,64,13,band,-.11*x,1.2);
+    } else text(number,(papaya ? -86 : -96)*x,-128,43,29,name==="Mercedes" ? band : milk,-0.11*x,2.1);
     if(papaya) {
       ctx.save();
       ctx.translate(-162*x,-118);
@@ -403,8 +441,11 @@ export function drawExhibition(ctx,layout,team,number) {
     shape(band,[[-320,81],[-186,126],[-73,130],[52,110],[8,138],[-164,159],[-314,115]]);
     shape(name==="Aston" || name==="Mercedes" ? band : name==="Ferrari" ? "#a2081a" : accent,
       [[129,43],[212,35],[403,15],[357,24],[247,37],[137,51]]);
-    shape(name==="Red Bull" ? accent : body,[[370,197],[387,168],[441,155],[455,193]]);
-    if(name==="Red Bull")rect(accent,312,-2,125,26);
+    shape(body,[[370,197],[387,168],[441,155],[455,193]]);
+    if(name==="Red Bull") {
+      shape(accent,[[299,13],[391,8],[420,16],[332,19],[305,24]]);
+      shape(band,[[265,36],[302,22],[329,17],[299,32],[281,32]]);
+    }
     if(name==="McLaren" || name==="Alfa" || name==="Haas" || name==="AlphaTauri")
       shape(band,[[-206,82],[-94,86],[59,77],[12,123],[-152,118]]);
     ctx.restore();
@@ -439,8 +480,27 @@ export function drawExhibition(ctx,layout,team,number) {
       text("UniCredit",sign*96,427,72,16);
       shell(sign*143,427,9);
     }
+  } else if(name==="Red Bull") {
+    rect(black,-190,336,380,132);
+    shape(accent,[[-31,317],[-20,367],[-15,412],[15,412],[20,367],[31,317]]);
+    shape(body,[[-35,301],[-28,337],[-15,331],[0,335],[15,331],[28,337],[35,301]]);
+    text(number,0,236,47,42,band,0,1.7);
+    for(const [str,y,w,h] of [["VISA",267,42,14],["ORACLE",281,48,10],
+        ["ZOOM",294,41,10],["Mobil 1",307,41,11],["RAUCH",320,36,9]])text(str,0,y,w,h);
+    dot(black,0,399,5);
+    dot(band,0,399,3.7);
+    for(const sign of [-1,1]) {
+      const x=sign*110;
+      for(const start of [352,377,431]) {
+        const w=start===431 ? 86 : 76;
+        text("BYB",x-w*.21,start,w*.58,18);
+        rect(accent,x+w*.11,start-7,2.8,13);
+        text("T",x+w*.265,start,w*.2,18);
+      }
+      rect(band,x-34,391,68,2);
+    }
   } else {
-    const darkTip=papaya || name==="Red Bull";
+    const darkTip=papaya;
     text(number,0,254,48,45,noseInk,0,1.5);
     text(upper,0,294,43,10,darkTip ? black : noseInk);
     text(nose,0,206,49,14,noseInk);

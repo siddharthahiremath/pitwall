@@ -83,21 +83,23 @@ const haloTrim=`
     haloFinish=fade;
     // Keep the junction continuous. Projected body graphics otherwise
     // cross the nose of the tube and leave slivers of unrelated paint.
-    vec3 colour=vec3(0.013,0.016,0.021);
+    vec3 colour=vec3(0.034,0.037,0.044);
     // Coloured fairings cover the outer crown. Exposed carbon remains
     // inside the hoop and at the foot of the centre post.
     float lacquer=rimCoat.a*smoothstep(-0.58,-0.28,pn.y)
       *smoothstep(0.715,0.762,p.y);
     colour=mix(colour,rimCoat.rgb*0.62,lacquer);
-    float bandMask=1.0-smoothstep(0.018-arcPixel,0.018+arcPixel,edge);
-    float pin=1.0-smoothstep(0.0013-arcPixel,0.0013+arcPixel,abs(edge-0.022));
-    colour=mix(colour,cPri,bandMask);
-    colour=mix(colour,vec3(0.43),pin*min(1.0,0.0026/arcPixel));
+    #ifndef PW_GP_PRINT
+      float bandMask=1.0-smoothstep(0.018-arcPixel,0.018+arcPixel,edge);
+      float pin=1.0-smoothstep(0.0013-arcPixel,0.0013+arcPixel,abs(edge-0.022));
+      colour=mix(colour,cPri,bandMask);
+      colour=mix(colour,vec3(0.43),pin*min(1.0,0.0026/arcPixel));
+    #endif
     // Keep the upright and its two junctions in satin carbon.
     float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
     float angle=atan(-facing,pn.y);
     // Joint collars with a narrow anodised edge and exposed fasteners.
-    float band=abs(arc+0.22);
+    float band=abs(arc+0.301);
     if (band<0.021) colour=vec3(0.027);
     if (abs(band-0.02)<0.002) colour=vec3(0.32);
     float screw=length(vec2(band,(angle-0.85)*0.036));
@@ -110,17 +112,22 @@ const haloTrim=`
     float weft=sin(735.0*(arc-radial));
     colour*=1.23+0.32*cloth*warp*weft;
     #ifdef PW_GP_PRINT
-      // Follow the swept centreline of the upper fairing in metres.
-      // Using the interpolated position keeps the print continuous over
-      // mould joins, where the surface normals are intentionally split.
-      float radius=abs(p.z);
-      float sweep=smoothstep(.045,.176,radius);
-      float distance=mix(1.30*radius,.439-.88*p.x+.525*radius,sweep);
-      float u=sign(p.z)*distance*397.;
-      float crown=.922-.18*(p.x-.22)*(p.x-.22);
-      float side=radius-.26+p.x*(.261+.47*p.x);
-      float v=mix(.889-p.y-.24*(p.x-.46),
-        .74*(crown-p.y)-.50*side-.024,sweep)*895.;
+      // Elliptical coordinates on the bridge. Measured from the
+      // unloaded tube, the top of each section rolls towards the
+      // driver at the ends of the stays. Use the same chart on both
+      // sides of a split normal and on both levels of the mesh.
+      vec2 oval=vec2((p.x+.020)/.456,abs(p.z)/.236);
+      float a=atan(oval.y,oval.x);
+      float rim=length(oval);
+      float sweep=oval.y/max(.1,rim);
+      float transverse=.84*(p.y-.90)+(.25-.082*sweep*sweep)*(rim-1.);
+      float path=.0337+a*(-.09136+a*(-.04027+a*(.17377-.07662*a)));
+      // Across the centre post the cap is straight, with a small
+      // ridge at the joint. Use one plane across the entire insert.
+      float front=(.916-p.y-.24*(p.x-.46))-.027*smoothstep(.048,.134,abs(p.z));
+      float u=sign(p.z)*mix(467.*abs(p.z),a*(82.+16.77*a*a),smoothstep(.064,.157,abs(p.z)));
+      float v=mix(887.*front,924.*(path-transverse),smoothstep(.36,.93,a));
+      if(p.x>.548)v=40.;
     #else
       float u=sign(p.z)*(0.067-arc)*1280.0;
       float v=sign(p.z)*(angle-0.76)*47.0;
@@ -537,7 +544,7 @@ export function tyreCasing(wheel,lod) {
 
 export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
-    name:"Race rubber",color:0x302e2e,roughness:0.59,envMapIntensity:0.86,
+    name:"Race rubber",color:0x333336,roughness:0.62,envMapIntensity:0.95,
   });
   m.wheelState={value:Array.from({length:4},()=>new THREE.Vector4())};
   m.contact={value:Array.from({length:4},()=>new THREE.Vector4())};
@@ -691,11 +698,11 @@ export function tyreMaterial(m, wet) {
       float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.526+0.075*rib*grain+0.194*lip+0.26*mould)*(0.53+0.47*rimShadow);
+      float sidewall=(0.705+0.092*rib*grain+0.215*lip+0.31*mould)*(0.53+0.47*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.006)*(0.51*marking+compoundRings*printWear*
+      diffuseColor.rgb += (compound+0.006)*(0.64*marking+compoundRings*printWear*
         (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
@@ -718,7 +725,7 @@ export function tyreMaterial(m, wet) {
       normal = normalize(normal-clamp(slope,vec3(-0.3),vec3(0.3)));
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-      roughnessFactor -= tread*(0.18*polish+film*0.34+stint.z*0.035);
+      roughnessFactor -= tread*(0.164*polish+film*0.37+stint.z*0.035);
       roughnessFactor += loaded*(0.156*scuff+0.115*tear+0.014+0.167*rubberGrit);
       roughnessFactor += tread*(0.094*scrub+0.035*(ripple-0.5)+0.041*shoulder)*grain;
       // Mould release leaves a satin band on the sidewall, while the
@@ -735,13 +742,13 @@ export function tyreMaterial(m, wet) {
       // The sky is occluded at contact. Above the footprint there
       // is still warm bounce from the pavement on the vertical rubber.
       reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(0.076,0.071,0.065)*openSky;
-      reflectedLight.indirectSpecular*=0.12+0.88*openSky;
+      reflectedLight.indirectSpecular*=0.065+0.935*openSky;
       reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.14*loaded);
       // Fade both sides of the tyre into the dark contact line. The
       // moving tyre remains the source of light and relief variation.
       float crown=.59+.41*smoothstep(.10,.45,treadProfile.z);
       reflectedLight.directDiffuse*=mix(1.,crown,loaded);
-      reflectedLight.indirectSpecular*=mix(0.37,1.0,tread);
+      reflectedLight.indirectSpecular*=mix(0.55,1.0,tread);
       reflectedLight.directSpecular*=mix(1.,.74,loaded);
     `)
     .replace("#include <opaque_fragment>", `#include <opaque_fragment>

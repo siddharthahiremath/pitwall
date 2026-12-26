@@ -434,6 +434,10 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       reflectedLight.indirectDiffuse*=1.0-0.46*undercut;
       reflectedLight.indirectSpecular*=1.0-0.32*undercut;
       reflectedLight.directDiffuse*=1.0-0.14*material.clearcoat;
+      // The upward-facing printed strip is above the coaming, with
+      // open sky even when the roll structure blocks direct sunlight.
+      float rimSky=haloFinish*smoothstep(-.68,.32,pn.y)*(.21+.79*photoWeight);
+      reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.42,.48,.60)*rimSky;
       clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
     `);
 }
