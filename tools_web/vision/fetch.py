@@ -34,7 +34,14 @@ def replay(record, read):
     return json.dumps(clip, separators=(",", ":")).encode()
 
 
-def main(directory, test, external=False):
+def original_url(path):
+    stem = "/wikipedia/commons/thumb/"
+    if not path.startswith(stem) or len(path[len(stem):].split("/")) != 4:
+        raise ValueError("Unexpected Commons thumbnail path")
+    return "https://upload.wikimedia.org" + path.replace("/thumb/", "/", 1).rsplit("/", 1)[0]
+
+
+def main(directory, test, external=False, originals=False):
     directory = directory.resolve()
     if directory.is_relative_to(STATIC):
         raise ValueError("Keep training data outside static/")
@@ -51,7 +58,9 @@ def main(directory, test, external=False):
         response.raise_for_status()
         return response.content
 
-    photos, clips = directory / "photos", directory / "clips"
+    hashes = json.loads((HERE / "originals.json").read_text()) if originals else None
+    photos = directory / ("masters" if originals else "photos")
+    clips = directory / "clips"
     photos.mkdir(exist_ok=True, parents=True)
     clips.mkdir(exist_ok=True, parents=True)
     for record in index["clips"]:
@@ -64,15 +73,21 @@ def main(directory, test, external=False):
     for record in index["photos"]:
         if (record["split"] == "test") != (test or external):
             continue
-        url = "https://thumb.wikimedia.org" + record["path"]
+        if originals:
+            url = original_url(record["path"])
+            record = {**record, "sha256": hashes[str(record["id"])]}
+        else:
+            url = "https://thumb.wikimedia.org" + record["path"]
         restore(photos / f"{record['id']}.jpg", record, lambda: get(url))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--originals", action="store_true",
+                        help="Restore full-size uploads instead of web thumbnails")
     reserved = parser.add_mutually_exclusive_group()
     reserved.add_argument("--test", action="store_true", help="Restore only the original reserved inputs")
     reserved.add_argument("--external", action="store_true", help="Restore only the independent second holdout")
     args = parser.parse_args()
-    main(args.directory, args.test, args.external)
+    main(args.directory, args.test, args.external, args.originals)

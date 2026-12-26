@@ -11,7 +11,9 @@ import numpy as np
 
 import compare
 import diagnose
+import fetch
 import predict
+import reference_control
 import train
 
 
@@ -66,6 +68,25 @@ class Verification(unittest.TestCase):
                 other[field] = first[field]
                 with self.assertRaises(ValueError):
                     train.check_manifest(changed)
+
+    def test_original_sources(self):
+        extra = json.loads((train.HERE / "external.json").read_text())
+        photos = self.index["photos"] + extra["photos"]
+        ledger = json.loads((train.HERE / "originals.json").read_text())
+        self.assertEqual(set(ledger), {str(p["id"]) for p in photos})
+        self.assertEqual(len(set(ledger.values())), len(photos))
+        for photo in photos:
+            self.assertRegex(ledger[str(photo["id"])], r"^[0-9a-f]{64}$")
+            self.assertRegex(fetch.original_url(photo["path"]),
+                             r"^https://upload\.wikimedia\.org/wikipedia/commons/[a-f0-9]/[a-f0-9]{2}/[^/]+$")
+        with self.assertRaises(ValueError):
+            fetch.original_url("https://example.org/wikipedia/commons/thumb/a/ab/a.jpg/1px-a.jpg")
+        train.check_references({}, {"references": "thumbnails"})
+        original = {"references": "originals"}
+        train.check_references(original, original)
+        for a, b in [(original, {}), ({}, original)]:
+            with self.assertRaisesRegex(ValueError, "photo sources"):
+                train.check_references(a, b)
 
     def test_external_set(self):
         extra = json.loads((train.HERE / "external.json").read_text())
@@ -171,6 +192,32 @@ class Verification(unittest.TestCase):
             path.write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 train.pixels(frame)
+
+    def test_original_source_preserves_pairing(self):
+        photo = next(r for r in self.index["photos"] if r["split"] == "train")
+        key = str(photo["id"])
+        index = dict(photos=[photo], clips=[])
+        self.assertTrue(fetch.original_url(photo["path"]).endswith(photo["path"].split("/")[-2]))
+        with self.assertRaises(ValueError):
+            fetch.original_url("https://example.org/file.jpg")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / f"{key}.jpg"
+            bgr = np.random.default_rng(9).integers(0, 256, (842, 1352, 3), dtype=np.uint8)
+            self.assertTrue(cv2.imwrite(str(path), bgr))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            for hashes in (None, {}, {key: "0"*64}):
+                with self.assertRaises(ValueError):
+                    train.dataset(index, root, None, "dev", "tv", originals=hashes)
+            row, = train.dataset(index, root, None, "dev", "tv", originals={key: digest})
+            self.assertEqual((row.key, row.split, row.shot, row.sim), (key, "train", "original", 0))
+            centre = cv2.imread(str(path))[41:801]
+            area = cv2.resize(centre, (960, 540), interpolation=cv2.INTER_AREA)
+            expected = cv2.resize(area, (384, 216), interpolation=cv2.INTER_AREA)
+            np.testing.assert_array_equal(train.pixels(row, 384), expected[:, :, ::-1])
+            thumbnail = train.Frame(key, row.venue, "train", 0, path)
+            _, labels = reference_control.pairs([row, thumbnail], "train", 192, "cpu")
+            np.testing.assert_array_equal(labels, [0, 1])
 
     def test_fit_is_balanced(self):
         self.assertEqual(sum(p.numel() for p in train.network().parameters()), 6793)

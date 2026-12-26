@@ -21,7 +21,8 @@ def classify(directory, files, photos=False):
         raise ValueError("Expected numeric checkpoint seeds")
     models = [restore_model(directory / f"seed-{seed}.npz", info["scale"]) for seed in seeds]
     for first in range(0, len(files), 32):
-        rows = [Frame(str(p), "", "", int(not photos), p) for p in files[first:first+32]]
+        source = "original" if photos and info.get("references") == "originals" else "photo"
+        rows = [Frame(str(p), "", "", int(not photos), p, source) for p in files[first:first+32]]
         x, _ = load(rows, info["width"], "cpu")
         scores = np.stack([predict(net, x) for net in models], axis=1)
         for row, logits in zip(rows, scores):

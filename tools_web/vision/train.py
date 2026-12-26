@@ -105,7 +105,7 @@ def paint_grid(grid):
     return "gp"
 
 
-def dataset(index, photos, captures, split, shots, *, grid=None):
+def dataset(index, photos, captures, split, shots, *, grid=None, originals=None):
     # Use every scheduled image for the camera cohort, independent of the
     # image itself, driver, position, quality, speed or network prediction.
     check_manifest(index)
@@ -113,11 +113,13 @@ def dataset(index, photos, captures, split, shots, *, grid=None):
     for photo in index["photos"]:
         if photo["split"] not in ("train", split):
             continue
-        path = photos / f"{photo['id']}.jpg"
-        if hashlib.sha256(path.read_bytes()).hexdigest() != photo["sha256"]:
+        key = str(photo["id"])
+        path = photos / f"{key}.jpg"
+        digest = photo["sha256"] if originals is None else originals.get(key)
+        if not digest or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Photo checksum mismatch {path}")
-        examples.append(Frame(str(photo["id"]), photo["track"], photo["split"], 0, path,
-                              sha256=photo["sha256"]))
+        examples.append(Frame(key, photo["track"], photo["split"], 0, path,
+                              "photo" if originals is None else "original", digest))
     for clip in index["clips"]:
         if clip["split"] not in ("train", split):
             continue
@@ -174,6 +176,11 @@ def pixels(frame, width=WIDTH):
     dh, dw = min(h, round(w*9/16)), min(w, round(h*16/9))
     y, x = (h - dh)//2, (w - dw)//2
     image = image[y:y+dh, x:x+dw]
+    if not frame.sim and frame.shot == "original":
+        # Control for the web thumbnail generator. Reduce the full-size
+        # source to the Director's canvas by area alone, then process the
+        # two 960x540 inputs identically. Never re-encode either as JPEG.
+        image = cv2.resize(image, (960, 540), interpolation=cv2.INTER_AREA)
     return cv2.resize(image, (width, width*9//16), interpolation=cv2.INTER_AREA)[:, :, ::-1]
 
 
@@ -255,6 +262,13 @@ def load(rows, width, device):
     return (x/255 - 0.45)/0.25, np.array([r.sim for r in rows])
 
 
+def check_references(prior, settings):
+    # Older runs all used the web thumbnails. Keep the distinction
+    # symmetric even when restoring a run without a references key.
+    if prior.get("references", "thumbnails") != settings.get("references", "thumbnails"):
+        raise ValueError("Mismatched photo sources for saved weights")
+
+
 def run(args):
     torch.set_num_threads(4)
     cv2.setNumThreads(1)
@@ -267,7 +281,9 @@ def run(args):
             raise ValueError("The independent test set is only available with --final")
         extra = (HERE / "external.json").read_bytes()
         index = external_index(index, json.loads(extra))
-    rows = dataset(index, args.photos, args.captures, split, args.shots, grid=args.grid)
+    originals = json.loads((HERE / "originals.json").read_text()) if args.originals else None
+    rows = dataset(index, args.photos, args.captures, split, args.shots, grid=args.grid,
+                   originals=originals)
     train = [r for r in rows if r.split == "train"]
     val = [r for r in rows if r.split == split]
     if any(not a for a in (train, val)):
@@ -277,6 +293,8 @@ def run(args):
     settings = dict(width=args.width, scale=args.scale, epochs=args.epochs, split=split,
                     manifest_sha256=hashlib.sha256(args.index.read_bytes()).hexdigest(),
                     director_sha256=director_digest(rows), scenes=args.shots, counts=stats)
+    if args.originals:
+        settings["references"] = "originals"
     first = next(r for r in train if r.sim)
     grid = paint_grid(json.loads((first.path.parent / "frames.json").read_text()).get("grid"))
     source = args.external or args.fixed
@@ -284,17 +302,19 @@ def run(args):
         raise ValueError("Keep trained weights separate from evaluation scores")
     if args.external:
         prior = json.loads((args.external / "results.json").read_text())
+        check_references(prior, settings)
         # A second test is a second evaluation of exactly the same models.
         # No adaptation, new seed, stopping criterion or retraining allowed.
         if (prior.get("fixed") or prior.get("external_sha256") or prior.get("grid", "stock") != grid
                 or prior["training_sha256"] != input_digest(train)
-                or any(prior[k] != settings[k] for k in settings if k not in ("director_sha256", "counts"))
+                or any(prior.get(k) != settings[k] for k in settings if k not in ("director_sha256", "counts"))
                 or [s["seed"] for s in prior["seeds"]] != list(seeds)):
             raise ValueError("Use the matching freshly trained final models and identical training inputs")
         settings["external_sha256"] = hashlib.sha256(extra).hexdigest()
     if args.fixed:
         prior = json.loads((args.fixed / "results.json").read_text())
-        if prior.get("fixed") or prior.get("external_sha256") or any(prior[k] != v for k, v in settings.items()):
+        check_references(prior, settings)
+        if prior.get("fixed") or prior.get("external_sha256") or any(prior.get(k) != v for k, v in settings.items()):
             raise ValueError("Train the baseline on the same scenes with the same settings")
         if [r.key for r in val] != [p["key"] for p in prior["predictions"]]:
             raise ValueError("Changed evaluation frames")
@@ -334,6 +354,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--index", type=Path, default=HERE / "manifest.json")
     p.add_argument("--photos", type=Path, required=True)
+    p.add_argument("--originals", action="store_true",
+                   help="Use the camera-source control with --photos pointing to masters/")
     p.add_argument("--captures", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--device", default="cpu", choices=("cpu", "mps", "cuda"))
