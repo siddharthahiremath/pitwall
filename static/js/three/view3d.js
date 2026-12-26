@@ -2981,7 +2981,12 @@ function place(c, dt, cars) {
     const p=frame.station;
     const preset=0.5+0.5*Math.sin(0.19*p.x-0.13*p.z);
     const pan=frame.pan || p.y-altitude(p.x,p.z)<2.04;
-    v3.shutterRatio=pan ? 0.32+0.72*preset*preset : 0.061+0.112*preset;
+    // Use the direction of the pass at the cut. A short exposure stops
+    // an approaching car. On a tracking head, cap the exposure at speed
+    // so the operator can keep a second car in the pack legible.
+    const fast=THREE.MathUtils.smoothstep(c.v || 0,43,88);
+    const time=pan ? 0.58+0.57*preset : 0.24+0.34*preset;
+    v3.shutterRatio=time*(1-0.28*fast);
     v3.stop=pan ? 5+5*preset : 1+3*preset;
     const seconds=exposureSeconds();
     if(finish && seconds!==v3.exposure) {
