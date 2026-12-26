@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear } from "./wear.js";
-import { LIV, prepTexture } from "./livery.js";
+import { LIV, HD_SHEET, prepTexture } from "./livery.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
@@ -12,22 +12,42 @@ import { applyRide, supportBody } from "./ride.js";
 export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
 
-// Paint the template in projection space, in px at the garage template's
-// native scale. Keep the sidepod opening (x=47..72) and cooling louvres
-// (x=-149..-81 on the top view) free of lettering. Custom skins bypass this.
+// Keep one high-resolution sheet per team. Driver numbers come from the
+// separate helmet print, so team-mates can share the full mip chain.
+const teamSheets = new Map();
 export function raceTrim(car) {
+  const name = String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
+  const color = car.color || "#888888";
+  const key = JSON.stringify([name,color]);
+  let entry = teamSheets.get(key);
+  if (!entry) {
+    const texture = paintTeam(name,color,HD_SHEET.size);
+    entry = { texture, users:0 };
+    teamSheets.set(key,entry);
+    texture.userData.release = () => {
+      if (--entry.users === 0) {
+        teamSheets.delete(key);
+        texture.dispose();
+      }
+    };
+  }
+  entry.users++;
+  return entry.texture;
+}
+
+function paintTeam(name,color,size) {
   const canvas=document.createElement("canvas");
-  // The extra half-resolution gives slanted microtype a useful mip level.
-  const scale=1.5;
-  canvas.width=canvas.height=LIV.size*scale;
+  canvas.width=canvas.height=size;
   const ctx=canvas.getContext("2d");
-  ctx.scale(scale,scale);
-  const number=String(car.num ?? (car.slot ?? 0)+1);
-  const name=String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
-  const ink="#0d1219", white="#eceae2", alloy="#b0b6b8", signal="#ffc525";
-  const style = Array.from(name).reduce((hash,c)=>(hash*31+c.charCodeAt(0))>>>0,0)%3;
-  const line = [white,signal,"#d7e1e8"][style];
-  const partner = ["VECTOR","APEX","NOVA"][style];
+  ctx.scale(size/LIV.size,size/LIV.size);
+  ctx.lineJoin="round";
+  const ink="#090f1c", white="#faf9f2", alloy="#b0b6b8", signal="#ffc525";
+  const seed=Array.from(name).reduce((hash,c)=>Math.imul(hash^c.charCodeAt(0),16777619)>>>0,2166136261);
+  const style=seed%5;
+  const partner=["VECTOR","APEX","NOVA","ORBIT","HELIX"][(seed>>>8)%5];
+  const paint=new THREE.Color(color);
+  const dark="#"+paint.clone().multiplyScalar(0.14).lerp(new THREE.Color(ink),0.32).getHexString();
+  const line=["#8cfff1",signal,"#ff7657","#ceff43",white,"#87cbff"][(seed>>>16)%6];
   function label(text,x,y,h,w,color=white,border=0,angle=0) {
     ctx.save();
     ctx.translate(x,y);
@@ -65,10 +85,49 @@ export function raceTrim(car) {
     ctx.translate(LIV.ox + LIV.sc*(side===1 ? -LIV.x0 : LIV.x1),row+LIV.sc*LIV.y1);
     ctx.save();
     ctx.scale(side,1);
-    // Two separate graphic sweeps follow the diffuser and the airbox.
+    // Carry the team colour across the engine cover, leaving the
+    // model's carbon mask, suspension and floor exposed.
+    const finish=ctx.createLinearGradient(-324,-110,132,-28);
+    finish.addColorStop(0,dark);
+    finish.addColorStop(0.64,color);
+    finish.addColorStop(1,color);
+    panel(finish,[[-360,-210],[10,-210],[98,-58],[-300,-25]]);
+    if(style===0) {
+      // Split chevron with an offset keyline.
+      panel(white,[[-340,-81],[-128,-158],[97,-43],[-130,-128]]);
+      panel(dark,[[-219,-58],[-128,-130],[86,-48],[-5,-26]]);
+    } else if(style===1) {
+      // Swept shoulder with a set of progressively shorter streaks.
+      for(let i=0;i<6;i++) {
+        const y=-180+15*i;
+        panel(i===0?line:ink,[[-320,y+41],[-55-i*13,y],[-75-i*13,y+10],[-320,y+55]]);
+      }
+    } else if(style===2) {
+      panel(white,[[-255,-80],[-178,-197],[-96,-197],[-151,-97],[-220,-34]]);
+      panel(ink,[[-150,-94],[-93,-197],[-59,-197],[-114,-105]]);
+    } else if(style===3) {
+      ctx.fillStyle=dark;
+      ctx.beginPath(); ctx.moveTo(-330,-22); ctx.bezierCurveTo(-235,-190,-69,-180,102,-47);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle=line; ctx.lineWidth=4; ctx.stroke();
+    } else {
+      // Staggered lozenges taper into the intake.
+      for(let i=0;i<12;i++) for(let j=0;j<5;j++) {
+        const x=-303+i*18+j*9, y=-161+j*15, r=10-i*0.67;
+        panel(j===1?line:ink,[[x-r,y],[x+3,y-r*0.77],[x+r,y],[x-3,y+r*0.77]]);
+      }
+    }
+    panel(ink,[[-167,-80],[8,-109],[47,-65],[-135,-47]]);
+    panel(line,[[-173,-81],[8,-111],[-8,-105],[-155,-81]]);
+    panel(dark,[[-500,-193],[-396,-193],[-392,-74],[-500,-69]]);
+    for(let j=0;j<=style;j++) {
+      const x=-483+9*j;
+      panel(line,[[x,-124],[x+6,-124],[x+29,-70],[x+23,-70]]);
+    }
+    panel(ink,[[135,-108],[173,-108],[238,-37],[198,-37]]);
+    panel(line,[[176,-108],[185,-108],[249,-37],[241,-37]]);
     panel(ink,[[-350,-81],[-232,-62],[-119,-53],[78,-62],[218,-28],[-350,0]]);
     panel(line,[[-350,-84],[-218,-62],[-103,-51],[-210,-57]]);
-    panel(ink,[[-294,-137],[-79,-170],[-159,-122],[-260,-101],[-297,-99]]);
     panel(line,[[-279,-101],[-169,-123],[-84,-169],[-106,-150],[-171,-120]]);
     panel(ink,[[-500,-197],[-398,-197],[-398,-144],[-489,-165]]);
     bars(-455,-88,2.9,12,line);
@@ -96,21 +155,30 @@ export function raceTrim(car) {
     panel("#1455b0",[[84,-107],[78.5,-97],[90.5,-97]]);
     panel(signal,[[85,-106],[81,-101],[84,-101],[83,-97],[88,-103],[85,-103]]);
     ctx.restore();
-    label(number,-143*side,-109,32,52,white,1.9,-0.18*side);
     label(partner,-209*side,-91,12.5,59,white,0.85,-0.215*side);
-    label(name,-60*side,-78,30,152,white,1.35,-0.112*side);
+    label(name,-60*side,-78,30,150,white,1.8,-0.142*side);
     label("PITWALL",-45*side,-47,10.5,67,white);
     label("RACING",13*side,-48,7.5,36,alloy);
     label("NOVA",124*side,-78,15,58,white,0.9);
     label("MOTORSPORT",128*side,-66,6.5,48);
     label("VECTOR",403*side,-26,8,31);
-    label("PW", -474*side,-148,13,30);
+    label("PW", -449*side,-148,23,46);
+    label(partner,-449*side,-130,9,45,line);
     ctx.restore();
   }
   ctx.translate(LIV.ox-LIV.x0*LIV.sc,LIV.top-LIV.z0*LIV.sc);
   for (const side of [-1,1]) {
     ctx.save();
     ctx.scale(1,side);
+    // Match the side pattern where the roll hoop meets the shoulder.
+    const offset=style*12;
+    panel(dark,[[-365,0],[-250+offset,0],[-89,81],[-66,135],[-350,157]]);
+    panel(line,[[-256+offset,0],[-245+offset,0],[-82,81],[-62,132],[-97,81]]);
+    panel(ink,[[-64,77],[30,72],[52,115],[-73,124]]);
+    panel(style===2?white:line,[[78,2],[238,15],[405,10],[381,15],[226,22],[90,9]]);
+    panel(ink,[[123,2],[298,6],[443,2],[385,8],[271,12]]);
+    panel(ink,[[-508,0],[-433,0],[-401,119],[-505,121]]);
+    panel(line,[[-459,0],[-452,0],[-423,119],[-434,119]]);
     // The inner sill moves inboard towards the front of the cockpit.
     // Keep the print on the top of the laminate and the isolators clear.
     panel(ink,[[-46,44],[57,44],[96,18],[118,18],[133,24],[94,54],[29,68],[-56,64]]);
@@ -124,7 +192,11 @@ export function raceTrim(car) {
     panel(ink,[[102,54],[237,36],[339,21],[375,28],[210,47]]);
     panel(line,[[153,49],[254,33],[323,25],[183,47]]);
     panel(ink,[[354,55],[444,58],[460,174],[372,196],[383,153]]);
-    panel(line,[[372,191],[385,109],[398,57],[381,183]]);
+    panel(color,[[394,63],[439,66],[449,165],[402,172]]);
+    for(let j=0;j<=style;j++) {
+      const x=360+j*6;
+      panel(line,[[x,188],[x+18,65],[x+21,65],[x+4,188]]);
+    }
     // Black margins around the real louvres avoid the look of a sticker
     // running over a hole in the surface.
     ctx.fillStyle=ink;ctx.fillRect(-149,89,68,32);
@@ -135,7 +207,7 @@ export function raceTrim(car) {
     label("NOVA",-192,side*104,15,60,white,1.05,side<0 ? Math.PI : 0);
   }
   ctx.rotate(-Math.PI/2);
-  label(number,0,266,53,51,white,2);
+  label("PITWALL",0,360,9,36,white,0.8);
   label("NOVA",0,212,15,54,white,1);
   label(partner,0,163,12,59,white,1);
   bars(0,324,3.7,15,line);
@@ -150,9 +222,11 @@ export function raceTrim(car) {
 // halo and DRS flap. The bottom holds the driver's helmet and safety marks.
 function chassisPrint(car) {
   const canvas=document.createElement("canvas");
-  canvas.width=512;
-  canvas.height=256;
+  const scale=2;
+  canvas.width=512*scale;
+  canvas.height=256*scale;
   const ctx=canvas.getContext("2d");
+  ctx.scale(scale,scale);
   const team=String(car.owner || car.name || "NOVA").split("#")[0].toUpperCase().slice(0,15);
   ctx.textAlign="center";
   ctx.textBaseline="middle";
@@ -528,6 +602,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
   m.print=chassisPrint(car);
+  m.print.userData.raceNumbers=!!m.trim;
   m.probe=lights ? lightProbe() : null;
   layer(mats.livery,"satin",shader=>{
     if (!hyper) {

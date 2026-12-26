@@ -1,6 +1,6 @@
 // PITWALL: the Grand Prix livery designer (livery.html), a clone of the rally designer (rally/livery.js): a 3-D preview of the car,
 // pictures / shapes / text as decals you place by clicking and dragging on the car, resize, rotate, flip, mirror and layer, with
-// on-car handles. Where the rally projects decals live in the car's paint shader, the Grand Prix paints one 1024 x 1024 sheet
+// on-car handles. Where the rally projects decals live in the car's paint shader, the Grand Prix paints one 2048 x 2048 sheet
 // (js/three/livery.js), so Save BAKES the decals and the paint into that sheet (three/livery_design.js: a GPU pass through the
 // sheet's own three cameras, which is also what the preview shows), uploads it as the usual livery PNG (POST /api/my/livery) and
 // keeps the editable design beside it (/api/my/livery/design, livery_design.py). The race just loads the PNG.
@@ -550,7 +550,7 @@ async function save() {
     S.hasLivery = true;
     try { await api("/api/my/livery/design", { design: designJSON() }); } catch (x) { C.toast("Livery saved, but the editable design couldn't be stored: " + x.message, true); }
     S.saved = snap();
-    C.toast(`Saved${size < 1024 ? " (at " + size + " px)" : ""}. It is on your car within a second.`);
+    C.toast(`Saved at ${size} × ${size}. It is on your car within a second.`);
     setStatus(undefined); note();
   } catch (e) { setStatus(undefined); C.toastErr(e); if (e.status === 401) { setToken(null); S.user = null; paintAcct(); } }
   S.busy = false; syncButtons();

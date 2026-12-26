@@ -1,5 +1,5 @@
 // The GP livery designer's engine (used by js/livery_gp.js). A design (see livery_design.py for the JSON) is BAKED into the
-// 1024 x 1024 livery sheet (js/three/livery.js LIV: right side, left side and top views at 180 px per metre):
+// 2048 x 2048 livery sheet (js/three/livery.js LIV: right side, left side and top views at 360 px per metre):
 //   1. the body paint and pattern are drawn with canvas 2-D;
 //   2. every decal (a picture, shape or text projected onto the 3-D car, exactly as in the rally designer) is rendered into the
 //      same sheet by the GPU: the car's bodywork is drawn through the three sheet cameras (the ones the template uses) with a
@@ -8,7 +8,7 @@
 //      the PNG, so what you see on the car is what the race shows.
 // The race renderer never runs any of this: it only loads the PNG.
 import * as THREE from "three";
-import { LIV } from "./livery.js";
+import { HD_SHEET as LIV } from "./livery.js";
 import { liveryFit } from "./nova.js";
 
 export const MAX_DECALS = 24, MAX_IMAGES = 8, MAX_TEXT = 24, MAX_IMG_CHARS = 100000, MAX_IMG_TOTAL = 500000, MAX_IMAGE_SIDE = 384, MAX_ATLAS = 2048;
@@ -118,7 +118,7 @@ function paintPattern(c, p) {
     }
   });
 }
-/** the paint layer (everything under the decals) on a 1024 canvas */
+/** the paint layer (everything under the decals) on the full-resolution canvas */
 export function paintBase(ctx, design) {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, LIV.size, LIV.size);
   if (design.base.mode === "solid") { ctx.fillStyle = design.base.c; eachRegion(ctx, (v, w, h) => ctx.fillRect(-MARGIN, -MARGIN, w + MARGIN * 2, h + MARGIN * 2)); }
@@ -229,7 +229,7 @@ export class Baker {
   constructor(renderer, parts) {
     this.R = renderer;
     this.rt = new THREE.WebGLRenderTarget(LIV.size, LIV.size, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
-    this.rt.texture.colorSpace = THREE.SRGBColorSpace; this.rt.texture.anisotropy = 4;
+    this.rt.texture.colorSpace = THREE.SRGBColorSpace; this.rt.texture.anisotropy = 8;
     this.U = { uN: { value: 0 }, uM: { value: Array.from({ length: 4 * MAX_DECALS }, () => new THREE.Vector4()) }, uP: { value: Array.from({ length: MAX_DECALS / 4 }, () => new THREE.Vector4()) }, uTex: { value: DUMMY } };
     const mat = new THREE.ShaderMaterial({ uniforms: this.U, vertexShader: GL_VERT, fragmentShader: GL_FRAG, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
@@ -303,10 +303,10 @@ export class Baker {
     g.putImageData(img, 0, 0);
     return cv;
   }
-  /** the PNG to upload: 1024 px, or 512 if that doesn't fit the limit. -> { blob, size } */
+  /** the PNG to upload: try the full sheet, then progressively halve it to respect the upload limit. -> { blob, size } */
   async toPNG(limit = 256 * 1024) {
     let cv = this.toCanvas();
-    for (const size of [LIV.size, 512]) {
+    for (const size of [LIV.size, 1024, 512]) {
       if (size !== LIV.size) { const s = mk(size, size); s.getContext("2d").drawImage(cv, 0, 0, size, size); cv = s; }
       const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
       if (blob && blob.size <= limit) return { blob, size };

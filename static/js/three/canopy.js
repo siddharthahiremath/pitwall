@@ -37,16 +37,36 @@ export function crownGeometry(pine,compact=false) {
 
 function tint(shader,pine,time) {
   shader.uniforms.groveTime=time;
-  shader.vertexShader="uniform float groveTime;\n"+shader.vertexShader
+  shader.vertexShader="uniform float groveTime; varying vec3 vCrown;\n"+shader.vertexShader
     .replace("#include <uv_vertex>",`#include <uv_vertex>
       vec2 site=instanceMatrix[3].xz;
       float specimen=step(0.46,fract(dot(site,vec2(0.097,0.1657))));
       vMapUv.x+=specimen*${pine?"0.1875":"0.3125"};`)
     .replace("#include <begin_vertex>",`#include <begin_vertex>
-      float phase=dot(site,vec2(0.097,0.082))+position.y*1.3;
-      float drift=sin(phase+groveTime*1.46)+0.3*sin(2.8*phase+groveTime*3.7);
-      transformed.xz+=vec2(0.007,0.006)*drift*position.y*position.y;`);
-  shader.fragmentShader=shader.fragmentShader
+      // Apply the same warp to all six slices and their shadow caster.
+      // Keep the root fixed. Vary the taper and tilt of the outer crown.
+      vec2 trait=fract(site*vec2(0.237,0.317)+site.yx*0.053)-0.5;
+      float height=max(0.0,position.y);
+      float outer=dot(position.xz,position.xz);
+      transformed.xz*=1.0+trait.x*(height-0.42)*${pine?"0.43":"0.72"};
+      transformed.y+=height*dot(position.xz,trait)*${pine?"0.18":"0.35"};
+      vCrown=vec3(position.xz+trait*3.0,height+0.42*outer);
+      float phase=dot(site,vec2(0.097,0.082))+groveTime*1.46;
+      float drift=sin(phase)+0.32*sin(phase*2.7+height*2.5);
+      vec3 wind=vec3(0.86,0.0,0.51);
+      vec2 local=vec2(dot(normalize(instanceMatrix[0].xyz),wind),
+                      dot(normalize(instanceMatrix[2].xyz),wind));
+      transformed.xz+=local*0.012*drift*height*height;`);
+  shader.fragmentShader="varying vec3 vCrown;\n"+shader.fragmentShader
+    .replace("#include <color_fragment>",`#include <color_fragment>
+      // Shade pockets between boughs. Sunlit tips are warmer and less
+      // occluded than the lower canopy. Keep the bark neutral.
+      float foliage=smoothstep(0.0,0.024,diffuseColor.g-diffuseColor.r);
+      float branch=sin(dot(vCrown,vec3(22.0,9.0,33.0)))*
+                   sin(dot(vCrown,vec3(11.0,-25.0,17.0)));
+      float exposure=smoothstep(0.26,1.04,vCrown.z+branch*0.21);
+      diffuseColor.rgb*=mix(vec3(0.72),mix(vec3(0.51,0.60,0.73),
+        vec3(1.29,1.15,0.92),exposure),foliage);`)
     .replace("#include <normal_fragment_begin>",`
       float faceDirection=1.0;
       vec3 normal=normalize(vNormal);
@@ -55,7 +75,7 @@ function tint(shader,pine,time) {
       #if NUM_DIR_LIGHTS>0
         vec3 d=directionalLights[0].direction;
         float forward=max(0.0,-dot(normalize(vViewPosition),d));
-        float green=smoothstep(0.0,0.025,diffuseColor.g-diffuseColor.r);
+        float green=foliage*(0.31+0.88*exposure);
         reflectedLight.indirectDiffuse+=diffuseColor.rgb*directionalLights[0].color
           *forward*forward*green*vec3(0.21,0.185,0.055);
       #endif
@@ -63,7 +83,7 @@ function tint(shader,pine,time) {
       reflectedLight.directSpecular*=0.31;`);
 }
 
-export function layeredTrees(time) {
+export function layeredTrees(time, configureMaterial) {
   const picture=new THREE.TextureLoader().load(
     new URL("../../assets/surfaces/canopy.webp",import.meta.url).href);
   picture.colorSpace=THREE.SRGBColorSpace;
@@ -76,6 +96,7 @@ export function layeredTrees(time) {
     const geometry=crownGeometry(pine), reflected=crownGeometry(pine,true);
     geometry.addEventListener("dispose",()=>reflected.dispose());
     mat.onBeforeCompile=depth.onBeforeCompile=shader=>tint(shader,pine,time);
+    configureMaterial(mat);
     mat.customProgramCacheKey=depth.customProgramCacheKey=()=>"layers-"+Number(pine);
     mat.addEventListener("dispose",()=>depth.dispose());
     return {geometry,reflected,mat,depth};
@@ -83,6 +104,7 @@ export function layeredTrees(time) {
   return (source,kind)=>{
     const {geometry,reflected,mat,depth}=kinds[kind];
     const batch=new THREE.InstancedMesh(geometry,mat,source.count);
+    batch.renderOrder=-1;
     batch.instanceMatrix=source.instanceMatrix;
     batch.instanceColor=source.instanceColor;
     batch.computeBoundingSphere();

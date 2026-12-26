@@ -28,7 +28,7 @@ const DRS_P = b2g(-2.839, 0, 1.018), DRS_MAX = 0.4538;                   // flap
 const SW_P = b2g(0.66, 0, 0.585), SW_AX = b2g(0.547, 0, 0.626).sub(SW_P).normalize();   // steering column
 const STEER_MAX = 0.384, WB = 3.6, HT = 0.8, R_WHEEL = 0.36;
 export const NOVA = { wheel: WHEEL, radius: R_WHEEL };
-// Player liveries are 1024 px sheets drawn around the first car's outline (js/three/livery.js LIV). The NOVA is longer
+// Player liveries are square sheets drawn around the first car's outline (js/three/livery.js LIV). The NOVA is longer
 // and lower, so each point of it reads the sheet where the same spot of the old car was: its body + wings box is
 // stretched onto the old car's (bodywork + wings, both measured from the models). Old liveries keep fitting, and the
 // livery template is drawn through the same map, so new ones line up exactly.
