@@ -12,6 +12,7 @@ import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
 import { fitSurface, fitAero } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
+import { driverPose, seatDriver } from "./helmet.js";
 import { instruments, updateDashboard } from "./cockpit.js";
 export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
@@ -322,6 +323,13 @@ function chassisPrint(car,scale) {
     ctx.fillStyle="#ffffff";
     ctx.fillText(team,112,239,156);
   }
+  // Leave the bottom right of the GP sheet for the driver's temple
+  // graphics. The switch labels are still many texels across.
+  if(car.exhibition) {
+    ctx.translate(357,172);
+    ctx.scale(.64,.64);
+    ctx.translate(-357,-192);
+  }
   // Emergency switch and isolation labels sit on the cockpit shoulder.
   ctx.fillStyle="#fbf9ef";
   ctx.beginPath(); ctx.arc(299,192,44,0,2*Math.PI); ctx.fill();
@@ -464,16 +472,7 @@ export function suspension(m, car, dt, exposure) {
         piece.morphTargetInfluences[0]=pressure;
     }
   }
-  // Look into the bend, then ease back to centre as the driver unwinds
-  // the wheel. Pitch with braking independently of the sprung camera.
-  if (m.lod===0) {
-    const a=1-Math.exp(-dt*8);
-    const head=m.head.rotation;
-    const turn=Math.tanh((car.str || 0)*4.2);
-    head.y+=(turn*0.24-head.y)*a;
-    head.x+=(-turn*0.078-head.x)*a;
-    head.z+=(-0.043*(car.brk || 0)+0.009*(car.thr || 0)-head.z)*a;
-  }
+  driverPose(m,car,dt);
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
   if(m.lod===2) {
     // The distant mesh includes its wheels. Keep their contact with the
@@ -481,133 +480,6 @@ export function suspension(m, car, dt, exposure) {
     m.body.rotation.set(0,0,0);
     m.body.position.y=0;
   }
-}
-
-// Keep the helmet shell, visor and brow strip in the same head rig.
-// Mirror coatings reflect a different band of sky at oblique angles.
-function faceShield(mats,print,seed) {
-  const films=[0xff983e,0x70addb,0xef692d,0x78cebf,0xc3a4db,0xacb4b9];
-  mats.shield=new THREE.MeshStandardMaterial({
-    color:films[seed%films.length],roughness:.12,metalness:.94,envMapIntensity:1.32,
-  });
-  mats.shield.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
-      float angle=1.-clamp(dot(normalize(vNormal),normalize(vViewPosition)),0.,1.);
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.brg,.78*smoothstep(.12,.82,angle));
-      diffuseColor.rgb*=.68+.32*angle;
-    `);
-  };
-  mats.brow=new THREE.MeshStandardMaterial({color:0x11151c,roughness:.29});
-  mats.brow.onBeforeCompile=shader=>{
-    shader.uniforms.browLogo=print;
-    shader.vertexShader="varying vec3 capPos;\n"+shader.vertexShader.replace(
-      "#include <begin_vertex>","#include <begin_vertex>\n capPos=position;");
-    shader.fragmentShader="varying vec3 capPos; uniform sampler2D browLogo;\n"+shader.fragmentShader
-      .replace("#include <color_fragment>",`#include <color_fragment>
-        vec2 uv=vec2(.5-atan(capPos.z,capPos.x+.045)*.52,.125+(.752-capPos.y)*10.);
-        vec4 ink=texture2D(browLogo,clamp(uv,vec2(.003,.003),vec2(.997,.247)));
-        diffuseColor.rgb=diffuseColor.rgb*(1.-ink.a)+ink.rgb;
-      `);
-  };
-}
-
-function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe) {
-  // A second colour on the shell reads through the halo even when
-  // the driver is too distant to resolve the number on the crown.
-  if(trim)helmet.color.set(trim.shell);
-  else helmet.color.copy(pal.primary).multiplyScalar(0.65);
-  helmet.metalness = 0.08;
-  helmet.roughness = 0.44;
-  helmet.clearcoat = 0.88;
-  helmet.clearcoatRoughness = 0.105;
-  helmet.onBeforeCompile = shader => {
-    shader.uniforms.trim = {value:new THREE.Color(trim?.flash ?? (stint.value.w<0.5 ? 0xffe633 : 0xe4f4fd))};
-    shader.uniforms.racePrint = print;
-    shader.uniforms.headSeed = {value:stint.value.w};
-    shader.vertexShader = "varying vec3 shell;\n"+shader.vertexShader
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\n shell=position;");
-    shader.fragmentShader = "uniform vec3 trim; uniform sampler2D racePrint; uniform float headSeed; varying vec3 shell;\n"+shader.fragmentShader
-      .replace("#include <color_fragment>", `#include <color_fragment>
-        // Carry the scallop down the side of the shell. Keep the small
-        // sponsor mark inside the coloured rim, even at full steering lock.
-        vec3 dark=vec3(0.009,0.012,0.018);
-        float footprint=length(fwidth(shell));
-        float details=1.0-smoothstep(0.001,0.005,footprint);
-        float w=clamp(footprint*.41,.00024,.027);
-        float t=shell.x+0.085;
-        float edge=abs(shell.z)-.064-.014*cos(32.0*t+2.4*headSeed)-.016*t;
-        float brow=abs(shell.y-.736+.026*cos(19.0*shell.x));
-        float sweep=edge+.017*cos(21.0*t)+.007*sin(12.0*shell.y);
-        diffuseColor.rgb=mix(diffuseColor.rgb,trim,1.0-smoothstep(.013-w,.013+w,abs(edge-.01)));
-        float blade=1.0-smoothstep(.014-w,.014+w,abs(sweep-.022));
-        diffuseColor.rgb=mix(diffuseColor.rgb,dark,.90*blade);
-        float border=min(abs(sweep-.007),abs(edge+.007));
-        float pin=(1.0-smoothstep(.0006-w,.0006+w,border))*min(1.0,.0018/w);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.85,.88),max(pin,1.0-smoothstep(.006-w,.006+w,brow)));
-        diffuseColor.rgb=mix(diffuseColor.rgb,trim,
-          (1.0-smoothstep(.001-w,.001+w,abs(sweep-.011)))*min(1.0,.003/w));
-        // A thin dark band around the rear exhaust vents below the crest.
-        float lip=abs(shell.x+.170-.056*smoothstep(.0,.094,abs(shell.z)));
-        diffuseColor.rgb=mix(diffuseColor.rgb,dark,.78*(1.0-smoothstep(.0045-w,.0045+w,lip)));
-        vec2 crown=vec2(shell.z,-t-0.012);
-        vec2 mark=vec2(112.0,192.0)+crown*vec2(1500.0,1240.0);
-        vec4 ink=texture2D(racePrint,mark/vec2(512.0,256.0));
-        if (abs(crown.x)<0.073 && abs(crown.y)<0.051 && shell.y>0.816)
-          diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
-        // Printed colours describe the enamel under the clear resin.
-        diffuseColor.rgb*=0.59;
-        vec2 intake=vec2(abs(shell.z)-0.057,shell.x+0.043);
-        float vent=length(intake*vec2(2.5,1.0));
-        if (shell.y>0.806) {
-          diffuseColor.rgb=mix(diffuseColor.rgb,dark,1.0-smoothstep(0.011,0.014,vent));
-          diffuseColor.rgb+=vec3(0.21)*details*(1.0-smoothstep(0.0,0.0016,abs(vent-0.014)));
-        }`);
-    Object.assign(shader.uniforms,skyField,probe);
-    shader.fragmentShader=cloudPhotoGLSL+(probe ? nearbyGLSL : "")+shader.fragmentShader
-      .replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
-        // A clear visor coating and the lacquered shell both see the
-        // dome and the moving line of barriers, even on dark paint.
-        vec3 viewRay=-normalize(vViewPosition);
-        vec3 ray=reflect(viewRay,clearcoatNormal)*mat3(viewMatrix);
-        float spread=max(.6*material.clearcoatRoughness*material.clearcoatRoughness,
-          min(.13,.36*length(fwidth(ray))));
-        float fresnel=.04+.96*pow(1.0-clamp(dot(-viewRay,clearcoatNormal),0.,1.),5.);
-        if(photoWeight>.0 && ray.y>.02) {
-          vec3 dome=daylightField(ray,clamp(log2(340.0*spread),1.,7.));
-          clearcoatSpecularIndirect=mix(clearcoatSpecularIndirect,dome*fresnel,
-            photoWeight*smoothstep(.02,.23,ray.y));
-        }
-        ${probe ? `
-          if(trackStation.w>1.5) {
-            vec3 bounced;
-            vec3 worldPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
-            vec4 localLight=localRadiance(worldPoint,ray,spread,normal*mat3(viewMatrix),bounced);
-            clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.0-localLight.a)+localLight.rgb*fresnel;
-          }` : ""}
-        reflectedLight.indirectDiffuse*=.76;
-        reflectedLight.indirectSpecular*=.52;`);
-    if (!time) return;
-    Object.assign(shader.uniforms,{shellWater:wet,shellSpeed:speed,shellTime:time});
-    // Map beads in the helmet frame so the edge of the crown stays wet
-    // through a camera cut. Airflow pulls the larger beads towards the rear.
-    shader.fragmentShader = "uniform float shellWater, shellSpeed, shellTime;\n"+shader.fragmentShader
-      .replace("#include <roughnessmap_fragment>",`#include <roughnessmap_fragment>
-        vec2 film=vec2(shell.x,shell.z+0.52*shell.y)*94.0;
-        float resolved=1.0-smoothstep(0.35,1.4,length(fwidth(film)));
-        vec2 cell=floor(film);
-        float seed=fract(52.982*fract(dot(cell,vec2(0.06711,0.00584))));
-        float travel=fract(shellTime*(0.28+0.9*seed)+seed*13.1);
-        vec2 local=fract(film)-0.5;
-        local.x+=(travel*travel-0.42)*shellSpeed*0.45;
-        local.y+=0.29*sin(76.0*seed);
-        local.x*=1.0-0.52*shellSpeed;
-        float water=resolved*shellWater*smoothstep(0.22,0.48,seed)*
-          (1.0-smoothstep(0.062,0.13+0.096*seed,length(local)))*
-          smoothstep(0.0,0.1,travel)*(1.0-smoothstep(0.7,1.0,travel));
-        roughnessFactor=mix(roughnessFactor,0.09,water);
-        diffuseColor.rgb*=1.0-0.38*water;
-        totalEmissiveRadiance+=water*vec3(0.53,0.64,0.74)*smoothstep(0.01,0.13,local.y-local.x);`);
-  };
 }
 
 // The visibility bake stores the sky contribution at each original vertex
@@ -884,20 +756,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     mats.pal.secondary.set(car.exhibition?.band ?? 0x1c2128);
     mats.accent.color.copy(mats.pal.secondary);
   }
-  // The shell, visor and visor strip are independent materials. Rotate
-  // their common frame around the neck, leaving the shared geometry alone.
-  m.head=new THREE.Group();
-  m.head.position.set(-0.085,0.635,0);
-  m.parts.head=new THREE.Group();
-  m.parts.head.position.copy(m.head.position).negate();
-  // The visor and crown move together about the base of the helmet.
-  // Seat the collar inside the opening with clearance below the hoop.
-  m.head.position.y+=0.028;
-  m.head.scale.set(1.045,1.015,1.095);
-  m.body.add(m.head);
-  m.head.add(m.parts.head);
-  faceShield(m.mats,print,seed);
-  helmet(m.mats,wet,m.airSpeed,time,print,m.stint,trim,m.probe);
+  seatDriver(m,trim,print,seed,wet,time);
   const cover = wheelDisc(m,wet);
   cover.receiveShadow=true;
   hyper?.receiveShadows(cover);

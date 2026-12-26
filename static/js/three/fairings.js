@@ -84,6 +84,64 @@ export function mirrorCap(side,rake) {
   });
 }
 
+// Only the outside of the driver's helmet has a continuous crown.
+// The inner liner has nearly the same coordinates and reversed normals.
+// Round the upper shell and split shared edges there, tapering to the
+// existing visor seal and trim. Keep the original UV-free panel shader.
+function helmetShell(source) {
+  const {position:p, normal:n,skyAccess:sky}=source.attributes;
+  const center=new THREE.Vector3(-.084,.736,0);
+  const radius=new THREE.Vector3(.152,.1446,.117);
+  const pos=Array.from(p.array), norm=Array.from(n.array);
+  const access=sky ? Array.from(sky.array) : null;
+  const roll=[],vertices=new Map(),faces=[];
+  const a=new THREE.Vector3(),b=new THREE.Vector3(),surface=new THREE.Vector3();
+  function bend(i,w) {
+    a.fromArray(pos,i*3).sub(center).divide(radius);
+    surface.copy(a).normalize().divide(radius).normalize();
+    b.fromArray(norm,i*3);
+    if(w===undefined) {
+      const exterior=THREE.MathUtils.smoothstep(surface.dot(b),.6,.89);
+      w=exterior*THREE.MathUtils.smoothstep(pos[3*i+1],.756,.805);
+    }
+    roll[i]=w;
+    if(!w)return;
+    const r=a.length();
+    a.multiplyScalar(1+w*(1/r-1)).multiply(radius).add(center).toArray(pos,3*i);
+    b.lerp(surface,w).normalize().toArray(norm,3*i);
+  }
+  for(let i=0;i<p.count;i++)bend(i);
+  function split(i,j) {
+    if(!roll[i] || !roll[j])return -1;
+    const k=Math.min(i,j)*p.count+Math.max(i,j);
+    if(vertices.has(k))return vertices.get(k);
+    const v=pos.length/3;
+    vertices.set(k,v);
+    for(const target of [pos,norm])for(let c=0;c<3;c++)
+      target.push(.5*(target[3*i+c]+target[3*j+c]));
+    if(access)access.push(Math.round(.5*(access[i]+access[j])));
+    bend(v,.5*(roll[i]+roll[j]));
+    return v;
+  }
+  // A triangle can have zero, one or three edges with both ends on
+  // the dome. Share the midpoint with the neighbour in either winding.
+  const index=source.index.array;
+  for(let t=0;t<index.length;t+=3) {
+    const i=index[t],j=index[t+1],k=index[t+2];
+    const ij=split(i,j),jk=split(j,k),ki=split(k,i);
+    if(ij>=0 && jk>=0)faces.push(i,ij,ki, ij,j,jk, ki,jk,k, ij,jk,ki);
+    else if(ij>=0)faces.push(i,ij,k, ij,j,k);
+    else if(jk>=0)faces.push(j,jk,i, jk,k,i);
+    else if(ki>=0)faces.push(k,ki,j, ki,i,j);
+    else faces.push(i,j,k);
+  }
+  const g=new THREE.BufferGeometry().setIndex(faces);
+  g.setAttribute("position",new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute("normal",new THREE.Float32BufferAttribute(norm,3));
+  if(access)g.setAttribute("skyAccess",new THREE.Uint8BufferAttribute(access,1,true));
+  return g;
+}
+
 // Ridges on the helmet follow the mould of the NOVA shell. Join the
 // intake lip and two outlet ramps to the existing draw so they inherit
 // its paint, pivot, visor cutaway and the same shadow pass.
@@ -114,12 +172,7 @@ export function helmetVents(source) {
       return [x,skin(x,z)+h-.006*u**6,z,0,0];
     }));
   }
-  const base=new THREE.BufferGeometry();
-  for(const key of ["position","normal","skyAccess"]) {
-    const attr=source.getAttribute(key);
-    if(attr)base.setAttribute(key,attr);
-  }
-  base.setIndex(source.index);
+  const base=helmetShell(source);
   for(const g of vents) {
     g.deleteAttribute("uv");
     if(source.attributes.skyAccess) {
@@ -174,8 +227,8 @@ export function cowling(side) {
 // Pad the inner return where the shoulder belts enter the tub. Keep
 // the upright foam edge inside the outer laminate all the way forward.
 export function cockpitPad(side) {
-  const rim=[[-.025,.476],[-.041,.542],[-.041,.636],
-    [-.039,.658],[-.034,.668],[-.029,.671],[-.024,.672],
+  const rim=[[-.025,.476],[-.046,.542],[-.046,.636],
+    [-.044,.658],[-.038,.668],[-.030,.671],[-.024,.672],
     [-.017,.664],[-.014,.63],[-.012,.548],[-.025,.476]];
   return loft(rim,28,(t,[lateral,h])=>{
     const rear=1-THREE.MathUtils.smoothstep(t,0,.37);

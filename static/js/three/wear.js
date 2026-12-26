@@ -191,6 +191,9 @@ const joints=`
   vec2 safety=vec2(sign(p.z)*(side-0.345),0.351-p.x);
   if (abs(safety.x)<0.029 && abs(safety.y)<0.032 && p.y>0.52 && p.y<0.662 && pn.y>0.27) {
     vec2 xy=vec2(p.z>0.0?415.0:299.0,192.0)+safety*1980.0;
+    #ifdef PW_GP_PRINT
+      xy=(xy-vec2(357.,192.))*.64+vec2(357.,172.);
+    #endif
     vec4 label=texture2D(chassisPrint,xy/vec2(512.0,256.0));
     diffuseColor.rgb=diffuseColor.rgb*(1.0-label.a)+label.rgb;
   }

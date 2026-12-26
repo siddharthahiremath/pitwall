@@ -55,7 +55,9 @@ export function exhibitionTrim(team,number) {
   const [shell,flash]=helmets[team.name][team.numbers.indexOf(number)];
   // On the other cars the outer fairing is unpainted carbon.
   const hoop=["McLaren","Aston","Williams","Alpine","Alfa"].includes(team.name);
-  return {shell,flash,hoop:hoop ? team.body : null};
+  const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
+    : team.name==="McLaren" && +number===4 ? 3 : 0;
+  return {shell,flash,hoop:hoop ? team.body : null,style};
 }
 
 
@@ -68,11 +70,14 @@ export function helmetDecal(ctx,team,number) {
   const bright=luminance(accent)>126;
   const key=bright ? black : milk;
   const ferrari=team.name==="Ferrari";
+  const papaya=team.name==="McLaren";
+  const {rect,text,dot}=printTools(ctx,team.name);
+  const front=+number===team.numbers[0];
   ctx.save();
   ctx.translate(112,183);
   // Speed stripes run under the numerals, clear of the visor vents.
   ctx.transform(1,0,-0.24,1,0,0);
-  for(const sign of [-1,1]) {
+  if(!ferrari && !papaya)for(const sign of [-1,1]) {
     ctx.save();
     ctx.scale(sign,1);
     for(let i=0;i<3;i++) {
@@ -86,25 +91,56 @@ export function helmetDecal(ctx,team,number) {
     }
     ctx.restore();
   }
-  ctx.font="1000 51px Arial, sans-serif";
-  ctx.strokeStyle=luminance(base)>126 ? black : milk;
-  ctx.lineWidth=8;ctx.strokeText(number,0,1,78);
-  ctx.strokeStyle=key;ctx.lineWidth=5;ctx.strokeText(number,0,1,78);
-  ctx.fillStyle=paint(accent);ctx.fillText(number,0,1,78);
+  if(ferrari && !front) {
+    // Two slanted figures in red enamel, with a narrow keyline.
+    const five=new Path2D("M-24 -24 H20 V-15 H-11 L-12 -6 H11 Q21 -6 21 5 V14 Q21 23 11 23 H-24 V14 H8 Q10 14 10 11 V6 Q10 3 7 3 H-24Z");
+    ctx.scale(1.01,1.04);
+    for(const sign of [-1,1]) {
+      ctx.save();ctx.translate(1+24*sign,0);
+      ctx.strokeStyle="#d3d2be";ctx.lineWidth=2.6;ctx.stroke(five);
+      ctx.strokeStyle=black;ctx.lineWidth=1.7;ctx.stroke(five);
+      ctx.fillStyle="#f51218";ctx.fill(five);
+      ctx.restore();
+    }
+  } else {
+    ctx.font="1000 51px Arial, sans-serif";
+    ctx.strokeStyle=luminance(base)>126 ? black : milk;
+    ctx.lineWidth=6;ctx.strokeText(number,0,1,78);
+    ctx.strokeStyle=key;ctx.lineWidth=2.5;ctx.strokeText(number,0,1,78);
+    ctx.fillStyle=paint(accent);ctx.fillText(number,0,1,78);
+  }
   ctx.restore();
   ctx.save();
   ctx.translate(112,230);
   const label=ferrari ? "Riva" : team.engine;
   ctx.font=ferrari ? "italic bold 27px Georgia, serif" : "italic 900 16px Arial";
-  ctx.lineWidth=3;
-  ctx.strokeStyle=black;ctx.strokeText(label,0,0,90);
-  ctx.fillStyle=milk;ctx.fillText(label,0,0,90);
+  if(!ferrari) {
+    ctx.lineWidth=2;
+    ctx.strokeStyle=black;ctx.strokeText(label,0,0,90);
+  }
+  ctx.fillStyle=ferrari && !front ? "#e9bc62" : milk;
+  ctx.fillText(label,0,0,90);
   if(ferrari) {
     for(const [i,colour] of ["#077643",milk,red].entries()) {
       ctx.fillStyle=colour;ctx.fillRect(-33+i*22,13,22,3);
     }
   }
   ctx.restore();
+  // The body and helmet share paint colours, but the closer partner
+  // marks on the side of the helmet have their own aspect ratio.
+  if(ferrari) {
+    text("Santander",366,226,177,22);
+    text("Bitdefender",366,245,112,14);
+  } else if(papaya) {
+    rect("#15151c",257,218,218,34);
+    text("android",392,235,130,24);
+    dot("#31aa47",291,235,14);
+    dot("#f2c120",291,235,11);
+    dot("#dc2214",291,235,9);
+    dot("#1877dc",291,235,6);
+  } else {
+    text(team.engine,366,235,193,26,milk,0,3.8);
+  }
 }
 
 export function exhibitionReplay(query) {

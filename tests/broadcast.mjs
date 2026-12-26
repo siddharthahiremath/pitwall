@@ -31,6 +31,7 @@ import { applyRide, carDatum, supportBody } from "./ride.js";
 import { fitSurface, fitAero } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
+import { driverPose } from "./helmet.js";
 import { TemporalPass, samples as jitterPattern } from "./temporal.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 
@@ -1302,6 +1303,41 @@ for(const side of [-1,1]) {
     if(n.getY(i)>0.9 && p.getY(i)>0.688)top++;
   }
   assert.ok(top>40);
+}
+// The two upper triangles share a curved diagonal. A third, inward
+// facing triangle belongs to the liner and retains its original shape.
+{
+  const source=new BufferGeometry();
+  const points=[-.12,.874,-.019, -.12,.874,.019, -.056,.876,-.019, -.056,.876,.019,
+    -.09,.873,0, -.1,.872,0, -.09,.872,.01];
+  source.setAttribute("position",new Float32BufferAttribute(points,3));
+  source.setAttribute("normal",new Float32BufferAttribute(points.map((_,i)=>i%3===1 ? (i<12 ? 1 : -1) : 0),3));
+  source.setAttribute("skyAccess",new Uint8BufferAttribute([100,125,155,250,50,34,48],1,true));
+  source.setIndex([0,1,2, 2,1,3, 4,5,6]);
+  const g=helmetVents(source),{position,normal,skyAccess}=g.attributes;
+  assert.equal(new Set(g.index.array.slice(0,24)).size,9,"only five shared midpoints");
+  assert.deepEqual([...g.index.array.slice(24,27)],[4,5,6]);
+  assert.equal(position.getY(4),source.attributes.position.getY(4));
+  assert.equal(skyAccess.array[8],140);
+  assert.ok(position.getY(8)>.880 && position.getY(8)<.881);
+  assert.ok(normal.getZ(0)<0 && normal.getZ(1)>0);
+  assert.equal(source.attributes.position.count,7);
+}
+{
+  const state=Object.freeze({str:.23,brk:.85});
+  const pose=fps=>{
+    const m={lod:0,turn:.9,yaw:1,braking:1,head:new Object3D()};
+    for(let i=0;i<fps;i++)driverPose(m,state,1/fps);
+    return m;
+  };
+  const a=pose(20),b=pose(60);
+  assert.ok(a.head.position.distanceTo(b.head.position)<1e-8);
+  assert.ok(a.head.quaternion.angleTo(b.head.quaternion)<1e-6);
+  assert.ok(a.head.rotation.y>0 && a.head.rotation.z<0);
+  assert.ok(a.head.position.z>0 && a.head.position.z<=.018);
+  a.turn=a.braking=a.yaw=0;
+  for(let i=0;i<30;i++)driverPose(a,{},1/30);
+  assert.ok(a.head.position.length()<.0001 && a.head.rotation.y<.001);
 }
 for(const baked of [true,false]) {
   const shell=new BoxGeometry(.2,.1,.12);
