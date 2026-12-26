@@ -370,11 +370,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       // under the resin without turning painted panels into metal.
       metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
       float satinWeight=satinFinish*(1.0-paintWet)*(1.0-carbon)*(1.0-fitting);
-      // A diffuse film scatters the highlight over the panel. The white
-      // lettering and carbon parts have their own underlying reflectance.
-      float pigmentRange=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)
-                 -min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
-      diffuseColor.rgb*=1.0-0.23*satinWeight*smoothstep(0.07,0.58,pigmentRange);
+      // A matte film broadens the specular lobe. Keep the diffuse
+      // reflectance of the paint itself independent of finish.
       roughnessFactor = clamp(roughnessFactor+0.078+0.15*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
@@ -429,13 +426,13 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       float matte=scatter*(1.-fitting);
       reflectedLight.directSpecular*=1.-.86*matte;
       clearcoatSpecularDirect*=1.-.74*matte;
-      // The lacquer reflects some of the light before it hits pigment.
+      // The physical shader accounts for the clearcoat Fresnel term
+      // when it combines lobes. Avoid charging that loss a second time.
       // Diffuse fill from the lower hemisphere falls away close to the
       // floor. Leave the clearcoat free to reflect the brighter sky.
       float undercut=(1.0-smoothstep(0.045,0.49,bodyPoint.y))*(1.0-smoothstep(-0.45,0.68,pn.y));
       reflectedLight.indirectDiffuse*=1.0-0.46*undercut;
       reflectedLight.indirectSpecular*=1.0-0.32*undercut;
-      reflectedLight.directDiffuse*=1.0-0.14*material.clearcoat;
       // The upward-facing printed strip is above the coaming, with
       // open sky even when the roll structure blocks direct sunlight.
       float rimSky=haloFinish*smoothstep(-.68,.32,pn.y)*(.21+.79*photoWeight);

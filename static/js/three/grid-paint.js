@@ -210,18 +210,20 @@ function printTools(ctx,name) {
     ctx.restore();
   }
   function shell(x,y,r) {
-    dot("#f4eec7",x,y,r+1);
-    dot(red,x,y,r);
-    dot("#f7c225",x,y,r*0.87);
     ctx.save();
     ctx.translate(x,y);
-    for(let k=-3;k<=3;k++) {
-      ctx.save();
-      ctx.translate(0,r*0.54);
-      ctx.rotate(k*0.34);
-      rect(red,-0.62,-1.41*r,1.24,1.2*r);
-      ctx.restore();
-    }
+    ctx.scale(r/20,r/20);
+    // Scalloped bottom, flat hinge and tapered channels between ribs.
+    const edge=new Path2D("M-20 1 C-20 -24 20 -24 20 1 L11 11 L10 16 L2 16 "+
+      "Q0 18 -2 16 L-10 16 L-11 11 Z");
+    ctx.lineWidth=2;
+    ctx.strokeStyle="#fff6e4"; ctx.stroke(edge);
+    ctx.fillStyle="#dd1221"; ctx.fill(edge);
+    ctx.fillStyle="#ffc516";
+    ctx.fill(new Path2D("M-8 13 L-9 9 L-17 0 Q-17 -2 -16 -4 L-7 7 "+
+      "L-15 -6 Q-14 -8 -12 -9 L-5 6 L-10 -11 Q-9 -12 -6 -13 L-3 6 "+
+      "L-4 -14 Q0 -15 4 -14 L3 6 L6 -13 Q9 -12 10 -11 L5 6 "+
+      "L12 -9 Q14 -8 15 -6 L7 7 L16 -4 Q17 -2 17 0 L9 9 L8 13 Z"));
     ctx.restore();
   }
   return {shape,rect,dot,text,shell};
@@ -237,7 +239,8 @@ export function hoopDecals(ctx,team) {
     ctx.save();
     ctx.scale(.75,1);
     dot("#187cb6",0,0,17.5);
-    text("hp",0,0,30,23);
+    ctx.transform(1,0,-.13,1,0,0);
+    text("hp",0,0,27,23,"#fff");
     ctx.restore();
     shell(-74,0,13);
     text("SCUDERIA",76,-8,47,11);
@@ -366,7 +369,6 @@ export function drawExhibition(ctx,layout,team,number) {
     } else if(name==="Ferrari") {
       shape(black,[[-333,-113],[-203,-143],[-45,-190],[-95,-205],[-362,-185]]);
       shape(milk,[[-255,-53],[-122,-49],[58,-55],[-143,-45]]);
-      shell(-121,-76,19);
       rect(milk,88,-88,12,17);
       rect("#008056",88,-88,4,17);
       rect(red,96,-88,4,17);
@@ -398,6 +400,16 @@ export function drawExhibition(ctx,layout,team,number) {
     }
     ctx.restore();
     const x=side;
+    // Part of the projected side view is high above the front axle.
+    // It fits the outboard pod skin, which overlaps the engine cover
+    // in profile. Copy the paint before printing either set of logos.
+    const scale=ctx.canvas.width/layout.size;
+    const origin=layout.ox+layout.sc*(side>0 ? -layout.x0 : layout.x1);
+    const row=(side>0 ? layout.right : layout.left)+layout.sc*layout.y1;
+    const inset=layout.pod;
+    const srcX=side>0 ? inset.x : -inset.x-inset.width;
+    ctx.drawImage(ctx.canvas,(origin+srcX)*scale,(row+inset.y)*scale,inset.width*scale,inset.height*scale,
+                  srcX+inset.dx*side,inset.y+inset.dy,inset.width,inset.height);
     if(name==="Red Bull") {
       text(number,-79*x,-144,30,24,milk,-.13*x,1.4);
       text("Red Bull",-138*x,-97,64,13,band,-.11*x,1.2);
@@ -417,6 +429,10 @@ export function drawExhibition(ctx,layout,team,number) {
         ctx.restore();
       }
       ctx.restore();
+    } else if(name!=="Red Bull")text(engine,-171*x,-114,100,18,milk,-.19*x,.7);
+    ctx.save();
+    ctx.translate(inset.dx*x,inset.dy);
+    if(papaya) {
       ctx.save();
       ctx.translate(-52*x,-77);
       ctx.rotate(-.1*x);
@@ -427,19 +443,20 @@ export function drawExhibition(ctx,layout,team,number) {
       }
       ctx.restore();
     } else {
-      if(name!=="Red Bull")text(engine,-171*x,-114,100,18,milk,-.19*x,.7);
+      if(name==="Ferrari")shell(-117*x,-69,16);
       text(pod,(name==="Ferrari" ? -32 : -56)*x,-77,podWidth,podHeight,ink,-.075*x);
     }
-    text(nose,-185*x,-73,57,12,milk,-0.16*x,0.98);
-    text(endplate,-443*x,-114,56,papaya ? 18 : 13,milk,0,.5);
-    text(lower,-443*x,-137,47,10);
-    text(upper,-443*x,-158,55,10);
-    text(scoop,55*x,-96,45,8,noseInk,-.01*x,.55);
-    text(mirror,133*x,-79,45,8.7,noseInk,.05*x);
-    text(nose,207*x,-68,50,12,noseInk,.095*x);
+    text(nose,-180*x,-62,50,11,milk,-0.16*x,0.98);
     if(papaya)rect("#f9bf15",-164*x-22,-52,44,11);
     text(sill,-164*x,-46,41,10,papaya ? black : milk);
     text(team.name,-87*x,-42,59,7.6,milk);
+    ctx.restore();
+    text(endplate,-443*x,-114,56,papaya ? 18 : 13,milk,0,.5);
+    text(lower,-443*x,-137,47,10);
+    text(upper,-443*x,-158,55,10);
+    text(scoop,33*x,-105,41,9,noseInk,-.01*x,.55);
+    text(mirror,133*x,-79,45,8.7,noseInk,.05*x);
+    text(nose,207*x,-68,50,12,noseInk,.095*x);
     text(name==="Ferrari" ? "Santander" : papaya ? pod : nose,389*x,-40,
       papaya ? 49 : 43,papaya ? 13 : 10,papaya ? black : milk,0,.42);
     ctx.restore();

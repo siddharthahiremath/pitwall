@@ -10,7 +10,8 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { novaStatic, novaPreviewMats, liveryFit } from "./nova.js";
 
 // car frame: x forward, y up, z to the car's right (metres)
-export const LIV = { size: 1024, sc: 180, ox: 21, x0: -2.8, x1: 2.65, y0: -0.05, y1: 1.25, z0: -1.15, z1: 1.15, right: 40, left: 314, top: 590 };
+export const LIV = { size: 1024, sc: 180, ox: 21, x0: -2.8, x1: 2.65, y0: -0.05, y1: 1.25, z0: -1.15, z1: 1.15, right: 40, left: 314, top: 590,
+  pod: { dx:364, dy:-110, x:-254, y:-111, width:326, height:82 } };
 
 const n = (v) => v.toFixed(4);
 export const liveryGLSL = `
@@ -52,7 +53,19 @@ vec4 livSample(vec3 p, vec3 nn) {
     ? vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.right)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)})
     : vec2(${n(LIV.ox)} + (${n(LIV.x1)} - p.x) * ${n(LIV.sc)}, ${n(LIV.left)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)});
   vec2 top = vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.top)} + (p.z - ${n(LIV.z0)}) * ${n(LIV.sc)});
-  vec4 a = texture2D(livMap, side / ${n(LIV.size)}) * ws + texture2D(livMap, top / ${n(LIV.size)}) * wt;
+  vec2 uv=side / ${n(LIV.size)};
+  #ifdef PW_GP_PRINT
+    // The engine cover, cooling slots and outboard skin share XY in
+    // side elevation. Only the outer panel carries the sidepod print.
+    // Take the derivatives before moving between the two atlas regions.
+    vec2 dx=dFdx(uv), dy=dFdy(uv);
+    if(abs(p.z)>.503 && p.x> -1.35 && p.x<.28 && p.y>.18 && p.y<.59)
+      uv+=vec2(sign(p.z)*${n(LIV.pod.dx)},${n(LIV.pod.dy)}) / ${n(LIV.size)};
+    vec4 flankInk=textureGrad(livMap,uv,dx,dy);
+  #else
+    vec4 flankInk=texture2D(livMap,uv);
+  #endif
+  vec4 a=flankInk * ws + texture2D(livMap, top / ${n(LIV.size)}) * wt;
   return a / (ws + wt);   // premultiplied
 }
 `;
