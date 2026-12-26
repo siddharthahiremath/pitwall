@@ -257,15 +257,20 @@ function bodyFittings(design) {
       lip([[x,y,side*0.526,0.036,-0.015],[x,y+0.004,side*0.578,0.039,-0.019],
         [x-0.003,y-0.01,side*0.627,0.037,-0.012]],carbon);
     }
-    // Slot-gap separators connect the four individual aerofoils, leaving
-    // the daylight between them clear. The tips sweep back outboard.
-    for(const [span,x,y] of [[0.40,2.49,0.097],[0.65,2.482,0.103],[0.836,2.474,0.108]]) {
+    // Seat the separators inside both skins of each slot. Each triple
+    // gives the overlap centre and the two blade heights at that span,
+    // before the team's camber and the load-dependent flex are applied.
+    for(const [span,slots] of [
+      [.400,[[2.504,.101,.121],[2.366,.162,.187],[2.260,.245,.273]]],
+      [.650,[[2.498,.105,.140],[2.359,.176,.212],[2.254,.262,.294]]],
+      [.836,[[2.491,.111,.144],[2.349,.173,.207],[2.244,.248,.278]]],
+    ]) {
       const z=side*span;
-      const sweep=span>0.8 ? -0.012 : 0;
-      const h=span>0.8 ? -0.019 : 0;
-      for(const [u,v] of [[x,y],[x-0.14,0.163],[x-0.246+sweep,0.247+h]]) {
-        plate([[u+0.022,v-0.012],[u+0.026,v+0.024],[u-0.021,v+0.038],[u-0.003,v-0.009]],z,0.009,carbon);
-        part(new THREE.BoxGeometry(0.006,0.008,0.014),alloy,u+0.012,v+0.01,z);
+      for(const [i,[x,low,high]] of slots.entries()) {
+        const slope=[.36,.59,.94][i];
+        plate([[x+.015,low-.015*slope],[x+.002,high],
+          [x-.013,high+.002],[x-.003,low+.003*slope]],z,.008,carbon);
+        part(new THREE.BoxGeometry(.005,.006,.012),alloy,x,(high+low)/2,z);
       }
     }
     // Screw jack at the inboard end of each flap.
@@ -284,8 +289,8 @@ function bodyFittings(design) {
       part(new THREE.CylinderGeometry(0.005,0.006,0.01,6).rotateX(Math.PI/2),alloy,x,y,0.995*side);
     // Small floor fences turn the incoming air around the front
     // contact patch. Close the inboard foot with a short rolled lip.
-    plate([[2.33,.091],[2.524,.054],[2.721,.062],[2.76,.078],[2.448,.122],
-      [2.353,.168],[2.307,.167]],.779*side,.006,carbon);
+    plate([[2.33,.091],[2.524,.054],[2.699,.062],[2.734,.084],
+      [2.659,.086],[2.556,.092],[2.443,.13],[2.353,.168],[2.307,.167]],.779*side,.006,carbon);
     // Each station starts on the trailing side of the roll. Follow
     // the swept leading edge (X=2.75 to 2.74) up to the end plate.
     lip([[2.632,.067,.778*side,.105,.012],[2.614,.066,.827*side,.121,.012],

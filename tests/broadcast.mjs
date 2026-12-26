@@ -1729,13 +1729,34 @@ function aeroRig(design) {
       const span=Math.abs(position.getZ(i));
       // Outside this section the endplate's sacrificial strip curls
       // ahead of the foil. Each design pulls that strip in differently.
-      if(span>.8 && span<.93 && position.getX(i)>2.59 && position.getY(i)<.13) {
+      if(span>.755 && span<.93 && position.getX(i)>2.59 && position.getY(i)<.13) {
         assert.ok(position.getX(i)<2.75,"rolled foot stays behind the leading edge");
         feet++;
       }
     }
     assert.ok(alloy && matte);
-    if(p===parts[0])assert.ok(feet>=32);
+    if(p===parts[0]) {
+      assert.ok(feet>=32);
+      // Probe just inside each side of the two outer slots. These are
+      // sections of the unloaded blades, before applying team camber.
+      const probes=[];
+      for(const side of [-1,1])for(const [s,x,low,high] of [
+        [.65,2.359,.184,.201],[.65,2.254,.270,.284],
+        [.836,2.349,.181,.198],[.836,2.244,.255,.269],
+      ]) {
+        probes.push(x+.005,low,s*side,x-.004,high,s*side);
+      }
+      const sample=new BufferGeometry();
+      sample.setAttribute("position",new Float32BufferAttribute(probes,3));
+      sample.setAttribute("normal",new Float32BufferAttribute(probes.map((_,i)=>+(i%3===1)),3));
+      const points=bodyGeometry(sample,design).attributes.position;
+      for(let j=0;j<points.count;j++) {
+        const from=new Vector3().fromBufferAttribute(points,j);
+        from.z+=.012;
+        const ray=new Raycaster(from,new Vector3(0,0,-1),0,.024);
+        assert.ok(ray.intersectObject(p).length,"spacer reaches both flaps at station "+j);
+      }
+    }
     assert.ok(g.attributes.position.array.every(Number.isFinite));
     assert.ok(g.attributes.normal.array.every(Number.isFinite));
     g.computeBoundingBox();
