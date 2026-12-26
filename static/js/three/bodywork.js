@@ -85,7 +85,11 @@ function displace(d,x,y,z,out) {
     // A gull-shaped mainplane. The centre arches under the crash box,
     // dips by the flap adjuster and rolls up along the endplate. The
     // four foils, their spacers and the fasteners follow one section.
-    const span=ramp(2.012,2.142,x)*ramp(0.49,0.355,y);
+    // The nose bridges the centre of the mainplane. Bring its crown
+    // up gradually. The foil's short ramp alone would lift the skin
+    // faster than its longitudinal slope and fold the paint under it.
+    const center=ramp(.157,.293,y)*ramp(.333,.136,s);
+    const span=((1-center)*ramp(2.012,2.142,x)+center*ramp(1.825,2.472,x))*ramp(.49,.355,y);
     const arch=ramp(0.687,0.14,s);
     const roll=ramp(0.752,0.986,s);
     // A broad middle chord sheds load quickly as it reaches the tyre
@@ -132,6 +136,70 @@ function displace(d,x,y,z,out) {
   const lip=aperture*(0.023+0.013*span+(0.012+0.026*span)*ramp(0.56,0.399,y));
   return out.set(y+shoulder+floorLift+airboxLift+lip,
     z*(1-airboxInset)+Math.sign(z)*(d.waist*engine-cut+flare));
+}
+
+// NOVA's cowl and nose meet at a return only a few millimetres deep.
+// The vertices on the outer skin inherited the cut faces' normals and
+// sky visibility. Fit a common tangent across the seam before bending
+// the shell to suit each chassis. Distances are in metres.
+const crowns=new WeakMap();
+export function noseCrown(geo) {
+  if(crowns.has(geo))return crowns.get(geo);
+  const {position:p,normal:n,skyAccess:ao}=geo.attributes;
+  let normal,sky,position;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i);
+    if(x<.997 || (x>1.117 && x<1.94) || x>2.28)continue;
+    const y=p.getY(i),z=p.getZ(i),s=Math.abs(z);
+    if(s>.261)continue;
+    const sq=z*z;
+    let w,nx,nz;
+    if(x<1.117) {
+      // The shoulder turns much more sharply outside 220 mm.
+      const edge=Math.max(0,s-.22);
+      const skin=.6234-.233*(x-1.05)-sq*(.07+sq*(5+245*sq))-1380*edge**3;
+      w=ramp(.997,1.043,x)*ramp(1.117,1.062,x)*ramp(.259,.245,s)
+        *ramp(.017+edge*.5,.005+edge*.31,Math.abs(y-skin));
+      nx=.233;
+      nz=z*(.14+sq*(20+1470*sq))+Math.sign(z)*4140*edge**2;
+    } else if(x<2.09) {
+      const skin=.384-.204*(x-2)-sq*(.28+52*sq);
+      w=ramp(1.94,1.986,x)*ramp(2.09,2.02,x)*ramp(.161,.12,s)*ramp(.012,.003,Math.abs(y-skin));
+      nx=.204;
+      nz=z*(.56+208*sq);
+    } else {
+      // Tuck the centre of the raised mainplane return under the tip.
+      // Only the inboard end intersects the crash structure.
+      const skin=.338-.294*(x-2.175)-sq*(.27+77*sq);
+      w=ramp(2.105,2.169,x)*ramp(2.27,2.218,x)*ramp(.162,.105,s)*ramp(-.012,-.001,y-skin);
+      nx=.294;
+      nz=z*(.54+308*sq);
+      if(w>0 && y>skin) {
+        position??=p.clone();
+        position.setY(i,y-.985*w*(y-skin));
+      }
+    }
+    if(!w)continue;
+    normal??=n.clone();
+    const k=w/Math.hypot(nx,1,nz);
+    const a=(1-w)*n.getX(i)+k*nx,b=(1-w)*n.getY(i)+k,c=(1-w)*n.getZ(i)+k*nz;
+    const inv=1/Math.max(1e-9,Math.hypot(a,b,c));
+    normal.setXYZ(i,a*inv,b*inv,c*inv);
+    if(ao) {
+      sky??=ao.clone();
+      sky.setX(i,Math.max(ao.getX(i),w*.85));
+    }
+  }
+  let result=geo;
+  if(normal) {
+    result=new BufferGeometry().setIndex(geo.index);
+    for(const [key,a] of Object.entries(geo.attributes))result.setAttribute(key,a);
+    result.setAttribute("normal",normal);
+    if(sky)result.setAttribute("skyAccess",sky);
+    if(position)result.setAttribute("position",position);
+  }
+  crowns.set(geo,result);
+  return result;
 }
 
 const profiles = new WeakMap();

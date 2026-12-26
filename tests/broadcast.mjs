@@ -14,7 +14,7 @@ import { trapPrints } from "./trap-prints.js";
 import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
-import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
+import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut, noseCrown } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
@@ -1332,6 +1332,42 @@ function aeroRig(design) {
 const glass=new BufferGeometry();
 glass.setAttribute("position",new Float32BufferAttribute([0.438,0.754,-0.55,0.438,0.754,0.55],3));
 glass.setAttribute("normal",new Float32BufferAttribute([-1,0,0,-1,0,0],3));
+// Opposed normals at the tub joint, the front return, and two points
+// which must stay on the original wing and lower skin.
+{
+  const tub=new BufferGeometry();
+  tub.setAttribute("position",new Float32BufferAttribute([
+    1.047,.611,.172, 1.050,.611,.172, 1.053,.569,-.229,
+    2.174,.359,0, 2.174,.349,.23, 1.05,.485,.1
+  ],3));
+  tub.setAttribute("normal",new Float32BufferAttribute([
+    -.53,.81,.25, .84,.52,.17, .74,.66,-.12,
+    -.71,.71,0, -.7,.7,0, 0,-1,0
+  ],3));
+  tub.setAttribute("skyAccess",new Uint8BufferAttribute([14,201,139,75,198,0],1,true));
+  const shell=noseCrown(tub), {position,normal,skyAccess}=shell.attributes;
+  assert.equal(noseCrown(tub),shell);
+  assert.ok(tub.attributes.normal.getX(0)<0 && normal.getX(0)>0);
+  assert.ok(new Vector3().fromBufferAttribute(normal,0).dot(new Vector3().fromBufferAttribute(normal,1))>.999);
+  assert.ok(normal.getZ(2)<-.6 && skyAccess.getX(0)>.8);
+  assert.equal(tub.attributes.skyAccess.array[0],14);
+  assert.ok(position.getY(3)>.337 && position.getY(3)<.34 && tub.attributes.position.getY(3)>.358);
+  for(const name of ["normal","position","skyAccess"]) {
+    const a=shell.attributes[name], b=tub.attributes[name];
+    assert.deepEqual(a.array.slice(4*a.itemSize),b.array.slice(4*b.itemSize));
+  }
+  const bridge=new BufferGeometry();
+  const spine=[[1.91,.407],[1.98,.39],[2,.384],[2.044,.375],[2.08,.365],
+    [2.15,.345],[2.174,.359],[2.20,.338],[2.23,.322],[2.26,.313]];
+  bridge.setAttribute("position",new Float32BufferAttribute(spine.flatMap(([x,y])=>[x,y,0]),3));
+  bridge.setAttribute("normal",new Float32BufferAttribute(spine.flatMap(()=>[.25,.968,0]),3));
+  for(const d of designs) {
+    const attr=bodyGeometry(shell,d).attributes.normal;
+    for(let i=0;i<4;i++)assert.ok(Math.abs(new Vector3().fromBufferAttribute(attr,i).length()-1)<1e-6);
+    const p=bodyGeometry(noseCrown(bridge),d).attributes.position;
+    for(let i=1;i<p.count;i++)assert.ok(p.getY(i)<p.getY(i-1),"no ridge over the inboard wing at "+p.getX(i));
+  }
+}
 const noses = new Set();
 // Stations sampled along the NOVA mould, from the centre insert to
 // either side of the driver's head. Measure the fitted part through

@@ -8,7 +8,7 @@ export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
-import { bodyDesign, fitBody } from "./bodywork.js";
+import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
 import { fitSurface, fitAero } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
@@ -804,7 +804,8 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   const mats = m.mats;
   const design=bodyDesign(car);
   m.shape=(geo,name,lod)=>{
-    const source=car.exhibition ? exhibitionWings(geo) : geo;
+    const panel=car.exhibition ? exhibitionWings(geo) : geo;
+    const source=name==="F1_Livery" ? noseCrown(panel) : panel;
     return lights ? fitSurface(source,name,design,lod) : fitBody(source,design);
   };
   m.pod=instrumentPod(car,design);

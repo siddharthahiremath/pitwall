@@ -495,8 +495,8 @@ export function drawExhibition(ctx,layout,team,number) {
     text("UniCredit",0,205,52,11);
     text("Santander",0,182,56,9);
     shell(0,289,19);
-    for(const [str,y,w,h] of [["IBM",321,41,17],["aws",341,38,15],["bitdefender",359,39,8],
-        ["VISTAJET",376,34,7],["UniCredit",394,33,7]])text(str,0,y,w,h);
+    for(const [str,y,w,h] of [["IBM",318,43,16],["aws",333,28,12],["bitdefender",362,36,8],
+        ["VISTAJET",377,31,7],["UniCredit",392,31,7]])text(str,0,y,w,h);
     rect(accent,-3.9,407,7.8,12);
     text("S",0,413,6,8,black);
     for(const sign of [-1,1]) {
