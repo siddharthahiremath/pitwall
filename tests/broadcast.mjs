@@ -15,7 +15,7 @@ import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
 import { exhibitionTeam, exhibitionWings } from "./grid-paint.js";
-import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
+import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
@@ -898,6 +898,13 @@ assert.ok(bend.station.y>4.2);
     const cover=dryClouds(t,143123);
     assert.ok(cover>=0 && cover<=0.76);
     assert.equal(dryClouds(t+CYCLE_SECONDS,143123),cover,"same sky on the shared solar clock");
+    const sun=sunAt(t), here=venueSun(t,143123),there=venueSun(t,3184621);
+    assert.deepEqual(here,venueSun(t+CYCLE_SECONDS,143123));
+    assert.deepEqual(sun,venueSun(t,0));
+    assert.equal(here.y,sun.y);
+    assert.equal(here.lamps,there.lamps);
+    assert.ok(Math.abs(Math.hypot(here.x,here.y,here.z)-1)<1e-10);
+    assert.ok(Math.hypot(here.x-there.x,here.z-there.z)>.01);
   }
 }
 
@@ -1122,6 +1129,9 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   const g=result.value;
   assert.ok(g.attributes.position.getY(3)>g.attributes.position.getY(1)+0.008);
   assert.equal(wing.attributes.position.getY(1),wing.attributes.position.getY(3));
+  assert.ok(g.attributes.wingPrint.getX(1)*180>411,"front element samples its own print strip");
+  assert.ok(g.attributes.wingPrint.getX(3)*180<411,"the next element overlaps it only in plan");
+  assert.equal(wing.attributes.wingPrint,undefined,"stock geometry is unchanged");
   assert.equal(g.morphTargetsRelative,true);
   assert.equal(g.morphAttributes.position[0].getY(3),g.morphAttributes.position[0].getY(1));
   assert.equal(wing.morphAttributes.position,undefined);

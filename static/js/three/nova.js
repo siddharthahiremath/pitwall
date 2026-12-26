@@ -232,8 +232,17 @@ function wingLivery(base, liv, pivot) {
   const m = base.clone();
   m.onBeforeCompile = (sh) => {
     sh.uniforms.livMap = liv;
-    sh.vertexShader = "varying vec3 vLivP;\nvarying vec3 vLivN;\n" + sh.vertexShader.replace("#include <begin_vertex>",
-      `#include <begin_vertex>\n  vLivP = ${FIT_GLSL(`(position + vec3(${f4(pivot.x)}, ${f4(pivot.y)}, ${f4(pivot.z)}))`)};\n  vLivN = normal;`);
+    sh.vertexShader = `varying vec3 vLivP;
+      varying vec3 vLivN;
+      #ifdef PW_FOIL_PRINT
+        attribute float wingPrint;
+      #endif
+    ` + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      vLivP = ${FIT_GLSL(`(position + vec3(${f4(pivot.x)}, ${f4(pivot.y)}, ${f4(pivot.z)}))`)};
+      vLivN = normal;
+      #ifdef PW_FOIL_PRINT
+        if(wingPrint>0.)vLivP.x=wingPrint;
+      #endif`);
     sh.fragmentShader = liveryGLSL + sh.fragmentShader.replace("#include <map_fragment>",
       "#include <map_fragment>\n  { vec4 lv = livSample(vLivP, vLivN); diffuseColor.rgb = diffuseColor.rgb * (1.0 - lv.a) + lv.rgb; }");
   };
@@ -270,7 +279,7 @@ function matFor(name, src, M, part = "body") {
     const key = orig + "|" + part;
     if (!M.wings.has(key)) {
       const mat = wingLivery(base, M.liv, pivotOf(part) || ZERO);
-      M.detailWing?.(mat);
+      M.detailWing?.(mat,part,orig);
       M.wings.set(key, mat);
     }
     return M.wings.get(key);

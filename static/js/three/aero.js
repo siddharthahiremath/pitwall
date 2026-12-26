@@ -14,6 +14,29 @@ const bodies=new WeakMap(), uprights=new Map();
 // identifies each foil even where their *projections* overlap. Lifting the
 // complete islands opens real slots without thickening the carbon skins.
 const separated=new WeakMap();
+// The plan view of one foil overlaps the next. Unroll the chord of
+// each separate section into a strip of the exhibition sheet, following
+// its actual sweep near the endplate. Distances are in NOVA metres.
+function wingChord(upper,lead,x,span) {
+  if(lead<2.1 || lead>2.8 || span<.27 || span>.97)return 0;
+  const s=THREE.MathUtils.clamp((span-.28)/.68,0,1);
+  const r=s*s, tip=r*r*r;
+  let rear,front,start,width;
+  if(upper) {
+    rear=2.168-.018*r-.018*tip;front=2.273-.021*r-.008*tip;
+    start=341;width=22;
+  } else if(lead<2.42) {
+    rear=2.248-.023*r-.006*tip;front=2.379-.026*r;
+    start=365;width=22;
+  } else if(lead<2.63) {
+    rear=2.354-.026*r;front=2.517-.020*r;
+    start=389;width=21;
+  } else {
+    rear=2.492-.021*r;front=2.782-.042*s;
+    start=412;width=39;
+  }
+  return (start+width*THREE.MathUtils.clamp((x-rear)/(front-rear),0,1))/180;
+}
 function openSlots(source,upper) {
   if(separated.has(source))return separated.get(source);
   const p=source.attributes.position,index=source.index;
@@ -33,13 +56,14 @@ function openSlots(source,upper) {
     const id=find(i);
     edge[id]=Math.max(edge[id],p.getX(i));
   }
-  const raised=p.clone();
+  const raised=p.clone(), stations=new Float32Array(p.count);
   for(let i=0;i<p.count;i++) {
     const lead=edge[find(i)];
+    const width=Math.abs(p.getZ(i));
+    stations[i]=wingChord(upper,lead,p.getX(i),width);
     if(lead<2.1 || lead>2.63)continue;
     // The outboard flap has less incidence. Allow for the change of
     // section so its slot stays open near the endplate too.
-    const width=Math.abs(p.getZ(i));
     const wash=THREE.MathUtils.smoothstep(width,0.48,0.73)
       *(1-THREE.MathUtils.smoothstep(width,0.816,0.97));
     const gap=upper ? 0.042+0.007*wash : lead<2.42 ? 0.033+0.009*wash : 0.018+0.006*wash;
@@ -49,6 +73,7 @@ function openSlots(source,upper) {
     raised.setY(i,p.getY(i)+gap*span);
   }
   const result=new THREE.BufferGeometry().setIndex(index);
+  result.setAttribute("wingPrint",new THREE.BufferAttribute(stations,1));
   for(const [key,a] of Object.entries(source.attributes))result.setAttribute(key,key==="position"?raised:a);
   separated.set(source,result);
   return result;
@@ -219,9 +244,9 @@ function bodyFittings(design) {
       side*0.981,0.009,carbon);
     plate([[2.123,0.039],[2.806,0.034],[2.786,0.042],[2.29,0.052],[2.124,0.073]],
       side*0.983,0.032,edge);
-    plate([[2.122,0.203],[2.175,0.223],[2.385,0.164],[2.498,0.122],[2.271,0.17],[2.124,0.178]],
+    plate([[2.122,0.145],[2.175,0.153],[2.385,0.094],[2.498,0.063],[2.271,0.101],[2.124,0.115]],
       side*0.987,0.015,carbon);
-    for (const [x,y] of [[2.16,0.2],[2.273,0.185],[2.38,0.149],[2.23,0.046],[2.674,0.041]])
+    for (const [x,y] of [[2.16,0.126],[2.273,0.113],[2.38,0.082],[2.23,0.046],[2.674,0.041]])
       part(new THREE.CylinderGeometry(0.005,0.006,0.01,6).rotateX(Math.PI/2),alloy,x,y,0.995*side);
     // Small floor fences turn the incoming air around the front
     // contact patch. Close the inboard foot with a short rolled lip.

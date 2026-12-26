@@ -373,7 +373,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       float pigmentRange=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)
                  -min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
       diffuseColor.rgb*=1.0-0.23*satinWeight*smoothstep(0.07,0.58,pigmentRange);
-      roughnessFactor = clamp(roughnessFactor+0.078+0.13*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
+      roughnessFactor = clamp(roughnessFactor+0.078+0.15*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
     `)
@@ -386,9 +386,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.071+0.144*satinWeight+0.059*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
+      material.clearcoatRoughness = clamp(0.084+0.28*satinWeight+0.102*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.87-0.258*satinWeight-0.31*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      material.clearcoat = (0.87-0.41*satinWeight-0.35*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       // Clear resin and the paint binder share a refractive interface.
       // A second full-strength air/paint reflection below the clear coat
       // makes the middle of the panel look milky even away from the sun.
@@ -396,9 +396,15 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       // along the curved top face of the driver's halo.
       material.clearcoatRoughness=mix(material.clearcoatRoughness,0.41,haloFinish*(1.0-paintWet));
       material.clearcoat*=1.0-0.51*haloFinish;
+      material.clearcoat*=1.0-.66*satinWeight;
       float bonded=material.clearcoat*(1.0-carbon)*(1.0-fitting);
       material.specularColor*=1.0-0.86*bonded;
       material.specularF90*=1.0-0.70*bonded;
+      // On a dry matte surface the microfacets in the path to the eye
+      // mask some of the reflection at grazing angles.
+      float scatter=(1.0-paintWet)*max(satinWeight,0.64*carbon);
+      material.specularF90*=1.0-.72*scatter;
+      material.specularColor*=1.0-.54*scatter;
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -415,6 +421,12 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
           photoWeight*smoothstep(0.02,0.23,mirrorDir.y));
       }
       ${probe ? coatReflection : ""}
+      // The binder in dry screen-printed vinyl has a broad diffuse
+      // sheen. Reduce the mirror component on matte film, preserving
+      // glints on fasteners and wet panels.
+      float matte=scatter*(1.-fitting);
+      reflectedLight.directSpecular*=1.-.86*matte;
+      clearcoatSpecularDirect*=1.-.74*matte;
       // The lacquer reflects some of the light before it hits pigment.
       // Diffuse fill from the lower hemisphere falls away close to the
       // floor. Leave the clearcoat free to reflect the brighter sky.
@@ -808,8 +820,12 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     weatherPaint(shader,noise,lights || unlitPanels,m.stint,m.print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim?.hoop);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
-  mats.detailWing = mat=>{
+  mats.detailWing = (mat,part,source)=>{
     if(car.exhibition)mat.defines.PW_GP_PRINT=1;
+    if(car.exhibition && lights && part==="body") {
+      if(source==="F1_Carbon" || source==="F1_Accent")mat.defines.PW_FOIL_PRINT=1;
+      if(source==="F1_Paint")mat.defines.PW_ENDPLATE=1;
+    }
     return detailPanel(mat,m.stint,wet,true,m.trim ? m.print : null,!!car.exhibition);
   };
 

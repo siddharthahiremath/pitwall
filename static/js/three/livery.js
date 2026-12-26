@@ -20,16 +20,35 @@ uniform sampler2D livMap;
 vec4 livSample(vec3 p, vec3 nn) {
   vec3 q = normalize(nn);
   float ws = pow(abs(q.z), 3.0) + 1e-6, wt = pow(abs(q.y), 3.0) + 1e-6;
+  float sideFace=q.z;
   #ifdef PW_GP_PRINT
+    // Follow the same panel around the outside shoulder. Vents and
+    // stiffening ribs can face inwards without reversing the artwork.
+    if(p.x> -2.25 && p.x<1.6)sideFace=p.z;
+    float flank=smoothstep(.42,.57,abs(p.z))*(1.-smoothstep(.5,.61,p.y))
+                 *smoothstep(-1.41,-.85,p.x)*(1.-smoothstep(.06,.28,p.x));
+    float cover=smoothstep(.06,.14,abs(p.z))*smoothstep(.54,.63,p.y)
+                 *smoothstep(-1.91,-1.40,p.x)*(1.-smoothstep(-.54,-.24,p.x));
+    float lateral=max(flank,cover)*smoothstep(.24,.66,abs(q.z));
+    ws=mix(ws,1.,lateral);
+    wt*=1.-lateral;
     // A three-view sheet projects the same side panel onto the nose
     // and the wing endplates. Only the latter carry sponsor lettering.
     // Use the plan view on every inboard front-wing and nose surface.
-    if(p.x>1.92 && abs(p.z)<.965) {
-      ws=0.0;
-      wt=1.0;
+    if(p.x>1.83) {
+      // The swept endplate can move inboard of the trailing flap as
+      // the team's tip is fitted. Use the actual panel for close cars.
+      #ifdef PW_ENDPLATE
+        ws=1.;
+      #elif defined(PW_FOIL_PRINT)
+        ws=0.;
+      #else
+        ws=step(1.052,abs(p.z));
+      #endif
+      wt=1.-ws;
     }
   #endif
-  vec2 side = q.z >= 0.0
+  vec2 side = sideFace >= 0.0
     ? vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.right)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)})
     : vec2(${n(LIV.ox)} + (${n(LIV.x1)} - p.x) * ${n(LIV.sc)}, ${n(LIV.left)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)});
   vec2 top = vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.top)} + (p.z - ${n(LIV.z0)}) * ${n(LIV.sc)});

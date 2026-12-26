@@ -458,7 +458,7 @@ function buildCircuit() {
   const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE,racingLine) : new THREE.TextureLoader().load("/assets/rubber.png");
   rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
   // Mixes range from recently laid bitumen to pale, weathered aggregate.
-  const tint=broadcast ? 0.63+0.99*((T.scenery_seed>>>4)&255)/255 : 1;
+  const tint=broadcast ? 0.59+0.87*((T.scenery_seed>>>4)&255)/255 : 1;
   const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { tint, trackLen: L, reflection: v3.reflection, field }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
@@ -505,7 +505,7 @@ function buildCircuit() {
   const gravelBeds=new Map();
   {
     const tarm = !PHOTO && layer(std({ map: aspTex, color: 0xc8c8c8, roughness: 0.95 }), 1);
-    const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
+    const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet,T.scenery_seed) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
     v3.gravel = nightCircuit?.gravelBed();

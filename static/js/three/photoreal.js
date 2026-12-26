@@ -384,14 +384,14 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
 // ---------------------------------------------------------- ground materials (world-space sampled: no visible tiling)
 const f1 = (v) => v.toFixed(3);
 function hashStr(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
-function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubber = null, rough = "", uniforms = null, defs = "", bumpScale = "1.0", post = "", tile2 = 3.7 }) {
+function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, bed=false, rubber = null, rough = "", uniforms = null, defs = "", bumpScale = "1.0", post = "", tile2 = 3.7 }) {
   // The generated normal is a shader uniform, so the circuit's material
   // texture sweep cannot see it. Each ground surface owns its own normal.
   mat.addEventListener("dispose",()=>normal.dispose());
   // three reuses one compiled program for every material whose onBeforeCompile *text* is the same, and the text of this
   // arrow function never changes (only the values it interpolates do). Without a key of its own, grass, asphalt and gravel
   // all ran whichever of them was compiled first. Materials with identical code still share, because the key is the code.
-  const key = "ground:" + hashStr([tile, tile2, bumpNear, bumpFar, bumpScale, !!rubber, albedo, rough, post, defs].join("\u0001"));
+  const key = "ground:" + hashStr([tile, tile2, bumpNear, bumpFar, bumpScale, bed, !!rubber, albedo, rough, post, defs].join("\u0001"));
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.nrmTex = { value: normal };
@@ -414,6 +414,13 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
         vec3 ga = texture2D(map, fineUv).rgb, gb = texture2D(map, coarseUv).rgb;
         float blendStone = 0.3 + 0.4 * vn(wp * 0.06);
         vec3 g = mix(ga, gb, blendStone);
+        ${bed ? `
+        // At a shallow angle a pixel covers a long, narrow patch of soil.
+        // The texture sampler integrates along it. Fade the procedural
+        // clumps as they get smaller than the projected sampling area.
+        vec2 dxSoil=dFdx(wp),dySoil=dFdy(wp);
+        float footprintArea=abs(dxSoil.x*dySoil.y-dxSoil.y*dySoil.x);
+        float soilFoot=sqrt(max(footprintArea,.077*max(dot(dxSoil,dxSoil),dot(dySoil,dySoil))));` : ""}
         vec3 measured=texture2D(nrmTex,fineUv).rgb;
         float microRoughness=(measured.b-0.50196)*0.24;
         vec4 rb = ${rubber ? "texture2D(rubber, vUvR)" : "vec4(0.0)"};
@@ -426,12 +433,12 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
           // The scan uses OpenGL tangent space. Rotate the second gradient
           // back into world XZ before blending the two sets of slopes.
           vec2 nm = (measured.rg*2.0-1.0);
-          ${rubber?.isDataTexture ? `
+          ${bed || rubber?.isDataTexture ? `
           vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0);
           nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
           // Long lenses resolve individual stones even a hundred metres
           // away. Filter the road normal with its actual pixel footprint.
-          float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, ${rubber?.isDataTexture ? "smoothstep(0.014,0.116,foot)" : "smoothstep(5.0,40.0,dcam)"}) * ${bumpScale};
+          float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, ${rubber?.isDataTexture ? "smoothstep(0.014,0.116,foot)" : bed ? "smoothstep(0.023,0.19,soilFoot)" : "smoothstep(5.0,40.0,dcam)"}) * ${bumpScale};
           vec3 grainSlope = mat3(viewMatrix)*vec3(nm.x * kb, 0.0, nm.y * kb);
           normal = normalize(normal+grainSlope); }`);
   };
@@ -479,32 +486,33 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     float roots=vn(wp*0.23);
     float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
     float dry=smoothstep(0.27,0.81,sod+0.038*tk.z+0.32*(drySeason-0.5));
-    g*=mix(vec3(0.63,1.01,0.49),vec3(1.72,0.92,0.51),dry);
-    g*=0.86+0.17*roots+0.12*tk.x;
+    g*=mix(vec3(0.58,0.85,0.49),vec3(1.78,0.87,0.48),dry);
+    g*=0.69+0.24*roots+0.068*tk.x;
     // Apply bleaching to the sampled albedo and the blade colour, so
     // straw and sandy track margins agree on either side of a LOD cut.
     vec3 straw=mix(vec3(1.05,1.00,0.58),vec3(1.48,0.96,0.48),dry);
-    float dust=(0.03+0.39*smoothstep(0.44,0.87,drySeason)+0.18*dry)*(0.73+0.27*tk.z);
+    float dust=(0.04+0.30*smoothstep(0.44,0.87,drySeason)+0.18*dry)*(0.73+0.27*tk.z);
     g=mix(g,straw*dot(g,vec3(0.21,0.72,0.07)),dust);
     return mix(g,vec3(1.22,0.63,0.81)*g,tk.y);
   #else
     return grassWorn(g, tk.y, wp);
   #endif
 }
-float tussocks(vec2 wp, float dcam) {
+float tussocks(vec2 wp, float dcam, float foot) {
   #ifdef GRASS_CLUMPS
-    float nd=1.0-smoothstep(11.0,86.0,dcam);
-    return 1.0+nd*((vn(wp*8.0+3.0)-0.5)*0.231+(vn(wp*2.6+7.0)-0.5)*0.25);
+    float tips=1.0-smoothstep(.034,.136,foot);
+    float clods=1.0-smoothstep(.108,.412,foot);
+    return 1.0+tips*(vn(wp*8.0+3.0)-.5)*.41+clods*(vn(wp*2.6+7.0)-.5)*.32;
   #else
     float nd=1.0-smoothstep(25.0,140.0,dcam);
     return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
   #endif
 }
-vec3 grassMacro(vec3 g, vec2 wp, float dcam) {
+vec3 grassMacro(vec3 g, vec2 wp, float dcam, float foot) {
   float m1 = fbm(wp * 0.006), m2 = fbm(wp * 0.04 + 5.0), m3 = fbm(wp * 0.45 + 9.0);
   g *= mix(0.78, 1.2, m1) * mix(0.88, 1.12, m2) * mix(0.93, 1.07, m3);
   // tufts and clumps at 4 / 12 / 35 cm: what the eye reads as "grass" between 5 and 60 m, where the blade texture itself has mipped away
-  g *= tussocks(wp,dcam);
+  g *= tussocks(wp,dcam,foot);
   g *= mix(vec3(1.0),vec3(1.64,1.12,0.64),smoothstep(0.28,0.71,fbm(wp*0.007+3.0)+0.32*(m2-0.5)));
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
@@ -513,7 +521,7 @@ vec3 grassMacro(vec3 g, vec2 wp, float dcam) {
 float fbm2(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 2; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s * 1.25; }
 vec3 grassMacroLite(vec3 g, vec2 wp, float dcam) {
   g *= mix(0.78, 1.2, fbm2(wp * 0.006)) * mix(0.88, 1.12, fbm2(wp * 0.04 + 5.0));
-  g *= tussocks(wp,dcam);
+  g *= tussocks(wp,dcam,0.0);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm2(wp * 0.0027 + 3.0)));
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x;
@@ -573,10 +581,10 @@ export function grassMaterial(night = false, seed = 0) {
   const tfU = trackUniforms();
   tfU.drySeason={value:((seed>>>20)&255)/255};
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
-    normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
+    normal, bed:night, tile: GRASS_TILE, tile2: night ? 2.36 : 3.7, bumpNear: night ? 1.24 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
     albedo: `
-      g = grassMacro(g, wp, dcam);
+      g = grassMacro(g, wp, dcam, ${night ? 'soilFoot' : '0.0'});
       // Self-shadowing belongs to the turf, never a dark disc moving
       // with the subject. Track the same clumps as the blade shader.
       vec2 viewDir = (wp-cameraPosition.xz) / max(0.01,dcam);
@@ -584,7 +592,7 @@ export function grassMaterial(night = false, seed = 0) {
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
       #ifdef GRASS_CLUMPS
-        g *= 0.96 + (tufts-0.5)*0.21 + detail*(wisps-0.5)*0.213;
+        g *= 0.91 + (tufts-0.5)*0.31 + detail*(wisps-0.5)*0.42;
       #else
         g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
       #endif`,
@@ -851,12 +859,12 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
 }
-export function gravelMaterial(outer = 0, wet) {
+export function gravelMaterial(outer = 0, wet, seed=0) {
   const { map, normal } = surfaceMaps("trap");
   return groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
-    normal, tile: GRAVEL_TILE*1.26, tile2: 1.63, bumpNear: 1.34, bumpFar: 0.0,
+    normal, bed:!!outer, tile: GRAVEL_TILE*1.26, tile2: 1.63, bumpNear: 1.34, bumpFar: 0.0,
     ...(outer ? {
-      defs: "uniform float gravelWet;", uniforms: { gravelWet: wet },
+      defs: "uniform float gravelWet, quartz;", uniforms: { gravelWet: wet, quartz:{value:((Math.imul(seed,0x85ebca6b)>>>20)&255)/255} },
       // The UVs are in six metre units along and across the run-off.
       // Drag marks follow the bend. Fade fine ridges before they alias.
       albedo: `
@@ -868,14 +876,17 @@ export function gravelMaterial(outer = 0, wet) {
         float tracks = 1.0-smoothstep(0.023,0.065,rut);
         float patches = vn(wp*0.21)+0.19*vn(wp*1.23)+0.21*vn(wp*6.0);
         float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
-        g *= mix(vec3(0.84,0.74,0.613),vec3(0.39,0.34,0.32),soaked);
+        // Quartz, sandstone and basalt have different reflected
+        // colours. Keep the rock blend consistent across the circuit.
+        vec3 dryStone=mix(vec3(.89,.62,.37),vec3(.57,.58,.56),quartz*quartz);
+        g*=dryStone*mix(1.,.47,soaked);
         float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
         float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
         float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
         float stones=vn(wp*19.0+vec2(rake,0.0))-0.5;
-        g *= (0.91+0.071*ridge-0.15*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
-        g *= 1.0+stones*0.47*(1.0-smoothstep(0.026,0.16,length(fwidth(wp))));
-        g *= 0.78+0.29*patches;
+        g *= (0.92+0.109*ridge-0.12*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
+        g *= 1.0+stones*0.73*(1.0-smoothstep(0.021,0.112,soilFoot));
+        g *= 0.71+0.37*patches;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
       bumpFar: 0.55,

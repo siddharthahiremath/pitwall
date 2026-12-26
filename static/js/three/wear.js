@@ -344,6 +344,18 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
           ${carbonFlap ? "diffuseColor.rgb=vec3(0.005,0.007,0.010);" : ""}
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
         }` : ""}
+        #ifdef PW_FOIL_PRINT
+        // The slots are in shade under the flap above. Leave a narrow
+        // seal and a strip of exposed carbon on each trailing edge.
+        if(surfaceP.x>1.84 && abs(surfaceP.z)<1.086) {
+          float chord=surfaceP.x*180.;
+          float edge=min(min(abs(chord-341.),abs(chord-365.)),min(abs(chord-389.),abs(chord-412.)));
+          float aa=clamp(fwidth(chord)*.58,.2,5.);
+          float tape=1.-smoothstep(.77-aa,.77+aa,edge);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.009,.01,.014),tape*.93);
+          diffuseColor.rgb*=.68+.32*smoothstep(0.,5.6,edge);
+        }
+        #endif
         vec2 along = vec2(surfaceP.x+0.23*surfaceP.z,surfaceP.y+0.78*surfaceP.z)+stint.w;
         vec3 marks = texture2D(transfer,along*1.13).rgb;
         float proximity = 1.0-smoothstep(0.12,0.79,surfaceP.y);
@@ -352,13 +364,22 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
         diffuseColor.rgb += (0.19*marks.g+0.09*marks.b)*pickup;
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor += marks.r*0.2-panelWet*0.14;
+        roughnessFactor += marks.r*0.2-panelWet*0.14+.062*(1.-panelWet);
       `)
       .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+        // Dry carbon and the matte vinyl on the wing are less specular
+        // than the nose, especially between the louvres.
+        float dryPanel=1.0-panelWet;
+        material.specularF90*=1.0-0.81*dryPanel;
+        material.specularColor*=1.0-0.57*dryPanel;
         #ifdef USE_CLEARCOAT
+          material.clearcoat*=1.-.74*dryPanel;
           material.clearcoat += 0.24*panelWet;
           material.clearcoatRoughness -= 0.17*panelWet;
         #endif
+      `)
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+        reflectedLight.directSpecular*=1.-.38*dryPanel;
       `);
   });
 }
@@ -718,9 +739,10 @@ export function tyreMaterial(m, wet) {
       reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.14*loaded);
       // Fade both sides of the tyre into the dark contact line. The
       // moving tyre remains the source of light and relief variation.
-      float crown=.71+.29*smoothstep(.14,.44,treadProfile.z);
+      float crown=.59+.41*smoothstep(.10,.45,treadProfile.z);
       reflectedLight.directDiffuse*=mix(1.,crown,loaded);
-      reflectedLight.indirectSpecular*=mix(0.43,1.0,tread);
+      reflectedLight.indirectSpecular*=mix(0.37,1.0,tread);
+      reflectedLight.directSpecular*=mix(1.,.74,loaded);
     `)
     .replace("#include <opaque_fragment>", `#include <opaque_fragment>
       // The axle velocity correctly moves the silhouette, but cannot

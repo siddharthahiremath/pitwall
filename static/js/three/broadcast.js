@@ -65,6 +65,19 @@ export function dryClouds(seconds,seed) {
   return clamp(climate*0.83+drift-0.13,0,0.76);
 }
 
+// Procedural layouts share an X-aligned pit straight. Give each venue
+// a stable compass bearing. The solar height and time of day remain
+// shared, and the sky reflection, cloud plane and shadows turn together.
+export function venueSun(seconds,seed) {
+  const state=sunAt(seconds);
+  const bearing=2*Math.PI*(Math.imul(seed,0x9e3779b1)>>>0)/4294967296;
+  const c=Math.cos(bearing),s=Math.sin(bearing);
+  const {x,z}=state;
+  state.x=x*c-z*s;
+  state.z=x*s+z*c;
+  return state;
+}
+
 export function lighting(renderer, scene) {
   // Pre-filter a synthetic stadium panorama once. Narrow banks of lamps catch
   // the clearcoat even when their geometry is outside the planar reflection.
@@ -123,7 +136,7 @@ export function lighting(renderer, scene) {
   const blue=new THREE.Color(0.78,0.86,1);
   const fogDay=new THREE.Color(), fogRose=new THREE.Color(0.68,0.27,0.18);
   function update(seconds,rainCloud,wet,world,baseFog,seed=0) {
-    const state=sunAt(seconds);
+    const state=venueSun(seconds,seed);
     const {x,y,z,day,dusk,direct}=state;
     const highCloud=smooth(y,0.05,0.54)*dryClouds(seconds,seed);
     const cover=state.cover=rainCloud+(1-rainCloud)*highCloud;
@@ -144,17 +157,17 @@ export function lighting(renderer, scene) {
     // Direct normal irradiance relative to the diffuse dome. Near noon
     // a sunlit 18% card should read about 2 stops above open shade.
     const clear=direct*(1-cover)*smooth(y,0.08,0.54);
-    key.intensity=(1-day)*1.24+direct*4.85*(1-0.97*cover)+3.48*clear;
+    key.intensity=(1-day)*1.24+direct*4.85*(1-0.97*cover)+4.83*clear*(1-0.42*cover);
     hemi.color.setRGB(0.62+0.164*day,0.762+0.089*day,1.0-0.044*day).lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214+0.026*day,0.23-0.022*day).multiplyScalar(1-0.46*day);
-    hemi.intensity=0.44+day*(0.59+0.47*cover)-0.34*clear+1.34*highCloud*(1-rainCloud);
+    hemi.intensity=0.44+day*(0.57+0.5*cover)-0.37*clear+1.56*highCloud*(1-rainCloud);
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
     world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
     const haze=Math.hypot(baseFog*(0.54+1.40*rainCloud),0.0037*rainCloud);
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
     renderer.toneMappingExposure=0.94+day*(0.211-0.12*rainCloud)-0.185*clear;
     reflections.update(state,cover);
-    world.environmentIntensity=1-day*0.03;
+    world.environmentIntensity=1-day*0.03-0.135*clear;
     return state;
   }
   return { sky, hemi, key, update };

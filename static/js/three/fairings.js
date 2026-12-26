@@ -197,10 +197,13 @@ export function fairingMaterial(team) {
   }
   ctx.fillStyle=team?.body ?? "#24252a";
   ctx.fillRect(168,221,336,34);
-  ctx.save();
-  ctx.translate(336,237);ctx.transform(3.15,0,0,0.68,0,0);ctx.translate(-336,-237);
-  if(team)text(team.name==="Ferrari" ? "VGW PLAY" : team.halo,336,237,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
-  ctx.restore();
+  if(team) {
+    ctx.save();
+    ctx.translate(336,237);
+    ctx.scale(3.15,0.68);
+    text(team.name==="Ferrari" ? "VGW PLAY" : team.halo,0,0,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
+    ctx.restore();
+  }
   const map=new THREE.CanvasTexture(sheet);
   map.colorSpace=THREE.SRGBColorSpace;
   map.flipY=false;
