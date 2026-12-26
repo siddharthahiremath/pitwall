@@ -38,11 +38,11 @@ const response=`
     // Retain a nonzero slope for the dark cockpit and carbon weave.
     float y=dot(light,vec3(0.2126,0.7152,0.0722));
     vec3 c=light*(0.115+1.196*y/(y+0.052));
-    // Match the slope of the straight section at the knee and compress
-    // highlights towards white. Never sharpen across a silhouette.
+    // Put the knee above diffuse paint. At 0.85 the slope is still one.
+    // This leaves narrow sun glints room to separate from white decals.
     float peak=max(c.r,max(c.g,c.b));
-    if(peak>0.59) {
-      float white=1.0-0.1681/(peak-0.18);
+    if(peak>0.85) {
+      float white=1.0-0.0225/(peak-0.7); // 1 - (1-k)^2 / (peak+1-2k)
       // At the start of the knee, a bright single channel can still be
       // diffuse pigment. Let the common energy in all three channels
       // drive the approach to paper white under specular illumination.
