@@ -1,4 +1,5 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
+import { trapGLSL, trapPrints } from "./trap-prints.js";
 import { reliefGLSL } from "./relief.js";
 import { wetRoadSurface } from "./wet-road.js";
 import { surfaceMaps, weathering, materialNoise as GLSL_NOISE } from "./surfaces.js";
@@ -439,7 +440,9 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, bed=f
           // Long lenses resolve individual stones even a hundred metres
           // away. Filter the road normal with its actual pixel footprint.
           float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, ${rubber?.isDataTexture ? "smoothstep(0.014,0.116,foot)" : bed ? "smoothstep(0.023,0.19,soilFoot)" : "smoothstep(5.0,40.0,dcam)"}) * ${bumpScale};
-          vec3 grainSlope = mat3(viewMatrix)*vec3(nm.x * kb, 0.0, nm.y * kb);
+          vec2 slopeXZ=nm*kb;
+          ${uniforms?.furrows ? "slopeXZ+=rutSlope;" : ""}
+          vec3 grainSlope = mat3(viewMatrix)*vec3(slopeXZ.x, 0.0, slopeXZ.y);
           normal = normalize(normal+grainSlope); }`);
   };
   return mat;
@@ -861,10 +864,12 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
 }
 export function gravelMaterial(outer = 0, wet, seed=0) {
   const { map, normal } = surfaceMaps("trap");
-  return groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
+  const prints=outer ? trapPrints() : null;
+  const material=groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
     normal, bed:!!outer, tile: GRAVEL_TILE*1.26, tile2: 1.63, bumpNear: 1.34, bumpFar: 0.0,
     ...(outer ? {
-      defs: "uniform float gravelWet, quartz;", uniforms: { gravelWet: wet, quartz:{value:((Math.imul(seed,0x85ebca6b)>>>20)&255)/255} },
+      defs: "uniform float gravelWet, quartz;"+trapGLSL,
+      uniforms: { furrows:{value:prints.map}, gravelWet: wet, quartz:{value:((Math.imul(seed,0x85ebca6b)>>>20)&255)/255} },
       // The UVs are in six metre units along and across the run-off.
       // Drag marks follow the bend. Fade fine ridges before they alias.
       albedo: `
@@ -888,6 +893,10 @@ export function gravelMaterial(outer = 0, wet, seed=0) {
         float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
         float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
         float stones=vn(wp*19.0+vec2(rake,0.0))-0.5;
+        vec2 rutSlope;
+        float furrow=compaction(wp,soilFoot,rutSlope);
+        float mound=smoothstep(.0,.13,furrow)*(1.-smoothstep(.17,.5,furrow));
+        g*=1.-(.47-.21*stones)*furrow+(.205+.23*stones)*mound;
         g *= (0.935+0.077*ridge-0.106*tracks-0.32*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
         g *= 1.0+stones*1.03*(1.0-smoothstep(0.034,0.128,soilFoot));
         g *= 0.645+0.465*patches;
@@ -898,6 +907,11 @@ export function gravelMaterial(outer = 0, wet, seed=0) {
       albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
     }),
   });
+  if(prints) {
+    material.userData.prints=prints;
+    material.addEventListener("dispose",()=>prints.map.dispose());
+  }
+  return material;
 }
 
 // ---------------------------------------------------------- blade grass

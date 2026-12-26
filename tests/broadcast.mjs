@@ -10,6 +10,7 @@ import { rigidParts } from "./rig-batches.js";
 import { catchFence, tyreFacing, tyreStack } from "./catch-fence.js";
 import { barrierPlan } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
+import { trapPrints } from "./trap-prints.js";
 import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
@@ -146,6 +147,33 @@ for (let t=0;t<1200;t++) {
 }
 
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
+{
+  const {map,stroke,reset}=trapPrints();
+  const texels=map.image.data;
+  const cell=(i,j)=>texels[(j+256)*1024+i+256];
+  const at=(id,x,y)=>texels[((id>>3)*128+y)*1024+(id%8)*128+x];
+  assert.equal(texels.byteLength,1024**2);
+  stroke(1,1,1,1,.3);
+  stroke(2,2,20,2,.3);
+  assert.ok(!texels.some(Boolean),"no stationary or discontinuous strokes");
+  stroke(-.9,-4,.8,-4,.305);
+  const left=cell(-1,-1),right=cell(0,-1);
+  assert.ok(left && right && left!==right);
+  assert.equal(at(left,126,64),255,"the tyre compacts the bed");
+  assert.equal(at(left,126,80),0);
+  for(let i=0;i<128;i++) {
+    assert.equal(at(left,126,i),at(right,0,i));
+    assert.equal(at(left,127,i),at(right,1,i));
+  }
+  const first=texels.slice();
+  stroke(-.9,-4,.8,-4,.305);
+  assert.ok(texels.every((v,i)=>v===first[i]),"no frame-dependent buildup");
+  for(let i=0;i<48;i++) stroke(8*i+2,2,8*i+3,2,.38);
+  assert.equal(cell(-1,-1),0,"eviction invalidates the old address");
+  assert.equal(at(left,126,64),0,"the replacement starts clean");
+  reset();
+  assert.ok(!texels.some(Boolean),"no carryover after a replay seek");
+}
 {
   const line = y => Array.from({length:32},(_,i)=>[i*4,y]);
   const track = {centerline:line(0),wall_left:line(22),wall_right:line(-22),

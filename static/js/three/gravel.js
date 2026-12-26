@@ -46,7 +46,7 @@ export function gravelBed() {
     }
     return mask;
   }
-  return {add, wheels};
+  return {add, wheels, contains};
 }
 
 // Reuse the smoke draw and pool. Low, rolling dust quickly loses the

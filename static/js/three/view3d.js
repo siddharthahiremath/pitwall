@@ -509,11 +509,12 @@ function buildCircuit() {
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
     v3.gravel = nightCircuit?.gravelBed();
+    v3.prints = grav.userData.prints;
     for (const sd of [1, -1]) {
       if (tarm) scene.add(Object.assign(new THREE.Mesh(strip(cl, T.s, L, sd * (hw + kerb), sd * (hw + kerb + 2.2), 0.012, 0.012, { su: 1 / 9, sv: 1 / 9 }), tarm), { receiveShadow: true }));
       const mask = new Uint8Array(n);
       for (let i = 0; i < n; i++) if (T.curvature[i] * sd < -0.004) for (let k = -10; k <= 30; k++) mask[(i + k + n) % n] = 1;
-      const gg = strip(cl, T.s, L, sd * (hw + kerb + 2.2), sd * (W - 0.6), 0.008, 0.008, { su: 1 / 6, sv: 1 / 6, mask });
+      const gg = strip(cl, T.s, L, sd * (hw + kerb + 2.2), sd * (W - 0.6), 0.008, 0.008, { su: 1 / 6, sv: 1 / 6, mask, divisions: broadcast ? 4 : 1 });
       gravelBeds.set(sd,mask);
       v3.gravel?.add(gg);
       scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
@@ -1498,6 +1499,7 @@ function updateLegacySheets(dt) {
 on("session",()=>{
   v3.water?.reset();
   v3.mist?.reset();
+  v3.prints?.reset();
   v3.puddles.clear();
   if(v3.reflection) {
     v3.reflection.waves.reset();
@@ -1737,9 +1739,14 @@ function updateFx(cars, dt) {
       }
       const x=c.x+ch*w.at.x+sh*w.at.z, y=c.y+sh*w.at.x-ch*w.at.z;
       const prev=last[i];
-      if(!prev) { last[i]={x,y}; continue; }
+      if(!prev || prev.loose!==loose) { last[i]={x,y,loose}; continue; }
       const d=Math.hypot(x-prev.x,y-prev.y);
-      if(d<0.25) continue;
+      if(d<(loose ? .098 : .25)) continue;
+      if(loose && v3.prints) {
+        v3.prints.stroke(prev.x,-prev.y,x,-y,w.front ? .303 : .388);
+        prev.x=x; prev.y=y;
+        continue;
+      }
       const mx=(x+prev.x)/2, my=(y+prev.y)/2, angle=Math.atan2(y-prev.y,x-prev.x);
       prev.x=x; prev.y=y;
       if(d>6) continue;
@@ -1989,7 +1996,7 @@ function sampleWheel(car,forward,right,out) {
   if(pit) { out.grass=false; out.height=0; }
   else {
     v3.contact(x,y,out);
-    if(out.grass) out.height=-0.012;
+    if(out.grass) out.height=v3.gravel?.contains(x,-y) ? -.029 : -.012;
   }
   out.water=v3.water?.puddleAt(x,-y,WX.wet) ?? 0;
 }
