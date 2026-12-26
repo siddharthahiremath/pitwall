@@ -352,6 +352,23 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
     }
   }
   assert.ok(ages.size>10);
+  // Each Low texel covers four samples of the same braking marks.
+  // Varying trace length or consuming entropy per texel moves entire
+  // pairs of lockups between tiers, even with an identical layout.
+  {
+    let lowMass=0,highMass=0,shared=0;
+    const {width:w,height:h,data}=map.image;
+    const fine=high.image.data;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++) {
+      const near=data[4*(y*w+x)+1];
+      const i=4*(4*y*w+2*x)+1;
+      const mean=(fine[i]+fine[i+4]+fine[i+8*w]+fine[i+8*w+4])/4;
+      lowMass+=near;
+      highMass+=mean;
+      shared+=Math.min(near,mean);
+    }
+    assert.ok(shared>0.85*Math.max(lowMass,highMass),"the same scrub is visible across tiers");
+  }
   high.dispose();
   const peaks=[0,0,0];
   const pixels=map.image.data;

@@ -212,18 +212,25 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
   // ramps up on approach, then falls off through the turn. The unloaded
   // inside tyre can lock by itself. Other marks have a second, fainter run.
   function trace(start,metres,pathOffset,slip,side,strength,widthScale=1) {
-    const steps=Math.max(2,Math.ceil(metres*w/length));
-    const breadth=(0.155+0.12*random())*widthScale;
-    for(let k=0;k<=steps;k++) {
-      const i=((start+k)%w+w)%w,t=k/steps;
+    // Keep the same path and pressure profile when Low integrates the
+    // mark on a coarser grid. Advancing the circuit random generator
+    // once per pixel would move all later marks on that tier.
+    const span=metres*pxPerM, phase=random()*2*Math.PI;
+    // A loaded contact patch lays rubber across the tread. The softer
+    // edge of each shoulder is a few centimetres wide. Integrate that
+    // boundary over the width of one map cell, including on Low.
+    const half=(0.125+0.045*random())*widthScale;
+    const blend=10/h+0.019;
+    const radius=Math.ceil((half+blend)*h/20);
+    for(let k=Math.ceil(start-0.5);k+0.5<=start+span;k++) {
+      const i=(k%w+w)%w, t=(k+0.5-start)/span;
       const mid=lane[i]+pathOffset+slip*t*t+side*0.795;
-      const pressure=Math.min(1,t*4.5,(1-t)*2.6)*(0.78+random()*0.22);
+      const pressure=Math.min(1,t*5.2,(1-t)*3.7)*(0.91+0.09*Math.sin(phase+t*metres*1.17));
       const centre=(mid+10)*h/20-0.5;
-      const radius=Math.ceil(breadth*h/20)+2;
       for(let j=Math.max(0,Math.round(centre)-radius);j<=Math.min(h-1,Math.round(centre)+radius);j++) {
-        const d=Math.abs(j-centre)*20/h;
-        const coverage=Math.max(0,1-d/(breadth+0.07));
-        const soft=coverage*coverage*(3-2*coverage);
+        const d=(j-centre)*20/h;
+        const coverage=Math.min(1,Math.max(0,0.5+(half-Math.abs(d))/(2*blend)));
+        const soft=coverage*(0.88+0.12*side*d/half);
         const p=index(i,j)+1;
         pixels[p]=Math.min(212,pixels[p]+strength*pressure*soft);
       }
@@ -241,20 +248,20 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
     const inside=Math.sign(curvature[k]);
     const severity=Math.min(1,c*38);
     // Braking approach deposits: staggered lockups and overlapping scrubbing.
-    const count=4+Math.round(severity*6);
+    const count=3+Math.round(severity*13);
     for(let run=0;run<count;run++) {
-      const start=Math.floor((s[k]-random()*72-14)*w/length);
-      const off=3.2*(random()-0.5), slip=(random()-0.55)*1.75;
-      const metres=8+random()*38;
-      const idx0=((start%w)+w)%w;
-      const force=(0.48+0.52*Math.max(cornerLoad[idx0],brakeLoad[idx0]))*(52+random()*86);
+      const start=(s[k]-random()*72-14)*pxPerM;
+      const off=(2.6+1.95*severity)*(random()-0.5), slip=(random()-0.55)*1.41;
+      const metres=11+random()*46;
+      const idx0=(Math.floor(start)%w+w)%w;
+      const force=(0.48+0.52*Math.max(cornerLoad[idx0],brakeLoad[idx0]))*(52+random()**2*157);
       trace(start,metres,off,slip,inside,force);
       if(random()>0.36) trace(start,metres,off,slip,-inside,force*0.68);
     }
     // Softer exit traction washes fanning toward the outside kerb.
     const exits=2+Math.round(severity*3);
     for(let run=0;run<exits;run++) {
-      const start=Math.floor((s[k]+4+random()*24)*w/length);
+      const start=(s[k]+4+random()*24)*pxPerM;
       const off=(random()-0.5)*2.0, drift=-inside*(0.45+random()*1.4);
       const metres=10+random()*28, force=34+random()*46;
       trace(start,metres,off,drift,-inside,force,1.35);
@@ -263,10 +270,10 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
   }
   // Off-line runs and braking corrections remain visible between turns.
   for(let run=0;run<Math.round(length/45);run++) {
-    const i=Math.floor(random()*w), side=random()<0.5?-1:1;
+    const i=random()*w, side=random()<0.5?-1:1;
     const off=5.2*(random()-0.5), slip=(random()-0.5)*2.2;
-    const metres=4+random()*32;
-    trace(i,metres,off,slip,side,46+90*random());
+    const metres=4+random()*37;
+    trace(i,metres,off,slip,side,31+120*random()**2);
     if(random()<0.36) trace(i,metres,off,slip,-side,36+56*random());
   }
   // Fluid, oil and clutch-dust stains: concentrate along the starting grid

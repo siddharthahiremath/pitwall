@@ -783,7 +783,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // a tyre. Use the recorded brake marks as the centre of each wash.
       float treadFade=1.0-smoothstep(0.027,0.24,fwidth(lat));
       float drag=vn(vec2(lat*17.0+mixGrade,sTr*0.74));
-      float scuff=rb.g*(0.92+0.75*treadFade*(drag-0.5));
+      float scuff=rb.g*(0.976+0.72*treadFade*(drag-0.5));
       float stain=rb.b*smoothstep(0.10,0.68,mixGrade+0.28*drag);
       g *= mix(vec3(1.0),vec3(0.62,0.59,0.56),stain*0.72);
       float bleed=1.0-smoothstep(0.0,0.21,abs(seam-0.52));
@@ -806,7 +806,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
         -(.073+.25*streakEdge)*transfer*(.91+.37*patches));
       g*=mix(vec3(1.),vec3(.969,.964,.992),smoothstep(.08,.9,rr+.41*streakEdge));
       ` : ""}
-      float rubberDark = clamp(0.71*rr + 1.21*scuff, 0.0, 0.81);
+      float rubberDark = clamp(0.61*rr + (1.29-.55*rr)*scuff, 0.0, 0.84);
       g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.991, 0.980, 0.993), clamp(rubberDark * 2.1, 0.0, 1.0));
       float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
       float dustNoise = mix(0.45, 1.0, fbm(wp * 0.38 + 7.0));
