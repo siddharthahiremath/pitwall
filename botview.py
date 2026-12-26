@@ -133,10 +133,12 @@ def build_state(view, world, my_id):
     me = None
     others = []
     for c in world["cars"]:
+        box = c["hitbox"]
+        car = dict(c, hitbox=dict(box, corners=[list(p) for p in box["corners"]]))
         if c["id"] == my_id:
-            me = dict(c)
+            me = car
         else:
-            others.append(dict(c))
+            others.append(car)
     if me is None:
         return None
     idx = me.pop("_idx")

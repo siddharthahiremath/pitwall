@@ -26,10 +26,19 @@ def advance(teams, results, capacity, promote=(2, 3)):
         rows = result.get("rows", [])
         finish[tier] = list(dict.fromkeys(row["owner"] for row in rows))
         if tier > 1 and tier in promote:
-            above = (results.get(tier - 1) or {}).get("rows") or []
+            upper = results.get(tier - 1) or {}
+            above = upper.get("rows") or []
+            if result.get("void") or upper.get("void") or not above:
+                continue
+            # Only ranked incumbents can be relegated, even with partial results.
+            ranked = {row["owner"] for row in above}
+            protected = sum(level == tier - 1 and owner not in ranked for owner, level in updated.items())
+            places = max(0, capacity - protected)
             for row in rows:
                 owner = row["owner"]
-                if row["classified"] and row["pos"] <= 3 and teams.get(owner) == tier and fast_enough(row, above):
+                if (places and row["classified"] and row["pos"] <= 3
+                        and updated.get(owner) == tier and fast_enough(row, above)):
+                    places -= 1
                     updated[owner] = tier - 1
     for tier in (1, 2):
         excess = sum(level == tier for level in updated.values()) - capacity

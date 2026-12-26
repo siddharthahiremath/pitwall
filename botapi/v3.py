@@ -4,7 +4,7 @@
 def sensors(state, world, length):
     state["api"] = 3
     env = world.get("x3", {})
-    state["weather"] = dict(state.get("weather", {}), wind=env.get("wind", [0., 0.]),
+    state["weather"] = dict(state.get("weather", {}), wind=list(env.get("wind", [0., 0.])),
                             air_temp=env.get("air_temp", 22.), track_temp=env.get("track_temp", 34.))
     cells = env.get("map")
     me = state["me"]

@@ -8,13 +8,16 @@ POINTS = (25, 18, 15, 12, 10, 8, 6, 4, 2, 1)
 CLASSIFIED_FRACTION = 0.9
 
 
-def classify(entries, fastest=None):
+def classify(entries, fastest=None, finish_order=()):
     """entries: [{car, owner, laps, time (s, None if not finished), penalty, progress}] in any order.
     Finished cars (crossed the line after the flag) rank by laps then time+penalty; the rest by progress.
     -> rows with pos, classified, points, fastest_lap."""
     fin = [e for e in entries if e.get("time") is not None]
     dnf = [e for e in entries if e.get("time") is None]
-    fin.sort(key=lambda e: (-e["laps"], e["time"] + e.get("penalty", 0.0)))
+    # Finish times have whole-tick resolution. Use the crossing order for ties,
+    # including when rebuilding the results from a saved race.
+    order = {name: i for i, name in enumerate(finish_order)}
+    fin.sort(key=lambda e: (-e["laps"], e["time"] + e.get("penalty", 0.0), order.get(e["car"], len(order))))
     dnf.sort(key=lambda e: -e.get("progress", 0.0))
     rows = fin + dnf
     win_laps = rows[0]["laps"] if rows else 0

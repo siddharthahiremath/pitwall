@@ -1,4 +1,4 @@
-"""v1 must not move: every example bot's trajectory is bit-for-bit what the pre-v2 sim produced."""
+"""Lock v1 example trajectories to the Classic practice baseline, including control cadence and DRS rules."""
 import json
 
 import pytest

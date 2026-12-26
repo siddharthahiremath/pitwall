@@ -173,8 +173,6 @@ class SupportDirector(Director):
             sim.start_at = self.lights_out(job)
             for c in order:
                 c.soc = c.ers_cap
-                c.penalty = c.pen_left = c.pen_served = 0.0
-                c.track_limits = 0
             self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
         self.store.save_race(slot["race_id"], "quali", {
             "race_id": slot["race_id"], "times": self.quali,
@@ -248,7 +246,7 @@ class SupportDirector(Director):
                 S.event("flag", "CHEQUERED FLAG: the race is over (time limit)")
             self.checkpoint()
             if self.flag_t is not None:
-                live = [c for c in sim.cars.values() if c.name not in self.finish and c.status == "track"]
+                live = [c for c in sim.cars.values() if c.name not in self.finish and c.status != "retired"]
                 if (sim.cars and not live) or sim.t - self.flag_t > RACE_RUNOFF_S:
                     self.results()
             elif not sim.cars and now - self.t_phase > 60:

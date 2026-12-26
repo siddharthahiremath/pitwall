@@ -21,7 +21,9 @@ class Timing:
 
     def progress(self, c):
         """Same as Sim.rank(): laps done + metres into the lap (negative just before the line)."""
-        s = c.s - self.L if c.s > self.L / 2 and not c.cp[0] else c.s
+        s = c.timing_s if c.status in ("pit_in", "pit_out", "boxed") else c.s
+        if s > self.L / 2 and not c.cp[0]:
+            s -= self.L
         return c.laps * self.L + s
 
     def _k(self, c):   # absolute timing-point index: points are L/np apart (about 50 m), np per lap
