@@ -696,7 +696,10 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
         const j=(i+Math.round(step/track.spacing))%track.s.length;
         for(const facing of [side,-side]) {
           const [u,v]=offset(track.centerline,j,facing*(track.wall-0.92));
-          const lift=[9.2,7.2,15.5,8.1,8.6][(j+cameras.length)%5];
+          // Mount a head in a photo opening or on a short platform.
+          // Look along the bend from inside the fence. High positions
+          // retain a clear view of a pack over the first car.
+          const lift=[2.32,1.49,6.3,3.24,1.73,8.1,3.78][(j+cameras.length)%7];
           approaches.push(new THREE.Vector3(u,altitude(u,-v)+lift,-v));
         }
       }
@@ -716,7 +719,7 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
         }
       }
     }
-    const field=inside ? 1.04 : [0.95,1.04,1.45,0.87,1.02,1.68,0.96][cameras.length%7];
+    const field=inside ? 1.04 : [0.95,1.04,1.45,0.92,1.08,1.64,1.18][cameras.length%7];
     platforms.set(base,{i,mast,remote,towers,inside,field,approaches,press:cameras.length%5});
     cameras.push(base);
     next = track.s[i] + (bend ? 87 : 192);
@@ -892,7 +895,7 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
         else if(recovery>1)head=mast;
         else {
           survey(i,pos,car);
-          const pan=press<4;
+          const pan=press<2;
           const forward=p=>vx*(p.x-pos.x)+vz*(p.z-pos.z);
           let best=Infinity;
           head=rail || mast;
@@ -911,8 +914,8 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
           if(best>0.42 || !pan) for(const p of approaches) {
             const along=forward(p), range=p.distanceTo(pos);
             if(along<Math.max(22,0.61*speed) || range>174)continue;
-            const score=Math.abs((press===3 ? 0.942 : 0.78)-along/range)*2.4
-              +0.0039*Math.abs(range-(press===3 ? 116 : 89))+(pan ? 0.5 : 0);
+            const score=Math.abs((press===3 ? 0.963 : press===4 ? 0.85 : 0.713)-along/range)*2.4
+              +0.0039*Math.abs(range-(press===3 ? 110 : 74))+(pan ? 0.5 : 0);
             if(score>=best || !clear(p))continue;
             const cost=score+0.09*(path.length-exposureWindow(p));
             if(cost<best) {head=p; best=cost;}
