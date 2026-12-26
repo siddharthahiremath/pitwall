@@ -676,15 +676,24 @@ const shutter = `
       // the filter footprint. A mixed tree and sky sample is still a
       // valid exposure, even though its interpolated depth is unusual.
       vec4 tap = texture2D(tDiffuse,q);
-      if ((tap.a < 0.0) != car) continue;
+      // Bilinear taps can straddle a body panel. Keep the exposed
+      // fraction of the background in the pan. Restoring the sharp
+      // centre sample here leaves a row of frozen text along a wing.
+      float coverage=1.;
       if(pan && abs(tap.a-depth)>0.10*depth) {
-        ivec2 base=clamp(ivec2(floor(q*pixels-0.5)),ivec2(0),size-ivec2(2));
-        vec4 depths=vec4(texelFetch(tDiffuse,base,0).a,
-          texelFetch(tDiffuse,base+ivec2(1,0),0).a,
-          texelFetch(tDiffuse,base+ivec2(0,1),0).a,
-          texelFetch(tDiffuse,base+ivec2(1),0).a);
-        if(any(lessThan(depths,vec4(0.0))))continue;
-      }
+        vec2 coord=clamp(q*pixels-.5,vec2(0.),pixels-1.);
+        ivec2 base=min(ivec2(coord),size-ivec2(2));
+        vec2 f=coord-vec2(base);
+        vec4 a=texelFetch(tDiffuse,base,0);
+        vec4 b=texelFetch(tDiffuse,base+ivec2(1,0),0);
+        vec4 c=texelFetch(tDiffuse,base+ivec2(0,1),0);
+        vec4 d=texelFetch(tDiffuse,base+ivec2(1),0);
+        vec4 area=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.yy,f.yy);
+        area*=step(vec4(0.),vec4(a.a,b.a,c.a,d.a));
+        coverage=dot(area,vec4(1.));
+        if(coverage<.02)continue;
+        tap.rgb=(a.rgb*area.x+b.rgb*area.y+c.rgb*area.z+d.rgb*area.w)/coverage;
+      } else if ((tap.a < 0.0) != car) continue;
       // Very bright lamp edges can resolve into a mostly-background
       // MSAA pixel. Do not sweep that residue into a red dotted trail.
       if(pan && tap.r>max(1.2,4.0*center.r) && tap.r>4.0*tap.g)continue;
@@ -695,11 +704,11 @@ const shutter = `
         float tag=texture2D(groundScene,q-offsets.xy).a;
         float sun=clamp((tag-29.)/3.,0.,1.);
         if(tag<28.8)sun=movingShadow;
-        inSun+=tap.rgb*sun;
-        sunny+=sun;
+        inSun+=tap.rgb*(sun*coverage);
+        sunny+=sun*coverage;
       }
-      sum += tap.rgb;
-      weight += 1.0;
+      sum += tap.rgb*coverage;
+      weight += coverage;
     }
     vec3 integrated=sum/weight;
     if(pan && shadowWeight>.0) {
@@ -708,18 +717,6 @@ const shutter = `
       vec3 lit=(inSun+.3*center)/(.3+sunny);
       vec3 shade=(sum-inSun)/max(.3,weight-sunny);
       integrated=mix(integrated,mix(shade,lit,movingShadow),shadowWeight);
-    }
-    // Linear sampling and the geometry resolve already integrate thin
-    // silhouettes. A single depth sample can still land on the road.
-    // Keep that coverage at the edge of the moving foreground instead
-    // of spreading a mixed pixel over the whole background exposure.
-    if(pan && weight<taps-0.2) {
-      ivec2 p=clamp(ivec2(origin*pixels),ivec2(1),size-ivec2(2));
-      vec4 crossZ=vec4(texelFetch(tDiffuse,p+ivec2(1,0),0).a,
-        texelFetch(tDiffuse,p-ivec2(1,0),0).a,
-        texelFetch(tDiffuse,p+ivec2(0,1),0).a,
-        texelFetch(tDiffuse,p-ivec2(0,1),0).a);
-      if(any(lessThan(crossZ,vec4(0.0)))) integrated=mix(integrated,center,0.87);
     }
     return integrated;
   }`;
