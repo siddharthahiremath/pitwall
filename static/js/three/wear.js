@@ -636,7 +636,7 @@ export function tyreMaterial(m, wet) {
       // Integrate the narrow circumferential ridges as they approach
       // one pixel. The much wider bands of polished rubber remain.
       float ripple = mix(0.5,rubberNoise(line*168.0),1.0-smoothstep(0.003,0.010,fwidth(z)));
-      float polish = .37*rubberNoise(line*26.)+.058*ripple+.06*mix(.5,rubberNoise(line*297.),grain)+.256;
+      float polish = .235*rubberNoise(line*24.)+.071*ripple+.055*mix(.5,rubberNoise(line*297.),grain)+.32;
       // The tread develops longitudinal grain and patchy pickup.
       // Sidewalls retain thin concentric lettering and mould ridges.
       float scrub = 0.5-abs(polish-0.5);
@@ -667,7 +667,7 @@ export function tyreMaterial(m, wet) {
       // The shutter travels a fraction of the circumference even at
       // race speed. Retain the low-frequency torn rubber on fast heads.
       float smear=smoothstep(.044,.47,beltMotion.x);
-      float scuff=(grit.a-0.5)*(1.02-.95*spin)+(coarse.a-0.5)*(1.66-.23*spin-.80*smear);
+      float scuff=(grit.a-.5)*(1.02-.95*spin)+(coarse.a-.5)*(1.68-.18*spin-.55*smear);
       float rubberGrit=grain*(coarse.b-.073)*(1.65-1.09*smear);
       float tear=grain*(smoothstep(0.083,0.55,coarse.r)*(1.0-0.78*smear)+
                         smoothstep(0.23,0.71,grit.b)*(1.0-0.96*spin));
@@ -716,7 +716,7 @@ export function tyreMaterial(m, wet) {
       float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.705+0.092*rib*grain+0.215*lip+0.31*mould)*(0.53+0.47*rimShadow);
+      float sidewall=(0.55+0.080*rib*grain+0.215*lip+0.31*mould)*(0.53+0.47*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
@@ -732,12 +732,12 @@ export function tyreMaterial(m, wet) {
       // narrow ridges. Keep it stationary in the rotating wheel frame.
       vec2 beltUv=vec2(patchUv.x,(z+stint.w)*.28+.137);
       vec4 rasp=textureGrad(transfer,beltUv,across*vec2(1.,.5),along);
-      float pores=(rasp.a-.5)*(1.-.7*smear);
+      float pores=(rasp.a-.5)*(1.-.58*smear);
       float textureSlope=clamp(.35*(polish-.5)+.18*(ripple-.5)*grain+.16*scuff+.22*pores,-.22,.22);
-      diffuseColor.rgb*=1.+loaded*(-.4+.48*pores+.37*textureSlope);
+      diffuseColor.rgb*=1.+loaded*(-.336+.734*pores+.32*textureSlope);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
-      diffuseColor.rgb+=loaded*vec3(.016,.012,.008)*(.36+.64*stint.z)*(1.+.72*scuff);
+      diffuseColor.rgb+=loaded*vec3(.017,.012,.008)*(.53+.49*stint.z)*(1.+.72*scuff);
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
       float slash = mix(1.0-smoothstep(0.035,0.11,cut),0.145,spin);
@@ -776,14 +776,28 @@ export function tyreMaterial(m, wet) {
       reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.14*loaded);
       // Fade both sides of the tyre into the dark contact line. The
       // moving tyre remains the source of light and relief variation.
-      float crown=.59+.41*smoothstep(.10,.45,treadProfile.z);
+      float crown=.59+.41*smoothstep(.12,.43,treadProfile.z);
       reflectedLight.directDiffuse*=mix(1.,crown,loaded);
-      reflectedLight.indirectSpecular*=mix(.50,.78,tread)*(1.+loaded*(textureSlope*1.25+.15*pores));
+      reflectedLight.indirectSpecular*=mix(.412,1.,tread)*(1.+loaded*(textureSlope*1.34+.4*pores));
       float grazing=1.-smoothstep(.23,.80,dot(normal,normalize(vViewPosition)));
       // Grazing rays cross more of the rough, broken surface. Water
       // fills the asperities and restores the reflective interface.
-      float ridge=clamp(.17+.18*textureSlope+.09*pores+.066*slick,.08,.4);
-      reflectedLight.directSpecular*=mix(1.,ridge*(1.-.42*grazing),tread*(1.-film));
+      float ridge=clamp(.26+.245*textureSlope+.22*pores+.087*slick,.08,.5);
+      reflectedLight.directSpecular*=mix(1.,ridge*(1.-.47*grazing),tread*(1.-film));
+      // Light scattered from the fine, scoured rubber on the running
+      // surface. The wide lobe receives the whole sky, even when the
+      // reflected sun has moved beyond the camera.
+      #ifdef PITWALL_WORK_LINE
+        float dome=smoothstep(-.36,.89,receiverNormal.y);
+        // Use the irradiance at this wheel, including the self-shadow
+        // under the deflector and the shadow of a neighbouring car.
+        float sun=reflectedLight.directDiffuse.g/max(.012,material.diffuseColor.g);
+        float sky=reflectedLight.indirectDiffuse.g/max(.012,material.diffuseColor.g);
+        float lit=clamp(.48*sun+.81*sky,.16,1.95);
+        float struck=loaded*openSky*(.80+.2*slick);
+        float dust=clamp(.051+.078*scuff+.110*pores+.028*grazing,.009,.117);
+        reflectedLight.indirectSpecular+=struck*lit*(.36+1.78*dome)*groundFlux*vec3(.92,.98,1.06)*dust;
+      #endif
     `)
     .replace("#include <opaque_fragment>", `#include <opaque_fragment>
       // The axle velocity correctly moves the silhouette, but cannot

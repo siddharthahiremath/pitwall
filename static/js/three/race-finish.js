@@ -10,7 +10,7 @@ import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, maranelloFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
 import { fitSurface, fitAero, wingRoots } from "./aero.js";
-import { fairingMaterial } from "./fairings.js";
+import { fairingMaterial, wheelFairing } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
 import { driverPose, seatDriver } from "./helmet.js";
 import { instruments, updateDashboard } from "./cockpit.js";
@@ -583,36 +583,25 @@ export function shade(material) {
 
 // A recessed, turned carbon disc follows the existing spin and steering
 // pivots. The outer lip sits just inside the tyre bead on each axle.
-let discProfile;
 function wheelDisc(m,wet) {
   // Wheel cover paint varies independently of the compound marking.
   const trim=exhibitionBands[m.exhibition];
   const ring=trim ? new THREE.Color(trim[0]) : m.trim ? m.mats.pal.primary : new THREE.Color(0x1b1b1b);
-  // Inside out: centre lock, machined collar, recessed fasteners, carbon
-  // fairing, outlet annulus and exposed rim. Keep all in one draw per wheel.
-  const profile = [[0,.026],[.011,.026],[.013,.024],[.014,.019],[.016,.018],
-    [.018,.015],[.023,.015],[.024,.018],[.03,.018],[.033,.015],
-    [.034,-.004],[.046,-.004],[.055,-.005],[.063,-.016],[.071,-.019],
-    [.078,-.016],[.083,-.008],[.087,.001],[.092,.005],[.103,.007],
-    [.129,.010],[.154,.009],[.169,.007],[.179,.003],[.184,-.004],
-    [.187,-.013],[.192,-.014],[.197,-.006],[.202,-.005],[.21,-.006],
-    [.214,-.011],[.220,-.01],[.223,-.004],[.226,-.004],[.231,-.01]];
-  discProfile ??= new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72).rotateX(Math.PI/2);
   const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x292a2c, metalness:0.29, roughness:0.54 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint,
       hubInk:{value:ring},hubBand:{value:new THREE.Vector2(trim?.[1] ?? .161,trim?.[2] ?? .003)},
       innerInk:{value:new THREE.Color(trim?.[3] ?? 0x212124)},collarInk:{value:new THREE.Color(trim?.[4] ?? 0xa58340)},
       sectors:{value:m.exhibition==="McLaren" ? 1 : 0},sweep:m.sweep});
-    shader.vertexShader = "varying vec2 hub;\n"+shader.vertexShader
-      .replace("#include <begin_vertex>","#include <begin_vertex>\n hub=position.xy;");
+    shader.vertexShader = "varying vec3 coverPoint;\n"+shader.vertexShader
+      .replace("#include <begin_vertex>","#include <begin_vertex>\n coverPoint=position;");
     shader.fragmentShader = wheelBands+`
       uniform float rotationBlur,discWet;
       uniform vec3 hubInk,innerInk,collarInk;
       uniform vec2 hubBand;
       uniform float sectors,sweep;
       uniform vec4 stint;
-      varying vec2 hub;
+      varying vec3 coverPoint;
 
       // Integrated area of equally spaced countersunk holes up to x.
       // Subtract two samples for a box shutter of any angular width.
@@ -621,6 +610,8 @@ function wheelDisc(m,wet) {
       }
     `+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
+        vec2 hub=coverPoint.xy;
+        bool inboard=coverPoint.z<-.20;
         float r = length(hub);
         float a = atan(hub.y,hub.x);
         float px = max(0.0001,fwidth(r));
@@ -678,15 +669,22 @@ function wheelDisc(m,wet) {
         diffuseColor.rgb=mix(diffuseColor.rgb,collarInk*.87,keeper);
         diffuseColor.rgb*=1.-.985*air;
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
+        if(inboard) {
+          // Dry carbon inside the rim. Keep the fasteners and duct
+          // on the non-rotating upright visible in front of this skin.
+          float seam=ringCoverage(r-.19,.004,px);
+          float seal=ringCoverage(r-.081,.003,px);
+          diffuseColor.rgb=vec3(.018,.018,.019)*(.74+.38*dust-.68*seam+.42*seal);
+        }
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(0.43+0.10*dust+0.19*outlet+0.24*vents*ports-0.20*machined-0.13*annulus+0.34*air-0.12*discWet,0.23,0.87);
+        roughnessFactor = inboard ? .548 : clamp(0.43+0.10*dust+0.19*outlet+0.24*vents*ports-0.20*machined-0.13*annulus+0.34*air-0.12*discWet,0.23,0.87);
       `)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-        metalnessFactor = mix(0.16*(1.-annulus),0.74,clamp(machined-0.66*keeper,0.0,1.0));
+        metalnessFactor = inboard ? .09 : mix(0.16*(1.-annulus),0.74,clamp(machined-0.66*keeper,0.0,1.0));
       `);
   };
-  return new THREE.Mesh(discProfile,material);
+  return new THREE.Mesh(wheelFairing(true),material);
 }
 // Direct lighting in Photo and Hyper does not use the night stadium.
 const unlitPanels = {
@@ -814,6 +812,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   hyper?.receiveShadows(cover);
   m.covers = m.wheels.map(w=>{
     const disc = cover.clone(), side = w.k.endsWith("R") ? 1 : -1;
+    if(!w.front)disc.geometry=wheelFairing(false);
     disc.position.z = side*(w.front ? 0.159 : 0.205);
     if (side<0) disc.rotation.y = Math.PI;
     w.spin.add(disc);

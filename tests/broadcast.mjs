@@ -20,7 +20,7 @@ import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning,
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
-import { wheelBrow, cockpitRim, cowling, cockpitPad, mirrorVane, helmetVents, mirrorCap } from "./fairings.js";
+import { wheelBrow, wheelFairing, cockpitRim, cowling, cockpitPad, mirrorVane, helmetVents, mirrorCap } from "./fairings.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
@@ -1301,6 +1301,23 @@ surface.setAttribute("normal",new Float32BufferAttribute(samples.flatMap(()=>[0,
 surface.setAttribute("skyAccess",new Float32BufferAttribute(new Array(xyz.length/3).fill(0.75),1));
 surface.setIndex([0,1,2]);
 const designs = new Set(Array.from({length:100},(_,i)=>bodyDesign({owner:"Team "+i})));
+for(const front of [true,false]) {
+  const profile=wheelFairing(front);
+  assert.equal(profile,wheelFairing(front));
+  const mesh=new Mesh(profile);
+  const width=front ? .153 : .203;
+  mesh.position.z=front ? .159 : .205;
+  mesh.updateMatrixWorld(true);
+  const inside=r=>new Raycaster(new Vector3(r,0,-.40),new Vector3(0,0,1),0,.35)
+    .intersectObject(mesh);
+  for(const radius of [.08,.123,.165,.203]) {
+    const hit=inside(radius)[0];
+    assert.ok(hit && hit.point.z<-.1 && hit.point.z>-width,"drum screens the hot rotor inside the rim");
+    assert.ok(hit.face.normal.z<0,"inner skin faces the suspension");
+  }
+  assert.equal(inside(.216).length,0,"cooling gap before the rim bore");
+  mesh.material.dispose();
+}
 for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   const casing=tyreCasing(wheel,lod);
   assert.equal(casing,tyreCasing(wheel,lod));

@@ -4,6 +4,36 @@ import * as THREE from "three";
 import { hpRoundel } from "./grid-paint.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
+// The carbon shroud fits inside the existing 218 mm rim bore. The
+// cooling annulus is left open. Both this surface of revolution and the
+// wheel fairing fit in one mesh. The asymmetric inlet stays on the upright.
+const fairings=new Map();
+export function wheelFairing(front) {
+  if(fairings.has(front))return fairings.get(front);
+  // Inside out: centre lock, machined collar, recessed fasteners, carbon
+  // fairing, outlet annulus and exposed rim.
+  const profile = [[0,.026],[.011,.026],[.013,.024],[.014,.019],[.016,.018],
+    [.018,.015],[.023,.015],[.024,.018],[.03,.018],[.033,.015],
+    [.034,-.004],[.046,-.004],[.055,-.005],[.063,-.016],[.071,-.019],
+    [.078,-.016],[.083,-.008],[.087,.001],[.092,.005],[.103,.007],
+    [.129,.010],[.154,.009],[.169,.007],[.179,.003],[.184,-.004],
+    [.187,-.013],[.192,-.014],[.197,-.006],[.202,-.005],[.21,-.006],
+    [.214,-.011],[.220,-.01],[.223,-.004],[.226,-.004],[.231,-.01]];
+  // Use the plain return of the rim as the datum for the drum.
+  // Increasing radius faces the inboard skin towards the suspension.
+  const seat=front ? -.159-.146 : -.205-.194;
+  const shroud=[[.033,.036],[.041,.013],[.048,.008],[.075,.006],
+    [.084,-.001],[.15,-.002],[.18,.001],[.189,.008],[.194,.008],
+    [.207,.001],[.212,.003],[.214,.009],[.214,.064]];
+  const face=new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72);
+  const drum=new THREE.LatheGeometry(shroud.map(([r,d])=>new THREE.Vector2(r,d+seat)),48);
+  const both=mergeGeometries([face,drum]).rotateX(Math.PI/2);
+  face.dispose();
+  drum.dispose();
+  fairings.set(front,both);
+  return both;
+}
+
 // Both strips have a rolled edge. Keep the bends in the geometry so they
 // catch the light as the car passes a tower or drives into a shadow.
 function loft(profiles,steps,point,reverse=false) {
