@@ -639,7 +639,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float grazing=pow(1.0-clamp(abs(dot(eyeDir,roadNormal)),0.0,1.0),3.5);
       float glaze=grazing*(1.0-smoothstep(0.0,0.54,localWet))*
         clamp(0.26+0.83*polish+0.28*(lay-.5)-0.11*age,0.10,1.0);
-      reflectedLight.indirectSpecular*=mix(.45,1.,puddle)+glaze*vec3(.57,.86,1.35);
+      reflectedLight.indirectSpecular*=mix(.45,1.,puddle)+glaze*.888;
       reflectedLight.directSpecular*=1.+.31*glaze;
     ` : "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);") + (reflection?.post || ""),
     uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
@@ -656,7 +656,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
       // Dry mineral aggregate reflects considerably more sky than fresh
       // binder. The wash darkens as the pores take on water.
-      g*=mix(vec3(1.0),vec3(1.98,1.93,1.86),1.0-smoothstep(0.0,0.72,uWetA));
+      g*=mix(vec3(1.0),vec3(2.055,1.923,1.79),1.0-smoothstep(0.0,0.72,uWetA));
       g*=1.0+0.196*binder;
       // Subtle anti-aliased crushed-stone aggregate grain (mineral chips
       // catching light vs dark bitumen pores) that stays crisp up close
@@ -680,7 +680,10 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // the scanned aggregate itself so highlights follow the stones.
       vec3 chipsRGB=0.52*ga+0.48*gb-asphaltMean;
       float stone=dot(chipsRGB,vec3(0.21,0.72,0.07));
-      g*=clamp(1.0+10.2*stone*aggregate*(1.0-polish*0.44),0.35,1.82);
+      // Fine shards of the same stone vary in brightness far more
+      // than hue. Save the colour variation for the larger veins.
+      g=mix(g,vec3(dot(g,vec3(.21,.72,.07))),.39*(1.-uWetA));
+      g*=clamp(1.0+14.9*stone*aggregate*(1.0-polish*0.38),0.30,1.97);
       ` : ""}
       g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
@@ -703,13 +706,13 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // coarser band of aggregate. Both follow the paving in perspective.
       // Use the filtered scan for the local mean so the surface does
       // not pick up a repeating pattern at the scale of the whole tile.
-      float speckle=(broken.g-0.5)*0.058+ridge.g*1.48+ridge.r*0.86;
+      float speckle=(broken.g-0.5)*0.051+ridge.g*2.11+ridge.r*1.36;
       ${paving ? `
       vec2 mineralUv=q/17.72+warp*.16;
       vec3 fracture=texture2D(surfaceAge,mineralUv).rgb
         -texture2D(surfaceAge,mineralUv,1.82).rgb;
       float clast=dot(fracture,vec3(1.06,-.69,1.49));
-      speckle+=clast*(.94-.39*polish+.2*age);
+      speckle+=clast*(1.19-.51*polish+.26*age);
       ` : ""}
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
       g *= max(0.16, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
@@ -722,7 +725,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float wornStone=(mixGrade-0.5)+0.73*binder+0.58*(broken.b-0.5);
       float iron=veins+0.71*(patina-other)+0.56*(local.r-0.5)+0.68*shale;
       vec3 mineralColour=vec3(0.077,-0.007,-0.089)*wornStone
-        +vec3(0.054,-0.025,0.044)*iron+vec3(0.043,0.016,-0.048)*ridge.b;
+        +vec3(0.054,-0.025,0.044)*iron+vec3(0.015,0.007,-0.012)*ridge.b;
       g *= 1.0+mineralColour*(1.0-0.58*uWetA);
       g *= 1.0 + vec3(0.27,0.25,0.21)*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
@@ -800,10 +803,10 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       rr*=1.+(.22+.16*streakEdge)*streakVis*(dragBand-.5);
       g*=1.+streakVis*((patches-.5)*.132+(stripLight-.5)*.126
         -(.073+.25*streakEdge)*transfer*(.91+.37*patches));
-      g*=mix(vec3(1.),vec3(.92,.96,1.062),smoothstep(.08,.9,rr+.41*streakEdge));
+      g*=mix(vec3(1.),vec3(.969,.964,.992),smoothstep(.08,.9,rr+.41*streakEdge));
       ` : ""}
       float rubberDark = clamp(0.71*rr + 1.21*scuff, 0.0, 0.81);
-      g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.968, 0.978, 1.008), clamp(rubberDark * 2.1, 0.0, 1.0));
+      g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.991, 0.980, 0.993), clamp(rubberDark * 2.1, 0.0, 1.0));
       float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
       float dustNoise = mix(0.45, 1.0, fbm(wp * 0.38 + 7.0));
       g = mix(g, g * vec3(1.12, 1.085, 1.03), (edgeZ * 0.85 + 0.11) * offLine * dustNoise);        // subtle off-line dust and grit
