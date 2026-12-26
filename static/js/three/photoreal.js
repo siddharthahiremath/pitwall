@@ -2,6 +2,7 @@
 import { surfaceMaps, weathering } from "./surfaces.js";
 import { POOL } from "./waves.js";
 import { drainage, puddleField, puddleGLSL } from "./puddles.js";
+import { grassShoots, meadowPlants } from "./grass-shoots.js";
 import { layeredTrees } from "./canopy.js";
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
@@ -426,12 +427,7 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
       .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n" + post)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         { // The height and colour maps must sample exactly the same stones.
-          // The scan uses OpenGL tangent space. Rotate the second gradient
-          // back into world XZ before blending the two sets of slopes.
           vec2 nm = (measured.rg*2.0-1.0);
-          ${rubber?.isDataTexture ? `
-          vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0);
-          nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
           float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
           vec3 nW = normalize(vec3(nm.x * kb, 1.0, nm.y * kb));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz); }`);
@@ -442,6 +438,7 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
 // texture under and beyond them (fragment shader) are always the same colour
 const GRASS_MACRO = `
 uniform sampler2D uTF; uniform vec4 uTFbox; uniform float uTFedge;
+uniform vec2 uMeadow;
 // Half coverage is the paved edge. Keep full-height blades until the
 // last few centimetres of grass so the raised road doesn't hide them.
 float vergeHeight(float cover) { return 1.0 - smoothstep(0.34, 0.53, cover); }
@@ -455,9 +452,9 @@ vec3 grassTrack(vec2 wp) {
   vec4 tf = (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0) ? vec4(999.0, 1.0, 0.0, 0.0) : textureLod(uTF, tuv, 0.0);
   vec2 v = normalize(wp - cameraPosition.xz + vec2(1e-4));
   // Mow just the verge. The field beyond the barriers grows unevenly.
-  float nearT = 1.0 - smoothstep(16.0, 26.0, tf.x);
-  float band = fract(tf.x / 5.5 + 0.08 * (vn(wp * 0.05) - 0.5));
-  float look = dot(v, tf.yz) * (smoothstep(0.42, 0.58, band) * 2.0 - 1.0) * nearT;
+  float nearT = 1.0 - smoothstep(uTFedge+1.8, uTFedge+16.0, tf.x);
+  float band = sin(tf.x*1.04+0.24*vn(wp*0.085));
+  float look = dot(v, tf.yz) * smoothstep(0.0,0.48,abs(band))*sign(band)*nearT;
   float wear = 0.0;
   if (tf.x < 900.0) {
     float de = tf.x - uTFedge;                                                     // metres past the white line
@@ -470,18 +467,31 @@ vec3 grassWorn(vec3 g, float wear, vec2 wp) {
   g = mix(g, g * vec3(1.5, 1.12, 0.95), wear * 0.75);                             // dry, thin, flattened
   return mix(g, g * vec3(1.45, 0.86, 1.35), smoothstep(0.55, 0.9, wear * vn(wp * 2.3 + 5.0) * 1.6) * 0.8);   // bare soil where it's worn through
 }
-vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
+// Sample the same stand of grass for ground colour, blade growth and
+// seed heads. Long moisture bands break into smaller, irregular tussocks.
+vec3 growthAt(vec2 wp, float wear) {
+  vec2 p = wp + uMeadow;
+  float roots = vn(p*0.23);
+  float clump = vn(p*1.27+roots)*0.56 + vn(p*5.67)*0.44;
+  float sod = vn(p*0.052+0.31*roots)+0.19*(roots-0.5)+0.09*(0.5-clump);
+  float dry = smoothstep(0.36,0.97,sod);
+  float soil = smoothstep(0.78,1.03,0.62*sod+0.35*(1.0-clump)+0.39*wear);
+  return vec3(clump,dry,soil);
+}
+vec3 grassField(vec3 g, vec3 tk, vec2 wp, vec3 growth) {
   float meadow = smoothstep(0.38, 0.71, vn(wp * 0.014) + 0.18 * (vn(wp * 0.091) - 0.5));
   g *= mix(vec3(1.0), mix(vec3(0.72, 0.87, 0.92), vec3(1.38, 1.06, 0.78), meadow), 1.0 - tk.z);
   #ifdef GRASS_CLUMPS
-    // Connected patches of damp and sun-bleached grass continue under
-    // the blades, across the mowing passes and into the distant field.
-    float roots=vn(wp*0.23);
-    float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(0.38,0.87,sod);
-    g*=mix(vec3(0.673,0.824,0.97),vec3(1.24,0.978,0.71),dry);
-    g*=0.91+0.157*roots+0.064*tk.x;
-    return mix(g,vec3(1.19,0.68,0.76)*g,tk.y);
+    // Alternating tractor passes continue away from the clipped verge.
+    // Break the cut up at the margins of less maintained patches.
+    vec2 acre = mat2(0.8,0.6,-0.6,0.8)*(wp+uMeadow);
+    float swath = sin(0.74*acre.x + 0.64*vn(acre*0.08));
+    float stripe = smoothstep(0.0,0.51,abs(swath))*sign(swath);
+    float mowing = mix(stripe*(1.0-growth.y),tk.x,tk.z);
+    g*=mix(vec3(0.67,0.85,0.84),vec3(1.32,1.02,0.77),growth.y);
+    g*=0.83+0.33*growth.x+0.09*mowing;
+    g*=mix(vec3(1.0),vec3(1.29,0.81,0.72),tk.y);
+    return mix(g,vec3(1.02,0.57,0.96)*g,growth.z);
   #else
     return grassWorn(g, tk.y, wp);
   #endif
@@ -495,7 +505,7 @@ float tussocks(vec2 wp, float dcam) {
     return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
   #endif
 }
-vec3 grassMacro(vec2 wp, float dcam) {
+vec3 grassMacro(vec2 wp, float dcam, out vec3 growth) {
   vec3 g = vec3(1.0);
   float m1 = fbm(wp * 0.006), m2 = fbm(wp * 0.04 + 5.0), m3 = fbm(wp * 0.45 + 9.0);
   g *= mix(0.78, 1.2, m1) * mix(0.88, 1.12, m2) * mix(0.93, 1.07, m3);
@@ -504,17 +514,17 @@ vec3 grassMacro(vec2 wp, float dcam) {
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm(wp * 0.0027 + 3.0)));          // sun-dried patches
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
-  return grassField(g, tk, wp);
+  growth = growthAt(wp,tk.y);
+  return grassField(g, tk, wp, growth);
 }
 float fbm2(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 2; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s * 1.25; }
-vec3 grassMacroLite(vec2 wp, float dcam) {
+vec3 grassMacroLite(vec2 wp, float dcam, vec3 tk, vec3 growth) {
   vec3 g = vec3(1.0);
   g *= mix(0.78, 1.2, fbm2(wp * 0.006)) * mix(0.88, 1.12, fbm2(wp * 0.04 + 5.0));
   g *= tussocks(wp,dcam);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm2(wp * 0.0027 + 3.0)));
-  vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x;
-  return grassField(g, tk, wp);
+  return grassField(g, tk, wp, growth);
 }`;
 // Distance to the track's centre line and the track's direction there, for every ~1.2 m of ground within 70 m of the
 // track, as a half-float texture over the circuit's bounding box (grassTrack() above reads it). Built once on the CPU
@@ -565,22 +575,33 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024, l
 function trackUniforms() {
   return { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };
 }
-export function grassMaterial(night = false) {
+export function grassMaterial(night = false, seed = 11) {
   const { map, normal, mean } = surfaceMaps("sod");
-  const tfU = trackUniforms();
+  const tfU = trackUniforms(), random = rng(seed);
+  tfU.uMeadow = { value:new THREE.Vector2(random()*1200,random()*1200) };
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
     normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
     albedo: `
-      g *= grassMacro(wp, dcam);
+      vec3 growth;
+      g *= grassMacro(wp, dcam, growth);
       // Self-shadowing belongs to the turf, never a dark disc moving
       // with the subject. Track the same clumps as the blade shader.
       vec2 viewDir = (wp-cameraPosition.xz) / max(0.01,dcam);
-      float tufts = vn(wp*1.27)*0.64+vn(wp*5.67)*0.36;
+      float tufts = growth.x;
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
       #ifdef GRASS_CLUMPS
-        g *= 0.96 + (tufts-0.5)*0.21 + detail*(wisps-0.5)*0.213;
+        // Grazing rays see the shaded thatch between stems. Resolve the
+        // sloping tips as a broken highlight once individual leaves recede.
+        float grazing=1.0-abs(vWP.y-cameraPosition.y)/max(dcam,0.01);
+        float shade=vn((wp+viewDir*0.046)*9.6);
+        float stubble=vn(wp*vec2(31.0,24.0)+3.1*wisps);
+        float hollows=smoothstep(0.06,0.88,0.42*tufts+0.58*wisps);
+        g *= 0.98 + detail*(0.32*(hollows-0.5)+0.27*(wisps-shade)
+                            +0.32*(stubble-0.5)-0.08*grazing);
+        g *= mix(0.78,1.0,smoothstep(0.002,0.018,length(fwidth(wp))));
+        measured.rg += detail*0.17*vec2(wisps-shade,stubble-0.5);
       #else
         g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
       #endif`,
@@ -612,7 +633,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
   const paving=lanes && rubberTex.isDataTexture;
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
     normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex,
-    bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
+    bumpScale: "(1.0-0.78*puddle)*aggregate", tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
     uniforms: { uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
@@ -626,15 +647,37 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       float patina=texture2D(surfaceAge,wp/30.0+warp).r;
       float other=texture2D(surfaceAge,q/47.3+warp*0.73).r;
       float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
-      g*=1.0+0.48*binder;
       ${paving ? `
       // Fresh binder hides the chips. Traffic polishes the wheel tracks
       // while the edges retain more pale aggregate and an open texture.
       float age=rb.a;
       float polish=clamp(1.18*rb.r+0.81*rb.g,0.0,1.0);
       float aggregate=clamp(0.71+0.47*age-0.46*polish+0.21*(mixGrade-0.5),0.25,1.13);
-      g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
-      ` : ""}
+      ` : "float aggregate = 0.92;"}
+      // Keep the scan's millimetre chips. A second, lower frequency band
+      // represents clusters of exposed stone in the binder. These are
+      // still visible when a grazing pixel spans dozens of tiny facets.
+      vec3 baseStone = textureLod(map,vec2(0.5),11.0).rgb;
+      // The pit lane scan has half the resolution of the main road.
+      vec2 patchUv = wp/${trackLen ? "9.8" : "4.9"} + warp*0.31;
+      float meanGreen = max(0.001,baseStone.g);
+      float pockets = clamp(texture2D(map,patchUv).g/meanGreen-1.0,-0.52,0.68);
+      float resolved = 1.0-smoothstep(0.004,0.046,length(fwidth(wp)));
+      float grit = aggregate*(1.0-0.65*uWetA);
+      float chip = clamp(g.g/meanGreen-1.0,-0.5,0.8);
+      g = mix(baseStone,g,aggregate);
+      g *= 1.0+grit*(0.37*chip+(0.54-0.40*resolved)*pockets);
+      g *= 1.0+0.48*binder;
+
+      // Both orientations contribute the same stones to colour, slope
+      // and gloss. A broader relief breaks up the skylight on rolled
+      // sections. Water fills the low spots and softens the relief.
+      vec3 facets = texture2D(nrmTex,coarseUv).rgb;
+      vec2 slope = mix(measured.rg-0.5,(facets.rg-0.5)*grainRotation,blendStone);
+      vec2 bed = texture2D(nrmTex,patchUv).rg-0.5;
+      measured.rg = 0.5 + slope*(1.0+1.13*grit) + bed*0.68*grit;
+      float roughDelta = mix(measured.b,facets.b,blendStone)-0.50196;
+      microRoughness = grit*clamp(1.85*roughDelta-0.12*chip-0.09*pockets,-0.095,0.095);
       g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.26*(1.0-smoothstep(0.08,0.48,length(fwidth(wp))));
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
@@ -749,8 +792,9 @@ export function gravelMaterial(outer = 0, wet) {
 }
 
 // ---------------------------------------------------------- blade grass
-// Real blades near the action, in the manner of cortiz2894/stylized-components' GrassField (MIT): every blade is a
-// 3-segment tapered strip drawn as one opaque instanced batch with the wind done in the vertex shader (height-squared
+// Curved leaves and meadow plants near the lens, then tapered strips and
+// tufts around the subject, in the manner of cortiz2894/stylized-components'
+// GrassField (MIT). The wind runs in the vertex shader (height-squared
 // mask, so roots stay put), lit with a nearly-upward normal so a field of randomly rotated strips does not shimmer,
 // shaded base-dark to tip-light, with sunlight transmitted through the tips when the camera looks into the sun and
 // the shadow sampled once per blade. That demo covers one small meadow with a fixed 53k blades; a circuit is
@@ -763,6 +807,10 @@ export function gravelMaterial(outer = 0, wet) {
 //     rendered top-down around the subject into a small mask that is blurred, and each blade shrinks towards it
 const BLADE_VS_DEFS = `
 attribute vec4 aInst;
+#ifdef GRASS_SHOOTS
+  attribute vec3 leaf;
+  varying float vFold;
+#endif
 uniform vec3 uCenter; uniform vec2 uCarDir; uniform float uTimeG;
 uniform float uRingS; uniform vec2 uFadeIn; uniform vec2 uFadeOut; uniform vec2 uSize;
 uniform sampler2D uMask; uniform vec3 uMaskC;
@@ -776,68 +824,134 @@ float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; retur
 const BLADE_VERTEX = `
 vec3 transformed = vec3(0.0, -500.0, 0.0);   // culled unless the checks below pass
 vec3 bladeMid = vec3(0.0, -500.0, 0.0);
+#ifdef GRASS_SHOOTS
+  vFold = 0.0;
+#endif
 vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
 #ifdef GRASS_TUFTS
   vTuft=vec2(0.0);
 #endif
 {
   float hE = hash11(aInst.z * 311.0 + aInst.w * 517.0);
-  vec2 rel = aInst.xy - uCenter.xz; rel -= uRingS * floor(rel / uRingS + 0.5);
+  vec2 anchor = uCenter.xz;
+  #ifdef GRASS_SHOOTS
+    anchor = cameraPosition.xz;
+  #endif
+  vec2 rel = aInst.xy - anchor; rel -= uRingS * floor(rel / uRingS + 0.5);
   float hd = length(rel);
+  #ifdef GRASS_SHOOTS
+    hd = length(vec3(rel,cameraPosition.y));
+  #endif
   // Stagger the transition in world space and smoothly retract each tip.
   // A hard random threshold makes the lattice edge boil in tracking shots.
   float phase = 0.43*hE + 0.29*hash11(floor(aInst.x)*57.0+floor(aInst.y));
   float entering = (hd-uFadeIn.x)/(uFadeIn.y-uFadeIn.x);
   float leaving = (uFadeOut.y-hd)/(uFadeOut.y-uFadeOut.x);
   float keep = smoothstep(phase,phase+0.28,min(entering,leaving));
-  vec2 bxz = uCenter.xz + rel;
+  vec2 bxz = anchor + rel;
   // When the lens is far away, the ring centre and camera are different.
   // Cull in camera space, with room for the tips to bend into the frame.
   vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, 0.2, bxz.y, 1.0);
   bool vis = keep > 0.001 && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
   if (vis) {
     vec2 muv = vec2((bxz.x - uMaskC.x) / uMaskC.z + 0.5, 0.5 - (bxz.y - uMaskC.y) / uMaskC.z);
-    float cov = (muv.x < 0.0 || muv.x > 1.0 || muv.y < 0.0 || muv.y > 1.0) ? 1.0 : textureLod(uMask, muv, 0.0).r;
+    vec2 cover = textureLod(uMask, muv, 0.0).rg;
+    float cov = max(cover.r,step(0.5,max(abs(muv.x-0.5),abs(muv.y-0.5))));
+    float pressed = smoothstep(0.06,0.57,cover.g);
     float shrink = vergeHeight(cov);
     if (shrink > 0.04) {
       float hA = hash11(aInst.z * 971.0), hB = hash11(aInst.z * 971.0 + 17.3), hC = hash11(aInst.w * 733.0 + 3.7), hD = hash11(aInst.w * 733.0 + 41.1);
+      vec3 tk = grassTrack(bxz);
+      vec3 growth = growthAt(bxz,tk.y);
       float bw = mix(0.036, 0.062, hB) * uSize.x * keep, bh = mix(0.14, 0.34, hA) * uSize.y * shrink * (0.27+0.73*keep);
       #ifdef GRASS_CLUMPS
-        float patchHeight = vn(bxz*1.27)*0.64+vn(bxz*5.67)*0.36;
-        // Mown verges have short blades, scattered clumps and the
-        // occasional uncut stalk. Taper the strip closest to the paint.
-        float uncut=smoothstep(0.70,0.94,patchHeight)*smoothstep(0.43,0.94,hA);
-        float mown=smoothstep(0.29,0.73,patchHeight+0.23*(hC-0.5));
-        bh *= (0.49+0.67*mown+0.39*uncut)*(1.0-0.37*smoothstep(0.045,0.36,cov));
-        bw *= 0.61+0.47*hD;
+        float patchHeight = growth.x;
+        float lush = smoothstep(0.26,0.78,patchHeight+0.18*(hC-0.5));
+        float wild = (1.0-tk.z)*(1.0-smoothstep(0.01,0.26,cov));
+        float stalk = smoothstep(0.93,0.998,hA)*wild*lush;
+        // Short at the paint, knee-high in the occasional uncut clump.
+        bh *= (0.78+0.66*lush+wild*(1.28+2.48*lush)+1.76*stalk)
+            * (1.0-0.94*growth.z)*(1.0-0.42*tk.y)*(1.0-0.41*smoothstep(0.045,0.36,cov));
+        bw *= (0.68+0.6*hD+0.29*wild)*(1.0-0.78*growth.z);
       #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       #ifdef GRASS_CLUMPS
-        // Short upright, bent and flattened growth coexist in each patch.
-        lean += 0.72*(hE-0.5)+0.22*(1.0-mown);
-        ang += 2.0*mown;
+        // Upright seed stems rise above arched and splayed leaves.
+        curve *= 1.0+0.52*wild-0.92*stalk;
+        lean += 0.72*(hE-0.5)+0.22*(1.0-lush);
+        ang += 2.0*lush;
+        #ifndef GRASS_TUFTS
+          bw *= 1.0+stalk*(5.0*smoothstep(0.48,0.70,t)-0.55);
+        #endif
       #endif
       #ifdef GRASS_TUFTS
         // Small patches of Bermuda grass grow through coarser stalks.
-        // Select one of eight clumps in world space, keeping enough of
-        // the ground colour to merge into the mown surface at speed.
-        vec2 cell=vec2(floor(4.0*hE),step(0.57,hB+0.32*(patchHeight-0.5)));
+        // The fine tufts occupy the bottom row of the atlas. The other
+        // row has opaque leaf cards that read as solid wedges up close.
+        vec2 cell=vec2(floor(4.0*hE),0.0);
         vTuft=(cell+mix(vec2(0.025),vec2(0.975),position.xy+vec2(0.5,0.0)))*vec2(0.25,0.5);
-        bw*=3.72+0.75*cell.y;
-        bh*=0.78+0.19*cell.y;
+        bw*=5.1+0.94*hB;
+        bh*=0.96+0.21*hE;
       #endif
-      float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
-      float ca = cos(ang), sa = sin(ang);
-      vec3 lp = vec3(position.x * bw * (1.0 - 0.1 * t), t * bh * (1.0 - 0.3 * curve * t), fwdOff);
-      vec3 off = vec3(ca * lp.x + sa * lp.z, lp.y, -sa * lp.x + ca * lp.z);
+      bh *= 1.0-0.9*pressed;
+      #ifdef GRASS_SHOOTS
+        t = leaf.x;
+        // Orient a whole plant, keeping its leaves rooted as it bends.
+        float yaw = 6.283185*hC;
+        mat2 spin = mat2(cos(yaw),sin(yaw),-sin(yaw),cos(yaw));
+        // Fine, blue-green fescue grows upright in clumps among the
+        // wider, arching blades. Use world position for colony boundaries.
+        float colony = vn((bxz+uMeadow)*0.79);
+        float fine = smoothstep(0.49,0.77,colony+0.19*(hD-0.5));
+        float rise = (bh+0.033*shrink*keep*(1.0-pressed)*(1.0-growth.z))*5.85;
+        float spread = (0.89+0.48*hD)*(0.87+0.13*wild)*shrink*keep;
+        float part = leaf.z;
+        if(part<1.0) {
+          spread *= 1.0-0.47*fine;
+          rise *= 1.0+0.21*fine;
+        } else {
+          // Shared gates within each plant keep stems and petals connected.
+          float habitat = 0.55*colony+0.45*growth.x;
+          float sprout = part<2.0 ? smoothstep(0.32,0.55,habitat-0.24*growth.y+0.18*hC)
+                       : part<4.0 ? smoothstep(0.4,0.72,1.0-colony+0.25*hB)
+                       : smoothstep(0.63,0.72,habitat+0.26*(hE-0.5));
+          sprout *= smoothstep(0.04,0.58,wild)*keep*shrink*(1.0-pressed)*(1.0-growth.z);
+          spread = (0.82+0.34*hD)*sprout;
+          rise = (0.54+0.61*wild)*(0.83+0.32*hA)*sprout;
+          bh = rise*0.19;
+        }
+        vec2 base = spin*position.xz*spread;
+        vec3 off = vec3(base.x,position.y*rise,base.y);
+        off.xz += uWindDir*(hE-0.38)*off.y*0.37;
+        vFold = leaf.y;
+        vec2 face = spin*normal.xz;
+        vBladeN = normalize(vec3(face.x*rise,normal.y*spread+0.00001,face.y*rise));
+      #else
+        float fwdOff = (curve * t * t + lean * t) * bh;
+        float ca = cos(ang), sa = sin(ang);
+        vec3 lp = vec3(position.x * bw * (1.0 - 0.1 * t), t * bh * (1.0 - 0.3 * curve * t), fwdOff);
+        vec3 off = vec3(ca * lp.x + sa * lp.z, lp.y, -sa * lp.x + ca * lp.z);
+        vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
+        // Hand off the ground immediately under the lens to curved leaves.
+        #ifdef GRASS_CLUMPS
+          off *= mix(0.47,1.0,smoothstep(1.2,3.9,distance(cameraPosition,vec3(bxz.x,0.0,bxz.y))));
+        #endif
+      #endif
       // wind: travelling waves across the field, slow gusts modulating them, the tip moving most
       float ph = dot(bxz, uWindDir);
-      float gust = 0.5 + 0.5 * sin(ph * 0.09 - uTimeG * 0.8);
-      float wv = sin(ph * 0.8 + uTimeG * 2.2 + hA * 1.5) * 0.5 + sin(ph * 2.1 + uTimeG * 3.5) * 0.22;
-      off.xz += uWindDir * (wv * (0.4 + 0.6 * gust) + 0.3 * gust) * uWind * bh * t * t;
+      float gust = smoothstep(-0.7,0.9,sin(ph*0.31-uTimeG*1.53+2.5*growth.y));
+      float wv = sin(ph * 0.8 - uTimeG * 2.2 + hA * 0.54) * 0.5 + sin(ph * 2.1 - uTimeG * 3.5) * 0.22;
+      float flex = bh*t*t;
+      #ifdef GRASS_SHOOTS
+        // A stem has straight sides. Apply a single shear to it and its
+        // florets to keep every husk attached through a gust.
+        if (part>=1.0) flex = 0.56*off.y;
+      #endif
+      off.xz += uWindDir * (wv * (0.4 + 0.6 * gust) + 0.3 * gust) * uWind * flex;
       // Press tips below the followed car's floor between the axles.
       // Test the wind-bent position so nearby grass can still touch the tyres.
-      if (hd < 2.4 && dot(uCarDir, uCarDir) > 0.5) {
+      rel = bxz - uCenter.xz;
+      if (dot(rel,rel) < 5.76 && dot(uCarDir, uCarDir) > 0.5) {
         vec2 local = vec2(dot(rel + off.xz, uCarDir), dot(rel + off.xz, vec2(-uCarDir.y, uCarDir.x)));
         float outside = max(abs(local.x + 0.25) - 1.48, abs(local.y) - 0.95);
         off.y = mix(min(off.y, 0.06), off.y, smoothstep(0.0, 0.1, outside));
@@ -845,13 +959,38 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
       transformed = vec3(bxz.x, -0.03, bxz.y) + off;   // roots at the ground plane, visible from wheel height
       bladeMid = vec3(bxz.x, 0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
-      vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
-      vGcol = uMean * grassMacroLite(bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
+      #ifdef GRASS_SHOOTS
+        // Individual leaves already supply the high frequencies.
+        vec3 turf = grassField(vec3(1.0),tk,bxz,growth);
+      #else
+        vec3 turf = grassMacroLite(bxz,distance(cameraPosition.xz,bxz),tk,growth);
+      #endif
+      vGcol = (1.0-0.38*pressed)*uMean*turf*mix(uGain.x,uGain.y,smoothstep(6.0,68.0,hd));
+      #ifdef GRASS_CLUMPS
+        vGcol *= mix(vec3(1.0),vec3(1.68,1.18,0.87),growth.y*hD);
+        #ifdef GRASS_SHOOTS
+          float age = fract(leaf.z+hB);
+          float straw = smoothstep(0.94,1.02,age+0.105*growth.y);
+          vGcol *= mix(vec3(0.82,0.94,0.87),vec3(1.27,1.18,0.86),age);
+          vGcol = mix(vGcol,vec3(0.26,0.198,0.069)*(0.55+0.37*hD),straw);
+          vRnd=age;
+          if(part<1.0) vGcol*=mix(vec3(1.0),vec3(0.71,0.92,1.5),fine);
+          else if(part<2.0) vGcol=vec3(0.049,0.136,0.027)*(0.8+0.43*hB);
+          else if(part==3.0) vGcol=mix(vec3(0.125,0.146,0.035),vec3(0.32,0.21,0.075),hC);
+          else if(part==5.0) vGcol=colony>0.77 ? vec3(0.75,0.42,0.025) : vec3(0.67,0.64,0.52);
+          else if(part==6.0) vGcol=vec3(0.53,0.23,0.007);
+        #elif !defined(GRASS_TUFTS)
+          vGcol = mix(vGcol,vec3(0.31,0.24,0.071),stalk*smoothstep(0.56,0.83,t));
+        #endif
+      #endif
     }
   }
 }
 `;
 const BLADE_FRAG_DEFS = `
+#ifdef GRASS_SHOOTS
+  varying float vFold;
+#endif
 varying float vBH; varying vec3 vGcol; varying vec3 vBladeN; varying float vRnd; uniform float uWet;
 #ifdef GRASS_TUFTS
   varying vec2 vTuft;
@@ -887,16 +1026,22 @@ function bladeTiles(shape, S, rho, density, seed, TILES) {
     }
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute("position", shape.pos); g.setIndex(shape.index);
+    if(shape.leaf) {
+      g.setAttribute("leaf",shape.leaf);
+      g.setAttribute("normal",shape.normal);
+    }
     g.setAttribute("aInst", new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = per * per;
     out.push({ g, cx: (tx + 0.5) * S / TILES, cz: (ty + 0.5) * S / TILES });
   }
   return out;
 }
 const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/m2. w/h: blade size multipliers (coverage stays constant as the blades thin out)
-  // Fine shoots between the larger blades in the foreground of onboard shots.
-  { S: 12, rho: 420, seg: 2, w: 0.52, h: 0.78, fadeIn: [-2, -1], fadeOut: [3.5, 5.8], seed: 303 },
+  { S: 8, rho: 154, w: 1, h: 1, fadeIn: [-2, -1], fadeOut: [2.35, 3.95], seed: 519, shoots: grassShoots },
+  { S: 19, rho: 3.3, w: 1, h: 1, fadeIn: [-2, -1], fadeOut: [5.5, 9.4], seed: 855, shoots: meadowPlants },
+  // Dense fine-leaf clusters beneath the individually bending stalks.
+  { S: 24, rho: 131, seg: 2, w: 2.42, h: 1.15, fadeIn: [-2, -1], fadeOut: [7.5, 11.9], seed: 303, tuft: true },
   { S: 40, rho: 132, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [7, 19.5], seed: 101 },
-  { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202, tuft: true },
+  { S: 96, rho: 16, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202, tuft: true },
   // Single-triangle tufts carry the silhouette beyond the detailed blades.
   { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404 },
 ];
@@ -905,7 +1050,7 @@ const MASK_N = 1024, MASK_SIZE = 176;
 // Rasterise just the asphalt strips once. A summed area table answers
 // "is this ENTIRE tile paved?" with four reads. Edge pixels and mixed tiles
 // still use the exact per-blade GPU cover mask.
-function pavedArea(roads) {
+function pavedArea(roads,runoffEdges) {
   if (!roads?.length) return null;
   const bounds=new THREE.Box3();
   for (const road of roads) bounds.expandByObject(road);
@@ -926,6 +1071,17 @@ function pavedArea(roads) {
     ctx.closePath();
     ctx.fill("evenodd");
   }
+  // Both runoff bands also suppress grass. Fill their combined outline
+  // so a tile spanning an asphalt/gravel seam can be skipped as a whole.
+  if(runoffEdges) {
+    ctx.beginPath();
+    for(const edge of runoffEdges) {
+      ctx.moveTo(edge[0][0],-edge[0][1]);
+      for(const [x,y] of edge) ctx.lineTo(x,-y);
+      ctx.closePath();
+    }
+    ctx.fill("evenodd");
+  }
   const data=ctx.getImageData(0,0,w,h).data, stride=w+1;
   const sum=new Uint32Array(stride*(h+1));
   for(let y=1;y<=h;y++) {
@@ -943,18 +1099,19 @@ function pavedArea(roads) {
   };
 }
 
-export function buildGrass({ scene, renderer, cover, roads, time, density = 1, ground, width = 1, height = 1, clumps = false }) {
+export function buildGrass({ scene, renderer, cover, roads, runoffEdges, time, density = 1, ground, width = 1, height = 1, clumps = false, seed = 11 }) {
   const U = {
     uCenter: { value:new THREE.Vector3() }, uCarDir: { value: new THREE.Vector2() }, uTimeG: time,
     uMask: {value:null}, uMaskC: {value:new THREE.Vector3()}, ...ground.userData.tfU,
     uWindDir: { value: new THREE.Vector2(0.8, 0.6) }, uWind: { value: 0.55 },
     uMean: { value: new THREE.Vector3(...ground.userData.mean) }, uGain: { value: new THREE.Vector2(1.46, 1.9) }, uWet: { value: 0 },
   };
+  U.uWindDir.value.rotateAround(new THREE.Vector2(),rng(seed+607)()*Math.PI*2);
   // --- cover mask: top-down render of everything that hides the grass, blurred so blades taper away from it
   const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false };
   const rtA = new THREE.WebGLRenderTarget(MASK_N, MASK_N, rtOpts), rtB = new THREE.WebGLRenderTarget(MASK_N, MASK_N, rtOpts);
   U.uMask.value = rtA.texture; U.uMaskC.value.set(1e9, 1e9, MASK_SIZE);
-  const maskMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false });
+  const maskMat = new THREE.MeshBasicMaterial({ color: 0xff0000, side: THREE.DoubleSide, fog: false, toneMapped: false });
   const maskScene = new THREE.Scene();
   for (const o of cover) {
     o.updateWorldMatrix(true, false);
@@ -964,13 +1121,33 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     m.matrixAutoUpdate = false; m.matrix.copy(o.matrixWorld); m.matrixWorld.copy(o.matrixWorld); m.frustumCulled = false;
     maskScene.add(m);
   }
+  // Reuse the mask's green channel for a bounded history of rear tyre
+  // paths. Additive stamps never erase red cover, even over a paved apron.
+  const tracks = new THREE.InstancedMesh(new THREE.PlaneGeometry(1,0.38).rotateX(-Math.PI/2),
+    new THREE.MeshBasicMaterial({ color:0x00ff00, transparent:true, blending:THREE.AdditiveBlending,
+      depthTest:false, depthWrite:false, toneMapped:false }),512);
+  tracks.frustumCulled = false;
+  tracks.count = 0;
+  maskScene.add(tracks);
+  const mc = { x: 1e9, z: 1e9 }, stamp = new THREE.Matrix4(), size = new THREE.Vector3();
+  let cursor = 0, dirty = false, lastMask = 0;
+  function flatten(x,y,angle,length) {
+    stamp.makeRotationY(angle).scale(size.set(length+0.05,1,1)).setPosition(x,0,-y);
+    if (Math.hypot(x-mc.x,y+mc.z)<MASK_SIZE/2) dirty = true;
+    tracks.setMatrixAt(cursor,stamp);
+    cursor = (cursor+1)%tracks.instanceMatrix.count;
+    tracks.count = Math.min(tracks.count+1,tracks.instanceMatrix.count);
+    tracks.instanceMatrix.needsUpdate = true;
+  }
   const maskCam = new THREE.OrthographicCamera(-MASK_SIZE / 2, MASK_SIZE / 2, MASK_SIZE / 2, -MASK_SIZE / 2, 0.1, 60);
   maskCam.up.set(0, 0, -1);
   const blurMat = new THREE.ShaderMaterial({
     uniforms: { tIn: { value: null }, dir: { value: new THREE.Vector2() } },
     vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
     fragmentShader: `uniform sampler2D tIn; uniform vec2 dir; varying vec2 vUv;
-      void main() { float s = 0.0, w = 0.0; for (int i = -2; i <= 2; i++) { float k = 3.0 - abs(float(i)); s += k * texture2D(tIn, vUv + dir * float(i)).r; w += k; } gl_FragColor = vec4(vec3(s / w), 1.0); }`,
+      void main() { vec2 s = vec2(0.0);
+        for (int i = -2; i <= 2; i++) s += (3.0-abs(float(i)))*texture2D(tIn,vUv+dir*float(i)).rg;
+        gl_FragColor = vec4(s/9.0,0.0,1.0); }`,
     depthTest: false, depthWrite: false,
   });
   const quad = new FullScreenQuad(blurMat), texel = MASK_SIZE / MASK_N, _cc = new THREE.Color();
@@ -987,7 +1164,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
   }
   // --- the blades
   const group = new THREE.Group(); group.name = "grass"; group.userData.noAO = true;
-  const paved=pavedArea(roads);
+  const paved=pavedArea(roads,runoffEdges);
   const TILES=roads ? 8 : 4;
   if(clumps) {
     const texture=new THREE.TextureLoader().load(new URL("../../assets/surfaces/verges.webp",import.meta.url).href);
@@ -996,10 +1173,12 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
   }
   let count = 0; const tiles = [];
   for (const r of GRASS_RINGS) {
+    if(r.shoots && !clumps) continue;
     const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.82, metalness: 0, envMapIntensity: 0.9 });
     if (clumps) mat.defines.GRASS_CLUMPS = 1;
     const tuft=clumps && r.tuft;
     if(tuft)mat.defines.GRASS_TUFTS=1;
+    if(r.shoots)mat.defines.GRASS_SHOOTS=1;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader
@@ -1015,7 +1194,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
         .replace("#include <color_fragment>", `#include <color_fragment>
           { float tt = smoothstep(0.0, 1.0, vBH);
             #ifdef GRASS_CLUMPS
-              vec3 c=vGcol*mix(vec3(0.833,0.849,0.793),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
+              vec3 c=vGcol*mix(vec3(0.58,0.65,0.5),vec3(1.21,1.24,0.98),tt)*(0.92+0.165*vRnd);
             #else
               vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
             #endif
@@ -1028,10 +1207,27 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
               vec3 tip=clamp(leaf.rgb*vec3(3.16,2.89,4.21),0.62,1.53);
               c*=mix(vec3(1.055,1.054,0.925),tip,0.24*relief);
             #endif
+            #ifdef GRASS_SHOOTS
+              // The ribs catch the sky while the lower leaves sit in the
+              // shade of neighbouring plants. Fade veins below a pixel.
+              float resolved=1.0-smoothstep(0.24,1.2,fwidth(vFold));
+              float spine=1.0-smoothstep(0.02,0.14,abs(vFold));
+              c*=(0.65+0.56*smoothstep(0.06,0.91,vBH))*
+                 (1.0+resolved*(0.19*spine+0.13*vFold+0.075*cos(19.0*vFold)));
+            #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
         .replace("#include <normal_fragment_begin>", `float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
-          vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + ${clumps?"0.26":"0.35"} * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
+          vec3 bladeNormal = vBladeN*faceDirection;
+          #ifdef GRASS_SHOOTS
+            // Average the folded leaf normal as it falls below pixel size.
+            float resolvedLeaf=1.0-smoothstep(0.23,1.37,fwidth(vFold));
+            bladeNormal = normalize((0.23+0.62*resolvedLeaf)*bladeNormal+vec3(0.0,1.0,0.0));
+          #else
+            bladeNormal = normalize(vec3(0.0,1.0,0.0)+${clumps?"0.26":"0.35"}*bladeNormal);
+          #endif
+          vec3 normal = mat3(viewMatrix)*bladeNormal;
+          vec3 nonPerturbedNormal = normal;`)
         .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.6;   // thin rough blades have no mirror sheen, which otherwise glares when looking into the sun
           reflectedLight.indirectDiffuse *= mix(${clumps?"0.721":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
@@ -1041,10 +1237,17 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
             #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
               sh = getShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, directionalLightShadows[0].shadowRadius, vDirectionalShadowCoord[0]);
             #endif
-            reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
+            #ifdef GRASS_SHOOTS
+              float back = max(0.0,-dot(normal,directionalLights[0].direction));
+              float sheen = pow(max(0.0,dot(normal,normalize(Vv+directionalLights[0].direction))),22.0);
+              reflectedLight.directSpecular += sh*directionalLights[0].color*sheen*(0.012+0.028*uWet)*vBH*resolvedLeaf;
+              tr = tr*0.8+0.33*back*resolvedLeaf;
+            #endif
+            reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * (0.39-0.16*uWet) * smoothstep(0.28, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);
     };
-    for (const t of bladeTiles(bladeShape(tuft ? 0 : r.seg), r.S, tuft ? 16 : r.rho, density, r.seed, TILES)) {
+    const shape = r.shoots ? r.shoots(rng(seed+r.seed)) : bladeShape(tuft ? 0 : r.seg);
+    for (const t of bladeTiles(shape, r.S, r.rho, density, r.seed+seed, TILES)) {
       const mesh = new THREE.Mesh(t.g, mat);
       mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.noAO = true;
       mesh.userData.tile = { ring: r, cx: t.cx, cz: t.cz, half: r.S / TILES / 2 };
@@ -1052,27 +1255,35 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     }
   }
   scene.add(group);
-  const mc = { x: 1e9, z: 1e9 }, _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _box = new THREE.Box3(), _lo = new THREE.Vector3(), _hi = new THREE.Vector3();
+  const _pv = new THREE.Matrix4(), _fr = new THREE.Frustum(), _box = new THREE.Box3(), _lo = new THREE.Vector3(), _hi = new THREE.Vector3();
   let shown = 0;
   function update(camera, focus, heading) {
-    const cp = focus || camera.position;
+    const centre = focus || camera.position;
     if (heading == null) U.uCarDir.value.set(0, 0);
     else U.uCarDir.value.set(Math.cos(heading), -Math.sin(heading));
-    if (Math.hypot(cp.x - mc.x, cp.z - mc.z) > 8) { mc.x = Math.round(cp.x / texel) * texel; mc.z = Math.round(cp.z / texel) * texel; renderMask(mc.x, mc.z); }
-    U.uCenter.value.copy(cp);
+    if (Math.hypot(centre.x - mc.x, centre.z - mc.z) > 8 || (dirty && time.value-lastMask>0.18)) {
+      mc.x = Math.round(centre.x / texel) * texel;
+      mc.z = Math.round(centre.z / texel) * texel;
+      renderMask(mc.x, mc.z);
+      lastMask = time.value;
+      dirty = false;
+    }
+    U.uCenter.value.copy(centre);
     // submit only the tiles that can be seen: inside the ring's distance range and the view frustum. A tile can sit across the
     // lattice seam (its blades then wrap to both sides of the ring), so both copies are tried.
     camera.updateMatrixWorld(); _pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pv);
     shown = 0;
     for (const m of tiles) {
       const { ring: r, cx, cz, half } = m.userData.tile, S = r.S;
+      const cp = r.shoots ? camera.position : centre;
+      if (r.shoots && cp.y>=r.fadeOut[1]) { m.visible=false; continue; }
       let rx = cx - cp.x; rx -= S * Math.floor(rx / S + 0.5);
       let rz = cz - cp.z; rz -= S * Math.floor(rz / S + 0.5);
       const xs = Math.abs(rx) > S / 2 - half - 1 ? [rx, rx - Math.sign(rx) * S] : [rx], zs = Math.abs(rz) > S / 2 - half - 1 ? [rz, rz - Math.sign(rz) * S] : [rz];
       let vis = false;
       for (const x of xs) { for (const z of zs) {
         const dx = Math.max(Math.abs(x) - half, 0), dz = Math.max(Math.abs(z) - half, 0);
-        if (Math.hypot(dx, dz) > r.fadeOut[1] || Math.hypot(Math.abs(x) + half, Math.abs(z) + half) < r.fadeIn[0]) continue;
+        if (Math.hypot(dx, dz, r.shoots ? cp.y : 0) > r.fadeOut[1] || Math.hypot(Math.abs(x) + half, Math.abs(z) + half) < r.fadeIn[0]) continue;
         _lo.set(cp.x + x - half - 0.5, -0.2, cp.z + z - half - 0.5); _hi.set(cp.x + x + half + 0.5, 0.8, cp.z + z + half + 0.5);
         if (_fr.intersectsBox(_box.set(_lo, _hi)) && !paved?.(_lo,_hi)) { vis = true; break; }
       } if (vis) break; }
@@ -1080,12 +1291,13 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     }
   }
   function dispose() {
+    tracks.geometry.dispose(); tracks.material.dispose();
     U.verge?.value.dispose();
     rtA.dispose(); rtB.dispose(); blurMat.dispose(); maskMat.dispose(); quad.dispose();
     for (const mesh of maskScene.children) if (mesh.isInstancedMesh) mesh.dispose();
     ground.userData.tfU.uTF.value?.dispose();
   }
-  return { group, update, dispose, count, get shown() { return shown; }, U, rings: GRASS_RINGS, renderMask, readMask: () => { const b = new Uint8Array(MASK_N * MASK_N * 4); renderer.readRenderTargetPixels(rtA, 0, 0, MASK_N, MASK_N, b); return b; } };
+  return { group, update, flatten, dispose, count, get shown() { return shown; }, U, rings: GRASS_RINGS, renderMask, readMask: () => { const b = new Uint8Array(MASK_N * MASK_N * 4); renderer.readRenderTargetPixels(rtA, 0, 0, MASK_N, MASK_N, b); return b; } };
 }
 
 // ---------------------------------------------------------- camera motion blur

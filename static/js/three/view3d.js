@@ -23,6 +23,7 @@ import { S, interpCars, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
+import { apronMaterial, runoffGeometry } from "./runoff.js";
 import { barrierPlan } from "./barriers.js";
 import { carDatum } from "./ride.js";
 import { shadowGeometry } from "./shadow-geometry.js";
@@ -177,16 +178,6 @@ function scatter(ctx, w, h, draw) {
     }
   });
   ctx.putImageData(image, 0, 0);
-}
-
-function gravel(ctx, w, h) {
-  ctx.fillStyle = "#9c8c70"; ctx.fillRect(0, 0, w, h);
-  scatter(ctx, w, h, dot => {
-    for (let i = 0; i < 40000; i++) {
-      const v = Math.random() - 0.5, c = v > 0 ? 255 : 0;
-      dot(2, 2, c, c, c, Math.abs(v) * 0.45);
-    }
-  });
 }
 
 // ---------------------------------------------------------- geometry helpers
@@ -383,7 +374,7 @@ function buildCircuit() {
       }
     });
   });
-  const grassMat = PHOTO ? PH.grassMaterial(!!broadcast) : worldShader(std({ map: grassTex, roughness: 0.97 }), `
+  const grassMat = PHOTO ? PH.grassMaterial(!!broadcast,T.scenery_seed) : worldShader(std({ map: grassTex, roughness: 0.97 }), `
     vec2 wp = vWP.xz;
     vec3 g = mix(texture2D(map, wp * 0.11).rgb, texture2D(map, wp * 0.017).rgb, 0.45) / max(sampledDiffuseColor.rgb, vec3(0.001));
     float meadow = fbm(wp * 0.012 + 3.0);
@@ -481,22 +472,23 @@ function buildCircuit() {
     line.rotation.x = -Math.PI / 2; line.rotation.z = h0; line.position.set(p0[0], 0.03, -p0[1]); line.receiveShadow = true; scene.add(line);
   }
 
-  // Grass runs to the paint on straights and bends. Keep the existing
-  // apron and gravel distances beyond the verge.
-  {
-    const tarm = !PHOTO && layer(std({ map: aspTex, color: 0xc8c8c8, roughness: 0.95 }), 1);
-    const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
-      "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
-    grav.map.repeat.set(1, 1);
-    v3.gravel = nightCircuit?.gravelBed();
-    for (const sd of [1, -1]) {
-      if (tarm) scene.add(Object.assign(new THREE.Mesh(strip(cl, T.s, L, sd * (hw + kerb), sd * (hw + kerb + 2.2), 0.012, 0.012, { su: 1 / 9, sv: 1 / 9 }), tarm), { receiveShadow: true }));
-      const mask = new Uint8Array(n);
-      for (let i = 0; i < n; i++) if (T.curvature[i] * sd < -0.004) for (let k = -10; k <= 30; k++) mask[(i + k + n) % n] = 1;
-      const gg = strip(cl, T.s, L, sd * (hw + kerb + 2.2), sd * (W - 0.6), 0.008, 0.008, { su: 1 / 6, sv: 1 / 6, mask });
-      v3.gravel?.add(gg);
-      scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
-    }
+  const runoff = runoffGeometry(T);
+  v3.gravel = nightCircuit.gravelBed();
+  if (runoff.paved) {
+    const apron = broadcast.markTrack(apronMaterial(runoff.palette, kerb));
+    WX.mats.push([apron, 0.91, 0.53, 0.48, 0.32]);
+    const mesh = new THREE.Mesh(runoff.paved, apron);
+    mesh.name = "Paved runoff";
+    mesh.userData.cover = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  if (runoff.gravel) {
+    v3.gravel.add(runoff.gravel);
+    const mesh = new THREE.Mesh(runoff.gravel, layer(PH.gravelMaterial(W-0.6, WX.roadWet), 1));
+    mesh.name = "Gravel traps";
+    mesh.receiveShadow = true;
+    scene.add(mesh);
   }
   nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T));
   nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
@@ -700,12 +692,12 @@ function buildCircuit() {
       if (o.isMesh && o !== ground && !o.userData.noAO && ([].concat(o.material).some(m => m.polygonOffset) || o.userData.cover)) cover.push(o);
     });
     v3.grass = PH.buildGrass({ scene, renderer, cover, roads:broadcast ? v3.roads : null, time: TIME, density: pnum("grassd", BALANCED ? 0.56 : 1), ground: grassMat,
-      clumps: !!broadcast, width: broadcast ? 0.286 : hyper ? 0.58 : 1, height: broadcast ? 0.206 : hyper ? 0.48 : 1 });
+      runoffEdges: runoff.edges, seed: T.scenery_seed, clumps: !!broadcast, width: broadcast ? 0.286 : hyper ? 0.58 : 1, height: broadcast ? 0.206 : hyper ? 0.48 : 1 });
     // A car running wide can straddle the verge. Blades between its
     // wheels still belong to the ground, including in the wheel camera.
     for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);
     if (hyper) {
-      v3.grass.U.uGain.value.set(1.11, 1.22);
+      v3.grass.U.uGain.value.set(1.31, 1.22);
       v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.60, 0.60, 0.55) : new THREE.Vector3(0.7, 0.84, 0.88));
     }
   }
@@ -1598,18 +1590,24 @@ function updateFx(cars, dt) {
     if (prev) {
       const d = Math.hypot(rx - prev.x, ry - prev.y);
       const rubberMark = sliding || brake > 0.95;
-      if ((rubberMark || (gravel & 12)) && d > 0.25 && d < 6) {
+      const flatten = v3.grass && c.st === "track" && c.surf === "grass";
+      if ((rubberMark || flatten || (gravel & 12)) && d > 0.25 && d < 6) {
+        const angle = Math.atan2(ry - prev.y, rx - prev.x);
         for (const sd of [1, -1]) {
           const loose = gravel & (sd > 0 ? 4 : 8);
-          if (!loose && !rubberMark) continue;
           const ox = -sh * PIV.R[2] * sd, oy = ch * PIV.R[2] * sd, mx = (rx + prev.x) / 2 + ox, my = (ry + prev.y) / 2 + oy;
-          _q.setFromAxisAngle(_up, Math.atan2(ry - prev.y, rx - prev.x));
+          if (flatten && !loose) v3.grass.flatten(mx,my,angle,d);
+          if (!loose && !rubberMark) continue;
+          _q.setFromAxisAngle(_up, angle);
           fx.skid.setColorAt(fx.skidN % fx.SK, loose ? fx.rut : fx.rubber);
           fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx, 0.03, -my), _q, _s.set(d + 0.05, 1, loose ? 1.28 : 1)));
           fx.skidN++;
         }
-        fx.skid.count = Math.min(fx.SK, fx.skidN); fx.skid.instanceMatrix.needsUpdate = true;
-        fx.skid.instanceColor.needsUpdate = true;
+        if (rubberMark || (gravel & 12)) {
+          fx.skid.count = Math.min(fx.SK, fx.skidN);
+          fx.skid.instanceMatrix.needsUpdate = true;
+          fx.skid.instanceColor.needsUpdate = true;
+        }
       }
       if (d > 0.25) fx.rear.set(c.id, { x: rx, y: ry });
     } else fx.rear.set(c.id, { x: rx, y: ry });
@@ -3007,7 +3005,7 @@ function loop(now) {
     // Long-lens shots also resolve the foreground at the base of the rig.
     const station = broadcast && curShot() === "tv" && subject;
     const focus = subject ? subject.g.position : smooth.t;
-    v3.grass.update(camera, station ? tmp.copy(focus).lerp(camera.position,0.5) : focus,
+    v3.grass.update(camera, station ? tmp.copy(focus).lerp(camera.position,camera.position.y < 2 ? 0.9 : 0.5) : focus,
       subject && !station ? sel.h : null);
   }
   if (v3.grade) {
