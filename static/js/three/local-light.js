@@ -121,6 +121,8 @@ export function reflectionFrame(pass) {
 export function lightProbe() {
   return {
     ...screen,
+    rimCentre:{value:Array.from({length:4},()=>new THREE.Vector3())},
+    rimAxis:{value:Array.from({length:4},()=>new THREE.Vector3())},
     roadLevel:{value:0}, trackProbe:{value:null},
     trackBasis:{value:new THREE.Vector4()},
     trackStation:{value:new THREE.Vector4(0,0,0,0)},
@@ -129,6 +131,20 @@ export function lightProbe() {
     ...circuitLight,
   };
 }
+// Express the wheel centres and axles in the sprung shell's frame. Ignore
+// spin about the axle, but carry the actual kingpin rotation and damper
+// travel. No feedback from the paint shader to the pose or tyre dynamics.
+const inverseBody=new THREE.Quaternion();
+export function locateWheels(probe,body,wheels) {
+  inverseBody.copy(body.quaternion).invert();
+  for(let i=0;i<wheels.length;i++) {
+    const {steer,spin}=wheels[i];
+    probe.rimCentre.value[i].copy(spin.position).applyQuaternion(steer.quaternion)
+      .add(steer.position).sub(body.position).applyQuaternion(inverseBody);
+    probe.rimAxis.value[i].set(0,0,1).applyQuaternion(steer.quaternion).applyQuaternion(inverseBody);
+  }
+}
+
 const tint=new THREE.Color();
 function rival(u,i,car,d2) {
   const paint=u.rivalPaint.value[i];
@@ -176,6 +192,28 @@ export function locateProbe(u,track,map,car,field,enabled,close=false) {
 }
 
 export const nearbyGLSL=`
+  uniform mat4 modelMatrix;
+  uniform vec3 rimCentre[4], rimAxis[4];
+
+  // Project the tyre onto the plane perpendicular to the reflected ray.
+  // This silhouette is the projected axle swept by an elliptical end
+  // cap. Erode it by the shoulder radius, then roll that edge back out.
+  float casing(vec3 to, vec3 axis, vec3 ray, float halfWidth, float spread) {
+    float travel=dot(ray,to);
+    if(travel<0.03 || travel>3.25) return 0.0;
+    vec3 delta=to-travel*ray;
+    float cosine=abs(dot(ray,axis));
+    float sine=sqrt(max(0.000001,1.0-cosine*cosine));
+    float along=abs(dot(delta,axis))/sine;
+    float across=sqrt(max(0.0,dot(delta,delta)-along*along));
+    const float roll=0.024, belt=0.36-roll;
+    float reach=cosine*sqrt(max(0.0,belt*belt-across*across));
+    vec2 gap=vec2(along-(halfWidth-roll)*sine-reach,across-belt);
+    float edge=min(0.0,max(gap.x,gap.y))+length(max(gap,0.0))-roll;
+    float width=0.006+spread*travel;
+    return (1.0-smoothstep(-width,width,edge))*min(1.0,0.32/width);
+  }
+
   uniform float roadLevel;
   uniform sampler2D trackProbe;
   uniform sampler2D paintHistory;
@@ -336,6 +374,16 @@ export const nearbyGLSL=`
 export const coatReflection=`
   vec3 bounced;
   vec4 localLight=localRadiance(worldPoint,mirrorDir,spread,normal*mat3(viewMatrix),bounced);
+  if(trackStation.w>1.5) {
+    vec3 d=normalize(mirrorDir*mat3(modelMatrix));
+    float occlusion=0.0;
+    for(int i=0;i<4;i++) {
+      vec3 to=rimCentre[i]-bodyPoint;
+      float hit=casing(to,rimAxis[i],d,i<2 ? 0.153 : 0.203,spread);
+      occlusion=max(occlusion,hit);
+    }
+    localLight=mix(localLight,vec4(vec3(0.033,0.031,0.030)*probeLight,1.0),occlusion);
+  }
   float influence=0.91-0.52*dirt;
   clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.0-localLight.a*influence)
     +localLight.rgb*fresnel*influence;

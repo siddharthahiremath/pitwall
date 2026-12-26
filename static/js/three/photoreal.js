@@ -478,13 +478,13 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // the blades, across the mowing passes and into the distant field.
     float roots=vn(wp*0.23);
     float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(0.27,0.81,sod+0.115*tk.z+0.22*(drySeason-0.5));
-    g*=mix(vec3(0.73,0.93,0.56),vec3(1.87,0.95,0.54),dry);
+    float dry=smoothstep(0.27,0.81,sod+0.038*tk.z+0.32*(drySeason-0.5));
+    g*=mix(vec3(0.63,1.01,0.49),vec3(1.72,0.92,0.51),dry);
     g*=0.86+0.17*roots+0.12*tk.x;
     // Apply bleaching to the sampled albedo and the blade colour, so
     // straw and sandy track margins agree on either side of a LOD cut.
     vec3 straw=mix(vec3(1.05,1.00,0.58),vec3(1.48,0.96,0.48),dry);
-    float dust=(0.04+0.45*smoothstep(0.19,0.78,drySeason)+0.19*dry)*(0.73+0.27*tk.z);
+    float dust=(0.03+0.39*smoothstep(0.44,0.87,drySeason)+0.18*dry)*(0.73+0.27*tk.z);
     g=mix(g,straw*dot(g,vec3(0.21,0.72,0.07)),dust);
     return mix(g,vec3(1.22,0.63,0.81)*g,tk.y);
   #else
@@ -667,9 +667,9 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       g=mix(asphaltMean*mix(1.31,1.0,uWetA),g,aggregate);
       // Exposed chip faces range from dark basalt to pale quartz. Use
       // the scanned aggregate itself so highlights follow the stones.
-      vec3 chipsRGB=ga-gb;
+      vec3 chipsRGB=0.52*ga+0.48*gb-asphaltMean;
       float stone=dot(chipsRGB,vec3(0.21,0.72,0.07));
-      g*=max(0.29,1.0+8.8*stone*aggregate*(1.0-polish*0.44));
+      g*=clamp(1.0+10.2*stone*aggregate*(1.0-polish*0.44),0.35,1.82);
       ` : ""}
       g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
@@ -688,9 +688,20 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       vec3 broken=texture2D(surfaceAge,chips).rgb;
       vec3 local=texture2D(surfaceAge,chips,1.63).rgb;
       vec3 ridge=broken-local;
-      float speckle=(broken.g-0.5)*0.114+ridge.g*0.92+ridge.r*0.39;
+      // Dark pits and the broken faces of paler stones form a second,
+      // coarser band of aggregate. Both follow the paving in perspective.
+      // Use the filtered scan for the local mean so the surface does
+      // not pick up a repeating pattern at the scale of the whole tile.
+      float speckle=(broken.g-0.5)*0.058+ridge.g*1.48+ridge.r*0.86;
+      ${paving ? `
+      vec2 mineralUv=q/17.72+warp*.16;
+      vec3 fracture=texture2D(surfaceAge,mineralUv).rgb
+        -texture2D(surfaceAge,mineralUv,1.82).rgb;
+      float clast=dot(fracture,vec3(1.06,-.69,1.49));
+      speckle+=clast*(.94-.39*polish+.2*age);
+      ` : ""}
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
-      g *= max(0.094, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
+      g *= max(0.16, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
                + mineral*(stoneVis*(fineChip-0.5)*0.49+speckle));
       // Warm stone chips sit in cooler binder. Keep the two colours
       // registered with the grain and larger changes in local paving.
@@ -722,7 +733,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // aligned with the paver, even around a hairpin.
       float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.23*(age-polish),0.0,1.0);
       g*=mix(vec3(0.957,0.979,1.032),vec3(1.042,1.017,0.971),fines);
-      g*=1.0+0.14*(lay-0.5)+0.102*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      g*=1.0+0.178*(lay-0.5)+0.119*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
       float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
       g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.05;
@@ -857,7 +868,7 @@ export function gravelMaterial(outer = 0, wet) {
         float tracks = 1.0-smoothstep(0.023,0.065,rut);
         float patches = vn(wp*0.21)+0.19*vn(wp*1.23)+0.21*vn(wp*6.0);
         float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
-        g *= mix(vec3(0.87,0.84,0.83),vec3(0.39,0.34,0.32),soaked);
+        g *= mix(vec3(0.84,0.74,0.613),vec3(0.39,0.34,0.32),soaked);
         float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
         float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
         float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));

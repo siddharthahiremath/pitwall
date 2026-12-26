@@ -107,10 +107,28 @@ const haloTrim=`
     float warp=sin(735.0*(arc+radial));
     float weft=sin(735.0*(arc-radial));
     colour*=1.23+0.32*cloth*warp*weft;
-    float u=sign(p.z)*(0.067-arc)*1280.0;
-    float v=sign(p.z)*(angle-0.76)*47.0;
+    #ifdef PW_GP_PRINT
+      // Follow the swept centreline of the upper fairing in metres.
+      // Using the interpolated position keeps the print continuous over
+      // mould joins, where the surface normals are intentionally split.
+      float radius=abs(p.z);
+      float sweep=smoothstep(.045,.176,radius);
+      float distance=mix(1.30*radius,.439-.88*p.x+.525*radius,sweep);
+      float u=sign(p.z)*distance*397.;
+      float crown=.922-.18*(p.x-.22)*(p.x-.22);
+      float side=radius-.26+p.x*(.261+.47*p.x);
+      float v=mix(.889-p.y-.24*(p.x-.46),
+        .74*(crown-p.y)-.50*side-.024,sweep)*895.;
+    #else
+      float u=sign(p.z)*(0.067-arc)*1280.0;
+      float v=sign(p.z)*(angle-0.76)*47.0;
+    #endif
     if(abs(u)<255.0 && abs(v)<30.0) {
-      vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+vec2(u,v);
+      #ifdef PW_GP_PRINT
+        vec2 mark=vec2(256.,32.)+vec2(u,v);
+      #else
+        vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+vec2(u,v);
+      #endif
       vec4 decal=texture2D(chassisPrint,mark/vec2(512.0,256.0));
       // Reduce the print at grazing angles where it foreshortens into
       // a bright, broken line on the underside of the tube.
@@ -430,8 +448,12 @@ function tyrePrint(exhibition) {
         pen.fillText("IRELLI",17,8);
       }
       pen.restore();
-      pen.fillRect(1024*i+649,22,182,5);
-      pen.fillRect(1024*i+639,35,184,5);
+      // Compound flashes wrap around either side of the mould code.
+      pen.beginPath();
+      pen.moveTo(1024*i+580,16); pen.lineTo(1024*i+925,16);
+      pen.lineTo(1024*i+879,27); pen.lineTo(1024*i+566,27);
+      pen.fill();
+      pen.fillRect(1024*i+551,37,308,5);
       continue;
     }
     pen.scale(i ? 1.78 : 1.84,1);
@@ -501,7 +523,7 @@ export function tyreMaterial(m, wet) {
       wetRoad:wet, stint:m.stint, treadDepth:m.tread, wheelState:m.wheelState, contact:m.contact,
       ink:{value:tyrePrint(!!m.exhibition)}, transfer:{value:transferMap()},
       compound:{value:m.mats.stripe.color}, wheelLoad:m.load,
-      compoundRings:{value:m.exhibition ? 0.012 : 0.42},
+      compoundRings:{value:m.exhibition ? 0 : 0.42},
     });
     shader.vertexShader = `
       attribute vec2 axle;
@@ -617,15 +639,24 @@ export function tyreMaterial(m, wet) {
       // Unwrap the differential at the atan seam to avoid a dull spoke.
       dx.x-=round(dx.x);
       dy.x-=round(dy.x);
-      dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.16;
+      // Integrate angular travel independently of radial print height.
+      // The orientation of screen X relative to the lettering changes
+      // through a turn. Build a frame from the two UV gradients.
+      vec2 radial=vec2(dx.y,dy.y), turn=vec2(dx.x,dy.x);
+      float high=max(1e-6,length(radial));
+      float skew=dot(turn,radial)/high;
+      dx=vec2(skew,high);
+      dy=vec2(sqrt(max(0.,dot(turn,turn)-skew*skew)+blur*blur/81.),0.);
+      float outside=abs(r-.31);
+      float margin=clamp(.54*high/17.85,.0007,.018);
       float marking=0.0;
-      if (r>0.282 && r<0.338) {
+      if (outside<.028+margin) {
         float paint = 0.0;
         for (int j=-4; j<=4; j++) {
           paint += textureGrad(ink,wrap+vec2(float(j)*blur/9.0,0),dx,dy).r;
         }
         float rub = 1.0-0.54*grit.r*(1.0-spin)-0.19*stint.z;
-        marking=rub*paint/9.0;
+        marking=rub*(paint/9.0)*(1.-smoothstep(.026-margin,.028+margin,outside));
       }
       float seam = abs(r-0.331);
       float aa=max(0.0012,1.18*fwidth(r));
@@ -637,11 +668,11 @@ export function tyreMaterial(m, wet) {
       float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.71+0.086*rib*grain+0.235*lip+0.32*mould)*(0.53+0.47*rimShadow);
+      float sidewall=(0.526+0.075*rib*grain+0.194*lip+0.26*mould)*(0.53+0.47*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.006)*(0.685*marking+compoundRings*printWear*
+      diffuseColor.rgb += (compound+0.006)*(0.51*marking+compoundRings*printWear*
         (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
@@ -687,7 +718,7 @@ export function tyreMaterial(m, wet) {
       // moving tyre remains the source of light and relief variation.
       float crown=.71+.29*smoothstep(.14,.44,treadProfile.z);
       reflectedLight.directDiffuse*=mix(1.,crown,loaded);
-      reflectedLight.indirectSpecular*=mix(0.59,1.0,tread);
+      reflectedLight.indirectSpecular*=mix(0.43,1.0,tread);
     `)
     .replace("#include <opaque_fragment>", `#include <opaque_fragment>
       // The axle velocity correctly moves the silhouette, but cannot

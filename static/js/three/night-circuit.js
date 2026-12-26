@@ -22,7 +22,7 @@ export function shoulderMask(track,sign,nearPit,kerb) {
     !nearPit(edge[(i+1)%edge.length])));
 }
 
-export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
+export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
   const { centerline: cl, s, half_width: hw, kerb, length } = track;
   // Kerb paint and the colour of the synthetic turf immediately behind
   // it are site finishes. Leave all relief, tyre contacts and pit gaps
@@ -55,6 +55,8 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
   const mat = new THREE.MeshStandardMaterial({ roughness:0.55 });
   mat.onBeforeCompile = shader => {
     shader.uniforms.kerbWet = wet;
+    shader.uniforms.kerbWear={value:rubber};
+    shader.uniforms.kerbLength={value:length};
     shader.uniforms.finishScan = weathering();
     shader.uniforms.stripeTint={value:new THREE.Color(stripe)};
     shader.uniforms.apronTint={value:new THREE.Color(verge)};
@@ -62,7 +64,7 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
     shader.uniforms.apronEdge={value:new THREE.Vector2(hw+kerb,apron)};
     shader.vertexShader = "varying vec2 kerbUV;\n"+shader.vertexShader
       .replace("#include <begin_vertex>", "#include <begin_vertex>\n kerbUV=uv;");
-    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet; uniform sampler2D finishScan; uniform vec3 stripeTint,apronTint,shoulder; uniform vec2 apronEdge;\n"+shader.fragmentShader
+    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet,kerbLength; uniform sampler2D finishScan,kerbWear; uniform vec3 stripeTint,apronTint,shoulder; uniform vec2 apronEdge;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec2 q = abs(kerbUV);
         float edge = abs(fract(q.x*0.33)-0.5);
@@ -70,10 +72,24 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
         float red = smoothstep(0.25-w,0.25+w,edge);
         float rib = abs(fract(q.x*2.64)-0.5);
         float seam = (1.0-smoothstep(0.01,0.085,rib))*(1.0-smoothstep(0.04,0.21,w));
+        // The same rubber map continues over the track limit onto the
+        // blocks at an apex. Sample the signed lateral coordinate before
+        // folding the two sides into the common paint pattern.
+        vec2 rp=vec2(q.x/kerbLength,.5+.05*kerbUV.y);
+        vec2 tyre=texture2D(kerbWear,rp).rg;
+        float load=clamp(1.62*tyre.x+tyre.y,0.,1.);
+        vec3 surface=texture2D(finishScan,kerbUV/9.17).rgb;
+        vec3 grain=surface-texture2D(finishScan,kerbUV/9.17,1.82).rgb;
         float chips=texture2D(finishScan,q*0.5).g;
         float wear = 0.43*vn(q*vec2(0.68,13.0))+0.23*vn(q*23.0)+0.34*chips;
         float skid=vn(vec2(q.x*0.23,q.y*7.6+q.x*0.48));
-        float fill=smoothstep(0.54,0.9,0.52*skid+0.48*wear);
+        float cuts=vn(vec2(q.x*.95,q.y*28.+q.x*1.6+chips*.55));
+        float band=1.-smoothstep(.016,.073,fwidth(q.y));
+        float drag=(.61*skid+.39*wear)+.32*(cuts-.5)*band;
+        float fill=smoothstep(.515,.918,drag+.23*load)*(.59+.41*load);
+        // Worn shoulders on the raised blocks catch more rubber. Let
+        // the exposed aggregate show through where paint has flaked off.
+        float shoulderWear=smoothstep(.62,.93,.53*wear+.47*surface.b+.18*load+.19*seam);
         float block=abs(fract(q.x/6.0+0.5)-0.5)*6.0;
         float joint=(1.0-smoothstep(0.012,0.032+w,block))*(1.0-smoothstep(0.04,0.16,w));
         float age=h21(vec2(floor(q.x/6.0),floor(kerbUV.y*0.04)));
@@ -114,14 +130,17 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
           }
           fill*=.36;
         }
-        float chalk=(0.045+0.106*age+0.127*wear)*(1.0-0.71*kerbWet);
+        float chalk=(0.019+0.063*age+0.075*wear)*(1.0-0.71*kerbWet);
         paint=mix(paint,vec3(0.31,0.286,0.268),chalk);
-        paint*=(0.75+0.29*age)*(1.14-0.32*chips);
-        paint=mix(paint,vec3(0.124,0.117,0.106),smoothstep(0.57,0.88,wear));
+        paint*=(0.71+0.34*age)*(1.17-0.37*chips);
+        paint=mix(paint,vec3(0.106,0.095,0.084),
+          max(shoulderWear,smoothstep(.56,.88,wear)));
+        float grit=dot(grain,vec3(1.05,.84,-.98));
+        paint*=clamp(1.+grit*(1.-.46*kerbWet)-.32*load,.18,1.64);
         diffuseColor.rgb = mix(paint,vec3(0.043),fill)*(1.0-0.58*seam)*(1.0-0.69*joint);
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor += 0.14*wear-0.38*kerbWet+0.23*seam-0.21*fill;`);
+        roughnessFactor += 0.14*wear-0.38*kerbWet+0.23*seam-0.21*fill+0.15*shoulderWear;`);
   };
   const mesh = new THREE.Mesh(merge(pieces),markTrack(mat));
   mesh.userData.cover = true;

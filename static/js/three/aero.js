@@ -39,10 +39,13 @@ function openSlots(source,upper) {
     if(lead<2.1 || lead>2.63)continue;
     // The outboard flap has less incidence. Allow for the change of
     // section so its slot stays open near the endplate too.
-    const gap=upper ? 0.042 : lead<2.42 ? 0.033 : 0.018;
+    const width=Math.abs(p.getZ(i));
+    const wash=THREE.MathUtils.smoothstep(width,0.48,0.73)
+      *(1-THREE.MathUtils.smoothstep(width,0.816,0.97));
+    const gap=upper ? 0.042+0.007*wash : lead<2.42 ? 0.033+0.009*wash : 0.018+0.006*wash;
     // The inboard 280 mm belongs to the nose mesh. Match its height
     // and tangent where each removable flap meets the painted root.
-    const span=THREE.MathUtils.smoothstep(Math.abs(p.getZ(i)),0.28,0.605);
+    const span=THREE.MathUtils.smoothstep(width,0.28,0.605);
     raised.setY(i,p.getY(i)+gap*span);
   }
   const result=new THREE.BufferGeometry().setIndex(index);

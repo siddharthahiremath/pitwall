@@ -76,13 +76,16 @@ function displace(d,x,y,z,out) {
     // dips by the flap adjuster and rolls up along the endplate. The
     // four foils, their spacers and the fasteners follow one section.
     const span=ramp(2.012,2.142,x)*ramp(0.49,0.355,y);
-    const arch=ramp(0.77,0.214,s);
-    const roll=ramp(0.832,0.976,s);
-    const clearance=0.022+0.011*arch+0.021*roll;
-    const chord=ramp(0.044,0.33,s)*(1-0.62*roll);
-    const incidence=0.458+0.34*d.rake+0.235*arch;
+    const arch=ramp(0.687,0.14,s);
+    const roll=ramp(0.752,0.986,s);
+    // A broad middle chord sheds load quickly as it reaches the tyre
+    // wake. Curl the outboard tip up into the foot of the endplate.
+    const throat=ramp(0.483,0.747,s)*(1-roll);
+    const clearance=0.016+0.027*arch+0.014*roll;
+    const chord=ramp(0.058,0.314,s)*(1-0.392*roll);
+    const incidence=0.458+0.32*d.rake+0.142*arch-0.142*throat;
     const camber=(y-0.091)*(incidence-1)*chord;
-    const up=span*(clearance+camber);
+    const up=span*(clearance+camber-0.006*throat);
     const tipInset=(0.018+0.064*d.rake)*ramp(0.24,0.92,s)*span;
     return out.set(y+d.rise*nose+up,z*(1-narrow-tipInset));
   }
@@ -104,12 +107,21 @@ function displace(d,x,y,z,out) {
     *ramp(0.226,0.414,s)*ramp(0.81,0.693,s)*ramp(0.69,0.56,y);
   const top = ramp(0.32,0.539,deck);
   const intake=ramp(-0.19,0.19,x)*ramp(0.5,0.33,x)*ramp(0.43,0.637,s);
-  const pinch=d.pinch*intake*(1-1.35*ramp(0.407,0.548,y));
+  const pinch=d.pinch*intake*(0.68-0.92*ramp(0.404,0.558,y));
   const shoulder = pod*(d.lift*(0.2+0.8*top)-0.016*ramp(-0.46,0.08,x)+pinch);
   const cut = pod*(d.inset*(1-top)+0.019*top-0.57*d.pinch*intake);
   const engine = ramp(-2.13,-1.54,x)*ramp(-0.43,-0.91,x)*ramp(0.29,0.5,y)
     *ramp(0.0,0.14,s)*ramp(0.35,0.19,s);
-  return out.set(y+shoulder+floorLift+airboxLift,z*(1-airboxInset)+Math.sign(z)*(d.waist*engine-cut));
+  // Open the radiator throat to the flanks of the monocoque. Its
+  // inboard corner starts lower, with a straighter upper lip above
+  // the undercut. Apply this to the internal baffles and core too.
+  const mouth=ramp(-0.85,0.14,x)*ramp(0.62,0.40,x)*ramp(0.235,0.391,y)*ramp(0.718,0.539,y);
+  const aperture=mouth*ramp(0.138,0.421,s)*ramp(0.821,0.688,s);
+  const span=ramp(0.395,0.683,s);
+  const flare=aperture*(-0.055+(0.109-0.55*d.pinch)*span);
+  const lip=aperture*(0.023+0.013*span+(0.012+0.026*span)*ramp(0.56,0.399,y));
+  return out.set(y+shoulder+floorLift+airboxLift+lip,
+    z*(1-airboxInset)+Math.sign(z)*(d.waist*engine-cut+flare));
 }
 
 const profiles = new WeakMap();

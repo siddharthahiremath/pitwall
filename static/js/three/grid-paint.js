@@ -107,8 +107,7 @@ const partners={
 
 // The axes below match the projection used by custom paint. The top of
 // each side sheet is the air intake. Keep all text readable on both sides.
-export function drawExhibition(ctx,layout,team,number) {
-  const {name,body,band,accent,ink,engine,pod,wing,nose}=team;
+function printTools(ctx,name) {
   ctx.lineJoin="round";
   ctx.textAlign="center";
   ctx.textBaseline="middle";
@@ -161,6 +160,39 @@ export function drawExhibition(ctx,layout,team,number) {
     }
     ctx.restore();
   }
+  return {shape,rect,dot,text,shell};
+}
+
+// Use a continuous strip over the two shoulders of the halo. The second
+// row of the atlas remains exclusively on the two faces of the DRS flap.
+export function hoopDecals(ctx,team) {
+  const {name,halo,body}=team;
+  const {text,shell,dot,rect}=printTools(ctx,name);
+  if(name==="Ferrari") {
+    rect(milk,-30,-32,60,64);
+    dot("#187cb6",0,0,17);
+    text("hp",0,0,30,21);
+    shell(-74,0,13);
+    text("SCUDERIA",76,-8,47,11);
+    text("FERRARI APP",76,8,52,11);
+    text("aws",-152,0,52,27);
+    text("RICHARD MILLE",170,0,89,18);
+    return;
+  }
+  const [tip,side,upper]=partners[name];
+  const dark=name==="McLaren" || name==="Racing Point";
+  const panel=dark ? body : black, ink=dark ? black : milk;
+  rect(panel,-66,-32,132,64);
+  text(halo,0,0,112,29,ink);
+  text(tip,-122,0,78,25,milk,0,1);
+  text(side,122,0,84,23,milk,0,1);
+  text(upper,205,0,58,20,milk,0,1);
+  text(upper,-205,0,58,20,milk,0,1);
+}
+
+export function drawExhibition(ctx,layout,team,number) {
+  const {name,body,band,accent,ink,engine,pod,wing,nose}=team;
+  const {shape,rect,dot,text,shell}=printTools(ctx,name);
   const [endplate,lower,upper,sill,scoop,mirror]=partners[name];
   const papaya=name==="McLaren";
   const light=["Haas","AlphaTauri"].includes(name);
@@ -365,8 +397,22 @@ export function drawExhibition(ctx,layout,team,number) {
     text(sill,0,367,32,9,darkTip ? black : noseInk);
     text(lower,0,390,32,8,darkTip ? black : noseInk);
     for(const sign of [-1,1]) {
-      text(papaya ? "McLAREN" : wing,sign*113,411,89,14);
-      text(mirror,sign*108,385,69,12);
+      if(papaya) {
+        // The outboard end of the upper foil sweeps toward the axle.
+        // Leave the mainplane and the underside in exposed carbon.
+        ctx.save();
+        ctx.scale(sign,1);
+        shape(body,[[41,334],[123,332],[171,347],[169,372],[112,365],[44,363]]);
+        shape(body,[[37,372],[131,368],[162,375],[153,387],[77,383],[41,389]]);
+        rect(accent,40,388,95,1.7);
+        ctx.restore();
+        text("VELO",sign*95,350,71,18,black);
+        text(mirror,sign*104,377,72,10,black);
+        text("McLAREN",sign*113,411,89,14);
+      } else {
+        text(wing,sign*113,411,89,14);
+        text(mirror,sign*108,385,69,12);
+      }
     }
   }
   ctx.restore();

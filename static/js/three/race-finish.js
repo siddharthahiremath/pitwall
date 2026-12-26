@@ -1,13 +1,13 @@
 // Surface detail in the same car coordinates as uploaded liveries.
 import * as THREE from "three";
-import { lightProbe, nearbyGLSL, coatReflection } from "./local-light.js";
+import { lightProbe, locateWheels, nearbyGLSL, coatReflection } from "./local-light.js";
 import { skyField, cloudPhotoGLSL } from "./cycle.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, wheelBands } from "./wear.js";
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, hoopDecals, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
@@ -264,6 +264,11 @@ function chassisPrint(car,scale) {
   for (const [y,text] of [[32,car.exhibition?.halo ?? "PITWALL"],[96,car.exhibition?.wing ?? team]]) {
     ctx.save();
     ctx.translate(256,y);
+    if(car.exhibition && y===32) {
+      hoopDecals(ctx,car.exhibition);
+      ctx.restore();
+      continue;
+    }
     if(car.exhibition && team==="Ferrari" && y===96) {
       for(const x of [-134,134]) {
         ctx.fillStyle="#f3f2ee";
@@ -398,9 +403,15 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.087+0.153*satinWeight+0.052*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
+      material.clearcoatRoughness = clamp(0.071+0.144*satinWeight+0.059*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.83-0.238*satinWeight-0.31*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      material.clearcoat = (0.87-0.258*satinWeight-0.31*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      // Clear resin and the paint binder share a refractive interface.
+      // A second full-strength air/paint reflection below the clear coat
+      // makes the middle of the panel look milky even away from the sun.
+      float bonded=material.clearcoat*(1.0-carbon)*(1.0-fitting);
+      material.specularColor*=1.0-0.86*bonded;
+      material.specularF90*=1.0-0.70*bonded;
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -430,6 +441,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
 
 export function suspension(m, car, dt, exposure) {
   updateWear(m,car,dt,exposure);
+  if(m.probe?.trackStation.value.w>1.5)locateWheels(m.probe,m.body,m.wheels);
   updateDashboard(m,car);
   m.pod.visible = !m.xrayK;
   if (m.fittings) {
@@ -660,7 +672,7 @@ function wheelDisc(m,wet) {
     [0.19,0.003],[0.193,-0.001],[0.203,-0.001],[0.206,0.004],
     [0.211,0.004],[0.214,-0.003],[0.220,-0.003],[0.223,0.002],[0.227,0.002],[0.231,-0.004]];
   discProfile ??= new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72).rotateX(Math.PI/2);
-  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x333335, metalness:0.29, roughness:0.54 });
+  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x292a2c, metalness:0.29, roughness:0.54 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint,
       hubInk:{value:ring},hubBand:{value:m.exhibition==="Alpine" ? 0.019 : trim ? 0.005 : 0.003},
@@ -716,8 +728,8 @@ function wheelDisc(m,wet) {
           share+=max(vec4(0.),(.5*width-.875+offset)/width);
           vec3 wheelPaint=share.x*vec3(.62,.033,.011)+share.y*vec3(.79,.49,.009)
             +share.z*vec3(.008,.29,.037)+share.w*vec3(.009,.074,.58);
-          enamel=wheelPaint*.62;
-          annulus=ringCoverage(r-.136,.032,px);
+          enamel=wheelPaint*.48;
+          annulus=ringCoverage(r-.143,.025,px);
         }
         diffuseColor.rgb=mix(diffuseColor.rgb,enamel*(0.94-0.38*stint.x*dust),annulus*0.86);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.37,0.28,0.065),keeper*0.38);

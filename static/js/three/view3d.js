@@ -515,7 +515,7 @@ function buildCircuit() {
       scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
     }
   }
-  nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T));
+  nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T), rubTex);
   nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
   const nearPit = pitNear(T);
   const { walls, stacks } = barrierPlan(T, nearPit);
@@ -1322,7 +1322,9 @@ function updateWeather() {
     u.sunRay.value.set(x,y,z,direct*(1-skyCover));
     // The distance fog already sets the horizon. On a clear afternoon
     // the low layer should not veil a car just 80 m from the camera.
-    const dry=0.00012+0.00010*skyCover;
+    // Sky cover alone does not imply poor visibility at ground level.
+    // Reserve the dense layer for moisture in the air.
+    const dry=0.000054+0.000041*skyCover;
     u.airDensity.value=THREE.MathUtils.lerp(0.00047,dry,day*(1-gloom))
       +0.00057*dusk+0.00042*gloom+0.00023*day*gloom;
   }
@@ -3105,7 +3107,7 @@ function resizeView(adaptiveRatio) {
   if (v3.temporal) {
     v3.racePass.setSize(width*ratio,height*ratio);
     const target=v3.racePass.target;
-    v3.temporal.setSourceSize(target.width,target.height);
+    v3.temporal.setSourceSize(target.width,target.height,target.samples);
   }
   if (mbRT) mbRT.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
 }

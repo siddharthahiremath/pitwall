@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Scene, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds } from "./circuit-light.js";
 import { bakeIrradiance } from "./irradiance.js";
-import { bakeHorizon, lightProbe, locateProbe, reflectionFrame } from "./local-light.js";
+import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
 import { crownGeometry } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
@@ -320,6 +320,29 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   car.x+=Math.cos(h)*0.45; car.y+=Math.sin(h)*0.45;
   locateProbe(u,track,sky,car,[car,close],true,true);
   assert.equal(u.trackStation.value.w,2);
+  // Compare the probe's centres and axes to the actual scene graph with
+  // simultaneous steering lock, chassis roll and individual wheel lift.
+  const body=new Object3D();
+  body.rotation.set(0.053,0,0.015);
+  body.position.y=-0.024;
+  body.updateMatrixWorld();
+  const wheels=[-1,1,-1,1].map((side,i)=>{
+    const steer=new Object3D(),spin=new Object3D();
+    steer.position.set(i<2 ? 1.55 : -2.05,0.19+0.008*i,side*0.675);
+    steer.rotation.y=i<2 ? 0.28 : 0;
+    spin.position.set(0,0.17,side*0.125);
+    spin.rotation.z=4.1*i;
+    steer.add(spin);
+    steer.updateMatrixWorld();
+    return {steer,spin};
+  });
+  locateWheels(u,body,wheels);
+  wheels.forEach(({spin},i)=>{
+    const centre=u.rimCentre.value[i].clone().applyMatrix4(body.matrixWorld);
+    const axis=u.rimAxis.value[i].clone().transformDirection(body.matrixWorld);
+    assert.ok(centre.distanceTo(spin.getWorldPosition(new Vector3()))<1e-9);
+    assert.ok(axis.distanceTo(new Vector3(0,0,1).transformDirection(spin.matrixWorld))<1e-9);
+  });
   assert.ok(Math.abs(u.trackStation.value.x-first-0.45)<0.001,"reflectors advance between network ticks");
   assert.equal(u.rivalPaint.value[1].w,0,"leaving the shot cannot leave a stale reflection");
   locateProbe(u,track,sky,car,[car],false);
@@ -609,6 +632,22 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   assert.equal(sum.length(),0,"a full sample cycle is centred on the output pixel");
   pass.setSize(1280,720);
   assert.equal(pass.uniforms.valid.value,false,"resizing the display resets history");
+  const footprint=(w,h,samples)=>{
+    pass.setSourceSize(w,h,samples);
+    let total=0;
+    for(const _ of jitterPattern) {
+      camera.updateProjectionMatrix();
+      pass.jitter(camera);
+      const {x,y}=lens.uniforms.offsets.value;
+      total+=Math.hypot(x*w,y*h);
+    }
+    return total;
+  };
+  const native=footprint(1280,720,0);
+  const msaa=footprint(1280,720,4);
+  assert.ok(msaa>0 && msaa<native,"reduce double sampling on multisampled geometry");
+  assert.ok(Math.abs(footprint(960,540,4)-native)<1e-9,
+    "a subnative source still needs the whole pixel for reconstruction");
   pass.dispose();
 }
 
@@ -1134,6 +1173,29 @@ for (const design of designs) {
 }
 assert.equal(noses.size,4);
 assert.deepEqual(surface.attributes.position.array,new Float32Array(xyz));
+
+// The carbon lips, radiator and shell share the same deformation.
+// Test the steep return above the intake and the shoulder below the
+// mirror on each variant. Reversed sections expose the back of the skin.
+{
+  const inlet=new BufferGeometry(), samples=[];
+  const points=[[.221,.466,.656],[.123,.429,.305],[.099,.594,.337],
+    [.188,.479,.716],[.237,.483,.667],[.411,.6,.343],[-.13,.367,.324]];
+  for(const [x,y,z] of points)for(const side of [-1,1]){
+    samples.push(x,y,z*side,x,y+.0005,z*side,x,y,z*side+.0005);
+  }
+  inlet.setAttribute("position",new Float32BufferAttribute(samples,3));
+  inlet.setAttribute("normal",new Float32BufferAttribute(Array(samples.length/3).fill([1,0,0]).flat(),3));
+  for(const design of designs) {
+    const {position,normal}=bodyGeometry(inlet,design).attributes;
+    for(let i=0;i<position.count;i+=3) {
+      const at=j=>new Vector3().fromBufferAttribute(position,i+j);
+      const u=at(1).sub(at(0)), v=at(2).sub(at(0));
+      assert.ok(u.cross(v).x>0.1*.0005**2,"radiator profile must preserve winding");
+      assert.ok(normal.getX(i)>0,"intake faces forward");
+    }
+  }
+}
 
 // Replay one one-sided kerb strike at three frame rates. The rear wheel
 // must reach the kerb one wheelbase later. The camera stays on the sprung body.
