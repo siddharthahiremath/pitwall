@@ -163,7 +163,9 @@ export class TemporalPass extends ShaderPass {
               blend=mix(0.82,0.49,smoothstep(1.0,20.0,speed));
             }` : ""}
             trust=matchDepth*blend;
-            if (surface.a<0.0) {
+            if (surface.a< -1.5) {
+              trust*=0.065;
+            } else if (surface.a<0.0) {
               float change=length(old.rgb-c);
               trust*=1.0-smoothstep(0.35,1.25,change);
             }
@@ -174,7 +176,12 @@ export class TemporalPass extends ShaderPass {
             vec3 clipped=mid+delta/max(1.0,max(max(outside.x,outside.y),outside.z));
             c=mix(c,clipped,trust*(1.0+0.22*error2));
           }
-          c=max(vec3(0.0),mix(c,spatial,smoothstep(0.015,0.36,error2)*(1.0-smoothstep(0.16,1.02,trust))));
+          // When the old pixel belongs to the background or to a
+          // different wheel spoke, unjitter the new sample completely.
+          // Snapping here causes a one-pixel crawl along a moving tyre.
+          float filterWeight=smoothstep(0.015,0.36,error2)*(1.0-smoothstep(0.16,1.02,trust));
+          float resolve=mix(1.0,filterWeight,smoothstep(0.0,0.46,trust));
+          c=max(vec3(0.0),mix(c,spatial,resolve));
           // Use the sign bit of history depth to carry the motion group
           // into the lens pass without a separate mask render target.
           gl_FragColor = vec4(c, ${motion ? "vehiclePixel ? -depth : depth" : "depth"});

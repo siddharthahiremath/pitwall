@@ -145,14 +145,14 @@ export function lighting(renderer, scene) {
     // a sunlit 18% card should read about 2 stops above open shade.
     const clear=direct*(1-cover)*smooth(y,0.08,0.54);
     key.intensity=(1-day)*1.24+direct*4.16*(1-0.95*cover)+2.52*clear;
-    hemi.color.setRGB(0.62+0.075*day,0.74,1.0+0.18*day).lerp(warmth,dusk*(0.38-0.17*cover));
+    hemi.color.setRGB(0.62+0.102*day,0.762,1.0+0.046*day).lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214,0.23).multiplyScalar(1-0.55*day);
     hemi.intensity=0.44+day*(0.67+0.56*cover)-0.31*clear+1.05*highCloud*(1-rainCloud);
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
     world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
     const haze=Math.hypot(baseFog*(0.72+1.22*rainCloud),0.0037*rainCloud);
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
-    renderer.toneMappingExposure=0.94+day*(0.108-0.07*rainCloud)-0.124*clear;
+    renderer.toneMappingExposure=0.94+day*(0.211-0.12*rainCloud)-0.185*clear;
     reflections.update(state,cover);
     world.environmentIntensity=1-day*0.03;
     return state;
@@ -544,7 +544,7 @@ const shutter = `
     vec2 p=world.xz*vec2(4.7,5.3);
     float wave=sin(p.x+heat.y*5.0+sin(p.y+heat.y*2.8));
     wave+=0.53*sin(p.y*2.5-heat.y*8.2+world.y*6.7);
-    return vUv+strength*vec2(0.00021*sin(p.y+heat.y*4.0),0.00105*wave);
+    return vUv+strength*vec2(0.000085*sin(p.y+heat.y*4.0),0.00035*wave);
   }
   vec3 expose(vec2 origin, vec3 center, bool car, float depth, vec2 velocity, vec2 disk) {
     ivec2 size = textureSize(tDiffuse, 0);
@@ -1032,173 +1032,6 @@ export function rainStreaks(scene, intensity, time, mobile) {
     exposure.value = lens.strength.value;
   } };
 }
-
-// Resolve on the presentation grid after tone mapping, outside temporal history.
-export const lens = `
-  uniform float sensorTime, glassWet, barrel;
-  uniform vec4 headCurve;
-  uniform vec3 headFilter;
-  uniform sampler2D visor;
-  uniform vec2 sourcePixel;
-  float grain(vec2 p) {
-    // Three independent samples approximate the sensor's zero-mean
-    // noise. Break the interleaved gradient visible in panning highlights.
-    uvec2 q=uvec2(p);
-    uint t=(q.x*1597334677u)^(q.y*3812015801u);
-    t=(t^(t>>16u))*2246822519u;
-    t=(t^(t>>13u))*3266489917u;
-    return (float((t&1023u)+((t>>10u)&1023u)+((t>>20u)&1023u))-1534.5)/512.0;
-  }
-  // Inverse radial distortion for compact on-car lenses. Hold the four
-  // corners inside the sensor and use the same coordinates for all taps.
-  vec2 opticalUv(vec2 uv) {
-    vec2 p=uv-0.5;
-    vec2 image=2.0*p*normalize(vec2(aspect,1.0));
-    return 0.5+p*(1.0-barrel*(1.0-dot(image,image)));
-  }
-  vec3 sharpen(vec4 centre, vec2 imageUv) {
-    vec2 p=vec2(sourcePixel.x,0.0), q=vec2(0.0,sourcePixel.y);
-    vec4 left=texture2D(tDiffuse,imageUv-p), right=texture2D(tDiffuse,imageUv+p);
-    vec4 below=texture2D(tDiffuse,imageUv-q), above=texture2D(tDiffuse,imageUv+q);
-    vec3 a=left.rgb,b=right.rgb,c=below.rgb,d=above.rgb,rgb=centre.rgb;
-    vec4 coverage=abs(vec4(left.a,right.a,below.a,above.a)-centre.a);
-    float boundary=clamp(dot(coverage,vec4(1.0)),0.0,1.0);
-    vec3 lo=min(min(a,b),min(c,d)), hi=max(max(a,b),max(c,d));
-    float contrast=dot(hi-lo,vec3(0.25,0.5,0.25));
-    // Follow diagonal edges on the resolved image. This catches the
-    // remaining stair steps at the boundary of two shutter velocities
-    // without blurring whole regions of paint, tarmac or lettering.
-    const vec3 Y=vec3(0.2126,0.7152,0.0722);
-    vec2 gradient=vec2(dot(b-a,Y),dot(d-c,Y));
-    float extent=max(abs(gradient.x),abs(gradient.y));
-    float edge=smoothstep(0.063,0.28,extent);
-    if (boundary>0.0) {
-      // At the edge of a panning car the shutter acts on either side
-      // independently. Give the last pixel a finite lens footprint after
-      // that split. Never use the same soft filter on the dashboard text.
-      // Integrate in approximate linear light so a dark tyre does not
-      // grow an opaque one-pixel fringe against a sunlit kerb.
-      vec3 across=sqrt(0.25*(a*a+b*b+c*c+d*d));
-      vec2 slope=vec2(above.a-below.a,left.a-right.a);
-      vec2 t=sourcePixel*slope/max(0.001,length(slope));
-      vec3 along=0.5*(texture2D(tDiffuse,imageUv-t).rgb+texture2D(tDiffuse,imageUv+t).rgb);
-      rgb=mix(rgb,0.68*across+0.32*along,0.55*boundary);
-    } else if (edge>0.0) {
-      vec2 tangent=vec2(-gradient.y,gradient.x)/extent;
-      vec2 stepUv=0.82*sourcePixel*tangent;
-      vec3 along=0.5*(texture2D(tDiffuse,imageUv-stepUv).rgb+texture2D(tDiffuse,imageUv+stepUv).rgb);
-      rgb=mix(rgb,along,edge*0.38);
-    }
-    vec3 detail=rgb-0.25*(a+b+c+d);
-    // Lens registration drifts by a fraction of a pixel at the edge.
-    // Reuse the sharpening taps and soften high-contrast silhouettes.
-    vec2 field=2.0*vUv-1.0;
-    vec3 slope=(b-a)*field.x+(d-c)*field.y;
-    rgb+=slope*vec3(0.037,0.0,-0.043)*dot(field,field);
-    // Preserve local luminance while rolling off colour detail above
-    // the chroma sampling frequency, particularly on fine sponsor print.
-    vec3 luma=vec3(dot(detail,Y));
-    // Restore fine brightness detail lost during accumulation while
-    // limiting overshoot at the white edges of lettering. A silhouette
-    // with mixed velocity stays on the edge path above.
-    float y=dot(rgb,Y);
-    float shade=1.0-smoothstep(0.085,0.323,y);
-    float light=smoothstep(0.44,0.857,y);
-    float vivid=smoothstep(0.07,0.278,max(max(rgb.r,rgb.g),rgb.b)-min(min(rgb.r,rgb.g),rgb.b));
-    float smoothArea=1.0-smoothstep(0.023,0.138,contrast);
-    float strong=smoothstep(0.048,0.31,contrast);
-    float sharp=clamp(2.02-0.99*strong-0.32*shade
-      -0.0365*light+0.4067*smoothArea+headFilter.x,0.27,4.2);
-    float shoulder=min(0.089,0.021+0.455*contrast);
-    vec3 fine=clamp(sharp*luma,-shoulder,shoulder);
-    // Recover mid-frequency detail without ringing around a dark tyre
-    // or turning individual aggregate grains into white points. Two
-    // radii track the picture height across presentation resolutions.
-    vec2 radius=sourcePixel*clamp(0.0026/sourcePixel.y,1.32,2.75);
-    vec4 blur=texture2D(tDiffuse,imageUv+radius)+texture2D(tDiffuse,imageUv-radius)
-             +texture2D(tDiffuse,imageUv+vec2(radius.x,-radius.y))
-             +texture2D(tDiffuse,imageUv+vec2(-radius.x,radius.y));
-    vec2 dx=vec2(1.73*radius.x,0.0),dy=vec2(0.0,1.73*radius.y);
-    vec4 outer=texture2D(tDiffuse,imageUv+dx)+texture2D(tDiffuse,imageUv-dx)
-              +texture2D(tDiffuse,imageUv+dy)+texture2D(tDiffuse,imageUv-dy);
-    // The asphalt beside a tyre must never be brightened by recovering
-    // detail from the rubber. Reject a radius touching the other surface.
-    float crossing=max(abs(4.0*centre.a-blur.a),abs(4.0*centre.a-outer.a));
-    vec3 band=rgb-0.25*mix(blur.rgb,outer.rgb,0.47)-0.29*detail;
-    float mid=dot(band,Y);
-    float gain=(0.39+0.61*smoothstep(0.001,0.023,abs(mid)))*(1.0-smoothstep(0.16,0.39,abs(mid)));
-    // Limit the wider filter to contrast which is also present at the
-    // smaller scale. A feature outside the footprint cannot cast a halo.
-    float limit=min(0.073,1.01*abs(dot(rgb-blur.rgb*0.25,Y)))*(1.0-smoothstep(0.0,1.0,crossing));
-    // Increase edge acutance through the central lobe of the optical
-    // response. Leave broad transitions and isolated noise alone.
-    float acutance=clamp(0.99-0.50*strong-0.074*shade
-      -0.0708*light+0.1970*smoothArea+headFilter.x*0.33,0.0,1.63);
-    float chroma=clamp(0.3070+0.0022*vivid,-0.12,0.74);
-    vec3 recovery=clamp(gain*(acutance*mid+chroma*(band-mid)),-limit,limit);
-    // Demosaicing reconstructs colour on a slightly wider footprint.
-    float colourEdge=smoothstep(0.014,0.065,length(detail-luma));
-    float filterWidth=clamp(1.0253-0.24*colourEdge
-      +0.1414*strong+0.0152*smoothArea+0.0208*shade,0.04,1.03);
-    vec3 colour=filterWidth*(detail-luma);
-    vec3 dye=colour-recovery;
-    colour+=vec3(-0.715,0.285,-0.715)*(dye.g-0.5*(dye.r+dye.b))*0.0649;
-    // Compact on-car optics have a softer response in the corners
-    // than the centre of a telephoto. Preserve fine centre detail on
-    // the instruments, avoiding bright ringing along moving wishbones.
-    if(barrel>0.0) {
-      float fieldLoss=smoothstep(0.16,1.71,dot(field,field));
-      fine*=0.57-0.28*fieldLoss;
-      recovery*=0.51-0.26*fieldLoss;
-      colour*=0.83;
-    }
-    vec3 sampleRgb=clamp(rgb+(1.0-boundary)*(fine-colour+recovery),0.0,1.0);
-    float lum=dot(sampleRgb,Y);
-    float centreWeight=4.0*lum*(1.0-lum);
-    float tone=lum+centreWeight*(headCurve.x+0.004+(lum-0.43)*(headFilter.y+0.021)
-      +0.0443*(centreWeight-0.74))+0.0012*shade;
-    float dyeGain=clamp(1.04+headCurve.w+0.081*shade-0.047*light
-      +0.0471*(1.0-vivid),0.58,1.51);
-    float warmth=headCurve.y+0.0027;
-    float tint=headCurve.z+0.0049;
-    vec3 tintRgb=vec3(warmth,-0.0,-warmth)+vec3(-0.715,0.285,-0.715)*tint;
-    return mix(sampleRgb,clamp(tone+(sampleRgb-lum)*dyeGain+tintRgb*centreWeight,0.0,1.0),headFilter.z);
-  }
-  vec3 throughGlass(vec3 scene, vec2 imageUv) {
-    if (glassWet>0.001) {
-      float h=texture2D(visor,vUv).r;
-      if(h>0.001) {
-        vec2 px=vec2(1.0/640.0,0.0), py=vec2(0.0,1.0/360.0);
-        vec2 n=vec2(texture2D(visor,vUv-px).r-texture2D(visor,vUv+px).r,
-                    texture2D(visor,vUv-py).r-texture2D(visor,vUv+py).r);
-        vec2 bend=n*vec2(0.068/aspect,0.068);
-        vec3 light=texture2D(tDiffuse,imageUv-bend).rgb*0.44;
-        light+=0.28*(texture2D(tDiffuse,imageUv-0.78*bend).rgb+texture2D(tDiffuse,imageUv-1.21*bend).rgb);
-        float rim=smoothstep(0.06,0.46,length(n));
-        float glint=pow(max(0.0,dot(normalize(vec3(n,0.15)),vec3(-0.42,0.82,0.38))),8.0);
-        light=light*(1.0-0.27*rim)+vec3(0.78,0.88,1.0)*(glint*0.47+0.046*rim);
-        scene=mix(scene,light,(0.58+0.34*glassWet)*smoothstep(0.0,0.15,h));
-      }
-      scene=mix(scene,vec3(0.55,0.63,0.69),glassWet*glassWet*0.095);
-    }
-    if(barrel>0.0) {
-      // Shadow lift on the wide-angle head helps when the sky and
-      // steering wheel share the same exposure. A bright cloud should
-      // not close the iris far enough to lose the dark cockpit.
-      float level=dot(scene,vec3(0.2126,0.7152,0.0722));
-      float lift=(0.32+0.39*smoothstep(0.011,0.096,level))*(1.0-smoothstep(0.15,0.64,level));
-      scene+=vec3(0.046,0.052,0.064)*lift;
-    }
-    // Very small output noise, independent of temporal accumulation.
-    scene+=vec3(0.007,0.008,0.015)*exp(-max(scene,vec3(0.0))*7.0);
-    vec3 headroom=max(scene-0.957,vec3(0.0));
-    scene-=headroom*headroom/(0.33+headroom);
-    float noise=grain(gl_FragCoord.xy+floor(fract(sensorTime*vec2(0.91,1.23))*8192.0));
-    float signal=clamp(dot(scene,vec3(0.2126,0.7152,0.0722)),0.0,1.0);
-    // Sensor gain lifts shot noise in midtones, attenuated at saturation
-    // and at the black clamp.
-    return scene+noise*mix(0.0016,0.0046-0.00009,smoothstep(0.0,0.21,signal)*(1.0-smoothstep(0.44,0.99,signal)));
-  }`;
 
 // Measure the horizontal opening at the height of a side-on car. Ignore
 // the narrow bottom controls and any panel the viewer has hidden.

@@ -634,21 +634,25 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
 
 const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
 {
-  const day={value:1}, sensor=new SensorPass(day), camera=new PerspectiveCamera();
-  const head=new Vector3(30,5,20);
-  const sun={x:0,y:0,z:-1,cover:0.3,direct:1};
-  const read=()=>[sensor.trim,...sensor.uniforms.balance.value.toArray()];
-  sensor.update(1/60,true,head,sun,camera);
-  const reference=read();
-  assert.ok(reference.every(Number.isFinite));
-  assert.ok(sensor.meter.uniforms.cut.value);
-  sensor.update(1/30,false,head,sun,camera);
-  assert.deepEqual(read(),reference,"white balance and lens do not drift with cadence");
-  assert.ok(!sensor.meter.uniforms.cut.value);
-  day.value=0;
-  sensor.update(0.6,true,head,{...sun,direct:0},camera);
-  assert.equal(sensor.trim,1,"keep the original night exposure");
-  assert.equal(sensor.meter.uniforms.interval.value,0.12);
+  const sensor=new SensorPass(), hdr={}, target={};
+  const draws=[];
+  let active;
+  const renderer={
+    setRenderTarget(frame){ active=frame; },
+    render(){ draws.push([active,sensor.uniforms.tDiffuse.value,sensor.uniforms.gain.value]); },
+  };
+  for (const [i,gain] of [1.06,0.94,1.06].entries()) {
+    renderer.toneMappingExposure=gain;
+    sensor.renderToScreen=i>0;
+    sensor.render(renderer,target,{texture:hdr});
+  }
+  assert.deepEqual(draws,[[target,hdr,1.06],[null,hdr,0.94],[null,hdr,1.06]],
+    "each cut presents the resolved HDR once, using only the light rig for exposure");
+  assert.equal(sensor.uniforms.glassWet.value,0);
+  const source=sensor.material.fragmentShader.replace(/\/\/[^\n]*/g,"");
+  assert.equal(source.match(/sRGBTransferOETF/g)?.length,1,"convert to display space once");
+  assert.doesNotMatch(source,/headCurve|headFilter|sharpen|gl_FragCoord|sensorTime|barrel/,
+    "the final pass adds no camera-specific colour, ringing or synthetic grain");
   sensor.dispose();
 }
 const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);

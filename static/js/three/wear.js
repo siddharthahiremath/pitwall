@@ -471,7 +471,7 @@ export function tyreCasing(wheel,lod) {
 
 export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
-    name:"Race rubber",color:0x3e3d3c,roughness:0.68,envMapIntensity:0.91,
+    name:"Race rubber",color:0x343333,roughness:0.66,envMapIntensity:0.76,
   });
   m.wheelState={value:Array.from({length:4},()=>new THREE.Vector4())};
   m.contact={value:Array.from({length:4},()=>new THREE.Vector4())};
@@ -480,7 +480,7 @@ export function tyreMaterial(m, wet) {
       wetRoad:wet, stint:m.stint, treadDepth:m.tread, wheelState:m.wheelState, contact:m.contact,
       ink:{value:tyrePrint(!!m.exhibition)}, transfer:{value:transferMap()},
       compound:{value:m.mats.stripe.color}, wheelLoad:m.load,
-      compoundRings:{value:m.exhibition ? 0.07 : 0.42},
+      compoundRings:{value:m.exhibition ? 0.012 : 0.42},
     });
     shader.vertexShader = `
       attribute vec2 axle;
@@ -545,7 +545,7 @@ export function tyreMaterial(m, wet) {
       // Integrate the narrow circumferential ridges as they approach
       // one pixel. The much wider bands of polished rubber remain.
       float ripple = mix(0.5,rubberNoise(line*168.0),1.0-smoothstep(0.003,0.010,fwidth(z)));
-      float polish = .73*rubberNoise(line*26.)+.12*ripple+.15*mix(.5,rubberNoise(line*297.),grain);
+      float polish = .37*rubberNoise(line*26.)+.058*ripple+.06*mix(.5,rubberNoise(line*297.),grain)+.256;
       // The tread develops longitudinal grain and patchy pickup.
       // Sidewalls retain thin concentric lettering and mould ridges.
       float scrub = 0.5-abs(polish-0.5);
@@ -563,8 +563,8 @@ export function tyreMaterial(m, wet) {
       // The shutter travels a fraction of the circumference even at
       // race speed. Retain the low-frequency torn rubber on fast heads.
       float smear=smoothstep(.044,.47,beltMotion.x);
-      float scuff=(grit.a-0.5)*(.85-.8*spin)+(coarse.a-0.5)*(1.54-.86*spin-.57*smear);
-      float rubberGrit=grain*(coarse.b-.073)*(.98-.74*smear);
+      float scuff=(grit.a-0.5)*(.93-.8*spin)+(coarse.a-0.5)*(1.69-.81*spin-.61*smear);
+      float rubberGrit=grain*(coarse.b-.073)*(1.26-1.02*smear);
       float tear=grain*(smoothstep(0.15,0.61,coarse.r)*(1.0-spin)+
                         smoothstep(0.23,0.71,grit.b)*(1.0-0.96*spin));
       float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
@@ -603,11 +603,11 @@ export function tyreMaterial(m, wet) {
       float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.91+0.125*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
+      float sidewall=(0.71+0.086*rib*grain+0.235*lip+0.32*mould)*(0.53+0.47*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.006)*(0.53*marking+compoundRings*printWear*
+      diffuseColor.rgb += (compound+0.006)*(0.685*marking+compoundRings*printWear*
         (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
@@ -653,6 +653,13 @@ export function tyreMaterial(m, wet) {
       // moving tyre remains the source of light and relief variation.
       float crown=.71+.29*smoothstep(.14,.44,treadProfile.z);
       reflectedLight.directDiffuse*=mix(1.,crown,loaded);
+      reflectedLight.indirectSpecular*=mix(0.59,1.0,tread);
+    `)
+    .replace("#include <opaque_fragment>", `#include <opaque_fragment>
+      // The axle velocity correctly moves the silhouette, but cannot
+      // reproject rotating ink. The print shader already integrates it
+      // over the shutter. Reject stale sidewall samples during resolve.
+      if(beltMotion.x>0.005 && r<0.343)gl_FragColor.a=-3.0;
     `);
   };
   return mat;

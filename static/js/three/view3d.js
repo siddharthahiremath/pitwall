@@ -1071,23 +1071,22 @@ function build() {
       v3.mist?.texture, v3.motion, !!broadcast && gfx.ao));
   }
   if (gfx.bloom) {
-    v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1),0.18,0.35,1.25);
+    v3.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1),broadcast ? 0.046 : 0.18,0.35,broadcast ? 2.35 : 1.25);
     hyper.preparePostEffects(v3.bloom);
     composer.addPass(v3.bloom);
   }
-  composer.addPass(broadcast ? (v3.sensor=new SensorPass(WX.daylight,v3.temporal)) : new OutputPass());
-  composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
-    uniforms: { ...(broadcast ? { headCurve: {value:new THREE.Vector4()}, headFilter: {value:new THREE.Vector3()}, barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
+  if (broadcast) composer.addPass(v3.sensor=new SensorPass());
+  else composer.addPass(new OutputPass());
+  if (!broadcast) composer.addPass(v3.grade = new ShaderPass({
+    uniforms: {
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
-      sat: { value: broadcast ? 0.96 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.085 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.137 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: broadcast ? 0.42 : PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
+      sat: { value: hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `uniform sampler2D tDiffuse; uniform float blur, sunVis, aspect, sat, curve, vig, split, glare; uniform vec2 sunUv; varying vec2 vUv;
-      ${broadcast?.lens || ""}
       void main(){
-        vec2 imageUv = ${broadcast ? "opticalUv(vUv)" : "vUv"};
+        vec2 imageUv = vUv;
         vec4 c = texture2D(tDiffuse, imageUv);
-        ${broadcast ? "c=vec4(sharpen(c,imageUv),1.0);" : ""}
         if (blur > 0.0) {   // radial motion blur toward the edges at speed (onboard/chase)
           vec2 dir = vUv - 0.5; float m = smoothstep(0.12, 0.62, length(dir));
           vec3 acc = c.rgb; for (int i = 1; i < 7; i++) acc += texture2D(tDiffuse, vUv - dir * blur * float(i)).rgb;
@@ -1102,7 +1101,7 @@ function build() {
         c.rgb = mix(c.rgb * mix(vec3(1.0), vec3(0.96, 1.0, 1.05), split), c.rgb * mix(vec3(1.0), vec3(1.04, 1.0, 0.95), split), smoothstep(0.2, 0.8, l));   // cool shadows, warm highlights
         c.rgb = c.rgb * c.rgb * (3.0 - 2.0 * c.rgb) * curve + c.rgb * (1.0 - curve);   // gentle S-curve
         vec2 d = vUv - 0.5; c.rgb *= 1.0-vig*smoothstep(0.3,0.85,length(d*vec2(1.0,0.8)));
-        gl_FragColor = vec4(${broadcast ? "throughGlass(c.rgb,imageUv)" : "c.rgb"}, 1.0); }`,
+        gl_FragColor = vec4(c.rgb, 1.0); }`,
   }));
   if (PHOTO && !v3.mb && PQ.get("mb") === "1") {   // camera motion blur (?mb=1): reads a depth pre-pass, see renderMotionBlur()
     mbDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -1143,8 +1142,12 @@ function exposureSeconds() {
   // track streak on a pan. Preserve the operator's choice over the cut.
   const cloud=v3.sun?.cover ?? WX.cover.value;
   const time=(v3.shutterRatio ?? 0.16)*(1+0.41*cloud);
-  const action=shot==="tv" ? WX.daylight.value*(1-time) : 0;
-  return base*(1.0-action+0.43*(v3.sun?.lamps ?? 0)+(shot==="tcam" ? 0.17 : 0));
+  // A short daytime onboard exposure leaves movement in the near
+  // track while keeping the braking boards readable on approach.
+  const daylight=WX.daylight.value;
+  const opening=shot==="tv" ? time : shot==="tcam" ? 0.62+0.18*cloud : 1;
+  const night=shot==="tcam" ? 1.17 : 1;
+  return base*(THREE.MathUtils.lerp(night,opening,daylight)+0.43*(v3.sun?.lamps ?? 0));
 }
 function renderMotionBlur(sel, dt) {
   const mb = v3.mb;
@@ -1158,7 +1161,6 @@ function renderMotionBlur(sel, dt) {
     last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
   u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
-  v3.sensor?.update(dt,cut,v3.tvSite,v3.sun,camera);
   u.prevVP.value.copy(cut ? _vp : last.vp);
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
@@ -1318,7 +1320,11 @@ function updateWeather() {
     const u=v3.temporal.uniforms, { x,y,z,day,dusk,direct }=v3.sun;
     u.airLight.value.copy(scene.fog.color).multiplyScalar(0.47+0.13*day);
     u.sunRay.value.set(x,y,z,direct*(1-skyCover));
-    u.airDensity.value=0.00047+0.00023*day+0.00057*dusk+0.00042*gloom;
+    // The distance fog already sets the horizon. On a clear afternoon
+    // the low layer should not veil a car just 80 m from the camera.
+    const dry=0.00012+0.00010*skyCover;
+    u.airDensity.value=THREE.MathUtils.lerp(0.00047,dry,day*(1-gloom))
+      +0.00057*dusk+0.00042*gloom+0.00023*day*gloom;
   }
 }
 
@@ -1943,7 +1949,7 @@ function contactShadow(m) {   // soft dark footprint: grounds the car at every d
     g.addColorStop(0, "rgba(0,0,0,0.9)"); g.addColorStop(0.55, "rgba(0,0,0,0.55)"); g.addColorStop(1, "rgba(0,0,0,0)");
     x.setTransform(1, 0, 0, 0.5, 0, h / 4); x.fillStyle = g; x.fillRect(0, 0, w, w);
   }, false);
-  const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: 0.75 }), 6));
+  const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: broadcast ? 0.89 : 0.75 }), 6));
   s.rotation.x = -Math.PI / 2; s.position.set(-0.25, 0.035-carDatum, 0); s.renderOrder = 1; m.g.add(s); m.shadow = s;
 }
 function simpleCar(m, color) {   // placeholder until the model streams in
@@ -2899,7 +2905,7 @@ function place(c, dt, cars) {
     const p=frame.station;
     const preset=0.5+0.5*Math.sin(0.19*p.x-0.13*p.z);
     const pan=frame.pan || p.y-altitude(p.x,p.z)<2.04;
-    v3.shutterRatio=pan ? 0.35+1.04*preset*preset : 0.061+0.112*preset;
+    v3.shutterRatio=pan ? 0.32+0.72*preset*preset : 0.061+0.112*preset;
     v3.stop=pan ? 5+5*preset : 1+3*preset;
     const seconds=exposureSeconds();
     if(finish && seconds!==v3.exposure) {
@@ -3216,32 +3222,15 @@ function loop(now) {
     const on = sp.z < 1 && Math.abs(sp.x) < 1.6 && Math.abs(sp.y) < 1.6;
     u.sunUv.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5); u.sunVis.value = on && v3.sun.direct ? v3.sun.direct * Math.max(0, 1 - Math.max(Math.abs(sp.x), Math.abs(sp.y)) / 1.6) * (hyper ? 1 - WX.cover.value : 1) : 0;
     u.aspect.value = camera.aspect;
-    if (broadcast) {
-      // Under a high sun the lens is balanced for daylight. The actual
-      // sky and the sun already cast different colours on light paint.
-      u.split.value=0.42*(1-WX.daylight.value);
-      const heat=shot === "tv" ? v3.sun.direct*(1-v3.sun.cover)*(1-WX.wet) : 0;
-      v3.motion.uniforms.heat.value.set(heat,TIME.value);
-      u.barrel.value = shot==="tcam" ? 0.046 : shot==="rear" ? 0.028 : shot==="cockpit" ? 0.055 : 0;
-      // The operator presets are fixed to the station for a whole pan.
-      const site=shot==="tv" && v3.tvSite;
-      if(site) {
-        const {x,z}=site;
-        const p=camera.position;
-        const height=THREE.MathUtils.clamp((p.y-9)/18,-1,1);
-        const focus=0.2560*height-0.1009*Math.sin(0.37*p.x+0.07*p.z)
-          +0.0480*Math.cos(0.57*p.x-0.15*p.z);
-        u.headFilter.value.set(focus,-0.0633*height,WX.daylight.value);
-        u.headCurve.value.set(0.0286*Math.sin(0.37*x+0.19*z),-0.0009*Math.sin(0.17*x-0.14*z),
-          -0.0017*Math.sin(0.3*x+0.16*z),0.0393*Math.cos(0.13*x-0.12*z));
-      } else {
-        u.headFilter.value.set(0,0,0);
-        u.headCurve.value.set(0,0,0,0);
-      }
-      u.sensorTime.value = TIME.value;
-      u.sourcePixel.value.set(1/composer.readBuffer.width, 1/composer.readBuffer.height);
-      u.visor.value = v3.visor.texture;
-      u.glassWet.value = v3.visor.update(sel,cars,shot,dt,WX.rain,WX.wet,camera.aspect);
+  } else if (v3.sensor) {
+    const u=v3.sensor.uniforms;
+    const shot=sel ? curShot() : "orbit";
+    const heat=shot==="tv" ? v3.sun.direct*(1-v3.sun.cover)*(1-WX.wet) : 0;
+    v3.motion.uniforms.heat.value.set(heat,TIME.value);
+    if (v3.visor) {
+      u.aspect.value=camera.aspect;
+      u.visor.value=v3.visor.texture;
+      u.glassWet.value=v3.visor.update(sel,cars,shot,dt,WX.rain,WX.wet,camera.aspect);
     }
   }
   updateGantry();

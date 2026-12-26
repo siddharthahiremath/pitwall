@@ -321,14 +321,20 @@ export function contactPatch(ctx, w, h, wheels) {
   }
   // The tunnels narrow behind the sidepods. Leave daylight beneath
   // the raised nose and separate the front wing from the floor.
-  ctx.globalAlpha=0.78;
+  ctx.globalAlpha=0.91;
   patch(-0.42, 0, 2.41, 1.19);
   patch(-1.92, 0, 1.04, 0.85);
   ctx.globalAlpha=0.54;
   patch(1.56, 0, 1.43, 0.4);
-  patch(2.72, 0, 0.47, 1.12);
+  // A continuous span beneath the low front plane. Taper out at the
+  // endplates, leaving a gap behind it before the forward contact pair.
+  ctx.globalAlpha=0.72;
+  for(const side of [-1,1])patch(2.67,side*0.45,0.42,0.69);
   ctx.globalAlpha=1;
-  for (const p of Object.values(wheels)) patch(p.x + 0.25, p.z, 0.49, 0.32);
+  for (const p of Object.values(wheels)) {
+    patch(p.x + 0.25, p.z, 0.49, 0.32);
+    patch(p.x + 0.25, p.z, 0.255, p.x>0 ? 0.196 : 0.248);
+  }
 }
 
 // Each batch is shared across every garage. Recessed bays, overhead lighting
@@ -381,8 +387,8 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
   far.shadow.normalBias = broadcast ? 0.06 : 0.075;
   if (wide) scene.add(far, far.target);
   if (broadcast) {
-    light.shadow.bias = mobile ? -0.000025 : -0.000009;
-    light.shadow.normalBias = mobile ? 0.022 : 0.006;
+    light.shadow.bias = mobile ? -0.000025 : -0.000005;
+    light.shadow.normalBias = mobile ? 0.022 : 0.0035;
   }
   const sun=light.userData.dir;
   const right = new THREE.Vector3().crossVectors(light.up, sun).normalize();
@@ -409,7 +415,7 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
     update(focus) {
       right.crossVectors(light.up,sun).normalize();
       up.crossVectors(sun,right);
-      place(light, broadcast && wide ? 19 : 44, focus);
+      place(light, broadcast && wide ? 11 : 44, focus);
       if (wide) place(far, broadcast ? 158 : 256, focus);
     },
     setEnabled(enabled) { light.castShadow = enabled; far.castShadow = wide && enabled; },
@@ -437,7 +443,7 @@ const shadowGLSL = `
     }
     return sum / 12.0;
   }
-  // The near cascade covers 38 metres and spans 899 metres in depth.
+  // The broadcast near cascade covers 22 metres and spans 899 metres in depth.
   // Estimate the caster-to-receiver distance with four taps, then open
   // the kernel with that distance. A tyre touching the road keeps its
   // edge while a fence or tree several metres above casts a soft shadow.
@@ -455,7 +461,7 @@ const shadowGLSL = `
       separation+=delta*hit;
       blocked+=hit;
     }
-    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/38.0,0.0,3.25);
+    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/22.0,0.0,3.25);
     // Sub-texel penumbrae retain Three's bilinear PCF. Larger ones use
     // the same tap budget distributed over a disc in light space.
     if (radius<0.78) return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);

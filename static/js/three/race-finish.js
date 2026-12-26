@@ -397,9 +397,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.107+0.23*satinWeight+0.065*carbon+0.034*streaks+0.25*dirt+0.048*layup+variance
+      material.clearcoatRoughness = clamp(0.087+0.153*satinWeight+0.052*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.78-0.32*satinWeight-0.36*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      material.clearcoat = (0.83-0.238*satinWeight-0.31*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
