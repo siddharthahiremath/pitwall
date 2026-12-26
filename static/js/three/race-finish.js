@@ -402,7 +402,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.084+0.28*satinWeight+0.102*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
+      material.clearcoatRoughness = clamp(0.084+0.28*satinWeight+0.061*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
       material.clearcoat = (0.87-0.41*satinWeight-0.35*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       // Clear resin and the paint binder share a refractive interface.
@@ -418,7 +418,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       material.specularF90*=1.0-0.70*bonded;
       // On a dry matte surface the microfacets in the path to the eye
       // mask some of the reflection at grazing angles.
-      float scatter=(1.0-paintWet)*max(satinWeight,0.64*carbon);
+      float scatter=(1.0-paintWet)*max(satinWeight,0.26*carbon);
       material.specularF90*=1.0-.72*scatter;
       material.specularColor*=1.0-.54*scatter;
       #include <lights_fragment_begin>
@@ -448,8 +448,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, hoop) {
       // Diffuse fill from the lower hemisphere falls away close to the
       // floor. Leave the clearcoat free to reflect the brighter sky.
       float undercut=(1.0-smoothstep(0.045,0.49,bodyPoint.y))*(1.0-smoothstep(-0.45,0.68,pn.y));
-      reflectedLight.indirectDiffuse*=1.0-0.46*undercut;
-      reflectedLight.indirectSpecular*=1.0-0.32*undercut;
+      reflectedLight.indirectDiffuse*=1.0-0.13*undercut;
+      reflectedLight.indirectSpecular*=1.0-0.09*undercut;
       // The upward-facing printed strip is above the coaming, with
       // open sky even when the roll structure blocks direct sunlight.
       float rimSky=haloFinish*smoothstep(-.68,.32,pn.y)*(.21+.79*photoWeight);
@@ -543,8 +543,8 @@ export function shade(material) {
         reflectedLight.directSpecular *= keyVisibility;
         // The sky bake excludes light bounced back up by the road and
         // neighbouring panels. Keep some warm fill in those recesses.
-        reflectedLight.indirectDiffuse *= mix(vec3(0.245,0.225,0.21),vec3(1.0),access);
-        reflectedLight.indirectSpecular *= 0.135+0.865*access*access;
+        reflectedLight.indirectDiffuse *= mix(vec3(0.245,0.225,0.21),vec3(1.0),access*(1.55-0.55*access));
+        reflectedLight.indirectSpecular *= 0.135+0.865*access;
         #ifdef PITWALL_WORK_LINE
           // The sky-access bake misses the reflected strip of road
           // seen through the diffuser and the underside of each wing.

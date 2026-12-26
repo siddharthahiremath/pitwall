@@ -380,6 +380,20 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   locateProbe(u,track,sky,car,[car,far,close],true);
   assert.equal(u.trackProbe.value,sky);
   assert.equal(u.trackStation.value.w,1);
+  // The reflected ground in the paint should meet the same inclined
+  // road on both sides of the car. World Z is minus the simulation Y.
+  const ridge=lightProbe();
+  const uphill={...car,x:100,y:308,altitude:altitude(100,-308)};
+  locateProbe(ridge,track,sky,uphill,[uphill],true,true);
+  const plane=ridge.roadPlane.value;
+  assert.ok(Math.abs(plane.z)>.001);
+  for (const [dx,dz] of [[0,0],[.25,-.3],[-.25,.3]]) {
+    const x=uphill.x+dx, z=-uphill.y+dz;
+    const floor=new Vector4(x,altitude(x,z)+.02,z,1);
+    assert.ok(Math.abs(plane.dot(floor))<.0001);
+    floor.y+=.72;
+    assert.ok(Math.abs(plane.dot(floor)-.72)<.0001);
+  }
   const camera=new PerspectiveCamera(49,16/9,0.1,500);
   camera.lookAt(1,0,0);
   camera.updateMatrixWorld();

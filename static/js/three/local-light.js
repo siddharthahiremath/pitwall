@@ -3,6 +3,7 @@
 // in the mirrors without rendering six more faces per car.
 import * as THREE from "three";
 import { sitePoint } from "./venues.js";
+import { slope } from "./relief.js";
 import { circuitLight } from "./circuit-light.js";
 
 const boardColours=[0x282933,0x23665c,0xb63d43,0x2d4464,0xe2bd54,0xd6d3c8]
@@ -123,7 +124,7 @@ export function lightProbe() {
     ...screen,
     rimCentre:{value:Array.from({length:4},()=>new THREE.Vector3())},
     rimAxis:{value:Array.from({length:4},()=>new THREE.Vector3())},
-    roadLevel:{value:0}, trackProbe:{value:null},
+    roadPlane:{value:new THREE.Vector4(0,1,0,0)}, trackProbe:{value:null},
     trackBasis:{value:new THREE.Vector4()},
     trackStation:{value:new THREE.Vector4(0,0,0,0)},
     rivalFrame:{value:[new THREE.Vector4(),new THREE.Vector4()]},
@@ -157,8 +158,11 @@ function rival(u,i,car,d2) {
 export function locateProbe(u,track,map,car,field,enabled,close=false) {
   const station=u.trackStation.value;
   u.trackProbe.value=map;
-  u.roadLevel.value=car.altitude||0;
   if(!enabled || !map) { station.w=0; return; }
+  // A tangent plane through the contact patch, expressed in world XZ.
+  // Project reflection rays against the grade, including on a crest.
+  const {rise,bank}=slope(car.x,-car.y,0);
+  u.roadPlane.value.set(-rise,1,-bank,car.x*rise-car.y*bank-(car.altitude||0)-.02);
   const {length,centerline:cl,s,heading}=track, n=cl.length;
   // Telemetry s is stepped at network frequency. Use it only to choose the
   // correct branch at hairpins, then project the interpolated world pose.
@@ -214,7 +218,7 @@ export const nearbyGLSL=`
     return (1.0-smoothstep(-width,width,edge))*min(1.0,0.32/width);
   }
 
-  uniform float roadLevel;
+  uniform vec4 roadPlane;
   uniform sampler2D trackProbe;
   uniform sampler2D paintHistory;
   uniform mat4 paintProjection;
@@ -283,7 +287,7 @@ export const nearbyGLSL=`
     bounce=vec3(0.0);
     if (trackStation.w<0.5) return light;
     vec3 origin=p;
-    p.y-=roadLevel;
+    p.y=dot(roadPlane,vec4(origin,1.));
     vec2 axis=trackBasis.zw, left=vec2(axis.y,-axis.x);
     vec2 base=p.xz-trackBasis.xy;
     float lateral=dot(base,left), run=dot(base,axis)+trackStation.x;
@@ -311,6 +315,24 @@ export const nearbyGLSL=`
         light=mix(light,vec4((panel.rgb*1.24+0.057)*probeLight,1.0),panel.a*coverage);
       }
     }
+    #ifdef PITWALL_WORK_LINE
+      // The distant probe has no pavement. Use the projected track
+      // below the ray wherever the previous frame cannot supply it.
+      float spread=max(.041,blur);
+      float pitch=dot(roadPlane.xyz,d);
+      if(pitch<spread && p.y>0.) {
+        float t=min(36.,p.y/max(-pitch,.021));
+        vec2 uv=(p.xz+t*d.xz-fieldSpace.xy)*fieldSpace.zw;
+        vec4 field=textureLod(fieldMap,uv,0.);
+        float open=smoothstep(.08,.96,t);
+        vec3 road=groundAlbedo(field.a)*(groundFlux+roadBeam.rgb*open*sunTransmission(origin))*field.b;
+        float pavement=(1.-smoothstep(-spread,spread,pitch))*smoothstep(.04,.65,t);
+        // Keep the edge of a barrier between the paint and the road.
+        float transition=max(.21,t*spread);
+        if (railDistance>0.) pavement*=1.-weight*smoothstep(-transition,transition,t-railDistance);
+        light=mix(light,vec4(road,1.),pavement);
+      }
+    #endif
     float verge=smoothstep(5.7,8.2,abs(lateral));
     float down=max(0.0,-normalWS.y);
     bounce+=mix(vec3(0.072,0.064,0.058),vec3(0.064,0.095,0.039),verge)*down*probeLight;

@@ -321,9 +321,9 @@ export function bodySurface(shader, wear, print, hoop) {
 // are separate materials. Give these the same satin base and edge pickup.
 export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
   const coat = mat.isMeshPhysicalMaterial;
-  mat.roughness = coat ? 0.53 : 0.56;
-  mat.metalness = coat ? 0.04 : 0.14;
-  mat.envMapIntensity = 0.73;
+  mat.roughness = coat ? 0.51 : 0.49;
+  mat.metalness = coat ? 0.04 : 0.08;
+  mat.envMapIntensity = 0.87;
   if (coat) { mat.clearcoat = 0.13; mat.clearcoatRoughness = 0.39; }
   layer(mat, carbonFlap ? "carbonFlap" : print ? "flap" : wing ? "aero" : "panel", shader=>{
     if (print) shader.uniforms.chassisPrint = print;
@@ -380,16 +380,16 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
         // Dry carbon and the matte vinyl on the wing are less specular
         // than the nose, especially between the louvres.
         float dryPanel=1.0-panelWet;
-        material.specularF90*=1.0-0.81*dryPanel;
-        material.specularColor*=1.0-0.57*dryPanel;
+        material.specularF90*=1.0-0.63*dryPanel;
+        material.specularColor*=1.0-0.42*dryPanel;
         #ifdef USE_CLEARCOAT
-          material.clearcoat*=1.-.74*dryPanel;
+          material.clearcoat*=1.-.46*dryPanel;
           material.clearcoat += 0.24*panelWet;
           material.clearcoatRoughness -= 0.17*panelWet;
         #endif
       `)
       .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-        reflectedLight.directSpecular*=1.-.38*dryPanel;
+        reflectedLight.directSpecular*=1.-.51*dryPanel;
       `);
   });
 }
