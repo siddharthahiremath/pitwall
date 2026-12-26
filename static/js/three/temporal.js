@@ -83,6 +83,43 @@ const reconstruction=`
   }
 `;
 
+// A road sample sharing a pixel with a moving floor bypasses the shadow
+// projected on the road after exposure. Apply the same contact patch to
+// just that sample's radiance before accumulating the moving foreground.
+const edgeContact=`
+  uniform sampler2D raster, rasterDepth;
+  vec3 underBody(vec2 centre) {
+    // Work in integer units common to both grids. A pixel touches
+    // two samples per axis at 2x and up to three on an odd 1.5x grid.
+    ivec2 size=textureSize(raster,0), grid=textureSize(tDiffuse,0);
+    ivec2 first=ivec2(centre*vec2(grid))*size, end=first+size;
+    ivec2 base=first/grid;
+    vec3 loss=vec3(0.);
+    for(int y=0;y<3;y++) {
+      if((base.y+y)*grid.y>=end.y)break;
+      for(int x=0;x<3;x++) {
+        ivec2 p=base+ivec2(x,y), corner=p*grid;
+        if(corner.x>=end.x)break;
+        vec4 tap=texelFetch(raster,p,0);
+        if(tap.a<25.)continue; // turf (26) and track (29–32) only
+        vec2 area=vec2(min(corner+grid,end)-max(corner,first))/vec2(size);
+        vec2 uv=(vec2(p)+.5)/vec2(size);
+        float z=texelFetch(rasterDepth,p,0).r;
+        vec4 world=invVP*vec4(uv*2.-1.,z*2.-1.,1.);
+        world/=world.w;
+        float alpha=0.;
+        for(int i=0;i<4;i++) {
+          if(footprintOpacity[i]<=0.)continue;
+          vec3 local=(groundFrame[i]*world).xyz;
+          if(abs(local.y)>.18)continue;
+          alpha=max(alpha,contactAtPatch(i,local));
+        }
+        loss+=tap.rgb*alpha*area.x*area.y;
+      }
+    }
+    return loss;
+  }`;
+
 // Resolve in linear HDR before the lens and bloom passes. Store depth in
 // history alpha so a car revealing the track cannot leave a trail behind it.
 export class TemporalPass extends ShaderPass {
@@ -92,6 +129,7 @@ export class TemporalPass extends ShaderPass {
         tDiffuse: { value: null }, tDepth: { value: null }, history: { value: null },
         pixel: { value: new THREE.Vector2() }, valid: { value: false },
         offsets:{value:new THREE.Vector4()}, supersampled:{value:false},
+        raster:{value:null}, rasterDepth:{value:null},
         invVP: { value: null }, prevVP: { value: null }, rain: { value: 0 }, time: { value: 0 },
         eye: { value: new THREE.Vector3() },
         airLight: { value: new THREE.Color(0,0,0) },
@@ -115,6 +153,7 @@ export class TemporalPass extends ShaderPass {
         uniform float airDensity;
         uniform bool valid, supersampled;
         uniform float rain, time, cameraNear, cameraFar;
+        ${motion ? edgeContact : ""}
         float meters(float z) { return cameraNear * cameraFar / mix(cameraFar, cameraNear, z); }
         void main() {
           // The new frame is jittered. History lives on a fixed pixel grid,
@@ -129,6 +168,9 @@ export class TemporalPass extends ShaderPass {
           vec4 surface = texture2D(tDiffuse, centre);
           vec3 c = surface.rgb;
           vec3 original = c, lo = c, hi = c, bounce = vec3(0.0);
+          vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
+          ${motion ? `if(supersampled && vehiclePixel && surface.a>1.01)
+            c=max(vec3(0.),c-underBody(centre));` : ""}
           for (int i = 0; i < 4; i++) {
             vec2 dir = i < 2 ? vec2(i == 0 ? 1.0 : -1.0, 0.0) : vec2(0.0, i == 2 ? 1.0 : -1.0);
             vec3 nearColor = texture2D(tDiffuse, centre + dir * pixel).rgb;
@@ -198,7 +240,6 @@ export class TemporalPass extends ShaderPass {
           }
           c = c*(1.0-cloud.a) + cloud.rgb;` : ""}
           vec3 lighting = c - original;
-          vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
           vec2 uv = prior.xy / prior.w * 0.5 + 0.5 + offsets.zw;
           float error2=dot(dist,dist);
           // At a cut or a disocclusion fall back to the spatial estimate.
@@ -283,12 +324,15 @@ export class TemporalPass extends ShaderPass {
     this.uniforms.valid.value = false;
     this.setSourceSize(w,h);
   }
-  setSourceSize(w,h,samples=0,supersampled=false) {
+  setSourceSize(w,h,samples=0,raster=null) {
     // MSAA integrates the silhouette. Full shading also samples small
     // markings within the surface, so a steady pan needs less history.
     // Keep the entire sampling pattern for temporal upscaling.
     const native=w>=Math.floor(this.extra.width) && h>=Math.floor(this.extra.height);
-    this.uniforms.supersampled.value=native && supersampled;
+    const supersampled=native && !!raster;
+    this.uniforms.supersampled.value=supersampled;
+    this.uniforms.raster.value=supersampled ? raster.texture : null;
+    this.uniforms.rasterDepth.value=supersampled ? raster.depthTexture : null;
     this.jitterScale=!native ? 1 : supersampled ? 0.32 : samples>=4 ? 0.54 : 1;
     this.contact?.setSize(w,h);
     this.uniforms.pixel.value.set(1 / w, 1 / h);

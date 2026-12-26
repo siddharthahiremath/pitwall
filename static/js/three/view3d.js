@@ -3229,7 +3229,7 @@ function resizeView(adaptiveRatio) {
   if (v3.temporal) {
     v3.racePass.setSize(width*ratio,height*ratio);
     const target=v3.racePass.target;
-    v3.temporal.setSourceSize(target.width,target.height,target.samples,!!v3.racePass.coverage);
+    v3.temporal.setSourceSize(target.width,target.height,target.samples,v3.racePass.coverage?.source);
   }
   if (mbRT) mbRT.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
 }

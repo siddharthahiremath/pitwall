@@ -961,7 +961,7 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   assert.equal(sum.length(),0,"a full sample cycle is centred on the output pixel");
   pass.setSize(1280,720);
   assert.equal(pass.uniforms.valid.value,false,"resizing the display resets history");
-  const footprint=(w,h,samples,full=false)=>{
+  const footprint=(w,h,samples,full=null)=>{
     pass.setSourceSize(w,h,samples,full);
     let total=0;
     for(const _ of jitterPattern) {
@@ -982,11 +982,18 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   resolve.setSize(1079,641,1.5);
   assert.deepEqual([resolve.source.width,resolve.source.height],[1619,962]);
   assert.deepEqual(resolve.uniforms.scale.value.toArray(),[1619/1079,962/641]);
-  const shaded=footprint(1280,720,0,true);
+  resolve.setSize(1280,720,2);
+  const shaded=footprint(1280,720,0,resolve.source);
+  assert.equal(pass.uniforms.raster.value,resolve.source.texture);
+  assert.equal(pass.uniforms.rasterDepth.value,resolve.source.depthTexture);
   assert.ok(shaded>0 && shaded<msaa && pass.uniforms.supersampled.value);
-  assert.ok(Math.abs(footprint(960,540,0,true)-native)<1e-9);
+  assert.ok(Math.abs(footprint(960,540,0,resolve.source)-native)<1e-9);
   assert.ok(!pass.uniforms.supersampled.value);
+  assert.equal(pass.uniforms.rasterDepth.value,null,"upscaling drops the oversized depth reference");
+  pass.setSourceSize(1280,720,0,resolve.source);
   assert.equal(footprint(1280,720,4),msaa,"the MSAA fallback restores the original pattern");
+  assert.equal(pass.uniforms.raster.value,null,"MSAA releases the old sample targets");
+  assert.equal(pass.uniforms.rasterDepth.value,null);
   resolve.dispose();
   assert.ok(Math.abs(footprint(960,540,4)-native)<1e-9,
     "a subnative source still needs the whole pixel for reconstruction");

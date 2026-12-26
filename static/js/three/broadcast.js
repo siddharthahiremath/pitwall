@@ -428,6 +428,15 @@ export function motion(mobile = false) {
   return {
     uniforms, shutter:mobile ? shutter : "#define PW_CAST_SHADOW\n"+shutter, maxTaps:mobile ? 14 : 32,
     glsl: reliefGLSL+`
+      uniform mat4 groundFrame[4];
+      uniform sampler2D footprintMap;
+      uniform vec4 footprintOpacity;
+      float contactAtPatch(int i, vec3 p) {
+        vec2 uv=vec2(0.5)+vec2((p.x+0.25)/6.4,-p.z/2.9);
+        if(any(greaterThan(abs(uv-0.5),vec2(0.5))))return 0.;
+        float coverage=textureLod(footprintMap,uv,0.0).a*(1.0-smoothstep(0.052,0.18,abs(p.y)));
+        return footprintOpacity[i]*coverage;
+      }
       uniform int activeCars;
       uniform vec4 carNow[${capacity}], carThen[${capacity}];
       uniform mat4 bodyDelta;
@@ -567,10 +576,8 @@ export function motion(mobile = false) {
 // every background depth sweeps through the same angle. Rejecting the
 // foreground there would keep each tree, spectator and railing razor sharp.
 const shutter = `
-  uniform mat4 groundFrame[4];
-  uniform sampler2D footprintMap,groundScene,airborne;
+  uniform sampler2D groundScene,airborne;
   uniform vec3 groundEye;
-  uniform vec4 footprintOpacity;
   float movingShadow=-1.;
   float shadowWeight=0.;
   // Reject distant fragments before transforming. A contact print
@@ -612,10 +619,7 @@ const shutter = `
         vec3 ray=mat3(groundFrame[i])*(world-groundEye);
         p.xz+=ray.xz*p.y/max(.001,max(.025*length(ray),-ray.y));
       }
-      vec2 uv=vec2(0.5)+vec2((p.x+0.25)/6.4,-p.z/2.9);
-      if(any(greaterThan(abs(uv-0.5),vec2(0.5))))continue;
-      float coverage=textureLod(footprintMap,uv,0.0).a*(1.0-smoothstep(0.052,0.18,abs(p.y)));
-      alpha=max(alpha,footprintOpacity[i]*coverage);
+      alpha=max(alpha,contactAtPatch(i,p));
     }
     return 1.0-alpha;
   }
