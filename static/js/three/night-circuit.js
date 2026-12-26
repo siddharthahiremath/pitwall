@@ -9,7 +9,7 @@ export { terrain } from "./terrain.js";
 export { gravelBed, disturbGravel } from "./gravel.js";
 export { lightBoxes } from "./circuit-light.js";
 export { catchFence, tyreStack } from "./catch-fence.js";
-export { circuitWear, edgePaint, racingLine } from "./racing-surface.js";
+export { circuitWear, edgePaint, racingLine, bendRibbon } from "./racing-surface.js";
 export { planVenues, sitePoint } from "./venues.js";
 export { paddock } from "./paddock.js";
 export { startingGrid, gantry } from "./starting-grid.js";
@@ -28,9 +28,9 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
   // it are site finishes. Leave all relief, tyre contacts and pit gaps
   // on the original profile, stopping short of the first gravel strip.
   const colours=[
-    [0xc61a13,0x007c48], [0xcd200e,0x3683b8], [0x232738,0x9a1d1d],
-    [0xca4811,0x34343d], [0xb61012,0x008448], [0x155596,0x2678a4],
-    [0xd22513,0x4f8835], [0xb8190c,0x009765],
+    [0xb20e0c,0x006036], [0xc51006,0x10558b], [0x171921,0x92120e],
+    [0xca4107,0x2b2d32], [0xa0090e,0x006936], [0x113779,0x116e87],
+    [0xc31209,0x36671d], [0xb40d09,0x006236],
   ];
   const [stripe,verge]=colours[(track.scenery_seed>>>16)%colours.length];
   const apron=track.type==="street" ? 2.13 : 0.88+1.26*((track.scenery_seed>>>9)&31)/31;
@@ -43,16 +43,16 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
     for (let k=1; k<profile.length; k++) {
       const [u,y] = profile[k-1], [v,h] = profile[k];
       pieces.push(strip(cl,s,length,sign*(hw+u*kerb),sign*(hw+v*kerb),y,h,
-        { mask, edge0: k === 1 ? edge : null }));
+        { mask, bend:true, edge0: k === 1 ? edge : null }));
     }
-    pieces.push(strip(cl,s,length,sign*(hw+kerb),sign*(hw+kerb+apron),0.007,0.005,{ mask }));
+    pieces.push(strip(cl,s,length,sign*(hw+kerb),sign*(hw+kerb+apron),0.007,0.005,{mask,bend:true}));
     const straight=shoulderMask(track,sign,nearPit,mask);
     // Negative U distinguishes the straight from the rumble strip
     // in the shared material. The UVs still measure metres.
     if(straight.includes(1))pieces.push(strip(cl,s,length,sign*hw,sign*(hw+shoulder),0.014,0.006,
-      {mask:straight,edge0:edge,su:-1}));
+      {mask:straight,edge0:edge,su:-1,bend:true}));
   }
-  const mat = new THREE.MeshStandardMaterial({ roughness:0.55 });
+  const mat = new THREE.MeshStandardMaterial({ roughness:0.72 });
   mat.onBeforeCompile = shader => {
     shader.uniforms.kerbWet = wet;
     shader.uniforms.kerbWear={value:rubber};
@@ -69,7 +69,7 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
         vec2 q = abs(kerbUV);
         float edge = abs(fract(q.x*0.33)-0.5);
         float w = clamp(fwidth(q.x)*0.22,0.001,0.22);
-        float red = smoothstep(0.25-w,0.25+w,edge);
+        float red = smoothstep(0.25-w,0.25+w,edge+0.008*(vn(q*vec2(.67,22.))-.5));
         float rib = abs(fract(q.x*2.64)-0.5);
         float seam = (1.0-smoothstep(0.01,0.085,rib))*(1.0-smoothstep(0.04,0.21,w));
         // The same rubber map continues over the track limit onto the
@@ -93,7 +93,13 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
         float block=abs(fract(q.x/6.0+0.5)-0.5)*6.0;
         float joint=(1.0-smoothstep(0.012,0.032+w,block))*(1.0-smoothstep(0.04,0.16,w));
         float age=h21(vec2(floor(q.x/6.0),floor(kerbUV.y*0.04)));
-        vec3 paint = mix(vec3(0.69,0.68,0.61),stripeTint,red);
+        vec3 paint = mix(vec3(0.51,0.49,0.45),stripeTint,red);
+        // Black bituminous joint between the track stripe and precast
+        // blocks. Patches feather into the first centimetres of paint.
+        float across=q.y-shoulder.x;
+        float da=clamp(fwidth(across),.003,.16);
+        float sealant=1.-smoothstep(.046-da,.046+da,across+.034*(wear-.5));
+        float residue=0.;
         float turf=q.y-apronEdge.x;
         float softness=max(fwidth(turf),0.006);
         if(turf>0.0) {
@@ -103,13 +109,22 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
           float ribWidth=clamp(2.0*w,0.006,0.24);
           float hatch=(1.0-smoothstep(0.081-ribWidth,0.081+ribWidth,warn))
             *smoothstep(0.21,0.23,border)*(1.0-smoothstep(0.42,0.44,border));
-          paint=mix(apronTint,vec3(0.73,0.72,0.66),max(line,hatch));
+          // Coloured anti-skid is laid over dark aggregate. Vary the
+          // edge detail with the circuit's drainage system.
+          float boundary=shoulder.z<1.5 ? 0.0 : max(line,shoulder.z>3.5 ? hatch : 0.);
+          paint=mix(apronTint,vec3(0.53,0.52,0.47),boundary);
+          float outside=apronEdge.y-turf;
+          float drain=1.-smoothstep(.046-softness,.046+softness,outside);
+          float grate=.45+.38*cos(q.x*115.)*(1.-smoothstep(.008,.04,w));
+          paint=mix(paint,vec3(.014+.042*grate),drain);
+          residue=1.-smoothstep(.012,.074,abs(turf+.041*(chips-.5)));
           seam=0.0;
           joint*=0.28;
         }
         // Mineral filler shows through the thin coloured top coat on
         // the trafficked kerb. Older concrete blocks bleach unevenly.
         if(kerbUV.x<0.0) {
+          sealant=0.;residue=0.;
           float u=q.y-shoulder.x, v=shoulder.y-u;
           float fw=clamp(fwidth(u),.004,.18);
           float gap=abs(fract(q.x*.667+.5)-.5)*1.5;
@@ -122,7 +137,7 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
           seam=groove*(.54+.46*slots)+.38*(1.-lift);
           paint=slab;
           if(shoulder.z>1.5) {
-            vec3 colour=shoulder.z>3.5 ? vec3(.014,.221,.405) : apronTint;
+            vec3 colour=shoulder.z>3.5 ? vec3(.006,.099,.223) : apronTint;
             float border=1.-smoothstep(.045-fw,.045+fw,abs(v-.36));
             float seal=1.-smoothstep(.27-fw,.27+fw,v);
             paint=mix(colour*(.82+.36*tar),vec3(.71,.70,.64),border);
@@ -130,17 +145,19 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
           }
           fill*=.36;
         }
-        float chalk=(0.019+0.063*age+0.075*wear)*(1.0-0.71*kerbWet);
-        paint=mix(paint,vec3(0.31,0.286,0.268),chalk);
-        paint*=(0.71+0.34*age)*(1.17-0.37*chips);
+        float chalk=(0.004+0.024*age+0.023*wear)*(1.0-0.71*kerbWet);
+        paint=mix(paint,vec3(0.19,0.184,0.174),chalk);
+        paint*=(0.68+0.40*age)*(1.22-0.46*chips);
         paint=mix(paint,vec3(0.106,0.095,0.084),
           max(shoulderWear,smoothstep(.56,.88,wear)));
         float grit=dot(grain,vec3(1.05,.84,-.98));
-        paint*=clamp(1.+grit*(1.-.46*kerbWet)-.32*load,.18,1.64);
+        paint*=clamp(1.+1.72*grit*(1.-.46*kerbWet)-.43*load,.16,1.83);
+        paint=mix(paint,vec3(.022+.041*chips),max(.86*sealant,.69*residue));
         diffuseColor.rgb = mix(paint,vec3(0.043),fill)*(1.0-0.58*seam)*(1.0-0.69*joint);
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor += 0.14*wear-0.38*kerbWet+0.23*seam-0.21*fill+0.15*shoulderWear;`);
+        roughnessFactor += 0.21*(wear-0.4)-0.49*kerbWet+0.20*seam-0.18*fill
+          +0.07*shoulderWear+0.10*step(0.0,turf);`);
   };
   const mesh = new THREE.Mesh(merge(pieces),markTrack(mat));
   mesh.userData.cover = true;

@@ -12,7 +12,7 @@ import { barrierPlan } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
 import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
-import { circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
+import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
 import { exhibitionTeam, exhibitionWings } from "./grid-paint.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside } from "./broadcast.js";
@@ -454,6 +454,24 @@ assert.ok(visor.texture.image.data.some(x=>x>0));
 assert.equal(visor.update(driver,[ahead],"tv",1/60,0.6,1,16/9),0);
 assert.equal(visor.update(driver,[],"tcam",1/60,0,0,16/9),0);
 
+{
+  // Every metre of paint must still be attached to the same side of
+  // the asphalt. A pit gap can straddle the start of the lap.
+  const rings=r=>Array.from({length:64},(_,i)=>[r*Math.cos(i*Math.PI/32),r*Math.sin(i*Math.PI/32)]);
+  const centre=rings(40), inside=rings(33), outside=rings(47);
+  const stations=centre.map((_,i)=>4*i), mask=stations.map((_,i)=>+(i>2 && i<62));
+  const [s,a,b]=bendRibbon(centre,stations,256,inside,outside);
+  const [t,c,,open]=bendRibbon(centre,stations,256,outside,rings(48),mask);
+  assert.deepEqual(s,t);
+  assert.deepEqual(b,c);
+  assert.ok(s.length>stations.length && s.at(-1)<256);
+  for(let j=0;j<s.length;j++) {
+    assert.ok(!j || s[j]>s[j-1]);
+    assert.equal(open[j],mask[Math.floor(s[j]/4)]);
+    assert.ok(Math.abs(Math.hypot(...a[j])-33)<0.001);
+    if(s[j]%4===0) assert.deepEqual(a[j],inside[s[j]/4]);
+  }
+}
 const budget = limits(1920,1080,2,1,false);
 assert.equal(budget.max,4/3);
 assert.equal(limits(1920,1080,1,1,false).max,1);

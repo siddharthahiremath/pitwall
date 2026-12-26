@@ -4,6 +4,38 @@
 import * as THREE from "three";
 import { weathering } from "./surfaces.js";
 
+// The layout supplies points about four metres apart. Preserve those
+// exact stations and the timing of every gap. Insert Catmull-Rom samples
+// on bends for the visible road, paint and kerbs only. Each strip bases
+// its sample count on the same centreline, so adjacent edges still meet.
+export function bendRibbon(cl,s,length,a,b,mask) {
+  const n=cl.length;
+  const along=[], left=[], right=[], active=mask ? [] : null;
+  function between(points,i,t) {
+    if (!t) return points[i];
+    const p=points[(i+n-1)%n],q=points[i],r=points[(i+1)%n],u=points[(i+2)%n];
+    const k=t*(1-t)*0.5;
+    const component=d=>q[d]*(1-t)+r[d]*t+k*((2*q[d]-p[d]-r[d])*(1-t)+(2*r[d]-q[d]-u[d])*t);
+    return [component(0),component(1)];
+  }
+  for(let i=0;i<n;i++) {
+    const p=cl[(i+n-1)%n],q=cl[i],r=cl[(i+1)%n],u=cl[(i+2)%n];
+    const x=p[0]-q[0]-r[0]+u[0],y=p[1]-q[1]-r[1]+u[1];
+    // Squared midpoint error from the straight chord, scaled by 256.
+    const sag=x*x+y*y;
+    const pieces=sag>0.26 ? 4 : sag>0.017 ? 2 : 1;
+    const end=i+1<n ? s[i+1] : length;
+    for(let j=0;j<pieces;j++) {
+      const t=j/pieces;
+      along.push(s[i]+(end-s[i])*t);
+      left.push(between(a,i,t));
+      right.push(between(b,i,t));
+      active?.push(mask[i]);
+    }
+  }
+  return [along,left,right,active];
+}
+
 // Unlike the course, the pit lane is open. At either end its tangent
 // comes from the adjacent segment alone. Measure distance along the
 // actual path so shoulder paint follows both the entry and the exit.

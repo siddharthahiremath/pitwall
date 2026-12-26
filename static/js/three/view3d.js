@@ -203,8 +203,12 @@ function offset(pts, i, d) {   // point i of a closed polyline pushed sideways b
   return [pts[i][0] - dy / L * d, pts[i][1] + dx / L * d];
 }
 // strip along the centreline between lateral offsets d0..d1, with uv = (s * su, lat * sv) and optional rubber uv
-function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask = null, edge0, edge1, divisions=1 } = {}) {
-  const pos = [], uv = [], uvR = [], idx = [], n = cl.length;
+function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask = null, edge0, edge1, divisions=1, bend=false } = {}) {
+  if (bend && nightCircuit) {
+    [sArr,edge0,edge1,mask]=nightCircuit.bendRibbon(cl,sArr,L,edge0 || cl.map((_,i)=>offset(cl,i,d0)),
+      edge1 || cl.map((_,i)=>offset(cl,i,d1)),mask);
+  }
+  const pos = [], uv = [], uvR = [], idx = [], n = bend && nightCircuit ? sArr.length : cl.length;
   let k = 0;
   for (let i = 0; i <= n; i++) {
     const j = i % n, s = i === n ? L : sArr[j];
@@ -469,7 +473,7 @@ function buildCircuit() {
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor *= 1.0 - 0.28 * rb.r;");
   };
   const asphalt = new THREE.Mesh(strip(cl, T.s, L, hw, -hw, 0.02, 0.02,
-    { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right, divisions:6 }), aspMat);
+    { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right, divisions:6, bend:true }), aspMat);
   if (v3.reflection) v3.roads = [asphalt];
   // Local pore saturation and standing water are applied in the shader.
   WX.mats = [[aspMat, 0.9, 0.76, 0.16, 0.105], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
@@ -479,7 +483,7 @@ function buildCircuit() {
   // Paint inward from the same boundary used by the server and the 2D map.
   for (const sd of [1, -1]) {
     const edge = sd > 0 ? T.left : T.right;
-    const line = new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.25), sd * hw, 0.023, 0.023, { edge1: edge, rub: !!nightCircuit }), edgeMat);
+    const line = new THREE.Mesh(strip(cl, T.s, L, sd * (hw - 0.25), sd * hw, 0.023, 0.023, { edge1: edge, rub: !!nightCircuit, bend:true }), edgeMat);
     line.receiveShadow = !!hyper;
     scene.add(line);
   }
