@@ -2,8 +2,8 @@
 // All distances are metres, colours are linear HDR until the output pass.
 import * as THREE from "three";
 import { altitude, reliefGLSL } from "./relief.js";
-import { moveClouds } from "./circuit-light.js";
-export { lightCircuit } from "./circuit-light.js";
+import { moveClouds, pavementLight } from "./circuit-light.js";
+export { lightCircuit, roadTint } from "./circuit-light.js";
 import { sunAt, CYCLE_SECONDS, skyGLSL, skyField } from "./cycle.js";
 export { limits, adapt } from "./frame-budget.js";
 export { sprayVolume, tyreJets } from "./volume.js";
@@ -158,6 +158,7 @@ export function lighting(renderer, scene) {
     // a sunlit 18% card should read about 2 stops above open shade.
     const clear=direct*(1-cover)*smooth(y,0.08,0.54);
     key.intensity=(1-day)*1.24+direct*4.85*(1-0.97*cover)+4.83*clear*(1-0.42*cover);
+    pavementLight(key,state,seed,wet);
     hemi.color.setRGB(0.62+0.164*day,0.762+0.089*day,1.0-0.044*day).lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214+0.026*day,0.23-0.022*day).multiplyScalar(1-0.46*day);
     hemi.intensity=0.44+day*(0.57+0.5*cover)-0.37*clear+1.56*highCloud*(1-rainCloud);

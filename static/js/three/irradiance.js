@@ -88,7 +88,8 @@ export const diffuseFieldGLSL=reliefGLSL+`
   uniform vec4 fieldSpace;
   uniform sampler2D fieldMap;
   uniform vec3 groundFlux;
-  void diffuseField(vec3 p, vec3 n, vec3 albedo, inout vec3 diffuse, inout vec3 specular) {
+  uniform vec4 roadBeam;
+  void diffuseField(vec3 p, vec3 n, vec3 albedo, float sunshine, inout vec3 diffuse, inout vec3 specular) {
     vec2 uv=(p.xz-fieldSpace.xy)*fieldSpace.zw;
     vec4 field=texture2D(fieldMap,uv);
     float weight=1.0-smoothstep(1.4,12.0,p.y-altitude(p.xz));
@@ -100,5 +101,12 @@ export const diffuseFieldGLSL=reliefGLSL+`
     // from below. Keep little of it on an upward-facing horizontal road.
     vec3 terrain=mix(vec3(0.157,0.15,0.142),vec3(0.132,0.192,0.053),field.a);
     float projected=0.5-0.5*n.y;
-    diffuse+=albedo*terrain*groundFlux*projected*weight*(1.0-0.62*mask);
+    // The two-metre asphalt scan has 5.2% mean reflectance before
+    // mineral wash and tint. The beam reaches exposed pavement beside
+    // the chassis, not the narrow strip directly below the underfloor.
+    vec3 asphalt=vec3(.095,.092,.090)*roadBeam.w;
+    vec3 reflector=mix(asphalt,vec3(.076,.118,.029),field.a);
+    float horizon=smoothstep(.018,.48,p.y-altitude(p.xz));
+    vec3 returned=.8*reflector*roadBeam.rgb*sunshine*horizon;
+    diffuse+=albedo*(terrain*groundFlux+returned)*projected*weight*(1.0-0.62*mask);
   }`;

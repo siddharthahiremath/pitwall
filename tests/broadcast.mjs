@@ -1,7 +1,7 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
 import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
-import { circuitLight, lightBoxes, moveClouds } from "./circuit-light.js";
+import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint } from "./circuit-light.js";
 import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
@@ -324,6 +324,13 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   moveClouds(sunAt(0),0,0);
   assert.ok(lights.z>dry);
   assert.equal(circuitLight.cloudPlane.value.z,0);
+  const key={color:{r:1,g:.8,b:.6},intensity:Math.PI};
+  const beam=circuitLight.roadBeam.value;
+  pavementLight(key,{y:.5,day:1},track.scenery_seed,0);
+  assert.deepEqual(beam.toArray(),[.5,.4,.3,roadTint(track.scenery_seed)]);
+  pavementLight(key,{y:-.1,day:0},track.scenery_seed,1);
+  assert.equal(beam.x+beam.y+beam.z,0,"no solar return at night");
+  assert.ok(beam.w<roadTint(track.scenery_seed),"wet pores diffuse less sunlight");
   lightBoxes([]);
   assert.equal(lights.y,0);
 

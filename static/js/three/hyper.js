@@ -531,7 +531,7 @@ export function receiveShadows(mesh) {
         shader.fragmentShader = circuitGLSL+"\n"+shader.fragmentShader
           .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
             vec3 receiverNormal=normal*mat3(viewMatrix);
-            diffuseField(receiverPoint,receiverNormal,material.diffuseColor,
+            diffuseField(receiverPoint,receiverNormal,material.diffuseColor,sunTransmission(receiverPoint),
               reflectedLight.indirectDiffuse,reflectedLight.indirectSpecular);
             reflectedLight.indirectDiffuse += material.diffuseColor*workLight(receiverPoint,receiverNormal);
           `);

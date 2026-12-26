@@ -460,7 +460,7 @@ function buildCircuit() {
   const rubTex = nightCircuit ? nightCircuit.circuitWear(T,MOBILE,racingLine) : new THREE.TextureLoader().load("/assets/rubber.png");
   rubTex.colorSpace = THREE.NoColorSpace; rubTex.anisotropy = MOBILE ? 4 : 8; rubTex.wrapS = THREE.RepeatWrapping;
   // Mixes range from recently laid bitumen to pale, weathered aggregate.
-  const tint=broadcast ? 0.58+1.37*((T.scenery_seed>>>4)&255)/255 : 1;
+  const tint=broadcast ? broadcast.roadTint(T.scenery_seed) : 1;
   const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { tint, trackLen: L, reflection: v3.reflection, field }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
