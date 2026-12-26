@@ -3,6 +3,11 @@
 Run (Blender 5.1 as a Python module: python3.13 -m venv v && v/bin/pip install bpy==5.1.2 pillow):
     v/bin/python tools_web/export_nova.py -- "f1 nova v1.blend" static/assets ["F1 Nova Livery/NOVA_Livery_Mask.png"]
 
+After export, fit the diffuser and light, then rebake the visibility data:
+    v/bin/pip install scipy DracoPy==2.2.0
+    v/bin/python tools_web/shape_nova_tail.py static/assets static/assets
+    node tools_web/bake_nova_visibility.cjs
+
 What it does (the model's own guide, F1_NOVA_Technical_Guide_v1.md, sections 4, 8 and 12):
 - groups every mesh by the rig bone that carries it (Wheel_* spin, Steer_* steer, Hub_* unsprung, DRS, SteeringWheel,
   else the sprung body); the carbon tub (IN_SurvivalCell) is its own part so X-ray mode can turn it to glass

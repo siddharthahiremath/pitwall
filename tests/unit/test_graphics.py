@@ -125,3 +125,22 @@ def test_car_visibility_matches_render_meshes():
         assert min(sky) < 16 and max(sky) > 200
         cursor += sum(counts)
     assert cursor == len(data)
+
+
+def test_rear_lens_and_exhaust_survive_export():
+    assets = Path(__file__).resolve().parents[2] / "static/assets"
+    for level in (0, 1):
+        glb = (assets / f"car_nova_l{level}.glb").read_bytes()
+        size, = struct.unpack_from("<I", glb, 12)
+        model = json.loads(glb[20:20 + size])
+        body, = [m for m in model["meshes"] if m["name"] == f"L{level}_body"]
+        parts = {model["materials"][p["material"]]["name"]: p for p in body["primitives"]}
+        # The lower edge of the 3 x 5 lamp is well below the two wing strips.
+        lens = model["accessors"][parts["F1_RainLight"]["attributes"]["POSITION"]]
+        assert 0.28 < lens["min"][1] < 0.29
+        assert -2.96 < lens["max"][0] < -2.94
+        assert lens["max"][1] > 0.90
+        pipe = parts["F1_InconelHeat"]["attributes"]
+        alloy = model["accessors"][pipe["COLOR_0"]]
+        assert alloy["count"] == model["accessors"][pipe["POSITION"]]["count"]
+        assert alloy["normalized"] and alloy["componentType"] == 5121

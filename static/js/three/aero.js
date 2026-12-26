@@ -280,16 +280,6 @@ function bodyFittings(design) {
     // Tension stay to the top of the rear floor and its stud.
     rod([-1.374,0.388,0.232*side],[-1.196,0.19,0.773*side],0.005,edge);
     rod([-1.216,0.202,0.741*side],[-1.196,0.19,0.778*side],0.008,alloy);
-    // Bifurcated venturi exit, fences below the rising diffuser and
-    // a rolled carbon trailing edge. Keep the centre tunnel clear.
-    for(const [span,exit] of [[0.168,-2.635],[0.467,-2.609],[0.565,-2.631]]) {
-      plate([[exit,0.294],[exit+0.14,0.232],[-2.24,0.121],[-2.03,0.066],
-        [-2.245,0.061],[exit+0.073,0.079],[exit,0.145]],
-        side*span,0.006,carbon);
-      rod([exit,0.146,side*span],[exit,0.292,side*span],0.004,edge);
-    }
-    lip([[-2.667,0.30,side*0.049,0.044,-0.009],[-2.667,0.30,side*0.32,0.049,-0.014],
-      [-2.663,0.299,side*0.602,0.042,-0.01]],edge);
     // Inclined barge ahead of the rear tyre and staggered edge slots.
     for(let i=0;i<3;i++) {
       const x=-1.03-i*0.093,y=0.157+i*0.013;

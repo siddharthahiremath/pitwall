@@ -128,7 +128,14 @@ function mergePlain(list, keepRe, isBody, coarse) {
     if (it.geo.attributes.skyAccess) g.setAttribute("skyAccess", it.geo.attributes.skyAccess);
     if (it.geo.index) g.setIndex(it.geo.index);
     const n = g.getAttribute("position").count, col = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { col[i * 3] = m.color.r; col[i * 3 + 1] = m.color.g; col[i * 3 + 2] = m.color.b; }
+    // Fold the exhaust's heat tint and soot into the existing metal
+    // batch. BufferAttribute accessors also unpack normalised glTF bytes.
+    const tint=it.geo.getAttribute("color");
+    for (let i=0; i<n; i++) {
+      col[3*i]=m.color.r*(tint ? tint.getX(i) : 1);
+      col[3*i+1]=m.color.g*(tint ? tint.getY(i) : 1);
+      col[3*i+2]=m.color.b*(tint ? tint.getZ(i) : 1);
+    }
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));
     (groups.get(key) || groups.set(key, { metal, rough, helmet, geos: [] }).get(key)).geos.push(g);
   }

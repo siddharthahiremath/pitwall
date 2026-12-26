@@ -36,7 +36,7 @@ const vertex = reliefGLSL+`
     eye = (-ray * axes) / vec3(dot(axes[0],axes[0]), dot(axes[1],axes[1]), dot(axes[2],axes[2]));
     exitPoint = position;
     segment = ray + axes*position;
-    lamp = vec3(plume.x,0.38+altitude(plume.xy),plume.y);
+    lamp = vec3(plume.x,0.345+altitude(plume.xy),plume.y);
     density = plume.z;
     sourceLight=plume.w;
     current = wake;
@@ -207,7 +207,9 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
       const seen = new Set(), now = time.value;
       for (const c of cars) {
         if (wet < 0.06 || (c.x-camera.position.x)**2+(c.y+camera.position.z)**2 > 210**2) continue;
-        const x = c.x - 2.26*Math.cos(c.h), z = -c.y + 2.26*Math.sin(c.h);
+        const fx=Math.cos(c.h), fz=-Math.sin(c.h);
+        const x=c.x-2.26*fx, z=-c.y-2.26*fz;
+        const lampX=c.x-2.96*fx, lampZ=-c.y-2.96*fz;
         const speed = c.v || 0;
         // The tyre samples the same basin mask as the reflective road.
         // Record the water carried away at emission, even on a dry exit.
@@ -260,7 +262,7 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
             const pz=(at.z+to.z)*0.5 + tx*width + 0.9*age;
             const py=(floor ? 0.15+0.6*rise : 0.14+1.2*rise+0.87*mix)+altitude(px,pz);
             stage(px,py,pz,tx,tz,length,floor ? height*.7 : height,lateral,age,side,
-              x,z,floor ? opacity*.61*(1-i/diffuser) : opacity,c.warning ? 1 : 0);
+              lampX,lampZ,floor ? opacity*.61*(1-i/diffuser) : opacity,c.warning ? 1 : 0);
           }
         }
       }

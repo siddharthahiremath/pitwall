@@ -687,7 +687,7 @@ const unlitPanels = {
   bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
 };
 
-// The central lamp has three rows behind a dark red lens. The two
+// The central lamp has three columns behind a dark red lens. The two
 // strips on the rear wing share its supply. Integrate the LED pattern
 // into a single source once individual emitters become subpixel.
 function warningLenses(material) {
@@ -701,13 +701,21 @@ function warningLenses(material) {
       "#include <emissivemap_fragment>",`#include <emissivemap_fragment>
         bool strip=abs(lensPoint.z)>.25;
         vec2 grid=strip ? vec2(0.,(lensPoint.y-.78)*51.5)
-                        : vec2(lensPoint.z,lensPoint.y-.334)*62.5;
+                        : vec2(lensPoint.z,lensPoint.y-.345)*40.;
         float pixel=max(.001,length(fwidth(grid))*.5);
         float core=length(fract(grid+.5)-.5);
         float led=1.-smoothstep(.32-pixel,.32+pixel,core);
         led=mix(led,strip ? .64 : .322,smoothstep(.23,.51,pixel));
         float rear=smoothstep(.02,.75,dot(normalize(vNormal),normalize(vViewPosition)));
+        // The clear covers on the fifteen diodes reflect the sky even
+        // while the warning circuit is off.
         diffuseColor.rgb*=.45+.61*led;
+        if(!strip) {
+          // Narrow retaining lip. Filter each edge in emitter units.
+          float edge=min(1.57-abs(grid.x),2.47-abs(grid.y));
+          float bezel=smoothstep(-pixel,pixel,edge)-smoothstep(.12-pixel,.12+pixel,edge);
+          diffuseColor.rgb+=vec3(.135,.115,.096)*led + vec3(.55,.48,.29)*bezel;
+        }
         totalEmissiveRadiance*=(.06+.94*led)*(.23+.77*rear);
       `);
   };

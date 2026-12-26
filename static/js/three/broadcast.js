@@ -295,7 +295,7 @@ function wetLights(reflection) {
         float forward = dot(delta,along);
         float crossTrack = dot(delta,vec2(-along.y,along.x));
         float width = mix(0.113,0.06,puddle) + mix(0.074,0.038,puddle)*max(0.0,forward);
-        float spread = (0.38 - forward * grazing) / (0.14 + 0.075 * max(0.0,forward));
+        float spread = (0.345 - forward * grazing) / (0.14 + 0.075 * max(0.0,forward));
         float transverse = (crossTrack + (scatter-0.5)*width) / width;
         float lobe = 1.0 + transverse*transverse + spread*spread;
         glow += rearLamps[i].w * smoothstep(0.0,0.4,forward) / (lobe*lobe*(1.0+0.056*forward*forward));
@@ -364,7 +364,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
       lamps.forEach((lamp,i) => {
         if (!nearby[i]?.c.warning) { lamp.w = 0; return; }
         const { c, d } = nearby[i], dx = Math.cos(c.h), dz = -Math.sin(c.h);
-        head.set(c.x-2.85*dx,(c.altitude||0)+0.35,-c.y-2.85*dz);
+        head.set(c.x-2.96*dx,(c.altitude||0)+0.345,-c.y-2.96*dz);
         const facing = ((head.x-camera.position.x)*dx + (head.z-camera.position.z)*dz) / Math.max(0.1, head.distanceTo(camera.position));
         lamp.set(head.x, head.z, 0, smooth(facing,0.02,0.58) * (1-smooth(d,50**2,85**2)));
       });

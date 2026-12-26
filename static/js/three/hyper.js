@@ -655,7 +655,7 @@ export function preparePostEffects(bloom, smaa, webgl2) {
   };
 }
 
-// NOVA's rear lamp is centred at x=-2.72, 35 cm above the road. Draw the
+// NOVA's rear lamp is centred at x=-2.96, 35 cm above the road. Draw the
 // scattered light in the scene so it is occluded and reflected in puddles.
 let rainHalo;
 export function rearLamp(body, cover) {
@@ -687,7 +687,7 @@ export function rearLamp(body, cover) {
         }`,
     });
     rainHalo = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
-    rainHalo.position.set(-2.76, 0.35, 0);
+    rainHalo.position.set(-2.978, 0.345, 0);
     rainHalo.userData.noAO = true;
     rainHalo.renderOrder = 8;
   }
