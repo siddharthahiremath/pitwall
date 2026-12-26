@@ -344,13 +344,15 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 surfaceP = ${wing ? "vLivP" : "panelPos"};
         ${print ? `
-        // Project in the rest pose so the print follows the moving flap.
-        if(surfaceP.x< -2.53 && abs(surfaceP.z)<0.60 && abs(surfaceP.y-1.006)<0.086) {
-          // Each face has its own print. Choose in rest space so neither
-          // the camera position nor opening DRS can flip the lettering.
-          float face=dot(vLivN.xy,vec2(0.85,0.53))>0.0 ? -1.0 : 1.0;
-          vec2 uv=vec2(0.5+face*surfaceP.z*0.83,0.75-(surfaceP.y-1.006)*2.85);
-          vec4 ink=texture2D(chassisPrint,uv*vec2(1.0,0.5));
+        // Follow the chord of the arched flap in the livery sheet.
+        // At the centre the leading edge is (-2.605,.928) and the
+        // trailing edge (-2.756,1.044). Both rise towards the tips.
+        vec2 section=surfaceP.xy-vec2(-2.605,.928)-vec2(.307,.195)*surfaceP.z*surfaceP.z;
+        float chord=dot(section,vec2(-4.16,3.2));
+        float face=dot(vLivN.xy,vec2(.85,.53))>0. ? -1. : 1.;
+        vec2 uv=vec2(.5+face*surfaceP.z*.83,.375+.238*(.5-clamp(chord,0.,1.)));
+        if(surfaceP.x< -2.53 && abs(surfaceP.z)<.60 && surfaceP.y>.91 && chord>-.04) {
+          vec4 ink=texture2D(chassisPrint,uv);
           ${carbonFlap ? "diffuseColor.rgb=vec3(0.005,0.007,0.010);" : ""}
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
         }` : ""}

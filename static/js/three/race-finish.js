@@ -7,7 +7,7 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
 import { fitSurface, fitAero } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
@@ -267,6 +267,12 @@ function chassisPrint(car,scale) {
     ctx.translate(256,y);
     if(car.exhibition && y===32) {
       hoopDecals(ctx,car.exhibition);
+      ctx.restore();
+      continue;
+    }
+    if(car.exhibition && team==="Haas" && y===96) {
+      ctx.fillStyle=car.exhibition.accent;ctx.fillRect(-256,-32,512,64);
+      haasWord(ctx,0,0,360,51);
       ctx.restore();
       continue;
     }
@@ -738,7 +744,10 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
       if(source==="F1_Carbon" || source==="F1_Accent")mat.defines.PW_FOIL_PRINT=1;
       if(source==="F1_Paint")mat.defines.PW_ENDPLATE=1;
     }
-    return detailPanel(mat,m.stint,wet,true,m.trim ? print : null,!!car.exhibition);
+    // Only the accent mesh carries the DRS print. This also works in
+    // the flattened far rig where the flap no longer has its own pivot.
+    const foil=m.trim && source==="F1_Accent";
+    return detailPanel(mat,m.stint,wet,true,foil ? print : null,!!car.exhibition && foil);
   };
 
   if (m.trim) {
