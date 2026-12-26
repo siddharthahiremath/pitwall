@@ -414,11 +414,19 @@ function glass(feed) {
     shader.fragmentShader="varying vec3 glassUV; uniform bool hasRear; uniform sampler2D rearImage;\n"+shader.fragmentShader
       .replace("#include <opaque_fragment>",`
         if(hasRear) {
-          vec2 q=clamp(glassUV.xy,vec2(0.005),vec2(0.995));
+          // A shallow convex lens compresses the outer field and the
+          // ferrule shades its rounded corners. Stay inside this eye.
+          vec2 offset=glassUV.xy-0.5;
+          vec2 radius=offset*vec2(1.0,0.43);
+          vec2 q=clamp(0.5+offset*(0.925+0.34*dot(radius,radius)),vec2(0.006,0.012),vec2(0.994,0.988));
           vec2 uv=vec2((q.x+step(0.0,glassUV.z))*0.5,q.y);
           vec3 reflection=texture2D(rearImage,uv).rgb;
-          float rim=smoothstep(0.91,1.0,max(abs(q.x*2.0-1.0),abs(q.y*2.0-1.0)));
-          outgoingLight=reflection*vec3(0.67,0.72,0.74)*(1.0-0.63*rim)+outgoingLight*0.055;
+          vec2 edge=abs(radius)-vec2(0.429,0.142);
+          float dist=min(max(edge.x,edge.y),0.0)+length(max(edge,0.0))-0.060;
+          float aa=max(0.006,fwidth(dist));
+          float bevel=smoothstep(-aa-0.023,0.002,dist)*(1.0-smoothstep(0.0,aa,dist));
+          vec3 glass=reflection*vec3(0.61,0.68,0.71)+outgoingLight*(0.041+0.10*bevel);
+          outgoingLight=mix(glass,vec3(0.009,0.011,0.013),smoothstep(-aa,aa,dist));
         }
         #include <opaque_fragment>`);
   };

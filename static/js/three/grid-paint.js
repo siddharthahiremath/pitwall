@@ -17,7 +17,31 @@ const grid=[
   ["Alfa",      "#981228","#18191c","#db1a2c",milk, "Alfa Romeo","Stake",     "WEB",          "Alfa Romeo", "ORLEN",    [77,24],0.19],
   ["Racing Point","#ea91af","#102267","#f3e9f2","#0b4286","SportPesa","BWT", "BWT",          "JCB",        "Claro",    [11,18],0.35]
 ].map(([name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin])=>
-  ({name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin}));
+  ({name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin,
+    garage:{owner:name,name,color:name==="Mercedes" ? band : body}}));
+
+// The two seats share a chassis design. Helmet shell, flash and helmet
+// number stay distinct even on teams that share a number across eras.
+const helmets={
+  Ferrari:      [[0xcd1321,0xf0eee7],[0xdc1623,0xffc71c]],
+  Mercedes:     [[0xe4f130,0x681a94],[0x29adfc,0x111528]],
+  "Red Bull":   [[0xedece8,0x142459],[0xd8fb28,0x2953af]],
+  McLaren:      [[0xe4ff06,0x161943],[0xf6c117,0xeb3822]],
+  Alpine:       [[0x3845ce,0xf2a2cd],[0xda1628,0x243d92]],
+  Aston:        [[0x105cc8,0xffcf0e],[0x05392b,0xafef40]],
+  Haas:         [[0xeddab8,0xb6141b],[0xedfc1e,0x182535]],
+  Williams:     [[0x158de9,0xef2618],[0xbde2f7,0x1e3f9d]],
+  AlphaTauri:   [[0xf3f0ed,0xe8132f],[0x2c1650,0xff7288]],
+  Alfa:         [[0x1c64b1,0xf8f0db],[0xe9e4dd,0x951a33]],
+  "Racing Point":[[0xbaee2d,0xeb86b4],[0xede7ed,0x1c3a89]]
+};
+
+export function exhibitionTrim(team,number) {
+  const [shell,flash]=helmets[team.name][team.numbers.indexOf(number)];
+  // On the other cars the outer fairing is unpainted carbon.
+  const hoop=["Ferrari","McLaren","Aston","Williams","Alpine","Alfa"].includes(team.name);
+  return {shell,flash,hoop:hoop ? team.body : null};
+}
 
 export function exhibitionTeam(car,cars,query) {
   if(car.liv || !Number.isInteger(car.slot) || ![1,2].includes(car.num))return null;

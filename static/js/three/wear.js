@@ -82,6 +82,11 @@ const haloTrim=`
     // Keep the junction continuous. Projected body graphics otherwise
     // cross the nose of the tube and leave slivers of unrelated paint.
     vec3 colour=vec3(0.013,0.016,0.021);
+    // Coloured fairings cover the outer crown. Exposed carbon remains
+    // inside the hoop and at the foot of the centre post.
+    float lacquer=rimCoat.a*smoothstep(-0.58,-0.28,pn.y)
+      *smoothstep(0.715,0.762,p.y);
+    colour=mix(colour,rimCoat.rgb*0.62,lacquer);
     float bandMask=1.0-smoothstep(0.018-arcPixel,0.018+arcPixel,edge);
     float pin=1.0-smoothstep(0.0013-arcPixel,0.0013+arcPixel,abs(edge-0.022));
     colour=mix(colour,cPri,bandMask);
@@ -113,7 +118,7 @@ const haloTrim=`
       colour=mix(colour,colour*(1.0-decal.a)+decal.rgb,smoothstep(0.12,0.52,facingEye));
     }
     diffuseColor.rgb=mix(diffuseColor.rgb,colour,fade);
-    carbon=mix(carbon,0.90,fade);
+    carbon=mix(carbon,0.90-0.87*lacquer,fade);
   }
 `;
 
@@ -164,7 +169,13 @@ const joints=`
   }
 `;
 
-export function bodySurface(shader, wear, print) {
+export function bodySurface(shader, wear, print, hoop) {
+  const rim=new THREE.Vector4(0,0,0,0);
+  if(hoop) {
+    const colour=new THREE.Color(hoop);
+    rim.set(colour.r,colour.g,colour.b,1);
+  }
+  shader.uniforms.rimCoat={value:rim};
   if(panelAtlas)shader.uniforms.panelAtlas=panelAtlas;
   shader.uniforms.chassisPrint = {value:print};
   shader.uniforms.transfer = {value:transferMap()};
@@ -175,6 +186,7 @@ export function bodySurface(shader, wear, print) {
     uniform sampler2D transfer;
     uniform vec4 stint;
     uniform sampler2D chassisPrint;
+    uniform vec4 rimCoat;
     ${panelAtlas ? "uniform sampler2D panelAtlas;" : ""}
     varying vec3 bodyPoint;
   ` + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
@@ -256,13 +268,13 @@ export function bodySurface(shader, wear, print) {
 
 // The underside of the front wing, endplates, mirror stalks and halo
 // are separate materials. Give these the same satin base and edge pickup.
-export function detailPanel(mat, wear, wet, wing, print) {
+export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false) {
   const coat = mat.isMeshPhysicalMaterial;
   mat.roughness = coat ? 0.53 : 0.56;
   mat.metalness = coat ? 0.04 : 0.14;
   mat.envMapIntensity = 0.73;
   if (coat) { mat.clearcoat = 0.13; mat.clearcoatRoughness = 0.39; }
-  layer(mat, print ? "flap" : wing ? "aero" : "panel", shader=>{
+  layer(mat, carbonFlap ? "carbonFlap" : print ? "flap" : wing ? "aero" : "panel", shader=>{
     if (print) shader.uniforms.chassisPrint = {value:print};
     shader.uniforms.transfer = {value:transferMap()};
     shader.uniforms.stint = wear;
@@ -288,6 +300,7 @@ export function detailPanel(mat, wear, wet, wing, print) {
           float face=dot(vLivN.xy,vec2(0.85,0.53))>0.0 ? -1.0 : 1.0;
           vec2 uv=vec2(0.5+face*surfaceP.z*0.83,0.75-(surfaceP.y-1.006)*2.85);
           vec4 ink=texture2D(chassisPrint,uv*vec2(1.0,0.5));
+          ${carbonFlap ? "diffuseColor.rgb=vec3(0.005,0.007,0.010);" : ""}
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
         }` : ""}
         vec2 along = vec2(surfaceP.x+0.23*surfaceP.z,surfaceP.y+0.78*surfaceP.z)+stint.w;
@@ -332,6 +345,16 @@ export function updateWear(m,c,dt=0,shutter=0.004) {
     load.y+=response*((m.braking ?? (c.brk || 0)*clamp(speed/20,0,1))-load.y);
     load.z+=response*((m.turn ?? turn)-load.z);
   }
+  exposeWheels(m,speed,shutter);
+  // Locking a wheel does not stop the air or rain across the visor.
+  m.airSpeed.value=clamp(speed/60,0,1);
+  m.tread.value = c.tyre === "wet" ? 1 : c.tyre === "inter" ? 0.58 : 0;
+}
+
+// The operator can change lenses after the suspension pass. Resample
+// rotation only, without advancing the suspension or tyre wear twice.
+export function exposeWheels(m,speed,shutter) {
+  const clamp=THREE.MathUtils.clamp;
   const radians=(m.angularSpeed ?? speed/0.36)*shutter;
   m.tyreMotion.value=clamp(1.5*radians,0,1);
   m.sweep.value=clamp(radians/(2*Math.PI),0,1);
@@ -344,10 +367,6 @@ export function updateWear(m,c,dt=0,shutter=0.004) {
       m.contact.value[i].set(w.load,w.lift-w.height,w.slip,w.grass ? 1 : 0);
     }
   }
-  // Locking a wheel does not stop the air or rain across the visor.
-  m.airSpeed.value=clamp(speed/60,0,1);
-  // Tyre choice comes from the race. The water film follows the road.
-  m.tread.value = c.tyre === "wet" ? 1 : c.tyre === "inter" ? 0.58 : 0;
 }
 
 // Integrate each narrow annulus over the pixel footprint. Smoothing
@@ -373,15 +392,21 @@ function tyrePrint(exhibition) {
   for (let i=0;i<2;i++) {
     pen.save();
     pen.translate(1024*i+328,32);
-    pen.scale(i ? 1.82 : 1.97,1);
-    pen.font = "italic 900 47px Arial, sans-serif";
+    pen.scale(i ? 1.78 : 1.84,1);
+    pen.font = "italic 900 56px Arial, sans-serif";
     pen.fillText(exhibition ? (i ? "P ZERO" : "PIRELLI") : (i ? "RACING" : "NOVA"),0,3);
-    if(!i)pen.fillRect(exhibition ? -71 : -58,-23,exhibition ? 151 : 118,4);
+    if(!i)pen.fillRect(exhibition ? -86 : -66,-25,exhibition ? 178 : 134,5);
     pen.restore();
+    // Compound-colour flashes between the two wordmarks. Their
+    // weighted average forms a broken ring during a long exposure.
+    pen.beginPath();
+    pen.moveTo(1024*i+548,12); pen.lineTo(1024*i+902,12);
+    pen.lineTo(1024*i+879,22); pen.lineTo(1024*i+538,22);
+    pen.fill();
+    pen.fillRect(1024*i+562,43,336,6);
     pen.font = "bold 16px Arial, sans-serif";
     pen.fillText(exhibition ? "P ZERO  R18" : "PITWALL  R18",1024*i+757,31);
-    pen.fillRect(1024*i+613,17,290,2);
-    pen.fillRect(1024*i+613,44,290,2);
+    pen.fillRect(1024*i+550,52,354,1);
     for (let j=0;j<14;j++) pen.fillRect(1024*i+925+4*j,19,1+(j%3),20);
   }
   const lettering = new THREE.CanvasTexture(sheet);
@@ -424,7 +449,7 @@ export function tyreCasing(wheel,lod) {
 
 export function tyreMaterial(m, wet) {
   const mat = new THREE.MeshStandardMaterial({
-    name:"Race rubber",color:0x33343a,roughness:0.71,envMapIntensity:0.86,
+    name:"Race rubber",color:0x3b3a3b,roughness:0.66,envMapIntensity:0.91,
   });
   m.wheelState={value:Array.from({length:4},()=>new THREE.Vector4())};
   m.contact={value:Array.from({length:4},()=>new THREE.Vector4())};
@@ -484,7 +509,9 @@ export function tyreMaterial(m, wet) {
       vec2 belt = vec2(angle*3.0,z*1.67+stint.w);
       vec4 grit = texture2D(transfer,belt);
       float grain = 1.0-smoothstep(0.002,0.018,fwidth(z));
-      float spin = smoothstep(0.005,0.34,beltMotion.x);
+      // Small ridges travel a full pixel in a fraction of the time
+      // needed to blur the lettering. Integrate the two independently.
+      float spin = smoothstep(0.004,0.084,beltMotion.x);
       float film = clamp(wetRoad*0.48+0.78*beltMotion.y,0.0,1.0);
       float crossBelt = abs(z)/treadProfile.x;
       float edge = smoothstep(0.54,0.97,crossBelt);
@@ -521,37 +548,40 @@ export function tyreMaterial(m, wet) {
       polish *= 1.0-0.45*shoulder;
       polish *= 0.88+0.22*treadProfile.y;
       float letteringU = -sign(z)*angle+0.25;
-      vec2 wrap = vec2(letteringU,(r-0.291)*20.8);
+      vec2 wrap = vec2(letteringU,(r-0.282)*17.85);
       float blur = min(1.0,beltMotion.x*0.15915494);
       vec2 dx = dFdx(wrap), dy = dFdy(wrap);
-      dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.22;
+      // Unwrap the differential at the atan seam to avoid a dull spoke.
+      dx.x-=round(dx.x);
+      dy.x-=round(dy.x);
+      dx.x += (dx.x<0.0 ? -1.0 : 1.0)*blur*0.16;
       float marking=0.0;
-      if (r>0.291 && r<0.339) {
+      if (r>0.282 && r<0.338) {
         float paint = 0.0;
         for (int j=-4; j<=4; j++) {
           paint += textureGrad(ink,wrap+vec2(float(j)*blur/9.0,0),dx,dy).r;
         }
-        float rub = 1.0-0.72*grit.r*(1.0-spin)-0.24*stint.z;
+        float rub = 1.0-0.54*grit.r*(1.0-spin)-0.19*stint.z;
         marking=rub*paint/9.0;
       }
       float seam = abs(r-0.331);
       float aa=max(0.0012,1.18*fwidth(r));
-      float band=ringCoverage(r-0.276,0.0043,aa);
-      float border=ringCoverage(r-0.338,0.001,aa);
+      float band=ringCoverage(r-0.277,0.0046,aa);
+      float border=ringCoverage(r-0.338,0.00165,aa);
       float printWear=1.0-0.38*stint.z-0.53*grit.r*(1.0-spin);
       float lip = ringCoverage(seam,0.0016,aa);
       float mould = ringCoverage(min(abs(r-0.258),abs(r-0.341)),0.001,aa);
-      float breakup = 0.26*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
+      float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.78+0.15*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
-      diffuseColor.rgb *= mix(sidewall,0.72+0.73*polish,tread)*(1.0-film*0.26+breakup);
+      float sidewall=(0.91+0.15*rib*grain+0.26*lip+0.42*mould)*(0.53+0.47*rimShadow);
+      diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.015)*(0.47*marking+0.41*printWear*
-        (band+0.23*border)*smoothstep(0.117,0.145,abs(z)));
+      diffuseColor.rgb += (compound+0.012)*(0.75*marking+0.58*printWear*
+        (band+0.33*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
-      diffuseColor.rgb*=max(0.22,1.0+loaded*(0.69*scuff+0.061*(ripple-0.5)-0.45*tear));
+      diffuseColor.rgb*=max(0.22,1.0+loaded*(0.45*scuff+0.058*(ripple-0.5)-0.39*tear));
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
@@ -559,7 +589,7 @@ export function tyreMaterial(m, wet) {
       float grooves = (1.0-smoothstep(0.066*treadDepth,0.13*treadDepth+0.01,channel))+0.78*slash;
       grooves = min(1.0,grooves)*tread*treadDepth*(1.0-smoothstep(0.004,0.024,fwidth(z)));
       diffuseColor.rgb *= 1.0-0.84*grooves;
-      float relief = tread*(0.00067*scuff+0.00121*pickup+0.00069*tear+0.00027*polish*grain-0.0027*grooves)
+      float relief = tread*(0.00035*scuff+0.00083*pickup+0.00048*tear+0.00021*polish*grain-0.0027*grooves)
         + 0.00024*mould;
     `)
     .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
@@ -570,9 +600,9 @@ export function tyreMaterial(m, wet) {
       normal = normalize(normal-clamp(slope,vec3(-0.3),vec3(0.3)));
     `)
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-      roughnessFactor -= tread*(0.303*polish+film*0.26+stint.z*0.038);
-      roughnessFactor += loaded*(0.25*scuff+0.09*tear-0.06);
-      roughnessFactor += tread*(0.126*scrub+0.047*(ripple-0.5)+0.041*shoulder)*grain;
+      roughnessFactor -= tread*(0.18*polish+film*0.34+stint.z*0.035);
+      roughnessFactor += loaded*(0.11*scuff+0.073*tear+0.024);
+      roughnessFactor += tread*(0.094*scrub+0.035*(ripple-0.5)+0.041*shoulder)*grain;
       // Mould release leaves a satin band on the sidewall, while the
       // crown becomes glossier along the contact strip.
       float shoulderGloss=smoothstep(0.286,0.331,r)*(1.0-smoothstep(0.345,0.359,r));
@@ -584,8 +614,11 @@ export function tyreMaterial(m, wet) {
       // Keep a narrow strip of warm, diffuse road bounce on the sidewall.
       float openSky=smoothstep(0.0,0.225,treadProfile.z);
       reflectedLight.indirectDiffuse*=mix(vec3(0.24,0.21,0.18),vec3(1.0),openSky);
+      // The sky is occluded at contact. Above the footprint there
+      // is still warm bounce from the pavement on the vertical rubber.
+      reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(0.076,0.071,0.065)*openSky;
       reflectedLight.indirectSpecular*=0.12+0.88*openSky;
-      reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z);
+      reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.37*loaded);
     `);
   };
   return mat;

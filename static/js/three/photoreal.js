@@ -616,7 +616,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
   const paving=lanes && rubberTex.isDataTexture;
   const wet=wetRoadSurface({paving,normalGain:paving ? 1.24 : 1.08});
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: ASPHALT_TILE, bumpNear: 0.73, bumpFar: 0.13, rubber: rubberTex,
+    normal, tile: ASPHALT_TILE, bumpNear: 0.49, bumpFar: 0.16, rubber: rubberTex,
     bumpScale: wet.bumpScale, tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
@@ -634,7 +634,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
       // Dry mineral aggregate reflects considerably more sky than fresh
       // binder. The wash darkens as the pores take on water.
-      g*=mix(vec3(1.0),vec3(1.90,1.85,1.78),1.0-smoothstep(0.0,0.72,uWetA));
+      g*=mix(vec3(1.0),vec3(1.98,1.93,1.86),1.0-smoothstep(0.0,0.72,uWetA));
       g*=1.0+0.16*binder;
       // Subtle anti-aliased crushed-stone aggregate grain (mineral chips
       // catching light vs dark bitumen pores) that stays crisp up close
@@ -645,16 +645,17 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float stoneGlint = smoothstep(0.66, 0.94, fineChip * 0.65 + coarseChip * 0.35) * stoneVis;
       float aggregateBump = 1.0;
       ${paving ? `
-      // Keep crushed aggregate legible even through rubbered-in zones;
-      // fresher binder only softens chip contrast slightly rather than
-      // flattening the road into a smooth dark band.
+      // Rubber and binder fill the smallest pores first. Compress the
+      // normal relief with the stone contrast, leaving the coarser
+      // paving variation and rubber streaks intact.
       float age=rb.a;
       float polish=clamp(1.05*rb.r+0.72*rb.g,0.0,1.0);
-      float aggregate=clamp(0.64+0.22*age-0.16*polish+0.13*(mixGrade-0.5),0.55,1.06);
-      aggregateBump=clamp(0.78+0.24*age-0.16*polish+0.12*(mixGrade-0.5),0.62,1.14);
-      g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
+      float aggregate=clamp(0.48+0.25*age-0.23*polish+0.13*(mixGrade-0.5),0.32,0.84);
+      aggregateBump=clamp(0.52+0.16*age-0.21*polish+0.12*(mixGrade-0.5),0.31,0.86);
+      vec3 asphaltMean=textureLod(map,vec2(0.5),11.0).rgb;
+      g=mix(asphaltMean*mix(1.22,1.0,uWetA),g,aggregate);
       ` : ""}
-      g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.88, 1.12, fbm(wp * 0.3));
+      g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
       // Gravel flecks and tar pores have opposite tails. Keep the fine
       // layer below Nyquist while the coarser grit survives a pan.
@@ -671,12 +672,12 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       vec3 broken=texture2D(surfaceAge,chips).rgb;
       vec3 local=texture2D(surfaceAge,chips,1.63).rgb;
       vec3 ridge=broken-local;
-      float speckle=(broken.g-0.5)*0.24+ridge.g*1.24+ridge.r*0.56;
-      float mineral=clamp(1.0+0.79*(mixGrade-0.5)+0.55*binder,0.71,1.39);
+      float speckle=(broken.g-0.5)*0.127+ridge.g*0.69+ridge.r*0.31;
+      float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
       g *= max(0.094, 1.0 + gritFade*((coarseChip-0.5)*0.12-0.076*pore+0.01)
-               + mineral*(stoneVis*(fineChip-0.5)*0.98+speckle));
+               + mineral*(stoneVis*(fineChip-0.5)*0.49+speckle));
       g *= 1.0+vec3(0.059,0.018,-0.061)*ridge.b;
-      g *= 1.0 + vec3(0.59,0.56,0.51)*stoneGlint;
+      g *= 1.0 + vec3(0.39,0.36,0.31)*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
@@ -738,7 +739,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       g *= 1.0+0.032*bleed;
       // Distinguish the broad rubber wash from sharp lockups. Denser
       // deposits leave less aggregate visible at the centre of a track.
-      float rubberDark = clamp(0.62*rr + 1.18*scuff, 0.0, 0.81);
+      float rubberDark = clamp(0.71*rr + 1.21*scuff, 0.0, 0.81);
       g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.968, 0.978, 1.008), clamp(rubberDark * 2.1, 0.0, 1.0));
       float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
       float dustNoise = mix(0.45, 1.0, fbm(wp * 0.38 + 7.0));
@@ -1214,6 +1215,9 @@ export function makeMotionBlur(lens = false, motion) {
         vec4 world = invVP * vec4((vUv-offsets.xy) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
         vec4 pc = prevVP * ${motion ? "priorSurface(world, car)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
         vec2 v = (vUv - prevUv - offsets.zw) * strength;
+        #ifdef MAX_EXPOSURE_TAPS
+          if (!car) v += openingPan;
+        #endif
         ${motion ? "" : `if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
           float inside = 1.0 - smoothstep(0.85, 1.3, length((vUv - carUv) / carR));
           float zm = 1.0 - smoothstep(3.0, 9.0, abs(linearDepth(z) - carDepth));

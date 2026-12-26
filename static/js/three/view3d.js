@@ -1076,7 +1076,7 @@ function build() {
   }
   composer.addPass(broadcast ? (v3.sensor=new SensorPass(WX.daylight,v3.temporal)) : new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
-    uniforms: { ...(broadcast ? { barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
+    uniforms: { ...(broadcast ? { headCurve: {value:new THREE.Vector4()}, headFilter: {value:new THREE.Vector3()}, barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
       // photo: a restrained grade - less saturation, a flatter curve, lighter vignette / split tone / glare
       sat: { value: broadcast ? 0.96 : hyper ? 0.95 : PHOTO ? 0.97 : 1.12 }, curve: { value: broadcast ? 0.085 : hyper ? 0.17 : PHOTO ? 0.2 : 0.35 }, vig: { value: broadcast ? 0.137 : hyper ? 0.22 : PHOTO ? 0.14 : 0.2 }, split: { value: broadcast ? 0.42 : PHOTO ? 0.7 : 1 }, glare: { value: hyper ? 0.38 : PHOTO ? 0.55 : 1 } },
@@ -1165,6 +1165,8 @@ function renderMotionBlur(sel, dt) {
   v3.mbLast.id=sel?.id;
   v3.mbLast.shot=v3.audioShot;
   const shutter = v3.exposure ?? exposureSeconds();
+  const opening=v3.motion?.uniforms.openingPan.value;
+  opening?.set(0,0);
   u.strength.value = broadcast && cut ? 0 : Math.min(1.5, shutter / Math.max(0.004, dt || 0.0167));
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
@@ -1178,6 +1180,16 @@ function renderMotionBlur(sel, dt) {
     u.carUv.value.set(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5); u.carR.value.set(r / camera.aspect, r); u.carDepth.value = dist;
   }
   if (broadcast && focusPos && v3.audioShot==="tv") {
+    // On a cut there is no valid previous projection. A TV head is
+    // already following the subject before going on air. Project how far
+    // it travels during the shutter interval, including the road grade.
+    if(cut && opening && sel.v>0 && shutter>0) {
+      const run=shutter*sel.v;
+      const x=focusPos.x+Math.cos(sel.h)*run, z=focusPos.z-Math.sin(sel.h)*run;
+      _mbP.set(x,focusPos.y+0.6+altitude(x,z)-altitude(focusPos.x,focusPos.z),z).project(camera);
+      opening.set(u.carUv.value.x-0.5*(_mbP.x+1),u.carUv.value.y-0.5*(_mbP.y+1));
+      u.tripod.value=true;
+    }
     // A small damped focus pull. The camera-space depth of the car
     // drives the lens. Never carry focus across an edit or a replay rewind.
     const depth=u.carDepth.value;
@@ -1912,6 +1924,7 @@ function buildCarMeshes(m, c, cars) {
   discardCarParts(m);
   if(finish && !m.livTex)c=finish.showCar(c,cars);
   m.exhibition=c.exhibition?.name;
+  m.garage=c.exhibition?.garage;
   if (finish) {
     // Use a quarter of the template's pixels on Low. Custom artwork
     // always takes precedence, including on a rebuild after streaming.
@@ -2594,7 +2607,7 @@ function updateCrews(cars, dt, now, clock) {
       crews.set(c.id, cr);
     }
     seen.add(c.id);
-    cr.color = c.color || cr.color;
+    cr.color = v3.cars.get(c.id)?.garage?.color || c.color || cr.color;
     // A skipped interval in a replay (or a restored background tab) can
     // carry a car all the way from the pit entry to the jacks. Never start
     // a wheel change with the operators still walking through the vehicle.
@@ -2885,8 +2898,16 @@ function place(c, dt, cars) {
     const p=frame.station;
     const preset=0.5+0.5*Math.sin(0.19*p.x-0.13*p.z);
     const pan=frame.pan || p.y-altitude(p.x,p.z)<2.04;
-    v3.shutterRatio=pan ? 0.23+0.96*preset*preset : 0.066+0.084*preset;
-    v3.stop=pan ? 4+4*preset : preset*2;
+    v3.shutterRatio=pan ? 0.35+1.04*preset*preset : 0.061+0.112*preset;
+    v3.stop=pan ? 5+5*preset : 1+3*preset;
+    const seconds=exposureSeconds();
+    if(finish && seconds!==v3.exposure) {
+      v3.exposure=seconds;
+      for(const car of cars) {
+        const m=v3.cars.get(car.id);
+        if(m?.tyreMotion)finish.exposeWheels(m,car.v || 0,seconds);
+      }
+    }
   } else if (!frame) v3.shutterRatio=v3.stop=undefined;
   // The temporary loading box is centred above the ground and has no sprung frame.
   const mount = broadcast && c && v3.cars.get(c.id);
@@ -3170,7 +3191,7 @@ function loop(now) {
   // car at presentation time for the instantaneous dashboard readings.
   v3.frameCar = sel;
   place(sel, dt, cars);
-  v3.paddock?.(cars,now/1000,camera,canvas.height);
+  v3.paddock?.(cars,now/1000,camera,canvas.height,v3.cars);
   v3.audience?.update(camera,canvas.height,sel);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
   v3.jets?.(nearby, WX.wet, v3.water.puddleAt);
@@ -3201,6 +3222,21 @@ function loop(now) {
       const heat=shot === "tv" ? v3.sun.direct*(1-v3.sun.cover)*(1-WX.wet) : 0;
       v3.motion.uniforms.heat.value.set(heat,TIME.value);
       u.barrel.value = shot==="tcam" ? 0.046 : shot==="rear" ? 0.028 : shot==="cockpit" ? 0.055 : 0;
+      // The operator presets are fixed to the station for a whole pan.
+      const site=shot==="tv" && v3.tvSite;
+      if(site) {
+        const {x,z}=site;
+        const p=camera.position;
+        const height=THREE.MathUtils.clamp((p.y-9)/18,-1,1);
+        const focus=0.2560*height-0.1009*Math.sin(0.37*p.x+0.07*p.z)
+          +0.0480*Math.cos(0.57*p.x-0.15*p.z);
+        u.headFilter.value.set(focus,-0.0633*height,WX.daylight.value);
+        u.headCurve.value.set(0.0286*Math.sin(0.37*x+0.19*z),-0.0009*Math.sin(0.17*x-0.14*z),
+          -0.0017*Math.sin(0.3*x+0.16*z),0.0393*Math.cos(0.13*x-0.12*z));
+      } else {
+        u.headFilter.value.set(0,0,0);
+        u.headCurve.value.set(0,0,0,0);
+      }
       u.sensorTime.value = TIME.value;
       u.sourcePixel.value.set(1/composer.readBuffer.width, 1/composer.readBuffer.height);
       u.visor.value = v3.visor.texture;

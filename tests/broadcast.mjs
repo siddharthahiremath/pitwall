@@ -21,7 +21,7 @@ import { SensorPass } from "./sensor.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
-import { tyreCasing, updateWear } from "./wear.js";
+import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { applyRide, carDatum, supportBody } from "./ride.js";
@@ -47,6 +47,9 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
   for(const car of grid) {
     const team=exhibitionTeam(car,grid,gp);
     names.add(team.name);
+    assert.equal(team.garage.owner,team.name);
+    assert.match(team.garage.color,/^#[0-9a-f]{6}$/i);
+    assert.equal(car.color,"#567890","exhibition does not write to a snapshot");
     assert.equal(team,exhibitionTeam(car,[...grid].reverse(),gp));
     assert.notEqual(team.numbers[0],team.numbers[1]);
     assert.equal(exhibitionTeam({...car,liv:"player"},grid,gp),null);
@@ -753,6 +756,14 @@ assert.ok(bend.station.y>4.2);
   const remote=shoot([], [8,41,5,13,-12,-32,5,13]);
   assert.deepEqual(remote.base,tower.base);
   assert.ok(remote.station.y<2,"a spectator roof obstructs the outside tower");
+  // This pole is outside a helmet-sized view cone but crosses the
+  // back end of a side-on car. The opposite tower still sees all of it.
+  const broadside={...car,h:0};
+  const pole=tower.station.clone().multiplyScalar(0.5).setY(24);
+  pole.x+=1.36;
+  const protectedView=trackside(layout,offset,[],()=>true,{banks:[{pos:pole}]})(
+    broadside,[broadside],new Vector3(),16/9,1/60,false,true);
+  assert.deepEqual(protectedView.station,reverse.station,"check wing clearance at a lighting post");
   const fence=y=>[[[[1,y],[6,y]],false]];
   assert.deepEqual(shoot(fence(23)).station,tower.station);
   assert.deepEqual(shoot(fence(17)).station,reverse.station,
@@ -885,6 +896,17 @@ updateWear(locked,{v:80,slide:true,brk:1},1/60,0.005);
 assert.equal(locked.sweep.value,0);
 assert.equal(locked.tyreMotion.value,0);
 assert.equal(locked.airSpeed.value,1);
+{
+  const wheels=[0,105,90,110].map(rate=>({rate,phase:0.16,film:0,load:1,lift:0,height:0,slip:0}));
+  const subject={...rig,wheels,angularSpeed:76.25,contact:{value:wheels.map(()=>new Vector4())},
+    wheelState:{value:wheels.map(()=>new Vector4())}};
+  updateWear(subject,{v:40,age:5,surf:"gravel"},0.05,0.005);
+  const wear=subject.stint.value.clone();
+  exposeWheels(subject,40,0.001);
+  assert.deepEqual(subject.stint.value,wear,"opening a new shutter cannot advance the stint twice");
+  for(const [i,w] of wheels.entries())assert.equal(subject.wheelState.value[i].z,w.rate*0.001);
+  assert.ok(Math.abs(subject.sweep.value-76.25*0.001/(2*Math.PI))<1e-8);
+}
 updateWear(rig,{age:0,laps:20,wear:0,v:0,dmg:0.4});
 assert.ok(rig.stint.value.x>0.5 && rig.stint.value.x<used);
 assert.deepEqual(rig.stint.value.toArray().slice(1),[0.4,0,0.715]);
