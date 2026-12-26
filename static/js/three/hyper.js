@@ -479,7 +479,7 @@ const shadowGLSL = span => `
     }
     return total/13.0;
   }
-  float trackShadow() {
+  float sunVisibility() {
     #if NUM_DIR_LIGHT_SHADOWS == 1
       DirectionalLightShadow s = directionalLightShadows[0];
       return getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
@@ -498,6 +498,13 @@ const shadowGLSL = span => `
     }
     return mix(closeVisibility, mix(distantVisibility, 1.0, fade), blend);
     #endif
+  }
+  float trackShadow() {
+    float amount=sunVisibility();
+    #ifdef PW_ASPHALT
+      sunOnRoad=amount;
+    #endif
+    return amount;
   }
 #endif
 `;

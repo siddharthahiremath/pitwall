@@ -794,14 +794,21 @@ const road=markTrack({customProgramCacheKey:()=>"asphalt",onBeforeCompile(s){s.o
 const shader={fragmentShader:"#include <opaque_fragment>"};
 road.onBeforeCompile(shader);
 assert.ok(shader.original && shader.fragmentShader.includes("gl_FragColor.a=32.0"));
+assert.ok(shader.fragmentShader.includes("sunOnRoad"));
+assert.ok(poses.shutter.includes("#define PW_CAST_SHADOW"));
+assert.ok(!motion(true).shutter.includes("#define PW_CAST_SHADOW"),"Low has no sun maps");
 assert.notEqual(road.customProgramCacheKey(),"asphalt");
 const verge=markTrack({customProgramCacheKey:()=>"asphalt",onBeforeCompile(){}},true);
 const turfShader={fragmentShader:"#include <opaque_fragment>"};
 verge.onBeforeCompile(turfShader);
 assert.notEqual(road.customProgramCacheKey(),verge.customProgramCacheKey());
 const tag=Number(turfShader.fragmentShader.match(/gl_FragColor.a=([\d.]+)/)[1]);
-assert.ok(tag>18 && tag>24.25+1.25 && tag<32-1.25,
-  "grass must remain ground and distinguishable from a 3/4 MSAA road edge");
+for(const roadTag of [29,30,31,32]) {
+  assert.ok(tag>18 && tag>(3*roadTag+1)/4+1.25 && tag<roadTag-1.25,
+    "grass must remain distinct from the lit and shaded road, including 3/4 MSAA edges");
+  assert.ok((roadTag+1)/2<18 && (3*roadTag-3)/4>18,
+    "blending with a car or tyre retains the correct motion group");
+}
 assert.ok(poses.shutter.includes("abs(tag-"+tag+".0)"));
 const car = { id: 42, x: 15, y: 20, h: 0 };
 poses.update([{ c: car }]);

@@ -375,8 +375,8 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
 
 // Road layers use polygon offset. At shallow angles the resulting depth
 // can put a visible strip of asphalt inside the car's motion envelope.
-// Tag the road in spare HDR alpha, leaving headroom for additive lights, skids
-// and wheel shadows. Keep full turf coverage distinct from a resolved
+// Use spare HDR alpha for how much of the sun reaches the asphalt (29–32).
+// Leave space between a fully covered patch of turf (26) and a resolved
 // 3/4 road pixel (24.25). Both exceed the movingSurface threshold.
 const turfTag = "26.0";
 export function markTrack(material, turf = false) {
@@ -385,8 +385,9 @@ export function markTrack(material, turf = false) {
   material.customProgramCacheKey=()=>key+(turf ? "-turf-motion" : "-road-motion");
   material.onBeforeCompile=function(shader,renderer) {
     compile.call(this,shader,renderer);
+    if(!turf)shader.fragmentShader="#define PW_ASPHALT\nfloat sunOnRoad=1.;\n"+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",
-      `#include <opaque_fragment>\ngl_FragColor.a=${turf ? turfTag : "32.0"};`);
+      `#include <opaque_fragment>\ngl_FragColor.a=${turf ? turfTag : "32.0-3.*(1.-sunOnRoad)"};`);
   };
   return material;
 }
@@ -423,7 +424,7 @@ export function motion(mobile = false) {
   const old = poses();
   const slots = new Array(current.length), outside=new Array(current.length);
   return {
-    uniforms, shutter, maxTaps: mobile ? 14 : 32,
+    uniforms, shutter:mobile ? shutter : "#define PW_CAST_SHADOW\n"+shutter, maxTaps:mobile ? 14 : 32,
     glsl: reliefGLSL+`
       uniform int activeCars;
       uniform vec4 carNow[${capacity}], carThen[${capacity}];
@@ -568,6 +569,8 @@ const shutter = `
   uniform sampler2D footprintMap,groundScene,airborne;
   uniform vec3 groundEye;
   uniform vec4 footprintOpacity;
+  float movingShadow=-1.;
+  float shadowWeight=0.;
   // Reject distant fragments before transforming. A contact print
   // never extends more than four metres from the chassis origin.
   float groundTransmission(vec3 world, bool car) {
@@ -584,6 +587,25 @@ const shutter = `
       ivec2 size=textureSize(groundScene,0);
       ivec2 pixel=clamp(ivec2((vUv-offsets.xy)*vec2(size)),ivec2(0),size-1);
       float tag=texelFetch(groundScene,pixel,0).a;
+      #ifdef PW_CAST_SHADOW
+      if(tripod && tag>=28.9 && movingShadow<0.) {
+        // A stationary car, e.g. one pulled off with damage, casts a
+        // stationary shadow. Compare the screen motion of its footprint
+        // with the motion of the road, fading out towards the perimeter.
+        vec4 now=carNow[i], then=carThen[i];
+        vec2 at=vec2(dot(delta,now.zw),dot(delta,vec2(-now.w,now.z)));
+        vec2 prev=then.xy+at.x*then.zw+at.y*vec2(-then.w,then.z);
+        vec4 lane=prevVP*vec4(world,1.);
+        vec4 body=lane+prevVP*vec4(prev.x-world.x,0.,prev.y-world.z,0.);
+        vec2 screen=vUv-offsets.zw-.5;
+        float roadSpeed=length((screen-.5*lane.xy/lane.w)*vec2(size));
+        float pace=length((screen-.5*body.xy/body.w)*vec2(size));
+        shadowWeight=(1.-smoothstep(.12,.73,pace/max(.01,roadSpeed)))
+                    *(1.-smoothstep(10.,16.,dot(delta,delta)));
+        float sun=texture2D(groundScene,vUv-offsets.xy).a;
+        movingShadow=clamp((sun-29.)/3.,0.,1.);
+      }
+      #endif
       if(abs(tag-${turfTag})<1.25) {
         vec3 ray=mat3(groundFrame[i])*(world-groundEye);
         p.xz+=ray.xz*p.y/max(.001,max(.025*length(ray),-ray.y));
@@ -630,6 +652,8 @@ const shutter = `
     float spread = mix(0.16,1.0,smoothstep(1.0,2.5,span/taps));
     float phase = (xi-0.5)*spread*2.40;
     vec2 blade = vec2(cos(phase), sin(phase));
+    vec3 inSun=vec3(0.);
+    float sunny=0.;
     vec3 sum = center * 0.3;
     float weight = 0.3;
     for (int i = 0; i < MAX_EXPOSURE_TAPS; i++) {
@@ -659,10 +683,26 @@ const shutter = `
       // MSAA pixel. Do not sweep that residue into a red dotted trail.
       if(pan && tap.r>max(1.2,4.0*center.r) && tap.r>4.0*tap.g)continue;
       if (!tripod && abs(tap.a) < depth * 0.92 - 0.5) continue;
+      // A panning head follows the car's cast shadow while the aggregate
+      // passes through it. Accumulate the sunlit part of this exposure.
+      if(pan && shadowWeight>.0) {
+        float tag=texture2D(groundScene,q-offsets.xy).a;
+        float sun=clamp((tag-29.)/3.,0.,1.);
+        if(tag<28.8)sun=movingShadow;
+        inSun+=tap.rgb*sun;
+        sunny+=sun;
+      }
       sum += tap.rgb;
       weight += 1.0;
     }
     vec3 integrated=sum/weight;
+    if(pan && shadowWeight>.0) {
+      // The shadow map already integrated the penumbra. Keep that
+      // fractional coverage on the car while the road streams past.
+      vec3 lit=(inSun+.3*center)/(.3+sunny);
+      vec3 shade=(sum-inSun)/max(.3,weight-sunny);
+      integrated=mix(integrated,mix(shade,lit,movingShadow),shadowWeight);
+    }
     // Linear sampling and the geometry resolve already integrate thin
     // silhouettes. A single depth sample can still land on the road.
     // Keep that coverage at the edge of the moving foreground instead
