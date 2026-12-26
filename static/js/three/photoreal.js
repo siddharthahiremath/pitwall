@@ -692,8 +692,13 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float grazing=pow(1.0-clamp(abs(dot(eyeDir,roadNormal)),0.0,1.0),3.5);
       float glaze=grazing*(1.0-smoothstep(0.0,0.54,localWet))*
         clamp(0.26+0.83*polish+0.28*(lay-.5)-0.11*age,0.10,1.0);
-      reflectedLight.indirectSpecular*=mix(.45,1.,puddle)+glaze*.888;
-      reflectedLight.directSpecular*=1.+.31*glaze;
+      // At a low viewing angle more of the light arrives through
+      // reflection. Pits and fractured faces interrupt that same sky
+      // highlight until they fill with water.
+      float scatterStone=(1.-smoothstep(0.,.51,localWet))*min(1.,.13+grazing*1.32);
+      float crest=clamp(1.+scatterStone*(0.87*fragments+0.47*speckle),.18,2.26);
+      reflectedLight.indirectSpecular*=(mix(.45,1.,puddle)+glaze*0.7)*crest;
+      reflectedLight.directSpecular*=(1.+.31*glaze)*crest;
     ` : "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);") + (reflection?.post || ""),
     uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
     defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + (paving ? looseRubber : "") + puddleGLSL + wet.defs + (reflection?.defs || ""),
@@ -735,7 +740,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float stone=dot(chipsRGB,vec3(0.21,0.72,0.07));
       // Fine shards of the same stone vary in brightness far more
       // than hue. Save the colour variation for the larger veins.
-      g=mix(g,vec3(dot(g,vec3(.21,.72,.07))),.39*(1.-uWetA));
+      g=mix(g,vec3(dot(g,vec3(.21,.72,.07))),0.74*(1.-uWetA));
       g*=clamp(1.0+14.9*stone*aggregate*(1.0-polish*0.38),0.30,1.97);
       ` : ""}
       g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
@@ -765,7 +770,14 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       vec3 fracture=texture2D(surfaceAge,mineralUv).rgb
         -texture2D(surfaceAge,mineralUv,1.82).rgb;
       float clast=dot(fracture,vec3(1.06,-.69,1.49));
-      speckle+=clast*(1.19-.51*polish+.26*age);
+      // Light and dark inclusions in the aggregate. Let the sampler
+      // integrate a footprint along the road, including at grazing angles.
+      // Broader veins are already present in the base colour layer.
+      vec2 gritUv=wp/6.51+warp*.128;
+      float chip=texture2D(map,gritUv).g-texture2D(map,gritUv,1.54).g;
+      float fragments=clamp(48.0*chip,-.68,1.10);
+      speckle=(speckle+clast*(1.19-.51*polish+.26*age))*0.78;
+      speckle+=fragments*(1.18-.49*polish+.18*age)*(1.-.58*uWetA);
       ` : ""}
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
       g *= max(0.16, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
@@ -779,8 +791,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float iron=veins+0.71*(patina-other)+0.56*(local.r-0.5)+0.68*shale;
       vec3 mineralColour=vec3(0.077,-0.007,-0.089)*wornStone
         +vec3(0.054,-0.025,0.044)*iron+vec3(0.015,0.007,-0.012)*ridge.b;
-      g *= 1.0+mineralColour*(1.0-0.58*uWetA);
-      g *= 1.0 + vec3(0.27,0.25,0.21)*stoneGlint;
+      g *= 1.0+mineralColour*(1.0-0.58*uWetA)*0.28;
+      g *= 1.0 + 0.27*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
@@ -798,7 +810,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // Warm stone in a worn pass and cool polished binder in a wheel
       // path reflect different parts of the sky. Keep these patches
       // aligned with the paver, even around a hairpin.
-      float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.23*(age-polish),0.0,1.0);
+      float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.31*(age-polish),0.0,1.0);
       g*=mix(vec3(0.957,0.979,1.032),vec3(1.042,1.017,0.971),fines);
       g*=1.0+0.178*(lay-0.5)+0.119*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
