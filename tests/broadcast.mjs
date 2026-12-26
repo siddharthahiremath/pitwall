@@ -15,7 +15,7 @@ import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
-import { exhibitionTeam, exhibitionWings } from "./grid-paint.js";
+import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
@@ -60,6 +60,11 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
       assert.equal(exhibitionTeam(car,grid,new URLSearchParams(query)),null);
   }
   assert.equal(names.size,11);
+  assert.deepEqual(new Set(Object.keys(exhibitionBands)),names);
+  for(const [,radius,halfWidth] of Object.values(exhibitionBands)) {
+    assert.ok(radius-halfWidth>=.085 && radius+halfWidth<.211,
+      "the wheel paint stays between the hub well and the rim");
+  }
   // The factory letters and a nearby carbon triangle share one draw.
   // A GP car can use the same batch, leaving the original index intact.
   const wing=new BufferGeometry();

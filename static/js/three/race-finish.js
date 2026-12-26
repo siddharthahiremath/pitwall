@@ -7,7 +7,7 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody } from "./bodywork.js";
 import { fitSurface, fitAero } from "./aero.js";
 import { fairingMaterial } from "./fairings.js";
@@ -695,34 +695,39 @@ export function shade(material) {
 let discProfile;
 function wheelDisc(m,wet) {
   // Wheel cover paint varies independently of the compound marking.
-  // At speed the inner six vents lose contrast before the large annulus.
-  const colours={
-    McLaren:0xe77811, Mercedes:0x00b4a6, Ferrari:0xe5b136,
-    Alpine:0xed8eb6, Aston:0xb2c339, Williams:0x1162d4, Haas:0xbdc1c5,
-  };
-  const trim=colours[m.exhibition];
-  const ring=trim ? new THREE.Color(trim) : m.trim ? m.mats.pal.primary : new THREE.Color(0x1b1b1b);
+  const trim=exhibitionBands[m.exhibition];
+  const ring=trim ? new THREE.Color(trim[0]) : m.trim ? m.mats.pal.primary : new THREE.Color(0x1b1b1b);
   // Inside out: centre lock, machined collar, recessed fasteners, carbon
   // fairing, outlet annulus and exposed rim. Keep all in one draw per wheel.
-  const profile = [[0.015,-0.008],[0.019,0.011],[0.022,0.013],[0.031,0.013],[0.033,0.011],
-    [0.034,-0.003],[0.039,-0.003],[0.042,0.006],[0.047,0.008],[0.052,0.007],
-    [0.055,0.003],[0.065,0.003],[0.068,0.001],[0.134,0.004],[0.187,0.004],
-    [0.19,0.003],[0.193,-0.001],[0.203,-0.001],[0.206,0.004],
-    [0.211,0.004],[0.214,-0.003],[0.220,-0.003],[0.223,0.002],[0.227,0.002],[0.231,-0.004]];
+  const profile = [[0,.026],[.011,.026],[.013,.024],[.014,.019],[.016,.018],
+    [.018,.015],[.023,.015],[.024,.018],[.03,.018],[.033,.015],
+    [.034,-.004],[.046,-.004],[.055,-.005],[.063,-.016],[.071,-.019],
+    [.078,-.016],[.083,-.008],[.087,.001],[.092,.005],[.103,.007],
+    [.129,.010],[.154,.009],[.169,.007],[.179,.003],[.184,-.004],
+    [.187,-.013],[.192,-.014],[.197,-.006],[.202,-.005],[.21,-.006],
+    [.214,-.011],[.220,-.01],[.223,-.004],[.226,-.004],[.231,-.01]];
   discProfile ??= new THREE.LatheGeometry(profile.reverse().map(([r,d])=>new THREE.Vector2(r,d)),72).rotateX(Math.PI/2);
   const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x292a2c, metalness:0.29, roughness:0.54 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint,
-      hubInk:{value:ring},hubBand:{value:m.exhibition==="Alpine" ? 0.019 : trim ? 0.005 : 0.003},
+      hubInk:{value:ring},hubBand:{value:new THREE.Vector2(trim?.[1] ?? .161,trim?.[2] ?? .003)},
+      innerInk:{value:new THREE.Color(trim?.[3] ?? 0x212124)},collarInk:{value:new THREE.Color(trim?.[4] ?? 0xa58340)},
       sectors:{value:m.exhibition==="McLaren" ? 1 : 0},sweep:m.sweep});
     shader.vertexShader = "varying vec2 hub;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\n hub=position.xy;");
     shader.fragmentShader = wheelBands+`
       uniform float rotationBlur,discWet;
-      uniform vec3 hubInk;
-      uniform float hubBand,sectors,sweep;
+      uniform vec3 hubInk,innerInk,collarInk;
+      uniform vec2 hubBand;
+      uniform float sectors,sweep;
       uniform vec4 stint;
       varying vec2 hub;
+
+      // Integrated area of equally spaced countersunk holes up to x.
+      // Subtract two samples for a box shutter of any angular width.
+      float openings(float x,float width) {
+        return floor(x)*width+min(fract(x),width);
+      }
     `+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         float r = length(hub);
@@ -752,10 +757,17 @@ function wheelDisc(m,wet) {
           *slot*(0.48+0.68*lipShade);
         diffuseColor.rgb += vec3(0.041,0.031,0.018)*lipShade*dust*stint.x;
         // Painted annulus on the fairing, with an exposed alloy lip.
-        float annulus=ringCoverage(r-0.161,hubBand,px);
-        float pin=ringCoverage(r-0.209,0.0019,px);
-        float keeper=ringCoverage(r-0.044,0.005,px);
-        vec3 enamel=hubInk*0.48;
+        float annulus=ringCoverage(r-hubBand.x,hubBand.y,px);
+        float pin=ringCoverage(r-0.211,0.0021,px);
+        float liner=ringCoverage(r-0.089,0.004,px);
+        float keeper=ringCoverage(r,0.012,px);
+        float rim=ringCoverage(r-0.171,.009,px);
+        float hole=0.142*sqrt(max(0.,1.-pow(min(1.,abs(r-.170)/.008),2.)));
+        float extent=max(.002,10.*sweep+px*9.36);
+        float phaseHoles=a*1.59154943+.5*hole;
+        float air=(openings(phaseHoles+.5*extent,hole)-openings(phaseHoles-.5*extent,hole))/extent;
+        air=mix(air,.092*rim,smoothstep(.003,.013,px));
+        vec3 enamel=hubInk;
         if(sectors>0.5) {
           // Each of the four sectors subtends a quarter turn. Integrate
           // how much of it the pixel sees while the wheel is rotating.
@@ -764,22 +776,23 @@ function wheelDisc(m,wet) {
           vec4 offset=abs(fract(phase-vec4(.0,.25,.5,.75)+.5)-.5);
           vec4 share=clamp((.5*width+.125-offset)/width,0.,min(1.,.25/width));
           share+=max(vec4(0.),(.5*width-.875+offset)/width);
-          vec3 wheelPaint=share.x*vec3(.62,.033,.011)+share.y*vec3(.79,.49,.009)
-            +share.z*vec3(.008,.29,.037)+share.w*vec3(.009,.074,.58);
-          enamel=wheelPaint*.48;
-          annulus=ringCoverage(r-.143,.025,px);
+          enamel=share.x*vec3(.88,.037,.012)+share.y*vec3(.96,.56,.009)
+            +share.z*vec3(.008,.47,.057)+share.w*vec3(.009,.099,.83);
         }
-        diffuseColor.rgb=mix(diffuseColor.rgb,enamel*(0.94-0.38*stint.x*dust),annulus*0.86);
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.37,0.28,0.065),keeper*0.38);
-        diffuseColor.rgb+=vec3(0.071,0.066,0.063)*pin;
-        diffuseColor.rgb += vec3(0.162,0.149,0.138)*machined*(1.0+0.16*lathe)*(1.0-0.8*lock*spline);
+        float transfer=(.78-.38*stint.x*dust)*(.85+.16*lipShade+.06*rotor)*slot;
+        diffuseColor.rgb=mix(diffuseColor.rgb,enamel*transfer,annulus);
+        diffuseColor.rgb=mix(diffuseColor.rgb,innerInk*transfer,liner);
+        diffuseColor.rgb+=vec3(.17,.16,.15)*pin;
+        diffuseColor.rgb+=vec3(.36,.32,.27)*machined*(1.+.16*lathe)*(1.-.8*lock*spline);
+        diffuseColor.rgb=mix(diffuseColor.rgb,collarInk*.87,keeper);
+        diffuseColor.rgb*=1.-.985*air;
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(0.43+0.10*dust+0.19*outlet+0.24*vents*ports-0.18*machined-0.12*discWet,0.23,0.87);
+        roughnessFactor = clamp(0.43+0.10*dust+0.19*outlet+0.24*vents*ports-0.20*machined-0.13*annulus+0.34*air-0.12*discWet,0.23,0.87);
       `)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-        metalnessFactor = mix(0.19,0.74,clamp(machined-0.66*keeper,0.0,1.0));
+        metalnessFactor = mix(0.16*(1.-annulus),0.74,clamp(machined-0.66*keeper,0.0,1.0));
       `);
   };
   return new THREE.Mesh(discProfile,material);

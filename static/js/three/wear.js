@@ -460,11 +460,11 @@ function tyrePrint(exhibition) {
   pen.textAlign = "center"; pen.textBaseline = "middle";
   for (let i=0;i<2;i++) {
     pen.save();
-    pen.translate(1024*i+(exhibition ? 342 : 328),32);
+    pen.translate(1024*i+(exhibition ? 300 : 328),32);
     if(exhibition) {
       // Raised P, long overbar and two underlines. The remaining
       // sidewall is bare rubber. Do not turn the ink into a solid ring.
-      pen.scale(i ? 1.96 : 2.48,1);
+      pen.scale(i ? 2.02 : 2.67,1.07);
       if(i) {
         pen.font="italic 900 61px Arial, sans-serif";
         pen.fillText("P ZERO",0,2);
@@ -478,12 +478,18 @@ function tyrePrint(exhibition) {
         pen.fillText("IRELLI",17,8);
       }
       pen.restore();
-      // Compound flashes wrap around either side of the mould code.
+      // The compound flash is a single roughly 25 mm strip. Keep a
+      // small gap at both ends of each wordmark and round the shoulders.
+      pen.save();
+      pen.translate(1024*i,0);
       pen.beginPath();
-      pen.moveTo(1024*i+580,16); pen.lineTo(1024*i+925,16);
-      pen.lineTo(1024*i+879,27); pen.lineTo(1024*i+566,27);
-      pen.fill();
-      pen.fillRect(1024*i+551,37,308,5);
+      pen.moveTo(584,17); pen.lineTo(1012,17);
+      pen.quadraticCurveTo(1020,17,1016,24);
+      pen.lineTo(1007,40); pen.quadraticCurveTo(1004,46,995,46);
+      pen.lineTo(564,46); pen.lineTo(578,21);
+      pen.closePath(); pen.fill();
+      pen.fillStyle="black"; pen.fillRect(590,19,9,26);
+      pen.restore();
       continue;
     }
     pen.scale(i ? 1.78 : 1.84,1);
@@ -702,7 +708,7 @@ export function tyreMaterial(m, wet) {
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.006)*(0.64*marking+compoundRings*printWear*
+      diffuseColor.rgb += (compound+0.006)*(0.85*marking+compoundRings*printWear*
         (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));

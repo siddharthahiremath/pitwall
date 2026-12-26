@@ -36,6 +36,21 @@ const helmets={
   "Racing Point":[[0xbaee2d,0xeb86b4],[0xede7ed,0x1c3a89]]
 };
 
+// Paint, radius, half-width, secondary ring and retention collar.
+export const exhibitionBands={
+  McLaren:      [0xe77811,.128,.030,0x17191e,0x838883],
+  Mercedes:     [0x009881,.147,.003,0x176652,0x99aa9f],
+  Ferrari:      [0xc41522,.136,.047,0xffce09,0xc6f810],
+  "Red Bull":   [0xce1024,.201,.006,0xd6ef22,0xd6ef22],
+  Alpine:       [0x0088e9,.132,.020,0x263951,0x80df29],
+  Aston:        [0xabcb12,.183,.005,0x003931,0xb43619],
+  Williams:     [0xc7d8dd,.187,.006,0x13274b,0xdd3923],
+  Haas:         [0xeae7e5,.122,.014,0x791416,0xc3e816],
+  AlphaTauri:   [0xcacac7,.159,.025,0x293149,0x99de2b],
+  Alfa:         [0xd7142a,.129,.008,0x411215,0xd23b1f],
+  "Racing Point":[0xf598c3,.168,.006,0x243065,0xc1e32c],
+};
+
 export function exhibitionTrim(team,number) {
   const [shell,flash]=helmets[team.name][team.numbers.indexOf(number)];
   // On the other cars the outer fairing is unpainted carbon.
