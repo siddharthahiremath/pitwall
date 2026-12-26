@@ -19,7 +19,7 @@ export function gridSlot(track,i) {
 
 export function startingGrid(scene,track,noise,wet,count) {
   const mat=new THREE.MeshStandardMaterial({
-    polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-10,
+    polygonOffset:true,polygonOffsetFactor:-.12,polygonOffsetUnits:-4,
     transparent:true,depthWrite:false,roughness:0.75,
   });
   mat.onBeforeCompile=sh=>{

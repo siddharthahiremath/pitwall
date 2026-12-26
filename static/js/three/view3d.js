@@ -292,10 +292,12 @@ function worldShader(mat, frag, { instanced = false } = {}) {
   };
   return mat;
 }
-// layered ground surfaces: pull each layer towards the camera so they never z-fight when zoomed out
+// Keep paint in front of asphalt at long range. A unit slope bias
+// brings a grazing surface a whole pixel forward. Several such units
+// let a white line or the road cut through the bottom of a tyre.
 function layer(m,k) {
   if (!m.transparent) broadcast.markTrack(m);
-  return Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -4 * k });
+  return Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -0.036 * k, polygonOffsetUnits: -k });
 }
 
 // ---------------------------------------------------------- build the world
