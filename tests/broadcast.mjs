@@ -1705,6 +1705,30 @@ glass.setAttribute("normal",new Float32BufferAttribute([-1,0,0,-1,0,0],3));
   }
 }
 const noses = new Set();
+{
+  // Sections through the crash structure, the fixed flap and the
+  // outboard end of a suspension arm. The inner cheek must carry the
+  // wing root smoothly through the split between the two materials.
+  const panel=new BufferGeometry();
+  const rows=[[2.44,.24],[2.68,.17],[2.22,.31]];
+  const points=rows.flatMap(([x,y])=>Array.from({length:101},(_,i)=>[x,y,(i-50)/100]));
+  points.push([1.625,.315,.759]);
+  panel.setAttribute("position",new Float32BufferAttribute(points.flat(),3));
+  panel.setAttribute("normal",new Float32BufferAttribute(points.flatMap(()=>[0,1,0]),3));
+  for(const design of designs) {
+    const {position}=bodyGeometry(panel,design).attributes;
+    for(let j=0;j<rows.length;j++) {
+      const z=i=>position.getZ(101*j+50+i);
+      for(let i=1;i<=50;i++) {
+        assert.ok(z(i)>z(i-1)+.004,"the wing skin must stay ordered");
+        assert.ok(Math.abs(z(i)+z(-i))<1e-7,"centred on the nose");
+      }
+      if(j===0)assert.ok(2*z(10)>.244 && 2*z(10)<.301);
+      if(j===1)assert.ok(2*z(6)>.19 && 2*z(6)<.24);
+    }
+    assert.equal(position.getZ(points.length-1),panel.attributes.position.getZ(points.length-1));
+  }
+}
 // Stations sampled along the NOVA mould, from the centre insert to
 // either side of the driver's head. Measure the fitted part through
 // the actual forward lens. The mirror test below checks the outer edge.

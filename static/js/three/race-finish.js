@@ -447,8 +447,14 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // sheen. Reduce the mirror component on matte film, preserving
       // glints on fasteners and wet panels.
       float matte=scatter*(1.-fitting);
-      // A scatter layer occludes the reflected disc most strongly at
-      // shallow angles while retaining broad returns from the sky.
+      // The rough film screens both the reflected sun and the surrounding
+      // sky. Preserve the narrow reflection on a rolled shoulder.
+      float screen=matte*smoothstep(.04,.245,abs(dot(normal,viewRay)));
+      float dryGloss=1.-0.780*screen;
+      float binder=1.-0.610*screen;
+      clearcoatSpecularIndirect*=dryGloss*dryGloss;
+      reflectedLight.indirectSpecular*=binder*binder;
+      reflectedLight.directSpecular*=binder;
       float satin=1.-.96*matte;
       reflectedLight.directSpecular*=satin*satin;
       clearcoatSpecularDirect*=satin*satin*satin;

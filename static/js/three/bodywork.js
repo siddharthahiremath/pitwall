@@ -1,6 +1,6 @@
 // The NOVA file uses metres, with X forward and Z across the car.
 // Each profile defines a continuous change of coordinates shared by the
-// various material islands, level meshes and shadow passes. Suspension,
+// various material islands, level meshes and shadow passes. Kingpins, the
 // cockpit aperture, wheel housings and the floor stay on their hardpoints.
 import { BufferGeometry, Vector2 } from "three";
 
@@ -73,14 +73,19 @@ function displace(d,x,y,z,out) {
     const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);
     return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
   }
-  // Blend from the wide cockpit flange to the slender crash structure.
-  // Pull the pickup points in with the shell. Blend out along each arm
-  // before the rocker and keep both kingpins in their original places.
+  // Blend from the wide cockpit flange to the crash structure.
+  // Blend out along each arm before the rocker to keep both kingpins fixed.
   if(x>0.805) {
     const root=ramp(0.805,1.585,x);
     const taper=root*ramp(0.385,0.185,s)*ramp(0.064,0.172,y);
     const nose=ramp(1.22,1.67,x)*ramp(2.67,2.23,x)*taper;
     const narrow=taper*(0.246-0.51*d.width+0.021*ramp(2.05,2.64,x));
+
+    // Carry the front pick-ups and the four wing roots out with the
+    // nose. The mounting strip of each flap must stay close to straight
+    // even on the coarsest chassis. Fade across the span of the foil.
+    const flare=(0.098+0.069*ramp(1.91,2.52,x))*ramp(0.97,1.96,x);
+    const cheek=(0.47-s)*ramp(0.47,.372,s)*flare*Math.tanh(z*24);
 
     // A gull-shaped mainplane. The centre arches under the crash box,
     // dips by the flap adjuster and rolls up along the endplate. The
@@ -101,7 +106,7 @@ function displace(d,x,y,z,out) {
     const camber=(y-0.091)*(incidence-1)*chord;
     const up=span*(clearance+camber-0.006*throat);
     const tipInset=(0.018+0.064*d.rake)*ramp(0.24,0.92,s)*span;
-    return out.set(y+d.rise*nose+up,z*(1-narrow-tipInset));
+    return out.set(y+d.rise*nose+up,z*(1-narrow-tipInset)+cheek);
   }
 
   // Roll the edge down to a thin floor between the tunnels. Keep the
