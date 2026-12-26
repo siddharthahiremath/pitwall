@@ -384,6 +384,13 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
       metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
+      #ifdef PW_GP_PRINT
+        // The dark fields on the exhibition sheet continue the exposed
+        // resin across the sidepods. They take less of the satin wrap.
+        // Keep the pigment's metalness and the actual dirt/gap masks.
+        float resin=1.-smoothstep(.028,.129,max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b));
+        carbon=mix(carbon,1.,.84*resin);
+      #endif
       float satinWeight=satinFinish*(1.0-paintWet)*(1.0-carbon)*(1.0-fitting);
       // A matte film broadens the specular lobe. Keep the diffuse
       // reflectance of the paint itself independent of finish.
@@ -565,18 +572,20 @@ export function shade(material) {
         reflectedLight.indirectDiffuse *= mix(vec3(0.245,0.225,0.21),vec3(1.0),access*(1.55-0.55*access));
         reflectedLight.indirectSpecular *= 0.135+0.865*access;
         #ifdef PITWALL_WORK_LINE
-          // The sky-access bake misses the reflected strip of road
-          // seen through the diffuser and the underside of each wing.
-          // Sample the open ground to that side, outside the car shadow.
-          float underside=clamp(0.48-0.72*receiverNormal.y,0.0,1.0)*(1.0-access);
+          // The underfloor mostly sees shaded asphalt. The flanks see
+          // sunlit pavement outside the chassis shadow. Keep the return
+          // out of enclosed ducts and fade it where diffuseField already
+          // sees the ground through the sky-access bake.
+          float underside=(.5-.5*receiverNormal.y)*smoothstep(.025,.58,access);
           if(underside>0.02) {
             vec2 roadSample=receiverPoint.xz+receiverNormal.xz*1.7;
             vec4 spill=texture2D(fieldMap,(roadSample-fieldSpace.xy)*fieldSpace.zw);
-            vec3 ground=mix(vec3(0.095,0.087,0.082),vec3(0.098,0.135,0.046),spill.a);
+            float opening=smoothstep(.14,.73,length(receiverNormal.xz));
+            vec3 sunshine=roadBeam.rgb*sunTransmission(receiverPoint)*opening;
+            vec3 incoming=groundAlbedo(spill.a)*(groundFlux+sunshine)*underside*spill.b;
             float edge=1.0-abs(dot(normal,normalize(vViewPosition)));
-            vec3 incoming=ground*groundFlux*underside*spill.b;
-            reflectedLight.indirectDiffuse+=material.diffuseColor*incoming*0.72;
-            reflectedLight.indirectSpecular+=incoming*(0.026+0.085*edge*edge);
+            reflectedLight.indirectDiffuse+=material.diffuseColor*incoming*(1.0-access);
+            reflectedLight.indirectSpecular+=incoming*(.05+.072*edge*edge*edge);
           }
         #endif
         #ifdef USE_CLEARCOAT

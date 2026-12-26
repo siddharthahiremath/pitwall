@@ -2108,13 +2108,18 @@ function syncCars(cars, dt, clock) {
       const mid=MOBILE ? !(onboard || closeUp) : !isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18));
       novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0,MOBILE ? stageCloseUp : null);
       if (m.printDetail && (onboard || (!isSel && m.closePrint))) m.printDetail(onboard);
-      if (MOBILE && m.trim) {
+      if (m.trim && (MOBILE || TIER==="high")) {
+        // k is half the height of the picture in metres at the car.
+        // Above 160 display pixels/metre, the 270 texels/metre field
+        // sheet starts limiting lettering on the supersampled rig.
+        // Keep one finer sheet across zooms, release it on a cut away.
+        const fine=MOBILE ? closeUp : isSel && (onboard || k*320<renderer.domElement.height);
         if (!isSel && m.closeTrim) {
           m.mats.liv.value=m.trim;
           m.closeTrim.dispose();
           m.closeTrim=null;
-        } else if (closeUp && !m.closeTrim) {
-          m.closeTrim=finish.raceTrim(finish.showCar(c,cars),1);
+        } else if (fine && !m.closeTrim) {
+          m.closeTrim=finish.raceTrim(finish.showCar(c,cars),MOBILE ? 1 : 2.5);
           m.mats.liv.value=m.closeTrim;
         }
       }

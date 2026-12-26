@@ -3,7 +3,7 @@
 // independently of the timing feed, driver selection and team colours.
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 
-const black="#10131a", milk="#ebebea", red="#dd1126";
+const black="#242730", milk="#ebebea", red="#dd1126";
 const grid=[
   // Body, contrast panel, accent, sidepod ink, engine cover, sidepod,
   // halo, rear plane, nose, car numbers and satin fraction.
