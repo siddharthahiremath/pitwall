@@ -5,6 +5,10 @@
 // Car: "F1 NOVA", an original fully rigged car by a friend of the project (wheels, Ackermann steering, DRS, the internals);
 // baked into LODs by tools_web/export_nova.py, rigged in js/three/nova.js.
 // The standard asphalt map is baked from race telemetry. Broadcast follows the current layout.
+import { trafficSurface } from "./traffic.js";
+import { altitude, slope, contacts, contour, meadow } from "./relief.js";
+import { solarTime } from "./cycle.js";
+import { transmission } from "../sound/model.js";
 import { plankSparks } from "../road-contact.js";
 import { decisionFor, drawDecision, drawDecisionReadout } from "../ui/decisions.js";
 import * as THREE from "three";
@@ -142,7 +146,7 @@ function pick(e) {   // click a car to follow it
   ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
   let best = null, bd = 1e9;
   for (const [id, m] of v3.cars) {
-    const d = ray.ray.distanceToPoint(m.g.position.clone().setY(0.6));
+    const d = ray.ray.distanceToPoint(m.g.position.clone().add(new THREE.Vector3(0,0.6,0)));
     const range = m.g.position.distanceTo(camera.position);
     if (d < Math.max(2.5, range * 0.02) && range < bd) { bd = range; best = id; }
   }
@@ -197,19 +201,26 @@ function offset(pts, i, d) {   // point i of a closed polyline pushed sideways b
   return [pts[i][0] - dy / L * d, pts[i][1] + dx / L * d];
 }
 // strip along the centreline between lateral offsets d0..d1, with uv = (s * su, lat * sv) and optional rubber uv
-function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask = null, edge0, edge1 } = {}) {
+function strip(cl, sArr, L, d0, d1, h0, h1, { su = 1, sv = 1, rub = false, mask = null, edge0, edge1, divisions=1 } = {}) {
   const pos = [], uv = [], uvR = [], idx = [], n = cl.length;
   let k = 0;
   for (let i = 0; i <= n; i++) {
     const j = i % n, s = i === n ? L : sArr[j];
     const a = edge0 ? edge0[j] : offset(cl, j, d0), b = edge1 ? edge1[j] : offset(cl, j, d1);
-    pos.push(a[0], h0, -a[1], b[0], h1, -b[1]);
-    uv.push(s * su, d0 * sv, s * su, d1 * sv);
-    if (rub) uvR.push(s / L, (d0 + 10) / 20, s / L, (d1 + 10) / 20);
-    if (i < n && (!mask || mask[j])) { if (d0 > d1) idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); else idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
-    k += 2;
+    // Keep the chord error across a banked road below tyre deflection.
+    for(let u=0;u<=divisions;u++,k++) {
+      const t=u/divisions, lat=d0+(d1-d0)*t;
+      pos.push(a[0]+(b[0]-a[0])*t,h0+(h1-h0)*t,-a[1]-(b[1]-a[1])*t);
+      uv.push(s*su,lat*sv);
+      if(rub) uvR.push(s/L,(lat+10)/20);
+      if(u===divisions || i===n || (mask && !mask[j])) continue;
+      const next=k+divisions+1;
+      if(d0>d1) idx.push(k,k+1,next,k+1,next+1,next);
+      else idx.push(k,next,k+1,k+1,next,next+1);
+    }
   }
   const g = new THREE.BufferGeometry();
+  g.userData.stripWidth=divisions+1;
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   if (rub) g.setAttribute("uvR", new THREE.Float32BufferAttribute(uvR, 2));
@@ -394,9 +405,15 @@ function buildCircuit() {
   if (hyper) grassMat.userData.tint = broadcast ? 0.59 : 0.68;
   const field = grassMat.userData.tfU;
   const racingLine = nightCircuit?.racingLine(T);
-  if (PHOTO) v3.water = PH.setTrackField(grassMat, cl, T.heading, hw, { line: racingLine });
+  v3.contact=contacts(T,pitNear(T));
+  if (PHOTO) {
+    const bed=PH.setTrackField(grassMat,cl,T.heading,hw,{line:racingLine});
+    const water=v3.water=trafficSurface(T,v3.contact,bed);
+    field.traffic={value:water.texture};
+    grassMat.addEventListener("dispose",()=>water.texture.dispose());
+  }
   v3.groundMat = broadcast.markTrack(grassMat);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 5, 96), grassMat);
+  const ground = new THREE.Mesh(meadow(span), grassMat);
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
   scene.add(ground);
 
@@ -454,7 +471,7 @@ function buildCircuit() {
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor *= 1.0 - 0.28 * rb.r;");
   };
   const asphalt = new THREE.Mesh(strip(cl, T.s, L, hw, -hw, 0.02, 0.02,
-    { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right }), aspMat);
+    { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right, divisions:6 }), aspMat);
   if (v3.reflection) v3.roads = [asphalt];
   WX.mats = [[aspMat, 0.9, 0.5, 0.55, 0.45], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
   asphalt.receiveShadow = true; scene.add(asphalt);
@@ -901,6 +918,7 @@ function buildCircuit() {
     flags.castShadow = true; poles.computeBoundingSphere(); flags.computeBoundingSphere(); flags.frustumCulled = false;
     scene.add(poles, flags);
   }
+  contour(scene.children.slice(first));
   fx = v3.fx = buildFx(); buildRain();
   // TV camera positions: every ~250 m outside the wall
   if (broadcast) v3.trackside = broadcast.trackside(T, offset, v3.fenceRuns);
@@ -921,13 +939,24 @@ function buildCircuit() {
   }
 }
 
+// WebGL's MAX_SAMPLES is not a guarantee for half-float HDR. Pick a
+// shared sample count for both attachments before creating the target.
+function geometrySamples(gl) {
+  if (MOBILE || !gl.getInternalformatParameter) return 0;
+  const counts=format=>gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES) || [];
+  const depth=counts(gl.DEPTH_COMPONENT24);
+  const supported=counts(gl.RGBA16F);
+  return Math.max(0,...supported.filter(n=>n<=4 && depth.includes(n)));
+}
+
 // Only geometry needs multisampling. Resolve once here instead of allocating
 // two multisampled HDR targets and resolving again after every full-screen pass.
 class RacePass extends RenderPass {
   constructor() {
     super(scene, camera);
+    this.samples=geometrySamples(renderer.getContext());
     this.target = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType, samples: broadcast ? 0 : Math.min(4, renderer.capabilities.maxSamples || 4),
+      type: THREE.HalfFloatType, samples: this.samples,
     });
     this.copy = new ShaderPass(CopyShader);
     if (hyper && renderer.capabilities.isWebGL2) this.target.depthTexture = new THREE.DepthTexture(1, 1);
@@ -961,6 +990,13 @@ class RacePass extends RenderPass {
     }
   }
   setSize(w, h) {
+    // Bound multisample storage to a 1440p frame. Fixed 4K has its own
+    // spatial oversampling and the same temporal resolve.
+    const samples=gfx.uhd || w*h>2560*1440 ? 0 : this.samples;
+    if (this.target.samples!==samples) {
+      this.target.dispose();
+      this.target.samples=samples;
+    }
     this.target.setSize(w, h);
     const scale = this.target.depthTexture ? 0.5 : 1;
     v3.ao?.setSize(Math.ceil(w * scale), Math.ceil(h * scale));
@@ -1087,7 +1123,9 @@ function renderMotionBlur(sel, dt) {
   const u = mb.uniforms;
   camera.updateMatrixWorld();
   _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  const last = v3.mbLast, cut = !last || last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
+  const last = v3.mbLast;
+  const cut = !last || last.id!==sel?.id || last.shot!==v3.audioShot ||
+    last.pos.distanceTo(camera.position) > 25 || last.quat.angleTo(camera.quaternion) > 0.4;
   u.tripod.value = !cut && last.pos.distanceToSquared(camera.position) < 0.0004;
   if (cut && v3.temporal) v3.temporal.uniforms.valid.value = false;
   v3.sensor?.update(dt,cut);
@@ -1095,11 +1133,14 @@ function renderMotionBlur(sel, dt) {
   u.invVP.value.copy(_vp).invert();
   if (!last) v3.mbLast = { pos: camera.position.clone(), quat: camera.quaternion.clone(), vp: _vp.clone() };
   else { last.pos.copy(camera.position); last.quat.copy(camera.quaternion); last.vp.copy(_vp); }
+  v3.mbLast.id=sel?.id;
+  v3.mbLast.shot=v3.audioShot;
   const shutter = exposureSeconds();
   u.strength.value = broadcast && cut ? 0 : Math.min(1.5, shutter / Math.max(0.004, dt || 0.0167));
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
   const focusMesh = sel && v3.cars.get(sel.id), focusPos = focusMesh ? focusMesh.g.position : null;
+  v3.motion?.follow(focusMesh?.body?.matrixWorld,cut);
   u.hasCar.value = focusPos ? 1 : 0;
   if (focusPos) {   // keep the followed car sharp: an ellipse around it, in the depth band it occupies
     _mbP.copy(focusPos); _mbP.y += 0.6;
@@ -1207,8 +1248,8 @@ function buildRain() {
   WX.drops = lines;
 }
 function updateWeather() {
-  // Use the server snapshot directly. No local weather, speed or time of
-  // day controls, including preferences and URLs from older versions.
+  // Sample camera links can pin the sun for repeatable daytime views.
+  // Cloud and road conditions always come from the current snapshot.
   const w=S.latest?.weather;
   const r=WX.rain=w?.rain ?? 0, wt=WX.wet=w?.wetness ?? 0;
   const gloom=Math.min(1,r*1.2);
@@ -1226,7 +1267,8 @@ function updateWeather() {
     m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }
-  v3.sun=v3.rig.update(serverNow(),gloom,wt,scene,WX.fog0);
+  const sunTime=S.sample && PQ.get("light")==="day" ? solarTime(14*3600) : solarTime(serverNow(),PQ.get("cycle")==="fast");
+  v3.sun=v3.rig.update(sunTime,gloom,wt,scene,WX.fog0);
   WX.daylight.value=v3.sun.day;
   WX.paintCover.value=v3.sun.day*gloom;
   if (broadcast && v3.temporal) {
@@ -1297,7 +1339,7 @@ function buildFx() {
   skid.count = 0; skid.frustumCulled = false; skid.userData.noAO = true; scene.add(skid);
   return {
     spark, smoke, spray, ...sheetState,
-    skid, rubber, rut, skidN: 0, SK, lastSnap: null, rear: new Map(), gravelEmit: new Map(), smokeEmit: new Map(), sprayEmit: new Map(), puddleEmit: new Map(),
+    skid, rubber, rut, skidN: 0, SK, lastSnap: null, marks: new Map(), gravelEmit: new Map(), smokeEmit: new Map(), sprayEmit: new Map(), puddleEmit: new Map(),
   };
 }
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
@@ -1369,7 +1411,7 @@ function updateLegacySheets(dt) {
     const speed = Math.min(1, burst.speed / 60);
     _q.setFromAxisAngle(_up, burst.h);
     fx.sheets.setMatrixAt(burst.slot, _m4.compose(
-      _v.set(x, y, z), _q,
+      _v.set(x, y+altitude(x,z), z), _q,
       _s.set(1.2 + speed * 0.7, 0.6 + speed * 0.5, burst.side * (0.8 + speed * 0.6) * growth),
     ));
     fx.sheetAlpha[burst.slot] = burst.strength * fade * 0.85;
@@ -1382,6 +1424,29 @@ function updateLegacySheets(dt) {
     fx.sheetAlphaAttribute.needsUpdate = true;
   }
 }
+
+// Replay rewinds also emit session. Discard tyre and particle history
+// before presenting the new grid, including when the track is reused.
+on("session",()=>{
+  v3.water?.reset();
+  v3.mist?.reset();
+  v3.puddles.clear();
+  if(v3.reflection) {
+    v3.reflection.waves.reset();
+    v3.reflection.trail.paths.length=0;
+  }
+  for(const m of v3.cars.values()) {
+    m.lastSpeed=null;
+    m.transmission=null;
+  }
+  pendingSparks.length=0;
+  if(!fx) return;
+  for(const pool of [fx.smoke,fx.spray,fx.spark]) pool.list.length=0;
+  for(const history of [fx.marks,fx.smokeEmit,fx.sprayEmit,fx.puddleEmit,fx.gravelEmit]) history.clear();
+  fx.skidN=fx.skid.count=0;
+  fx.sheets.reset?.();
+  if(fx.sheetBursts) fx.sheetBursts.length=0;
+});
 
 function updateFx(cars, dt) {
   if (!fx) return;
@@ -1399,7 +1464,7 @@ function updateFx(cars, dt) {
   if (waves) {
     if (focus && curShot() !== "orbit") waves.center(focus.x, -focus.y);
     else waves.center(camera.position.x, camera.position.z);
-    waves.setWater(v3.water.basinAt, WX.wet);
+    waves.setWater(v3.water.basinAt, WX.wet, v3.water);
   } else if (fx.wavesActive) {
     v3.reflection.waves.reset();
     v3.reflection.trail.paths.length = 0;
@@ -1431,17 +1496,16 @@ function updateFx(cars, dt) {
       });
     }
     if (gravel && nearbyDrops) nightCircuit.disturbGravel(fx,c,gravel,PIV,ch,sh,dt,WX.wet);
-    const driftSmoke = sliding ? Math.min(1, 0.3 + (v - 6) / 35) : 0;
-    const lockSmoke = brake > 0.92 && v > 35 ? Math.min(1, (brake - 0.9) * 10) * Math.min(1, (v - 25) / 25) : 0;
-    const smokePower = Math.max(driftSmoke, lockSmoke) * (1 - WX.wet);
-    if (smokePower > 0) {
+    const hubs=v3.cars.get(c.id)?.wheels;
+    if (sliding && hubs?.length) {
       const emit = fx.smokeEmit.get(c.id) || [0, 0, 0, 0];
       fx.smokeEmit.set(c.id, emit);
-      const wheels = lockSmoke > 0.1
-        ? [[PIV.F, 0], [PIV.F, 1], [PIV.R, 2], [PIV.R, 3]]
-        : [[PIV.R, 2], [PIV.R, 3]];
-      for (const [axle, index] of wheels) {
-        if (gravel & (1<<index)) continue;
+      for(let index=0;index<4;index++) {
+        const wheel=hubs[index], axle=wheel.front ? PIV.F : PIV.R;
+        if (gravel & (1<<index) || wheel.grass) continue;
+        const slip=Math.abs(wheel.slip);
+        const drift=brake<0.65 && !wheel.front ? 0.5 : 0;
+        const smokePower=Math.min(1,Math.max(slip,drift)*v/32)*(1-WX.wet)*(1-wheel.water);
         emit[index] += dt * 13 * smokePower;
         if (fx.smoke.list.length >= fx.smoke.cap) {
           emit[index] = Math.min(emit[index], 1);
@@ -1593,27 +1657,34 @@ function updateFx(cars, dt) {
           puddleEmit.tracks = null; puddleEmit.phase.fill(0); puddleEmit.inside.fill(false);
         }
       }
-    // skid marks from the rear tyres while sliding
-    const rx = c.x + ch * PIV.R[0], ry = c.y + sh * PIV.R[0], prev = fx.rear.get(c.id);
-    if (prev) {
-      const d = Math.hypot(rx - prev.x, ry - prev.y);
-      const rubberMark = sliding || brake > 0.95;
-      if ((rubberMark || (gravel & 12)) && d > 0.25 && d < 6) {
-        for (const sd of [1, -1]) {
-          const loose = gravel & (sd > 0 ? 4 : 8);
-          if (!loose && !rubberMark) continue;
-          const ox = -sh * PIV.R[2] * sd, oy = ch * PIV.R[2] * sd, mx = (rx + prev.x) / 2 + ox, my = (ry + prev.y) / 2 + oy;
-          _q.setFromAxisAngle(_up, Math.atan2(ry - prev.y, rx - prev.x));
-          fx.skid.setColorAt(fx.skidN % fx.SK, loose ? fx.rut : fx.rubber);
-          fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx, 0.03, -my), _q, _s.set(d + 0.05, 1, loose ? 1.28 : 1)));
-          fx.skidN++;
-        }
-        fx.skid.count = Math.min(fx.SK, fx.skidN); fx.skid.instanceMatrix.needsUpdate = true;
-        fx.skid.instanceColor.needsUpdate = true;
+    // Each mark follows the wheel that actually generated smoke or
+    // displaced gravel. Break the stroke on a reset or a discontinuity.
+    if ((!sliding && !gravel) || !hubs?.length) { fx.marks.delete(c.id); continue; }
+    let last=fx.marks.get(c.id);
+    if(!last) fx.marks.set(c.id,last=[]);
+    for(let i=0;i<4;i++) {
+      const w=hubs[i], loose=gravel & (1<<i);
+      if(!loose && (w.grass || w.water>0.25 || (Math.abs(w.slip)<0.24 && (w.front || brake>=0.65)))) {
+        last[i]=null; continue;
       }
-      if (d > 0.25) fx.rear.set(c.id, { x: rx, y: ry });
-    } else fx.rear.set(c.id, { x: rx, y: ry });
+      const x=c.x+ch*w.at.x+sh*w.at.z, y=c.y+sh*w.at.x-ch*w.at.z;
+      const prev=last[i];
+      if(!prev) { last[i]={x,y}; continue; }
+      const d=Math.hypot(x-prev.x,y-prev.y);
+      if(d<0.25) continue;
+      const mx=(x+prev.x)/2, my=(y+prev.y)/2, angle=Math.atan2(y-prev.y,x-prev.x);
+      prev.x=x; prev.y=y;
+      if(d>6) continue;
+      const {bank,rise}=slope(mx,-my,angle);
+      _q.setFromEuler(new THREE.Euler(-Math.atan(bank),angle,Math.atan(rise),"YZX"));
+      fx.skid.setColorAt(fx.skidN % fx.SK, loose ? fx.rut : fx.rubber);
+      fx.skid.setMatrixAt(fx.skidN % fx.SK, _m4.compose(_v.set(mx,altitude(mx,-my)+0.03,-my),_q,_s.set(d+0.05,1,loose ? 1.28 : 1)));
+      fx.skidN++;
+      fx.skid.count=Math.min(fx.SK,fx.skidN);
+      fx.skid.instanceMatrix.needsUpdate=fx.skid.instanceColor.needsUpdate=true;
+    }
   }
+  for (const id of fx.marks.keys()) if (!activeEmitters.has(id)) fx.marks.delete(id);
   if (hyper) fx.sheets.advance(dt, windX, windZ, waves, fx.spray);
   else updateLegacySheets(dt);
   for (const id of fx.smokeEmit.keys()) if (!activeEmitters.has(id)) fx.smokeEmit.delete(id);
@@ -1626,7 +1697,7 @@ function updateFx(cars, dt) {
       const cp = camera.position;
       // Keep the same back-to-front ordering with one distance per particle.
       for (const p of pool.list) {
-        p.distanceSq = (p.x - cp.x) ** 2 + (p.y - cp.y) ** 2 + (p.z - cp.z) ** 2;
+        p.distanceSq = (p.x - cp.x) ** 2 + (p.y + altitude(p.x,p.z) - cp.y) ** 2 + (p.z - cp.z) ** 2;
       }
       pool.list.sort((a, b) => b.distanceSq - a.distanceSq);
     }
@@ -1654,7 +1725,7 @@ function updateFx(cars, dt) {
           data[i + 5] = p.life / p.max;
           data[i + 10] = p.drop ? -1 : 1;
           data[i + 12] = p.x;
-          data[i + 13] = p.y;
+          data[i + 13] = p.y+altitude(p.x,p.z);
           data[i + 14] = p.z;
           data[i + 15] = 1;
         } else {
@@ -1676,7 +1747,7 @@ function updateFx(cars, dt) {
           if (_waterDirection.lengthSq() > 0.0001) _waterQuaternion.setFromUnitVectors(_up, _waterDirection.normalize());
           else _waterQuaternion.identity();
           _waterScale.set(p.s * 0.72, p.s * 1.35, p.s * 0.72);
-          _waterPosition.set(p.x, p.y, p.z);
+          _waterPosition.set(p.x, p.y+altitude(p.x,p.z), p.z);
           pool.pts.setMatrixAt(n, _waterMatrix.compose(_waterPosition, _waterQuaternion, _waterScale));
         }
         pool.list[n++] = p;
@@ -1718,7 +1789,7 @@ function updateFx(cars, dt) {
       p.y = Math.max(0.05, nextY);
       p.z += p.vz * dt; p.s += (p.grow ?? grow) * dt;
       const k = p.life / p.max;
-      P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z;
+      P[n * 3] = p.x; P[n * 3 + 1] = p.y+altitude(p.x,p.z); P[n * 3 + 2] = p.z;
       A[n] = stone ? 0.88 : fade(k) * (p.intensity ?? 1);
       S[n] = p.s * (p.kind ? lensScale : 1);
       Seed[n] = p.seed ?? 0; Kind[n] = p.kind ?? 0; Rot[n] = p.rot ?? 0; pool.list[n++] = p;
@@ -1741,14 +1812,15 @@ const PIV = { F: [NOVA.wheel.FR.x, NOVA.radius, NOVA.wheel.FR.z], R: [NOVA.wheel
 // without moving the shared snapshots used by the map.
 const modelOffset = -(PIV.F[0] + PIV.R[0]) / 2;
 function modelPose(c) {
-  return { ...c, x: c.x + modelOffset * Math.cos(c.h), y: c.y + modelOffset * Math.sin(c.h) };
+  const x=c.x+modelOffset*Math.cos(c.h), y=c.y+modelOffset*Math.sin(c.h);
+  return {...c,x,y,altitude:altitude(x,-y)};
 }
 function loadCar() {
   loadNova((lod) => {
     carProto = true;
     for (const [, m] of v3.cars) { if (!m.lodMeshes) m.dirty = true; }
     novaLodArrived([...v3.cars.values()], lod);
-  }, MOBILE ? 1 : 0, finish?.loadVisibility());   // phones never select the 1 MB close-up model
+  }, MOBILE ? 1 : 0, finish?.loadVisibility());
 }
 // Each model owns its paint, trim and instrument materials. The streamed
 // LOD geometry, wheel covers, pit lights and uploaded textures are shared.
@@ -1798,7 +1870,7 @@ function buildCarMeshes(m, c) {
     m.trim = m.livTex || MOBILE ? null : finish.raceTrim(c);
   }
   buildNova(m, m.color, m.livTex || m.trim, finish &&
-    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME)));
+    (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME, MOBILE ? 1 : 2)));
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
 let blobTex = null;
@@ -1829,7 +1901,18 @@ function newCar(c) {
   scene.add(g);
   return m;
 }
-function syncCars(cars, dt) {
+function sampleWheel(car,forward,right,out) {
+  const a=Math.cos(car.h), b=Math.sin(car.h);
+  const x=car.x+a*forward+b*right, y=car.y+b*forward-a*right;
+  const pit=car.inPit || (car.st && car.st !== "track");
+  if(pit) { out.grass=false; out.height=0; }
+  else {
+    v3.contact(x,y,out);
+    if(out.grass) out.height=-0.012;
+  }
+  out.water=v3.water?.puddleAt(x,-y,WX.wet) ?? 0;
+}
+function syncCars(cars, dt, clock) {
   const seen = new Set(), exposure = exposureSeconds();
   const focus=cars.find(c=>c.id===S.selected);
   const halfView=Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
@@ -1849,18 +1932,20 @@ function syncCars(cars, dt) {
     }
     if (m.dirty) { if (carProto && novaReady()) buildCarMeshes(m, c); else if (!m.body) simpleCar(m, m.color); }
     m.g.visible = true;
-    m.g.position.set(c.x, carDatum, -c.y);
-    m.g.rotation.y = c.h;
+    const {rise,bank}=slope(c.x,-c.y,c.h);
+    m.g.position.set(c.x,carDatum+c.altitude,-c.y);
+    m.g.rotation.set(-Math.atan(bank),c.h,Math.atan(rise),"YZX");
     const isSel = c.victory || c.id === S.selected;
     if (m.lodMeshes) {   // level of detail by how big the car is on screen; the followed car is always full detail up close
       const k = camera.position.distanceTo(m.g.position)*halfView;
       // On a telephoto shot, metres from the focus plane matter as well as
       // projected size. Reserve the full rig for cars in the actual battle.
       const separation=focus ? Math.hypot(c.x-focus.x,c.y-focus.y) : 0;
-      // Phones skip the 265 k model but keep the rigged mid model, so wheels, steering and DRS still move
+      // The mid model has no LCD. Stream the detailed rig for onboard shots on Low.
       m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
-      const mid=MOBILE || (!isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18)));
+      const onboard=isSel && (curShot()==="cockpit" || curShot()==="tcam");
+      const mid=MOBILE ? !onboard : !isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18));
       novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0);
       if (hyper && m.lod !== previousLod) {
         for (const mesh of m.lodMeshes[m.lod]) {
@@ -1869,18 +1954,19 @@ function syncCars(cars, dt) {
         }
       }
       if(gfx.shadows) carShadows(m,k,isSel,separation);
-      poseNova(m, c, dt);
+      poseNova(m, c, dt, sampleWheel, clock);
+      // Share the same kerb strike with skid blocks and the onboard mic.
+      // Only nearby rigs sample the four individual contact patches.
+      m.onKerb=m.lod===2 ? undefined : m.wheels.some(w=>w.kerb);
+      c.onKerb=m.onKerb;
       m.xrayK = Math.max(0, Math.min(1, (m.xrayK || 0) + (isSel && v3.xray ? dt : -dt) * 2.5));
       if (m.xrayK > 0 || m.inside) setXray(m, m.xrayK);
       const hex = TYRE_HEX[c.tyre] || 0xffffff;
       if (m.mats.stripe.userData.hex !== hex) { m.mats.stripe.userData.hex = hex; m.mats.stripe.color.setHex(hex); }
     }
     const v = c.v || 0;
-    // body pitch under braking/throttle, roll with lateral load
-    const pitchT = (c.brk || 0) * 0.0058 - (c.thr || 0) * 0.0022, rollT = -(c.str || 0) * Math.min(1, (v / 70) ** 2) * 0.012;
-    m.pitch = (m.pitch || 0) + (pitchT - (m.pitch || 0)) * Math.min(1, dt * 6);
-    m.roll = (m.roll || 0) + (rollT - (m.roll || 0)) * Math.min(1, dt * 6);
-    if (m.body) { m.body.rotation.z = -m.pitch; m.body.rotation.x = m.roll; }
+    m.transmission=transmission(c,m.driveSpeed,m.transmission,clock);
+    c.transmission=m.transmission;
     if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2,m.nearAero);
     if (m.lodMeshes) finish?.suspension(m, c, dt, exposure);
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
@@ -2715,10 +2801,30 @@ function showCaption(text, kind) {
 
 // ---------------------------------------------------------- cameras
 const tmp = new THREE.Vector3();
+// Read layout after an edit or a cut, never force a layout on every pan.
+const opening={width:1,shift:0,next:0,goal:{width:1,shift:0}};
+function composeTV(frame,car,dt) {
+  const now=performance.now();
+  if (now>opening.next || frame.cut) {
+    const panels=[];
+    for (const id of ["tower","card","battle"]) {
+      const node=document.getElementById(id);
+      if (!node || !node.getClientRects().length) continue;
+      const style=getComputedStyle(node);
+      if(style.visibility==="visible" && Number(style.opacity)>0.1) panels.push(node.getBoundingClientRect());
+    }
+    opening.goal=broadcast.tvOpening(canvas.getBoundingClientRect(),panels);
+    opening.next=now+250;
+  }
+  const k=frame.cut ? 1 : -Math.expm1(-dt*6);
+  opening.width+=(opening.goal.width-opening.width)*k;
+  opening.shift+=(opening.goal.shift-opening.shift)*k;
+  return broadcast.tvFraming(frame,car,camera.aspect,opening);
+}
 function place(c, dt, cars) {
   camera.up.set(0,1,0);
   const fwd = c ? new THREE.Vector3(Math.cos(c.h), 0, -Math.sin(c.h)) : null, side = c ? new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)) : null;
-  const pos = c ? P(c.x, c.y) : null;
+  const pos = c ? P(c.x, c.y, c.altitude) : null;
   let fov = 60, want, target, lerpK = 1;
   let shot = c?.victory && v3.cam === "auto" ? (broadcast ? "tv" : "parade") : c ? curShot() : "orbit";
   let frame;
@@ -2734,8 +2840,8 @@ function place(c, dt, cars) {
     case "parade": {
       const angle = 0.52 * Math.sin(performance.now() / 5400);
       want = pos.clone().addScaledVector(fwd, -10 * Math.cos(angle)).addScaledVector(side, 10 * Math.sin(angle));
-      want.y = 2.2 + 1.4 * (1 - Math.cos(performance.now() / 4100));
-      target = pos.clone().addScaledVector(fwd, 2.8); target.y = 0.85;
+      want.y = pos.y + 2.2 + 1.4 * (1 - Math.cos(performance.now() / 4100));
+      target = pos.clone().addScaledVector(fwd, 2.8); target.y = pos.y + 0.85;
       fov = 46; lerpK = 1 - Math.exp(-dt * 10);
       break;
     }
@@ -2744,8 +2850,8 @@ function place(c, dt, cars) {
       const scale = v3.cam === "chase" ? chaseScale : 1;
       const back = (hyper ? 7.6 : 10.5) * scale;
       const height = (hyper ? 1.65 : 3) + (scale - 1) * (hyper ? 2.2 : 3);
-      want = pos.clone().addScaledVector(fwd, -back).setY(height);
-      target = pos.clone().addScaledVector(fwd, hyper ? 2.5 : 7).setY(hyper ? 0.8 : 1.1);
+      want = pos.clone().addScaledVector(fwd, -back).setY(pos.y+height);
+      target = pos.clone().addScaledVector(fwd, hyper ? 2.5 : 7).setY(pos.y+(hyper ? 0.8 : 1.1));
       fov = hyper ? 39 + Math.min(6, (c.v || 0) / 15) : 56 + Math.min(10, (c.v || 0) / 9);
       // Manual Chase smooths distance only. World-space lag adds speed-dependent zoom.
       if (!hyper && v3.cam === "auto") lerpK = 1 - Math.exp(-dt * 7);
@@ -2753,13 +2859,15 @@ function place(c, dt, cars) {
     }
     case "cockpit": case "wheel": {
       const wheel = shot === "wheel";
-      const eye = wheel ? new THREE.Vector3(-0.9, 0.42, 1.05) : new THREE.Vector3(0.02, 0.8, 0);
-      const sight = new THREE.Vector3(20, wheel ? 0.1 : -0.6, 0);
-      fov = wheel ? 70 : 74 + Math.min(8, (c.v || 0) / 12);
+      // Mount just inside the visor, off the centre pillar. A fixed
+      // focal length keeps the wheel and mirrors still under braking.
+      const eye = wheel ? new THREE.Vector3(-0.9,0.42,1.05) : new THREE.Vector3(-0.058,0.758,-0.03);
+      const sight = new THREE.Vector3(20,wheel ? 0.1 : -0.46,0);
+      fov = wheel ? 70 : 82;
       if (body) {
-        ({want, target} = finish.mountedView(body, c.h, mount.g.position, camera.up, eye, sight, fov));
+        ({want, target} = finish.mountedView(body, mount.g.quaternion, mount.g.position, camera.up, eye, sight, fov));
       } else {
-        want = pos.clone().addScaledVector(fwd, eye.x).addScaledVector(side, eye.z).setY(eye.y);
+        want = pos.clone().addScaledVector(fwd, eye.x).addScaledVector(side, eye.z).setY(pos.y+eye.y);
         target = want.clone().addScaledVector(fwd, sight.x).setY(want.y + sight.y);
       }
       break;
@@ -2767,10 +2875,10 @@ function place(c, dt, cars) {
     case "rear": case "tcam": {
       const reverse = shot === "rear";
       if (body) {
-        ({want,target,fov}=finish.onCar(body,c.h,reverse,mount.g.position,camera.up,camera.aspect));
+        ({want,target,fov}=finish.onCar(body,mount.g.quaternion,reverse,mount.g.position,camera.up,camera.aspect));
         break;
       }
-      want = pos.clone().addScaledVector(fwd, -1.05).setY(1.32);
+      want = pos.clone().addScaledVector(fwd, -1.05).setY(pos.y+1.32);
       const reach = reverse ? -20 : 20;
       target = want.clone().addScaledVector(fwd, reach).add(tmp.set(0, -(reverse ? 1.9 : 1.1), 0));
       fov = reverse ? 57 : 64;
@@ -2803,7 +2911,7 @@ function place(c, dt, cars) {
     case "tv": {
       if (frame) {
         if (frame.cut) v3.mbLast = null;
-        want = frame.station; target = frame.target; fov = frame.fov;
+        want = frame.station; ({target,fov}=composeTV(frame,c,dt));
         break;
       }
       let best = tvCams[0], bd = 1e9;
@@ -2814,9 +2922,13 @@ function place(c, dt, cars) {
     }
     default: {
       const o = v3.orbit, ctr = (pos ? pos.clone() : new THREE.Vector3(v3.center.cx, 0, -v3.center.cy)).add(tmp.set(o.px || 0, 0, o.pz || 0)), d = pos ? o.dist : Math.max(o.dist, v3.center.span * 0.8);
-      want = new THREE.Vector3(ctr.x + d * Math.cos(o.pitch) * Math.cos(o.yaw), d * Math.sin(o.pitch), ctr.z + d * Math.cos(o.pitch) * Math.sin(o.yaw));
+      want = new THREE.Vector3(ctr.x + d * Math.cos(o.pitch) * Math.cos(o.yaw), ctr.y + d * Math.sin(o.pitch), ctr.z + d * Math.cos(o.pitch) * Math.sin(o.yaw));
       target = ctr.clone().add(tmp.set(0, 0.6, 0)); fov = 50;
     }
+  }
+  if (shot==="chase" || shot==="parade") {
+    want.y+=altitude(want.x,want.z)-pos.y;
+    target.y+=altitude(target.x,target.z)-pos.y;
   }
   if (!smooth || lerpK >= 1) smooth = { p: want.clone(), t: target.clone() };
   else { smooth.p.lerp(want, lerpK); smooth.t.lerp(target, Math.min(1, lerpK * 1.6)); }
@@ -2951,7 +3063,7 @@ function renderDecision(sel, cars) {
   const ctx = decisionCanvas.getContext("2d");
   ctx.clearRect(0, 0, w, h);
   const project = (x, y, height = .08) => {
-    marker.set(x, height, -y).project(camera);
+    marker.set(x, height+altitude(x,-y), -y).project(camera);
     if (marker.z < -1 || marker.z > 1) return null;
     return [(1 + marker.x) * w/2, (1 - marker.y) * h/2];
   };
@@ -2983,7 +3095,8 @@ function loop(now) {
   }
   runDirector(cars, now);
   updateWeather();
-  syncCars(cars, dt);
+  v3.water?.update(cars,clock,WX.wet);
+  syncCars(cars, dt, clock);
   updateCrews(cars, dt, now, clock);
   if (!hyper) updateFx(cars, dt);
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
@@ -3028,7 +3141,7 @@ function loop(now) {
     }
   }
   updateGantry();
-  const onboard = broadcast && TIER==="high" && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
+  const onboard = broadcast && !MOBILE && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
   const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
   if (secondary) {
     secondaryCars(true,onboard);
@@ -3039,7 +3152,7 @@ function loop(now) {
   }
   if (hyper) scene.updateMatrixWorld();
   try {
-    if (onboard?.lod===0) v3.mirrors ??= finish.mirrors();
+    if (onboard?.lod===0) v3.mirrors ??= finish.mirrors(BALANCED);
     v3.mirrors?.(renderer,scene,onboard?.lod===0 ? onboard : null,TIME.value,v3.grass?.group,v3.reflection);
     // Only the inside edge of each mirror sees our own rear wheel. Put
     // the articulated rig back before rendering the wet surface below it.
@@ -3049,7 +3162,7 @@ function loop(now) {
     }
     if (v3.reflection) {
       camera.updateMatrixWorld();
-      v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops);
+      v3.reflection.render(renderer, scene, camera, WX.wet, v3.roads, v3.grass?.group, v3.cars, WX.drops, sel);
     }
   } finally {
     if (secondary) {

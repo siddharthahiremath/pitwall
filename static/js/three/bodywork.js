@@ -32,12 +32,12 @@ function ramp(a,b,x) {
 
 function displace(d,x,y,z,out) {
   const s = Math.abs(z);
-  // Bring the front arc and upright down together. Leave the aperture
-  // around the helmet and the roots of both rear stays untouched.
+  // Retain clearance above the driver's sightline. The forward arc and
+  // pillar share a profile that blends out at both rear stays.
   if(x>-0.325 && x<0.815 && y>0.675 && s<0.393) {
     const hoop=ramp(-0.325,0.412,x)*ramp(0.815,0.623,x)*ramp(0.393,0.371,s)
       *ramp(0.675,0.832,y)*Math.max(ramp(0.077,0.197,x),ramp(0.128,0.192,s));
-    const crown=0.064+0.028*ramp(0.202,0.0,s)-0.15*(y-0.923)*ramp(0.814,0.885,y);
+    const crown=0.035+0.015*ramp(0.202,0.0,s)-0.15*(y-0.923)*ramp(0.814,0.885,y);
     return out.set(y-hoop*crown,z*(1-0.15*hoop));
   }
   if(x>0.38 && x<0.56 && y>0.635 && s>0.381) {

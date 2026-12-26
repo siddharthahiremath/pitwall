@@ -1,7 +1,7 @@
 // Estimate skid-block contact for both microphones and cameras. No suspension
 // travel is sent over the wire. Use the same broad bumps at each world position
 // for every car, with earlier contact on raised kerbs under aerodynamic load.
-export function plankContact(c, kerb = c.surf === "kerb") {
+export function plankContact(c, kerb = c.onKerb ?? (c.surf === "kerb")) {
   if (!(c.v > 46) || c.inPit || (c.st && c.st !== "track") ||
       ["grass", "gravel", "sand"].includes(c.surf)) return 0;
   const load = Math.min(1, (c.v / 92) ** 2);

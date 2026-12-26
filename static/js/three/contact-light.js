@@ -66,7 +66,7 @@ const gather=`
     light+=0.98*(returned-vec3(dot(returned,vec3(0.25,0.56,0.19))))/16.0;
     light=clamp(light,vec3(-0.46),vec3(0.14))*smoothstep(1.2,4.0,scale);
     vec4 world=invVP*vec4(uv*2.0-1.0,z*2.0-1.0,1.0);
-    vec4 old=prevVP*priorSurface(world/world.w,texture2D(tDiffuse,uv).a<6.0);
+    vec4 old=prevVP*priorSurface(world/world.w,movingSurface(texture2D(tDiffuse,uv).a));
     vec2 prev=old.xy/old.w*0.5+0.5;
     if(valid && old.w>0.0 && all(lessThan(abs(prev-0.5),vec2(0.5)))) {
       vec4 history=texture2D(previous,prev);

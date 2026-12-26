@@ -1,4 +1,5 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
+import { reliefGLSL } from "./relief.js";
 import { surfaceMaps, weathering } from "./surfaces.js";
 import { POOL } from "./waves.js";
 import { drainage, puddleField, puddleGLSL } from "./puddles.js";
@@ -433,8 +434,8 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
           vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0);
           nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
           float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
-          vec3 nW = normalize(vec3(nm.x * kb, 1.0, nm.y * kb));
-          normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz); }`);
+          vec3 grainSlope = mat3(viewMatrix)*vec3(nm.x * kb, 0.0, nm.y * kb);
+          normal = normalize(normal+grainSlope); }`);
   };
   return mat;
 }
@@ -611,94 +612,119 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const paving=lanes && rubberTex.isDataTexture;
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex,
-    bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
+    normal, tile: ASPHALT_TILE, bumpNear: 0.95, bumpFar: 0.22, rubber: rubberTex,
+    bumpScale: paving ? "(1.0-0.74*puddle)*aggregateBump" : "(1.0-0.7*puddle)", tile2: 1.37,
    
     post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
-    uniforms: { uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
-    defs: ASPHALT_DEFS + puddleGLSL + (reflection?.defs || ""),
+    uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
+    defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + puddleGLSL + (reflection?.defs || ""),
     albedo: `
-      // Mottling between the size of individual stones and whole paving
-      // passes remains readable under a short shutter at racing speed.
+      // Mottling between individual crushed stones and whole paving passes
+      // remains legible under a short shutter at racing speed.
+      float foot = length(fwidth(wp));
       float mixGrade = vn(wp*2.75+vn(wp*0.81));
-      // Register larger stains and polished areas to world coordinates,
+      // Register larger stains and weathered areas to world coordinates,
       // independent of camera, stream time, and longitudinal track UVs.
       float patina=texture2D(surfaceAge,wp/30.0+warp).r;
       float other=texture2D(surfaceAge,q/47.3+warp*0.73).r;
       float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
-      g*=1.0+0.48*binder;
+      g*=1.0+0.30*binder;
+      // Subtle anti-aliased crushed-stone aggregate grain (mineral chips
+      // catching light vs dark bitumen pores) that stays crisp up close
+      // and fades smoothly before Nyquist to avoid shimmer in motion.
+      float stoneVis = 1.0 - smoothstep(0.012, 0.095, foot);
+      float coarseChip = vn(wp * 24.0 + 0.35 * warp);
+      float fineChip = vn(q * 62.0 + vec2(3.1, 7.4));
+      float stoneGlint = smoothstep(0.66, 0.94, fineChip * 0.65 + coarseChip * 0.35) * stoneVis;
+      float aggregateBump = 1.0;
       ${paving ? `
-      // Fresh binder hides the chips. Traffic polishes the wheel tracks
-      // while the edges retain more pale aggregate and an open texture.
+      // Keep crushed aggregate legible even through rubbered-in zones;
+      // fresher binder only softens chip contrast slightly rather than
+      // flattening the road into a smooth dark band.
       float age=rb.a;
-      float polish=clamp(1.18*rb.r+0.81*rb.g,0.0,1.0);
-      float aggregate=clamp(0.71+0.47*age-0.46*polish+0.21*(mixGrade-0.5),0.25,1.13);
+      float polish=clamp(1.05*rb.r+0.72*rb.g,0.0,1.0);
+      float aggregate=clamp(0.76+0.24*age-0.18*polish+0.14*(mixGrade-0.5),0.64,1.14);
+      aggregateBump=clamp(0.78+0.24*age-0.16*polish+0.12*(mixGrade-0.5),0.62,1.14);
       g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
       ` : ""}
-      g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
-      g *= 1.0+(mixGrade-0.5)*0.26*(1.0-smoothstep(0.08,0.48,length(fwidth(wp))));
+      g *= mix(0.90, 1.09, fbm(wp * 0.02)) * mix(0.94, 1.06, fbm(wp * 0.3));
+      g *= 1.0+(mixGrade-0.5)*0.22*(1.0-smoothstep(0.07,0.46,foot));
+      g *= 1.0 + stoneVis * ((coarseChip - 0.5) * 0.11 + (fineChip - 0.5) * 0.09);
+      g = mix(g, g * vec3(1.12, 1.11, 1.08), stoneGlint * 0.24);
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
       float wander=vn(vec2(sTr*0.14,2.5))-0.5;
-      float lf = (lat + 7.5 + 0.055*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
-      g *= 1.0 + (lh - 0.5) * 0.07;
+      float lf = (lat + 7.5 + 0.075*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
+      g *= 1.0 + (lh - 0.5) * 0.032;
       float jd = min(fract(lf), 1.0 - fract(lf)) * 3.75;                                          // metres to the nearest lengthways joint
-      seam = 1.0 - smoothstep(0.0, max(0.02, fwidth(lat) * 1.2), jd);
+      float seamWear = mix(0.32, 1.0, vn(vec2(sTr * 0.16, ln * 4.3)));
+      seam = (1.0 - smoothstep(0.0, max(0.024, fwidth(lat) * 1.35), jd)) * seamWear;
       ${paving ? `
+      seam *= 1.0 - 0.45 * polish;
       float lay=vn(vec2(sTr*0.012,lat*1.64+0.19*wander));
       float streak=vn(vec2(sTr*0.075,lat*6.41+0.32*wander));
-      g*=1.0+0.105*(lay-0.5)+0.071*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      g*=1.0+0.072*(lay-0.5)+0.054*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
       float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
-      g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.08;
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.7);`}
+      g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.05;
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.55);`}
       float sec = floor(sTr / 70.0);                                                              // a repair patch in about one 70 m section in five
       if (h21(vec2(sec, 9.1)) > 0.8) {
         float pc = mix(-5.5, 5.5, h21(vec2(sec, 2.2))), pa = mix(0.7, 2.2, h21(vec2(sec, 4.4)));
         float ps = (sec + mix(0.25, 0.75, h21(vec2(sec, 6.6)))) * 70.0, pb = mix(2.0, 8.0, h21(vec2(sec, 8.8)));
         float pd = max(abs(lat - pc) - pa, abs(sTr - ps) - pb) + (vn(wp * 0.9) - 0.5) * 0.25;
         rpatch = 1.0 - smoothstep(-0.05, 0.05, pd);
-        seam = max(seam, (1.0 - smoothstep(0.0, 0.07, abs(pd))) * 0.85);                           // sealed edge
+        seam = max(seam, (1.0 - smoothstep(0.0, 0.07, abs(pd))) * 0.65);                           // sealed edge
       }
-      g *= 1.0 - (0.31-0.12*binder)*rpatch;
-      edgeZ = smoothstep(5.2, 7.2, abs(lat));                                                     // dust blown to the edges
+      g *= 1.0 - (0.15-0.06*binder)*rpatch;
+      edgeZ = smoothstep(4.8, 7.2, abs(lat));                                                     // dust blown to the edges
       ${paving ? `
-      float renewed=clamp(1.0-age+0.18*binder,0.0,1.0);
-      g*=mix(0.72,1.23,age)*mix(vec3(0.928,0.961,1.06),vec3(1.078,1.009,0.937),age);
-      g*=1.0-0.093*renewed*polish;
+      float renewed=clamp(1.0-age+0.15*binder,0.0,1.0);
+      g*=mix(0.90,1.09,age)*mix(vec3(0.962,0.976,1.018),vec3(1.032,1.006,0.972),age);
+      g*=1.0-0.042*renewed*polish;
       ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));
-      g *= mix(0.86, 1.13, age) * mix(vec3(0.96, 0.98, 1.04), vec3(1.04, 1.0, 0.94), age);
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.9);`}
+      g *= mix(0.91, 1.09, age) * mix(vec3(0.97, 0.985, 1.02), vec3(1.03, 1.005, 0.97), age);
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.65);`}
       ` : `
-      g *= mix(0.84, 1.1, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
-      g = mix(g, g * vec3(1.1, 1.04, 0.92), 0.5 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
-      g *= 1.0 - 0.31 * seam * (1.0 - smoothstep(0.032,0.21,length(fwidth(wp))));
-      float rr = rb.r * mix(0.82, 1.12, vn(wp * 2.6));                                            // the telemetry racing line, never a clean stripe
-      ${lanes ? "rr *= mix(0.62, 1.3, vn(vec2(sTr * 0.06, lat * 3.2))) * mix(0.85, 1.15, vn(vec2(sTr * 0.5, lat * 9.0)));   // laid down by tyres: streaks along the direction of travel" : ""}
+      g *= mix(0.86, 1.09, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
+      g = mix(g, g * vec3(1.09, 1.04, 0.94), 0.45 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
+      g *= 1.0 - 0.13 * seam * (1.0 - smoothstep(0.032,0.22,foot));
+      // Natural rubbered groove: multi-scale longitudinal tyre filaments
+      // and soft feathering so the racing line never reads as a painted strip.
+      float rr = rb.r * mix(0.84, 1.14, vn(wp * 2.4));
+      ${lanes ? "rr *= mix(0.74, 1.20, vn(vec2(sTr * 0.045, lat * 2.4))) * mix(0.87, 1.13, vn(vec2(sTr * 0.38, lat * 7.5)));" : ""}
       // Resolve individual streaks only while a pixel is narrower than
       // a tyre. Use the recorded brake marks as the centre of each wash.
       float treadFade=1.0-smoothstep(0.027,0.24,fwidth(lat));
       float drag=vn(vec2(lat*17.0+mixGrade,sTr*0.74));
-      float scuff=rb.g*(0.62+0.55*treadFade*(drag-0.5));
-      float stain=rb.b*smoothstep(0.08,0.63,mixGrade+0.3*drag);
-      g *= mix(vec3(1.0),vec3(0.37,0.34,0.32),stain);
+      float scuff=rb.g*(0.58+0.48*treadFade*(drag-0.5));
+      float stain=rb.b*smoothstep(0.10,0.68,mixGrade+0.28*drag);
+      g *= mix(vec3(1.0),vec3(0.62,0.59,0.56),stain*0.72);
       float bleed=1.0-smoothstep(0.0,0.21,abs(seam-0.52));
-      g *= 1.0+0.06*bleed-0.081*scuff;
-      g *= max(0.16,1.0-0.62*rr-scuff);
-      float offLine = 1.0 - clamp(rb.r * 2.0 + rb.g, 0.0, 1.0);
-      g = mix(g, g * vec3(1.2, 1.14, 1.05), edgeZ * offLine * mix(0.5, 1.0, fbm(wp * 0.4 + 7.0)));   // dust and grit, warmer than the stone
-      float marb = smoothstep(0.80, 0.93, vn(wp * 38.0)) * smoothstep(0.4, 0.8, fbm(wp * 0.8)) * offLine * (0.25 + 0.75 * edgeZ);   // rubber crumbs
-      g *= 1.0 - 0.67 * marb * (1.0 - smoothstep(8.0, 23.0, dcam));
-      float ck = clamp(crackAt(wp, 7.0, 0.78) + 0.6 * crackAt(wp * 1.37 + 40.0, 3.1, 0.86), 0.0, 1.0) * (1.0 - smoothstep(10.0, 30.0, dcam));
-      g *= 1.0 - 0.6 * ck;
+      g *= 1.0+0.032*bleed;
+      float rubberDark = clamp(0.27*rr + 0.25*scuff, 0.0, 0.44);
+      g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.968, 0.978, 1.008), clamp(rubberDark * 2.1, 0.0, 1.0));
+      float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
+      float dustNoise = mix(0.45, 1.0, fbm(wp * 0.38 + 7.0));
+      g = mix(g, g * vec3(1.12, 1.085, 1.03), (edgeZ * 0.85 + 0.11) * offLine * dustNoise);        // subtle off-line dust and grit
+      float marb = smoothstep(0.82, 0.94, vn(wp * 36.0)) * smoothstep(0.42, 0.82, fbm(wp * 0.8)) * offLine * (0.22 + 0.78 * edgeZ);   // rubber crumbs
+      g *= 1.0 - 0.44 * marb * (1.0 - smoothstep(7.0, 22.0, dcam));
+      float ck = clamp(crackAt(wp, 7.0, 0.80) + 0.55 * crackAt(wp * 1.37 + 40.0, 3.1, 0.88), 0.0, 1.0) * (1.0 - smoothstep(9.0, 28.0, dcam));
+      g *= 1.0 - 0.46 * ck;
       // The physical waterline stays fixed in world space. Only the pixel
       // coverage broadens as the camera recedes or looks along the surface.
-      float basin = uWetA > ${POOL.start} ? roadBasin(wp) : 0.0;
-      float head = basin - (${POOL.sill} - ${POOL.rise} * uWetA);
-      float aa = min(0.16, max(0.65 * fwidth(head), 0.08 * length(fwidth(wp))));
-      float fill = smoothstep(${POOL.start}, ${POOL.full}, uWetA);
+      ${lanes && field.traffic ? `
+      float cells=ceil(uTrackLen/40.0), lastStart=(cells-1.0)*40.0;
+      float cell=sTr<lastStart ? sTr/40.0 : cells-1.0+(sTr-lastStart)/(uTrackLen-lastStart);
+      vec2 passage=texture2D(traffic,vec2(cell/cells,0.5+lat/15.0)).rg;
+      g *= 1.0-0.20*passage.g;
+      float localWet=uWetA*(1.0-passage.r);` : "float localWet=uWetA;"}
+      float basin = localWet > ${POOL.start} ? roadBasin(wp) : 0.0;
+      float head = basin - (${POOL.sill} - ${POOL.rise} * localWet);
+      float aa = min(0.16, max(0.65 * fwidth(head), 0.08 * foot));
+      float fill = smoothstep(${POOL.start}, ${POOL.full}, localWet);
       float puddle = fill * smoothstep(-aa, ${POOL.shore} + aa, head);
       float damp = fill * smoothstep(-0.095 - aa, 0.05 + aa, head);
       // Refraction takes derivatives of depth. Keep it independent of
@@ -706,10 +732,11 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflectio
       float poolDepth = 0.035 * fill * smoothstep(0.0, ${POOL.deep}, head)
         * smoothstep(0.0, ${POOL.shore}, head);
       g *= 1.0 - 0.20 * damp + 0.055 * puddle;`,
-    rough: `roughnessFactor+=0.21*binder;
-      roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
-      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.78, damp) * mix(1.0, 0.36, puddle);
-      ${paving ? "roughnessFactor*=mix(0.742,1.075,age)*(1.0-0.152*polish-0.159*seam+0.11*(lay-0.5));" : ""}`,
+    rough: `roughnessFactor+=0.08*binder;
+      roughnessFactor *= (1.0 - 0.14 * rr - 0.09 * scuff - 0.16 * stain) * mix(0.94, 1.05, fbm(wp * 0.6));
+      roughnessFactor *= (1.0 - 0.08 * rpatch + 0.06 * marb) * mix(1.0, 0.78, damp) * mix(1.0, 0.36, puddle);
+      ${paving ? "roughnessFactor*=mix(0.91,1.05,age)*(1.0-0.06*polish-0.07*seam+0.05*(lay-0.5));" : ""}
+      roughnessFactor -= 0.065 * stoneGlint * (1.0 - 0.65 * clamp(rr, 0.0, 1.0)) * (1.0 - puddle);`,
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
@@ -842,8 +869,9 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         float outside = max(abs(local.x + 0.25) - 1.48, abs(local.y) - 0.95);
         off.y = mix(min(off.y, 0.06), off.y, smoothstep(0.0, 0.1, outside));
       }
-      transformed = vec3(bxz.x, -0.03, bxz.y) + off;   // roots at the ground plane, visible from wheel height
-      bladeMid = vec3(bxz.x, 0.5 * bh, bxz.y);
+      float grade = altitude(bxz);
+      transformed = vec3(bxz.x, grade-0.03, bxz.y) + off;   // roots at the ground plane, visible from wheel height
+      bladeMid = vec3(bxz.x, grade+0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
       vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
       vGcol = uMean * grassMacroLite(bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
@@ -918,11 +946,11 @@ function pavedArea(roads) {
   const ctx=canvas.getContext("2d");
   ctx.setTransform(scale,0,0,scale,-min.x*scale,-min.z*scale);
   for(const road of roads) {
-    // strip() and the pit road both store consecutive left/right pairs.
-    const p=road.geometry.attributes.position;
+    // Walk the outside edges, skipping the intermediate camber samples.
+    const p=road.geometry.attributes.position, step=road.geometry.userData.stripWidth || 2;
     ctx.beginPath();
-    for(let i=0;i<p.count;i+=2) ctx.lineTo(p.getX(i),p.getZ(i));
-    for(let i=p.count-1;i>=0;i-=2) ctx.lineTo(p.getX(i),p.getZ(i));
+    for(let i=0;i<p.count;i+=step) ctx.lineTo(p.getX(i),p.getZ(i));
+    for(let i=p.count-1;i>=0;i-=step) ctx.lineTo(p.getX(i),p.getZ(i));
     ctx.closePath();
     ctx.fill("evenodd");
   }
@@ -1003,7 +1031,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader
-        .replace("#include <common>", "#include <common>\n" + BLADE_VS_DEFS + GLSL_NOISE + GRASS_MACRO)
+        .replace("#include <common>", "#include <common>\n" + reliefGLSL + BLADE_VS_DEFS + GLSL_NOISE + GRASS_MACRO)
         .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
         .replace("#include <begin_vertex>", BLADE_VERTEX)
         .replace("#include <worldpos_vertex>", `#include <worldpos_vertex>
@@ -1073,7 +1101,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
       for (const x of xs) { for (const z of zs) {
         const dx = Math.max(Math.abs(x) - half, 0), dz = Math.max(Math.abs(z) - half, 0);
         if (Math.hypot(dx, dz) > r.fadeOut[1] || Math.hypot(Math.abs(x) + half, Math.abs(z) + half) < r.fadeIn[0]) continue;
-        _lo.set(cp.x + x - half - 0.5, -0.2, cp.z + z - half - 0.5); _hi.set(cp.x + x + half + 0.5, 0.8, cp.z + z + half + 0.5);
+        _lo.set(cp.x + x - half - 0.5, -0.2, cp.z + z - half - 0.5); _hi.set(cp.x + x + half + 0.5, 11.5, cp.z + z + half + 0.5);
         if (_fr.intersectsBox(_box.set(_lo, _hi)) && !paved?.(_lo,_hi)) { vis = true; break; }
       } if (vis) break; }
       m.visible = vis; if (vis) shown += m.geometry.instanceCount;
@@ -1128,7 +1156,7 @@ export function makeMotionBlur(lens = false, motion) {
         #endif
         vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
         vec4 pc = prevVP * ${motion ? "priorSurface(world, car)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
-        vec2 v = (vUv - prevUv) * strength;
+        vec2 v = (vUv - prevUv ${motion ? "+ jitterDelta" : ""}) * strength;
         ${motion ? "" : `if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
           float inside = 1.0 - smoothstep(0.85, 1.3, length((vUv - carUv) / carR));
           float zm = 1.0 - smoothstep(3.0, 9.0, abs(linearDepth(z) - carDepth));

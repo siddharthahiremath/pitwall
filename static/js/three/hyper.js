@@ -1,5 +1,6 @@
-// Extra rendering for the Hyper preset. The circuit is flat, so one reflected
-// camera covers all puddles, including objects outside the driver's view.
+// Reflect about the local tangent at the subject. Fade the planar image
+// where the road curves away, leaving the environment probe in the distance.
+import { altitude, slope } from "./relief.js";
 import { circuitGLSL, circuitLight } from "./circuit-light.js";
 import { Waves, TyreWake, RainField, Splash } from "./waves.js";
 import * as THREE from "three";
@@ -19,6 +20,7 @@ export function roadReflection(mobile, time, maxSize = 1536) {
   target.texture.generateMipmaps = true;
   target.texture.minFilter = THREE.LinearMipmapLinearFilter;
   const vp = new THREE.Matrix4(), size = new THREE.Vector2();
+  const roadPlane=new THREE.Vector4(), up=new THREE.Vector3(), face=new THREE.Vector3(0,0,1);
   const waves = new Waves(mobile ? 128 : 192);
   const waveMap = new THREE.DataTexture(waves.slopes, waves.n, waves.n, THREE.RGFormat);
   waveMap.minFilter = waveMap.magFilter = THREE.LinearFilter;
@@ -43,12 +45,12 @@ export function roadReflection(mobile, time, maxSize = 1536) {
       waveMap.needsUpdate = true;
       waveGrid.set(waves.x, waves.z, 1 / waves.spacing, 1 / waves.n);
     },
-    uniforms: { trailMap: { value: trailMap }, trailFrame: { value: trailFrame },
+    uniforms: { roadPlane:{value:roadPlane}, trailMap: { value: trailMap }, trailFrame: { value: trailFrame },
       waveMap: { value: waveMap }, waveGrid: { value: waveGrid }, roadImage: { value: target.texture }, roadVP: { value: vp }, roadStrength: strength, roadTime: time, roadRain: rain },
     defs: `
       uniform sampler2D roadImage, waveMap, trailMap;
       uniform vec4 waveGrid, trailFrame;
-      uniform mat4 roadVP;
+      uniform mat4 roadVP; uniform vec4 roadPlane;
       uniform float roadStrength, roadTime, roadRain;
       // Unpolarised Fresnel reflectance at the air/water interface.
       // The two polarisations have different responses near grazing angles.
@@ -112,7 +114,7 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         // Trace the view through the water to the aggregate underneath.
         // Snell refraction limits how far the bottom shifts at grazing angles.
         vec3 incident = normalize(vWP - cameraPosition);
-        vec3 surface = normalize(vec3(-slope.x, 1.0, -slope.y));
+        vec3 surface = normalize(roadPlane.xyz-vec3(slope.x,0.0,slope.y));
         vec3 transmitted = refract(incident, surface, 1.0 / waterIOR);
         // Recover the local bed slope from screen derivatives, then intersect
         // the refracted ray with that slope instead of a flat bottom.
@@ -139,12 +141,13 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         vec3 viewSlope = mat3(viewMatrix) * vec3(slope.x, 0.0, slope.y);
         uv += mix(grain * 0.025, ripple * (0.0025 * roadRain) + viewSlope.xz / (1.0 + 44.0 * length(viewSlope)), puddle);
         vec2 edge = min(uv, 1.0 - uv);
-        float fade = smoothstep(0.0, 0.035, min(edge.x, edge.y));
+        float fade = smoothstep(0.0, 0.035, min(edge.x, edge.y))
+          * (1.0-smoothstep(0.07,0.74,abs(dot(roadPlane,vec4(vWP,1.0)))));
         float cosIn = clamp(dot(-incident, surface), 0.0, 1.0);
         float cosOut = clamp(dot(-transmitted, surface), 0.0, 1.0);
         float fresnel = waterReflectance(cosIn, cosOut);
         float depthMix = smoothstep(0.0, 0.014, poolDepth);
-        float wetFilm = uWetA * (0.38 + 0.26 * rr + 0.12 * (basin - 0.5));
+        float wetFilm = localWet * (0.38 + 0.26 * rr + 0.12 * (basin - 0.5));
         float film = roadStrength * fade * mix(wetFilm + 0.12 * damp, 1.0, puddle);
         // The swept centre exposes darker aggregate. Foam at the edges
         // scatters the reflected sky, fading as the tracks fill back in.
@@ -173,9 +176,17 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         reflectedLight.directDiffuse *= throughWater * (1.0 - film * fresnel);
       }
     `,
-    render(renderer, scene, camera, wet, roads, grass, cars, drops) {
+    render(renderer, scene, camera, wet, roads, grass, cars, drops, subject) {
+      const x=subject?.x ?? camera.position.x, z=subject ? -subject.y : camera.position.z;
+      const {rise,bank}=slope(x,z,0);
+      up.set(-rise,1,-bank).normalize();
+      mirror.position.set(x,altitude(x,z)+0.02,z);
+      mirror.quaternion.setFromUnitVectors(face,up);
+      mirror.updateMatrixWorld();
+      roadPlane.set(up.x,up.y,up.z,-up.dot(mirror.position));
       strength.value = THREE.MathUtils.smoothstep(wet, 0.08, 0.32)
-        * (1 - THREE.MathUtils.smoothstep(camera.position.y, 30, 65));
+        * (1 - THREE.MathUtils.smoothstep(camera.position.y-mirror.position.y, 30, 65));
+      if (up.dot(camera.position)+roadPlane.w<0.03) strength.value=0;
       if (!strength.value) return;
       rain.value = drops?.visible ? drops.material.uniforms.inten.value : 0;
       renderer.getDrawingBufferSize(size);
@@ -290,8 +301,16 @@ export function contactPatch(ctx, w, h, wheels) {
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
   }
-  patch(0, 0, 3.1, 1.27);
-  for (const p of Object.values(wheels)) patch(p.x + 0.25, p.z, 0.54, 0.37);
+  // The tunnels narrow behind the sidepods. Leave daylight beneath
+  // the raised nose and separate the front wing from the floor.
+  ctx.globalAlpha=0.78;
+  patch(-0.42, 0, 2.41, 1.19);
+  patch(-1.92, 0, 1.04, 0.85);
+  ctx.globalAlpha=0.54;
+  patch(1.56, 0, 1.43, 0.4);
+  patch(2.72, 0, 0.47, 1.12);
+  ctx.globalAlpha=1;
+  for (const p of Object.values(wheels)) patch(p.x + 0.25, p.z, 0.49, 0.32);
 }
 
 // Each batch is shared across every garage. Recessed bays, overhead lighting
@@ -705,7 +724,13 @@ export function rainLines(count, intensity) {
   lines.userData.noAO = true;
   lines.renderOrder = 5;
   lines.updateRain = (camera, dt, windX, windZ, waves) => {
-    field.update(camera.position, lines.visible ? intensity.value : 0, dt, windX, windZ, waves);
+    const {x,y,z}=camera.position;
+    field.update({x,y:y-altitude(x,z),z},lines.visible ? intensity.value : 0,dt,windX,windZ,waves);
+    for(let i=0;i<field.active*6;i+=6) {
+      const h=altitude(field.positions[i],field.positions[i+2]);
+      field.positions[i+1]+=h;
+      field.positions[i+4]+=h;
+    }
     geometry.setDrawRange(0, field.active * 2);
     if (!field.active) return;
     positions.clearUpdateRanges();
@@ -757,6 +782,10 @@ export function splashMesh(cap, material, noise) {
   mesh.frustumCulled = mesh.visible = false;
   mesh.userData.noAO = true;
   mesh.renderOrder = 6;
+  mesh.reset = () => {
+    for (const sheet of pool) sheet.live=false;
+    mesh.visible=false;
+  };
   mesh.launch = (...args) => {
     const sheet = pool.find(s => !s.live);
     if (!sheet) return;
@@ -772,7 +801,7 @@ export function splashMesh(cap, material, noise) {
       count = sheet.advance(dt, windX, windZ, waves, triangles.array, count, base, spray);
       for (let j = 0; j < stride; j++) {
         const a = sheet.points[j];
-        pos.setXYZ(base+j, a.x, a.y, a.z);
+        pos.setXYZ(base+j, a.x, a.y+altitude(a.x,a.z), a.z);
         color.setXYZW(base+j, 1, 1, 1, sheet.depth * a.rim * .34);
       }
     }

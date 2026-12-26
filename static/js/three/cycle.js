@@ -85,3 +85,9 @@ export const skyGLSL=`
     }
     return mix(sky,haze*0.64,cloudCover*0.45*(1.0-twilight*0.44));
   }`;
+
+// Use a full UTC day for the broadcast. The accelerated
+// cycle remains available for lighting previews and replay comparisons.
+export function solarTime(epoch, accelerated=false) {
+  return accelerated ? epoch : epoch*CYCLE_SECONDS/86400;
+}

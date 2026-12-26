@@ -8,7 +8,6 @@ import { bodyDesign, bodyGeometry } from "./bodywork.js";
 import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod } from "./rollhoop.js";
 import { instruments, updateDashboard } from "./cockpit.js";
-import { applyRide, supportBody } from "./ride.js";
 export { onCar, mountedView } from "./rollhoop.js";
 export { mirrors } from "./cockpit.js";
 
@@ -148,11 +147,12 @@ export function raceTrim(car) {
 
 // One print sheet per rig. The two strips at the top wrap around the
 // halo and DRS flap. The bottom holds the driver's helmet and safety marks.
-function chassisPrint(car) {
+function chassisPrint(car,scale) {
   const canvas=document.createElement("canvas");
-  canvas.width=512;
-  canvas.height=256;
+  canvas.width=512*scale;
+  canvas.height=256*scale;
   const ctx=canvas.getContext("2d");
+  ctx.scale(scale,scale);
   const team=String(car.owner || car.name || "NOVA").split("#")[0].toUpperCase().slice(0,15);
   ctx.textAlign="center";
   ctx.textBaseline="middle";
@@ -162,8 +162,8 @@ function chassisPrint(car) {
   for (const [y,text] of [[32,"PITWALL"],[96,team]]) {
     ctx.save();
     ctx.translate(256,y);
-    ctx.font='italic 900 52px Arial, sans-serif';
-    ctx.scale(Math.min(1.65,358/ctx.measureText(text).width),1);
+    ctx.font='italic 900 43px Arial, sans-serif';
+    ctx.scale(Math.min(1.45,320/ctx.measureText(text).width),1);
     ctx.strokeText(text,0,2);
     ctx.fillStyle="#f0f0eb";
     ctx.fillText(text,0,2);
@@ -242,8 +242,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
       metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
-      roughnessFactor = clamp(roughnessFactor+0.238-0.072*carbon+0.17*dirt
-        -0.13*paintWet+0.165*(streaks-0.5)+0.13*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
+      roughnessFactor = clamp(roughnessFactor+0.13-0.048*carbon+0.17*dirt
+        -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
     `)
     .replace("#include <lights_fragment_begin>", `
@@ -251,12 +251,12 @@ function weatherPaint(shader, noise, lights, wear, print, probe) {
       vec3 du = cross(dyP,clearcoatNormal), dv = cross(clearcoatNormal,dxP);
       float jac = dot(dxP,du);
       vec3 slope = sign(jac)*(dFdx(relief)*du+dFdy(relief)*dv)/max(abs(jac),1e-10);
-      slope=clamp(slope,vec3(-0.26),vec3(0.26));
+      slope=clamp(slope,vec3(-0.13),vec3(0.13));
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
-      material.clearcoatRoughness = clamp(0.166-0.065*carbon+0.11*streaks+0.25*dirt+0.113*layup
+      material.clearcoatRoughness = clamp(0.158+0.018*carbon+0.042*streaks+0.25*dirt+0.056*layup
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.21+0.31*carbon+0.13*layup+0.28*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
+      material.clearcoat = (0.44-0.12*carbon+0.052*layup+0.28*paintWet)*(1.0-0.79*dirt)*(1.0-gap);
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -296,13 +296,12 @@ export function suspension(m, car, dt, exposure) {
     head.z+=(-0.043*(car.brk || 0)+0.009*(car.thr || 0)-head.z)*a;
   }
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
-  applyRide(m, car, dt);
   if(m.lod===2) {
     // The distant mesh includes its wheels. Keep their contact with the
     // road instead of pitching the entire car about its centre.
     m.body.rotation.set(0,0,0);
     m.body.position.y=0;
-  } else supportBody(m.body);
+  }
 }
 
 function helmet({ helmet, pal }, wet, speed, time, print, stint) {
@@ -431,6 +430,21 @@ export function shade(material) {
         // neighbouring panels. Keep some warm fill in those recesses.
         reflectedLight.indirectDiffuse *= mix(vec3(0.245,0.225,0.21),vec3(1.0),access);
         reflectedLight.indirectSpecular *= 0.135+0.865*access*access;
+        #ifdef PITWALL_WORK_LINE
+          // The sky-access bake misses the reflected strip of road
+          // seen through the diffuser and the underside of each wing.
+          // Sample the open ground to that side, outside the car shadow.
+          float underside=clamp(0.48-0.72*receiverNormal.y,0.0,1.0)*(1.0-access);
+          if(underside>0.02) {
+            vec2 roadSample=receiverPoint.xz+receiverNormal.xz*1.7;
+            vec4 spill=texture2D(fieldMap,(roadSample-fieldSpace.xy)*fieldSpace.zw);
+            vec3 ground=mix(vec3(0.095,0.087,0.082),vec3(0.098,0.135,0.046),spill.a);
+            float edge=1.0-abs(dot(normal,normalize(vViewPosition)));
+            vec3 incoming=ground*groundFlux*underside*spill.b;
+            reflectedLight.indirectDiffuse+=material.diffuseColor*incoming*0.72;
+            reflectedLight.indirectSpecular+=incoming*(0.026+0.085*edge*edge);
+          }
+        #endif
         #ifdef USE_CLEARCOAT
           clearcoatSpecularIndirect *= 0.1+0.9*access;
           clearcoatSpecularDirect *= keyVisibility;
@@ -506,7 +520,7 @@ const unlitPanels = {
   bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
 };
 
-export function detailRig(m, car, wet, noise, lights, hyper, time) {
+export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1) {
   const mats = m.mats;
   const design=bodyDesign(car);
   m.shape=lights ? (geo,name,lod)=>aeroSurface(geo,name,design,lod) : geo=>bodyGeometry(geo,design);
@@ -527,7 +541,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time) {
   m.tread = {value:0};
   mats.slick = tyreMaterial(m,wet);
   mats.livery.envMapIntensity = 0.84;
-  m.print=chassisPrint(car);
+  m.print=chassisPrint(car,printScale);
   m.probe=lights ? lightProbe() : null;
   layer(mats.livery,"satin",shader=>{
     if (!hyper) {

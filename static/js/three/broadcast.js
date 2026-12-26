@@ -1,6 +1,7 @@
 // Floodlit circuit. Keep the number of actual lights constant even on long tracks.
 // All distances are metres, colours are linear HDR until the output pass.
 import * as THREE from "three";
+import { altitude, reliefGLSL } from "./relief.js";
 import { moveClouds } from "./circuit-light.js";
 export { lightCircuit } from "./circuit-light.js";
 import { sunAt, CYCLE_SECONDS, skyGLSL } from "./cycle.js";
@@ -235,7 +236,7 @@ function wetLights(reflection) {
       vec2 toEye = cameraPosition.xz - wp;
       float range = max(0.01, length(toEye));
       vec2 along = toEye / range;
-      float grazing = cameraPosition.y / range;
+      float grazing = (cameraPosition.y-vWP.y) / range;
       float scatter = vn(wp * 8.0) * 0.58 + vn(wp * 27.0) * 0.42;
       vec4 lightClip = roadVP * vec4(vWP,1.0);
       vec2 lightUv = lightClip.xy/lightClip.w*0.5+0.5;
@@ -274,6 +275,7 @@ export const panelLights = {
 
 export function circuit(scene, track, offset, clearOf, reflection, motion) {
   const {positions:banks, bulbs, glow} = buildMasts(scene, track, offset, clearOf);
+  for (const {pos} of banks) pos.y+=altitude(pos.x,pos.z);
   const lights = Array.from({length: 4}, () => new THREE.PointLight(0xfff7ed, 0, 66, 2));
   scene.add(...lights);
   const lamps = reflection ? wetLights(reflection) : [];
@@ -320,7 +322,7 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
       lamps.forEach((lamp,i) => {
         if (!nearby[i]) { lamp.w = 0; return; }
         const { c, d } = nearby[i], dx = Math.cos(c.h), dz = -Math.sin(c.h);
-        head.set(c.x-2.85*dx,0.35,-c.y-2.85*dz);
+        head.set(c.x-2.85*dx,(c.altitude||0)+0.35,-c.y-2.85*dz);
         const facing = ((head.x-camera.position.x)*dx + (head.z-camera.position.z)*dz) / Math.max(0.1, head.distanceTo(camera.position));
         lamp.set(head.x, head.z, 0, smooth(facing,0.02,0.58) * (1-smooth(d,50**2,85**2)));
       });
@@ -352,30 +354,54 @@ export function motion(mobile = false) {
   const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
   const current = poses(), previous = poses();
   const uniforms = { carNow: { value: current }, carThen: { value: previous }, heat: {value:new THREE.Vector2()} };
+  const lastBody=new THREE.Matrix4();
+  let tracked=false;
+  uniforms.bodyDelta={value:new THREE.Matrix4()};
+  uniforms.trackBody={value:false};
+  uniforms.jitterDelta={value:new THREE.Vector2()};
   const ids = new Array(current.length);
   const old = poses();
   const slots = new Array(current.length);
   return {
     uniforms, shutter, maxTaps: mobile ? 14 : 32,
-    glsl: `
+    glsl: reliefGLSL+`
       uniform vec4 carNow[4], carThen[4];
+      uniform mat4 bodyDelta;
+      uniform bool trackBody;
+      uniform vec2 jitterDelta;
+      // Four MSAA samples can resolve to 8.75 or 16.5 at the edge of
+      // a car against tagged tarmac. Still require a chassis depth hit.
+      bool movingSurface(float alpha) { return alpha < 18.0; }
       // Leave the road in the camera frame, even under the front wing.
       // The lens can then reject foreground hits during a panning shot.
       bool vehiclePixel = false;
       vec4 priorSurface(vec4 world, bool canMove) {
-        if (!canMove || world.y < 0.026 || world.y > 1.36) return world;
+        if (!canMove || world.y < 0.026 || world.y > 12.0) return world;
         for (int i = 0; i < 4; i++) {
           vec4 a = carNow[i], b = carThen[i];
           vec2 p = world.xz - a.xy;
           vec2 local = vec2(dot(p,a.zw), dot(p,vec2(-a.w,a.z)));
           if (abs(local.x + 0.13) < 3.04 && abs(local.y) < 1.025) {
+            float localHeight=world.y-altitude(world.xz);
+            if(localHeight<0.026 || localHeight>1.36) return world;
             vehiclePixel = true;
+            if (i==0 && trackBody) return bodyDelta*world;
             world.xz = b.xy + b.zw*local.x + vec2(-b.w,b.z)*local.y;
+            world.y=localHeight+altitude(world.xz);
             break;
           }
         }
         return world;
       }`,
+    // The foremost slot belongs to the subject. Its sprung frame includes
+    // roll, banking and heave, which a horizontal velocity cannot cancel.
+    follow(body,cut) {
+      uniforms.trackBody.value=!!body && tracked && !cut &&
+        Math.hypot(body.elements[12]-lastBody.elements[12],body.elements[14]-lastBody.elements[14])<15;
+      if (uniforms.trackBody.value) uniforms.bodyDelta.value.copy(body).invert().premultiply(lastBody);
+      if (body) lastBody.copy(body);
+      tracked=!!body;
+    },
     update(nearby, subject) {
       // The T-cam looks twenty metres down the road. Cars around that
       // point can fill the entire motion budget on a packed grid. Reserve
@@ -409,7 +435,9 @@ const shutter = `
   // Offset the exposure samples together, leaving temporal history stable.
   uniform vec2 heat;
   vec2 refractTrack(float depth, vec3 world) {
-    if(!tripod || heat.x<0.001 || depth<42.0 || abs(world.y)>5.0) return vUv;
+    if(!tripod || heat.x<0.001 || depth<42.0) return vUv;
+    world.y-=altitude(world.xz);
+    if(abs(world.y)>5.0) return vUv;
     float strength=heat.x*smoothstep(42.0,155.0,depth)*(1.0-smoothstep(0.2,5.0,abs(world.y)));
     vec2 p=world.xz*vec2(4.7,5.3);
     float wave=sin(p.x+heat.y*5.0+sin(p.y+heat.y*2.8));
@@ -474,7 +502,7 @@ export function trackside(track, offset, runs) {
     const high = bend && cameras.length%3 === 1;
     const [x,y] = offset(track.centerline,i,side*(track.wall+(high ? 2.8 : -0.35)));
     const h = high ? 7.6 : [1.26,1.56,1.85][cameras.length%3];
-    cameras.push(new THREE.Vector3(x,h,-y));
+    cameras.push(new THREE.Vector3(x,h+altitude(x,-y),-y));
     next = track.s[i] + (bend ? 87 : 192);
   }
   // Reject complete sections of fence before doing segment intersections.
@@ -494,6 +522,13 @@ export function trackside(track, offset, runs) {
   }
   function blocked(p, car) {
     const dx=car.x-p.x,dy=car.y+p.z;
+    // A long lens cannot see through a crest even when the wall is clear.
+    const targetY=(car.altitude||0)+0.52;
+    const steps=Math.ceil(Math.hypot(dx,dy)/10);
+    for(let j=1;j<steps;j++) {
+      const t=j/steps;
+      if(p.y+(targetY-p.y)*t<altitude(p.x+dx*t,p.z-dy*t)+0.07) return true;
+    }
     const x0=Math.min(p.x,car.x), x1=Math.max(p.x,car.x);
     const y0=Math.min(-p.z,car.y), y1=Math.max(-p.z,car.y);
     for(const block of fences) {
@@ -505,7 +540,7 @@ export function trackside(track, offset, runs) {
         const det=dx*ey-dy*ex;
         if(Math.abs(det)<1e-6) continue;
         const s=(u*ey-v*ex)/det,t=(u*dy-v*dx)/det;
-        if(s>0 && s<1 && t>=0 && t<=1 && p.y+(0.52-p.y)*s<4.26) return true;
+        if(s>0 && s<1 && t>=0 && t<=1 && p.y+(targetY-p.y)*s<4.26+altitude(p.x+dx*s,p.z-dy*s)) return true;
       }
     }
     return false;
@@ -550,8 +585,8 @@ export function trackside(track, offset, runs) {
     // underdamped fluid head corrects for a brake, slide or changing pair.
     // Solve the second-order response to a moving target analytically so
     // a steady pass has the same framing at 30 and 60 Hz.
-    prediction.set(vx*speed,0,vz*speed);
-    center.copy(pos).add(framing).setY(0.71+0.13*smooth(distance,25,130));
+    prediction.set(vx*speed,(altitude(pos.x+vx,pos.z+vz)-altitude(pos.x-vx,pos.z-vz))*0.5*speed,vz*speed);
+    center.copy(pos).add(framing).setY(pos.y+0.71+0.13*smooth(distance,25,130));
     center.x+=vx*lead;
     center.z+=vz*lead;
     delta.copy(center).sub(last);
@@ -663,16 +698,29 @@ export const lens = `
     vec3 c=texture2D(tDiffuse,imageUv-q).rgb, d=texture2D(tDiffuse,imageUv+q).rgb;
     vec3 lo=min(min(a,b),min(c,d)), hi=max(max(a,b),max(c,d));
     float contrast=dot(hi-lo,vec3(0.25,0.5,0.25));
+    // Follow diagonal edges on the resolved image. This catches the
+    // remaining stair steps at the boundary of two shutter velocities
+    // without blurring whole regions of paint, tarmac or lettering.
+    const vec3 Y=vec3(0.2126,0.7152,0.0722);
+    vec2 gradient=vec2(dot(b-a,Y),dot(d-c,Y));
+    float extent=max(abs(gradient.x),abs(gradient.y));
+    float edge=smoothstep(0.063,0.28,extent);
+    if (edge>0.0) {
+      vec2 tangent=vec2(-gradient.y,gradient.x)/extent;
+      vec2 stepUv=0.82*sourcePixel*tangent;
+      vec3 along=0.5*(texture2D(tDiffuse,imageUv-stepUv).rgb+texture2D(tDiffuse,imageUv+stepUv).rgb);
+      rgb=mix(rgb,along,edge*0.52);
+    }
     vec3 detail=rgb-0.25*(a+b+c+d);
     // Lens registration drifts by a fraction of a pixel at the edge.
     // Reuse the sharpening taps and soften high-contrast silhouettes.
     vec2 field=2.0*vUv-1.0;
     vec3 slope=(b-a)*field.x+(d-c)*field.y;
-    rgb+=slope*vec3(0.062,0.0,-0.076)*dot(field,field);
+    rgb+=slope*vec3(0.037,0.0,-0.043)*dot(field,field);
     // Preserve local luminance while rolling off colour detail above
     // the chroma sampling frequency, particularly on fine sponsor print.
-    vec3 luma=vec3(dot(detail,vec3(0.2126,0.7152,0.0722)));
-    float sharp=0.35-0.58*smoothstep(0.14,0.71,contrast);
+    vec3 luma=vec3(dot(detail,Y));
+    float sharp=0.24-0.52*smoothstep(0.055,0.47,contrast);
     return clamp(rgb+sharp*luma-0.46*(detail-luma),0.0,1.0);
   }
   vec3 throughGlass(vec3 scene, vec2 imageUv) {
@@ -697,5 +745,42 @@ export const lens = `
     vec3 headroom=max(scene-0.938,vec3(0.0));
     scene-=headroom*headroom/(0.33+headroom);
     float noise=grain(gl_FragCoord.xy+fract(sensorTime)*174.0)-0.5;
-    return scene+noise*mix(0.019,0.007,smoothstep(0.0,0.7,scene.g));
+    return scene+noise*mix(0.013,0.005,smoothstep(0.0,0.7,scene.g));
   }`;
+
+// Measure the horizontal opening at the height of a side-on car. Ignore
+// the narrow bottom controls and any panel the viewer has hidden.
+export function tvOpening(stage, panels) {
+  let left=0,right=1;
+  for(const box of panels) {
+    if(!box.width || !box.height || box.bottom<stage.top+stage.height*0.34 ||
+       box.top>stage.top+stage.height*0.66) continue;
+    const a=(box.left-stage.left)/stage.width,b=(box.right-stage.left)/stage.width;
+    if(b<0.5) left=Math.max(left,b);
+    if(a>0.5) right=Math.min(right,a);
+  }
+  const width=Math.max(0.42,right-left);
+  return { width, shift:(left+right-1)*0.5 };
+}
+
+// The pan can lead the centre of the chassis by over a metre. Fit all
+// four corners in the visible interval before applying the lateral shift.
+// Use the depth of each corner so close, oblique passes also clear the HUD.
+export function tvFraming(frame,car,aspect,opening) {
+  const {station,target}=frame;
+  if(opening.width>=0.999 && Math.abs(opening.shift)<0.001) return frame;
+  const axis=target.clone().sub(station), distance=axis.length();
+  axis.normalize();
+  const right=new THREE.Vector3(-axis.z,0,axis.x).normalize();
+  let half=Math.tan(frame.fov*Math.PI/360)*aspect*Math.max(1,0.80/opening.width);
+  const c=Math.cos(car.h),s=Math.sin(car.h);
+  for(const x of [-3.08,2.97]) for(const z of [-1.04,1.04]) {
+    const dx=car.x+x*c+z*s-station.x, dz=-car.y-x*s+z*c-station.z;
+    const depth=dx*axis.x+dz*axis.z+((car.altitude||0)+0.56-station.y)*axis.y;
+    const span=Math.abs(dx*right.x+dz*right.z)/Math.max(1,depth);
+    half=Math.max(half,span/(0.91*opening.width));
+  }
+  const fov=Math.min(85,Math.atan(half/aspect)*360/Math.PI);
+  const offset=-2*opening.shift*distance*aspect*Math.tan(fov*Math.PI/360);
+  return {target:target.clone().addScaledVector(right,offset),fov};
+}

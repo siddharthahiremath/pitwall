@@ -3,7 +3,11 @@
 export function limits(width, height, dpr, scale, mobile) {
   const pixels = mobile ? 1920*1080 : 2560*1440;
   const max = scale*Math.min(dpr,Math.sqrt(pixels/Math.max(1,width*height)));
-  return { max, min: Math.min(max*0.76, Math.max(0.68, max*0.56)) };
+  // Preserve extra line resolution for the cockpit instruments and wings
+  // on desktop, even during sustained load. Keep Low's memory budget.
+  const min=mobile ? Math.min(max*0.76,Math.max(0.68,max*0.56))
+    : Math.min(max*0.83,Math.max(0.78,max*0.62));
+  return {max,min};
 }
 
 // Prefer 60 Hz. Learn a platform's frame cap before treating repeated

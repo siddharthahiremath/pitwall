@@ -1,6 +1,7 @@
 // Broadcast-only circuit dressing. All positions derive from the same racing
 // surface, barriers and pit exclusion map as the rest of the scene.
 import * as THREE from "three";
+import { kerbMask, kerbProfile } from "./relief.js";
 import { markTrack } from "./broadcast.js";
 import { buildVenues } from "./concourses.js";
 import { weathering } from "./surfaces.js";
@@ -14,20 +15,11 @@ export { paddock } from "./paddock.js";
 export { startingGrid, gantry } from "./starting-grid.js";
 
 export function kerbs(scene, track, strip, merge, noise, wet, nearPit) {
-  const { centerline: cl, s, curvature, half_width: hw, kerb, length } = track;
-  const n = cl.length, pieces = [];
+  const { centerline: cl, s, half_width: hw, kerb, length } = track;
+  const pieces = [];
   for (const sign of [-1,1]) {
-    const mask = new Uint8Array(n);
-    // Widen the painted run through entry and exit, with a clear apron
-    // where the pit lane joins. Use the server's actual white-line edge.
-    for (let i=0; i<n; i++) {
-      if (Math.abs(curvature[i]) < 0.0038) continue;
-      const apex = curvature[i]*sign > 0;
-      for (let k=apex ? -3 : -6; k<=(apex ? 4 : 9); k++) mask[(i+k+n)%n] = 1;
-    }
-    const edge = sign > 0 ? track.left : track.right;
-    for (let i=0; i<n; i++) if (nearPit(edge[i]) || nearPit(edge[(i+1)%n])) mask[i] = 0;
-    const profile = [[0,0.02],[0.16,0.038],[0.81,0.067],[1,0.007]];
+    const mask=kerbMask(track,sign,nearPit), profile=kerbProfile;
+    const edge=sign>0 ? track.left : track.right;
     for (let k=1; k<profile.length; k++) {
       const [u,y] = profile[k-1], [v,h] = profile[k];
       pieces.push(strip(cl,s,length,sign*(hw+u*kerb),sign*(hw+v*kerb),y,h,
@@ -287,6 +279,7 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   marshals.build();
   for (const {geometry,material,instances} of batches.values()) {
     const mesh = new THREE.InstancedMesh(geometry,material,instances.length);
+    mesh.userData.followGrade=true;
     mesh.castShadow=material===steel && geometry!==hardstanding;
     if(geometry===hardstanding) mesh.userData.cover=true;
     mesh.receiveShadow=material!==emissive;

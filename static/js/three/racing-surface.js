@@ -37,27 +37,34 @@ export function racingLine(track) {
   return path;
 }
 
-// Stagger adjacent paver runs, with occasional newer strips across a section
-// that was already open. Build the plan in metres before sampling it so every
-// graphics tier sees the same joints. The first section spans the timing line.
+// Stagger adjacent paver runs, with occasional localized newer strips.
+// Build the plan in metres before sampling so every graphics tier sees
+// the same joints. Keep pass-to-pass tonal variation realistic for a
+// maintained circuit, and wrap the first section across the timing line.
 function pavingPlan(length,seed) {
   const sample=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
-  const count=Math.max(2,Math.round(length/202));
+  const count=Math.max(3,Math.round(length/190));
   const plan=[];
   for(let i=0;i<count;i++) {
     const dist=(i+0.27+0.46*sample())*length/count;
-    const age=0.16+0.74*sample(), repair=sample()<0.3 ? Math.floor(sample()*4) : -1;
-    const stagger=Math.min(6,length/(count*8));
-    const runs=Array.from({length:4},(_,pass)=>({
-      start:dist+(sample()-0.5)*stagger,
-      value:Math.round(255*(pass===repair ? 0.065+0.15*sample() : age+(sample()-0.5)*0.123)),
-    }));
+    const age=0.40+0.36*sample();
+    const repair=sample()<0.20 ? Math.floor(sample()*4) : -1;
+    const stagger=Math.min(5,length/(count*8));
+    const runs=Array.from({length:4},(_,pass)=>{
+      const raw=pass===repair
+        ? Math.max(0.24,age-0.14-0.08*sample())
+        : Math.min(0.86,Math.max(0.32,age+(sample()-0.5)*0.075));
+      return {
+        start:dist+(sample()-0.5)*stagger,
+        value:Math.round(255*raw),
+      };
+    });
     plan.push(runs);
   }
   return plan;
 }
 
-// R: polished line, G: lateral scrub, B: fluid stains, A: surface age.
+// R: rubbered groove, G: braking/exit scrub, B: fluid stains, A: surface age.
 // One filtered texture replaces the fixed circuit bake. The datums are at
 // texel centres. U wraps at the timing line and V spans -10..10 metres.
 export function circuitWear(track,low=false,line=racingLine(track)) {
@@ -65,7 +72,8 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
   const n=line.length;
   const w=low?2048:4096, h=low?128:256;
   const pixels=new Uint8Array(w*h*4);
-  const lane=new Float32Array(w), load=new Float32Array(w);
+  const lane=new Float32Array(w), absCurv=new Float32Array(w), curvSign=new Float32Array(w);
+  const cornerLoad=new Float32Array(w), brakeLoad=new Float32Array(w), exitLoad=new Float32Array(w);
   let seed=(track.scenery_seed ?? track.seed ?? 1327)>>>0;
   const paving=pavingPlan(length,seed^0x63a71519);
   const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
@@ -75,33 +83,83 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
     while(k<n-1 && s[k+1]<dist) k++;
     const next=(k+1)%n, t=(dist-s[k])/((next?s[next]:length)-s[k]);
     lane[i]=line[k]+(line[next]-line[k])*t;
-    load[i]=Math.min(1,Math.abs(curvature[k]+(curvature[next]-curvature[k])*t)*46);
-    const start=Math.max(0,Math.floor((lane[i]+6)*h/20)), end=Math.min(h,start+Math.ceil(h*0.4));
+    const c=curvature[k]+(curvature[next]-curvature[k])*t;
+    absCurv[i]=Math.abs(c);
+    curvSign[i]=Math.sign(c);
+    cornerLoad[i]=Math.min(1,absCurv[i]*50);
+  }
+  // Derive braking approaches and traction exits in physical metres so
+  // rubber builds naturally before slow bends and fans softly on exits.
+  const pxPerM=w/length;
+  const aheadOffsets=[14,28,44,62,84,108].map(m=>Math.round(m*pxPerM));
+  const behindOffsets=[10,22,36,54,74].map(m=>Math.round(m*pxPerM));
+  for(let i=0;i<w;i++) {
+    let peakAhead=0;
+    for(let a=0;a<aheadOffsets.length;a++) {
+      const c=absCurv[(i+aheadOffsets[a])%w];
+      const weight=1-a*0.11;
+      if(c*weight>peakAhead) peakAhead=c*weight;
+    }
+    const approaching=Math.max(0,peakAhead-absCurv[i]*0.55);
+    brakeLoad[i]=Math.min(1,approaching*56);
+    let peakBehind=0;
+    for(let b=0;b<behindOffsets.length;b++) {
+      const c=absCurv[(i-behindOffsets[b]+w)%w];
+      const weight=1-b*0.14;
+      if(c*weight>peakBehind) peakBehind=c*weight;
+    }
+    exitLoad[i]=Math.min(1,Math.max(0,peakBehind-absCurv[i]*0.35)*48);
+  }
+  const ph1=random()*6.283, ph2=random()*6.283, ph3=random()*6.283;
+  const ph4=random()*6.283, ph5=random()*6.283;
+  // Accumulate overlapping paths (primary apex groove plus defending,
+  // late-apex, and exit-fan trajectories) instead of a single hard band.
+  for(let i=0;i<w;i++) {
+    const u=2*Math.PI*i/w;
+    const cLoad=cornerLoad[i], bLoad=brakeLoad[i], eLoad=exitLoad[i];
+    const spread=0.56+0.52*(1-cLoad)+0.38*eLoad+0.26*bLoad;
+    const off1=(0.46+0.24*Math.sin(u*3+ph1))*spread;
+    const off2=-(0.50+0.26*Math.cos(u*5+ph2))*spread;
+    const off3=(1.05*Math.sin(u*7+ph3)+0.32*curvSign[i])*spread;
+    const intensity=Math.min(1.16,0.26+0.42*cLoad+0.39*bLoad+0.17*eLoad)
+      *(0.87+0.08*Math.sin(u*17+ph4)+0.05*Math.cos(u*31+ph5));
+    const twinSharp=1.35+1.15*Math.max(cLoad,bLoad)-0.32*eLoad;
+    const washWidth=0.22/(1+0.45*eLoad+0.22*(1-cLoad));
+    const halfSpan=5.4;
+    const start=Math.max(0,Math.floor((lane[i]+10-halfSpan)*h/20));
+    const end=Math.min(h,Math.ceil((lane[i]+10+halfSpan)*h/20));
     for(let j=start;j<end;j++) {
       const across=(j+0.5)*20/h-10-lane[i];
-      const trackWidth=Math.abs(across)-0.795;
-      const twin=Math.exp(-trackWidth*trackWidth*2.87);
-      const wash=Math.exp(-across*across*0.29);
-      pixels[index(i,j)]=(0.66+0.34*load[i])*(92*twin+78*wash);
+      const d0=Math.abs(across)-0.785;
+      const p0=76*Math.exp(-d0*d0*twinSharp)+56*Math.exp(-across*across*washWidth);
+      const a1=across-off1, d1=Math.abs(a1)-0.785;
+      const p1=46*Math.exp(-d1*d1*1.45)+34*Math.exp(-a1*a1*0.24);
+      const a2=across-off2, d2=Math.abs(a2)-0.785;
+      const p2=42*Math.exp(-d2*d2*1.35)+30*Math.exp(-a2*a2*0.22);
+      const a3=across-off3;
+      const p3=24*Math.exp(-a3*a3*0.18);
+      const val=intensity*(0.58*p0+0.20*p1+0.15*p2+0.07*p3)*1.42;
+      pixels[index(i,j)]=Math.min(230,Math.round(val));
     }
   }
   // Deposit the two wheels along the same curved route. Braking pressure
   // ramps up on approach, then falls off through the turn. The unloaded
   // inside tyre can lock by itself. Other marks have a second, fainter run.
-  function trace(start,metres,pathOffset,slip,side,strength) {
+  function trace(start,metres,pathOffset,slip,side,strength,widthScale=1) {
     const steps=Math.max(2,Math.ceil(metres*w/length));
-    const breadth=0.09+0.092*random();
+    const breadth=(0.13+0.13*random())*widthScale;
     for(let k=0;k<=steps;k++) {
       const i=((start+k)%w+w)%w,t=k/steps;
       const mid=lane[i]+pathOffset+slip*t*t+side*0.795;
-      const pressure=Math.min(1,t*6,(1-t)*3.1)*(0.79+random()*0.21);
+      const pressure=Math.min(1,t*4.5,(1-t)*2.6)*(0.78+random()*0.22);
       const centre=(mid+10)*h/20-0.5;
-      const radius=Math.ceil(breadth*h/20)+1;
+      const radius=Math.ceil(breadth*h/20)+2;
       for(let j=Math.max(0,Math.round(centre)-radius);j<=Math.min(h-1,Math.round(centre)+radius);j++) {
         const d=Math.abs(j-centre)*20/h;
-        const coverage=Math.min(1,Math.max(0,(breadth-d)*h/20+0.5));
+        const coverage=Math.max(0,1-d/(breadth+0.07));
+        const soft=coverage*coverage*(3-2*coverage);
         const p=index(i,j)+1;
-        pixels[p]=Math.min(225,pixels[p]+strength*pressure*coverage);
+        pixels[p]=Math.min(225,pixels[p]+strength*pressure*soft);
       }
     }
   }
@@ -115,34 +173,47 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
     }
     if(!peak) continue;
     const inside=Math.sign(curvature[k]);
-    const count=3+Math.round(Math.min(1,c*38)*5);
+    const severity=Math.min(1,c*38);
+    // Braking approach deposits: staggered lockups and overlapping scrubbing.
+    const count=4+Math.round(severity*6);
     for(let run=0;run<count;run++) {
-      const start=Math.floor((s[k]-random()*64-12)*w/length);
-      const off=2.8*(random()-0.5), slip=(random()-0.58)*1.86;
-      const metres=6+random()*37, force=(0.52+0.48*load[(start%w+w)%w])*(66+random()*104);
+      const start=Math.floor((s[k]-random()*72-14)*w/length);
+      const off=3.2*(random()-0.5), slip=(random()-0.55)*1.75;
+      const metres=8+random()*38;
+      const idx0=((start%w)+w)%w;
+      const force=(0.48+0.52*Math.max(cornerLoad[idx0],brakeLoad[idx0]))*(52+random()*86);
       trace(start,metres,off,slip,inside,force);
-      if(random()>0.42) trace(start,metres,off,slip,-inside,force*0.65);
+      if(random()>0.36) trace(start,metres,off,slip,-inside,force*0.68);
+    }
+    // Softer exit traction washes fanning toward the outside kerb.
+    const exits=2+Math.round(severity*3);
+    for(let run=0;run<exits;run++) {
+      const start=Math.floor((s[k]+4+random()*24)*w/length);
+      const off=(random()-0.5)*2.0, drift=-inside*(0.45+random()*1.4);
+      const metres=10+random()*28, force=34+random()*46;
+      trace(start,metres,off,drift,-inside,force,1.35);
+      trace(start,metres,off,drift,inside,force*0.72,1.25);
     }
   }
   // Off-line runs and braking corrections remain visible between turns.
-  for(let run=0;run<Math.round(length/69);run++) {
+  for(let run=0;run<Math.round(length/76);run++) {
     const i=Math.floor(random()*w), side=random()<0.5?-1:1;
-    const off=5*(random()-0.5), slip=(random()-0.5)*2.35;
-    const metres=3+random()*34;
-    trace(i,metres,off,slip,side,38+79*random());
-    if(random()<0.38) trace(i,metres,off,slip,-side,33+43*random());
+    const off=5.2*(random()-0.5), slip=(random()-0.5)*2.2;
+    const metres=4+random()*32;
+    trace(i,metres,off,slip,side,28+60*random());
+    if(random()<0.36) trace(i,metres,off,slip,-side,24+36*random());
   }
-  for(let m=0;m<Math.round(length/38);m++) {
+  for(let m=0;m<Math.round(length/40);m++) {
     const start=Math.floor(random()*w), off=(random()-0.5)*8.1;
     const span=1+Math.ceil(random()*6*w/length);
-    const width=0.074+random()*0.33;
+    const width=0.11+random()*0.36;
     for(let k=0;k<span;k++) {
       const i=(start+k)%w;
       const centre=lane[i]+off+(random()-0.5)*0.11;
-      const power=0.95-0.68*k/span;
+      const power=0.92-0.64*k/span;
       for(let j=0;j<h;j++) {
         const d=((j+0.5)*20/h-10-centre)/(power*width);
-        if(Math.abs(d)<1) pixels[index(i,j)+2]=power*(1-d*d)*(97+142*random());
+        if(Math.abs(d)<1) pixels[index(i,j)+2]=Math.max(pixels[index(i,j)+2],power*(1-d*d)*(88+124*random()));
       }
     }
   }
