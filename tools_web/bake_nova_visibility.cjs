@@ -1,7 +1,7 @@
 // Rebuild after exporting NOVA. Serve static/ and run with Playwright and Chrome:
 // node tools_web/bake_nova_visibility.cjs http://127.0.0.1:4174
 // The loader and vertex order must match the live renderer. One byte per
-// vertex, shared by all liveries. No extra work for the garage or other modes.
+// vertex and one shared 256 x 116 road occlusion map for the whole field.
 const { chromium } = require("playwright");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -85,6 +85,53 @@ async function bake(lod) {
   return { counts, values:Array.from(total,(weight,i)=>weight ? Math.round(255*open[i]/weight) : 255) };
 }
 
+// Cosine-weighted visibility from each 25 mm square of road. Project
+// the full rig along each sky ray. The projection parallel to the road
+// stays fixed while the silhouette above it shifts by height*tan(theta).
+async function ground() {
+  const T = await import("three");
+  const { novaStatic } = await import("/js/three/nova.js");
+  const width=256, height=116, rays=512;
+  const renderer = new T.WebGLRenderer({ antialias:false });
+  const scene=new T.Scene(), camera=new T.Camera();
+  const slope=new T.Vector2();
+  const mat=new T.ShaderMaterial({
+    uniforms:{slope:{value:slope}}, side:T.DoubleSide, depthTest:false, depthWrite:false,
+    vertexShader:`
+      uniform vec2 slope;
+      void main(){
+        vec2 hit = position.xz - max(0.,position.y-.005)*slope;
+        gl_Position = vec4((hit+vec2(.25,0.))/vec2(3.2,1.45),0.,1.);
+      }`,
+    fragmentShader:"void main(){ gl_FragColor=vec4(1.); }",
+  });
+  for(const {g} of await novaStatic(0)) {
+    const mesh=new T.Mesh(g,mat);
+    mesh.frustumCulled=false;
+    scene.add(mesh);
+  }
+  const target=new T.WebGLRenderTarget(width,height,{depthBuffer:false});
+  renderer.setRenderTarget(target);
+  renderer.setClearColor(0);
+  const counts=new Uint16Array(width*height);
+  const data=new Uint8Array(4*counts.length);
+  for(let i=0;i<rays;i++) {
+    const u=(i+.5)/rays, a=i*2.39996323;
+    slope.set(Math.cos(a),Math.sin(a)).multiplyScalar(Math.sqrt(u/(1-u)));
+    renderer.render(scene,camera);
+    renderer.readRenderTargetPixels(target,0,0,width,height,data);
+    for(let j=0;j<counts.length;j++) counts[j]+=data[4*j]>0;
+  }
+  renderer.dispose();
+  // Row zero maps to the car's left (-Z), as on the contact canvas.
+  // Fade low-angle occlusion where the pad ends, especially at the nose.
+  return Array.from(counts,(hits,i)=>{
+    const x=i%width, z=Math.floor(i/width);
+    const d=Math.min(x+.5,width-x-.5,z+.5,height-z-.5);
+    return Math.round(255*hits/rays*T.MathUtils.smoothstep(d,0,5));
+  });
+}
+
 (async()=>{
   const browser = await chromium.launch({ channel:"chrome", args:["--enable-gpu"] });
   try {
@@ -98,6 +145,11 @@ async function bake(lod) {
       data.push(header,Buffer.from(values));
       console.log("LOD",lod,counts.length,"meshes",values.length,"vertices");
     }
+    const road=Buffer.from(await page.evaluate(ground));
+    const size=Buffer.alloc(8);
+    size.writeUInt32LE(256,0);
+    size.writeUInt32LE(116,4);
+    data.push(size,road);
     fs.writeFileSync(path.resolve(__dirname,"../static/assets/car_nova_visibility.bin"),Buffer.concat(data));
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

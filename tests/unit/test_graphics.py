@@ -124,7 +124,24 @@ def test_car_visibility_matches_render_meshes():
         sky = data[cursor:cursor + sum(counts)]
         assert min(sky) < 16 and max(sky) > 200
         cursor += sum(counts)
-    assert cursor == len(data)
+    width, height = struct.unpack_from("<II", data, cursor)
+    ground = data[cursor + 8:]
+    assert (width, height) == (256, 116)
+    assert len(ground) == width * height
+
+    def blocked(x, z):
+        row = int((z + 1.45) * 40)
+        col = int((x + 3.45) * 40)
+        return ground[row * width + col]
+
+    # Samples align with the rig's offset spine and the contact quad.
+    assert blocked(-0.4, 0) > 245
+    for side in (-1, 1):
+        assert blocked(1.55, 0.80 * side) > 247
+        assert blocked(-2.05, 0.78 * side) > 247
+        assert blocked(2.55, 0.55 * side) > blocked(1.55, 0.55 * side) + 20
+        assert blocked(-0.4, 1.12 * side) < 75
+    assert max(ground[:width] + ground[-width:]) < 5
 
 
 def test_rear_lens_and_exhaust_survive_export():

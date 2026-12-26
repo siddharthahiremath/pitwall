@@ -509,8 +509,16 @@ export function visibilityData(buffer) {
       return slice;
     }));
   }
-  if (cursor !== buffer.byteLength) throw new Error("Invalid visibility data size");
+  // Original bakes had no road samples. Keep their vertex visibility
+  // when a replay is opened with an older copy of the asset in cache.
+  let ground=null;
+  if(cursor<buffer.byteLength) {
+    if(read()!==256 || read()!==116 || buffer.byteLength-cursor!==256*116)
+      throw new Error("Invalid road visibility data");
+    ground=new Uint8Array(buffer,cursor);
+  }
   return {
+    ground,
     apply(root,lod) {
       const meshes = [], data = levels[lod];
       root.traverse(o=>{ if (o.isMesh) meshes.push(o.geometry); });

@@ -1910,11 +1910,26 @@ function modelPose(c) {
   return {...c,x,y,altitude:altitude(x,-y)};
 }
 function loadCar() {
+  const visibility=finish?.loadVisibility();
+  if(broadcast) visibility?.then(v=>{
+    if(!v?.ground)return;
+    // The distant field can already be on screen with the fallback
+    // quad. Fill that same texture once for the whole grid.
+    const map=contactMap(), ctx=map.image.getContext("2d");
+    const data=ctx.createImageData(256,116);
+    for(let i=0;i<v.ground.length;i++) {
+      const skyLoss=v.ground[i]/255;
+      // Partial coverage of the sky still admits the direct sun.
+      data.data[4*i+3]=Math.round(255*skyLoss*skyLoss);
+    }
+    ctx.putImageData(data,0,0);
+    map.needsUpdate=true;
+  });
   loadNova((lod) => {
     carProto = true;
     for (const [, m] of v3.cars) { if (!m.lodMeshes) m.dirty = true; }
     novaLodArrived([...v3.cars.values()], lod);
-  }, MOBILE ? 1 : 0, finish?.loadVisibility());
+  }, MOBILE ? 1 : 0, visibility);
 }
 // Each model owns its paint, trim and instrument materials. The streamed
 // LOD geometry, wheel covers, pit lights and uploaded textures are shared.
@@ -1977,14 +1992,16 @@ function buildCarMeshes(m, c, cars) {
   if (hyper) m.rainHalo = hyper.rearLamp(m.body, WX.cover);
 }
 let blobTex = null;
-function contactShadow(m) {   // soft dark footprint: grounds the car at every distance, costs one quad
-  if (!blobTex) blobTex = canvasTex(128, 64, (x, w, h) => {
+function contactMap() {
+  return blobTex ??= canvasTex(broadcast ? 256 : 128, broadcast ? 116 : 64, (x, w, h) => {
     if (hyper) return hyper.contactPatch(x, w, h, NOVA.wheel);
     const g = x.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
     g.addColorStop(0, "rgba(0,0,0,0.9)"); g.addColorStop(0.55, "rgba(0,0,0,0.55)"); g.addColorStop(1, "rgba(0,0,0,0)");
     x.setTransform(1, 0, 0, 0.5, 0, h / 4); x.fillStyle = g; x.fillRect(0, 0, w, w);
   }, false);
-  const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, opacity: broadcast ? 0.89 : 0.75 }), 6));
+}
+function contactShadow(m) {
+  const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: contactMap(), transparent: true, depthWrite: false, opacity: broadcast ? 0.89 : 0.75 }), 6));
   s.rotation.x = -Math.PI / 2; s.position.set(-0.25, 0.035-carDatum, 0); s.renderOrder = 1; m.g.add(s); m.shadow = s;
 }
 function simpleCar(m, color) {   // placeholder until the model streams in
