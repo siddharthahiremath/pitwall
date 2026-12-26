@@ -3,7 +3,7 @@
 // travel with the sprung body. Each assembly is a single shared mesh.
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { bodyGeometry, fitBody } from "./bodywork.js";
+import { bodyGeometry, fitBody, rearPin } from "./bodywork.js";
 import { cockpitRim, cowling, cockpitPad, mirrorVane, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
@@ -221,6 +221,12 @@ function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
   part(cockpitRim(),0xd6d5d4,0,0,0,true);
   for(const side of [-1,1]) {
+    // A bearing through the cut in the carbon return and a short
+    // spindle under the Gurney strip. Both move with the endplate.
+    const pin=t=>[rearPin.x,rearPin.y,(rearPin.span+t)*side];
+    rod(pin(-.014),pin(.017),.005,alloy);
+    rod(pin(.005),pin(.025),.011,carbon,.008);
+    rod(pin(.025),pin(.027),.006,alloy);
     part(cockpitPad(side),0x202024);
     part(cowling(side),0xe2e1e1,0,0,0,true);
     part(mirrorVane(side),0xdddcdb,0,0,0,true);

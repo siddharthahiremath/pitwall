@@ -1,6 +1,7 @@
 // Surface detail shared by the NOVA race cars. All masks are evaluated in
 // car space. Neither a camera cut nor a LOD transition moves a paint chip.
 import * as THREE from "three";
+import { rearSlope, rearNeutral } from "./bodywork.js";
 
 let rubber;
 const prints=new Map();
@@ -356,8 +357,12 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false, rearD
         vec3 surfaceP = ${wing ? "vLivP" : "panelPos"};
         ${print ? `
         // Project the print in the blank's original coordinates.
-        float u=min(1.,abs(surfaceP.z)*1.978/(2.212*.55));
-        if(surfaceP.x< -2.53)surfaceP.y+=tipDrop*u*u*(1.55-.55*u*u);
+        if(surfaceP.x< -2.53) {
+          float height=.035+(surfaceP.y-.097)*1.065/1.011;
+          surfaceP.z/=1.+${rearSlope}*(height-${rearNeutral});
+          float u=min(1.,abs(surfaceP.z)*1.978/(2.212*.55));
+          surfaceP.y+=tipDrop*u*u*(1.55-.55*u*u);
+        }
         // Follow the chord of the arched flap in the livery sheet.
         // At the centre the leading edge is (-2.605,.928) and the
         // trailing edge (-2.756,1.044). Both rise towards the tips.

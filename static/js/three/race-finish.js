@@ -8,7 +8,7 @@ export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
-import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
+import { bodyDesign, fitBody, noseCrown, rearBend, rearPin } from "./bodywork.js";
 import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
@@ -735,6 +735,7 @@ function warningLenses(material) {
 export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1) {
   const mats = m.mats;
   const design=bodyDesign(car);
+  m.drs.position.y-=design.rearDrop*rearBend(rearPin.span);
   m.shape=(geo,name,lod,pivot)=>{
     if(pivot)return fitBody(geo,design,pivot);
     const panel=car.exhibition ? exhibitionWings(geo) : geo;

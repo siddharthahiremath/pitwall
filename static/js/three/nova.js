@@ -13,6 +13,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { applyRide, alignAxle } from "./ride.js";
+import { rearPin } from "./bodywork.js";
 import { liveryGLSL } from "./livery.js";
 import { rigidParts, fittingMaterial } from "./rig-batches.js";
 
@@ -25,7 +26,8 @@ const KING = {   // kingpin: lower ball joint -> upper ball joint
   FL: [b2g(1.8, 0.675, 0.19), b2g(1.8, 0.66, 0.52)],
   FR: [b2g(1.8, -0.675, 0.19), b2g(1.8, -0.66, 0.52)],
 };
-const DRS_P = b2g(-2.839, 0, 1.018), DRS_MAX = 0.4538;                   // flap pivot, 26 degrees open
+// The movable blade now finishes at the two bearings in the fixed tips.
+const DRS_P = new THREE.Vector3(rearPin.x,rearPin.y,0), DRS_MAX = 0.4538;
 const SW_P = b2g(0.66, 0, 0.585), SW_AX = b2g(0.547, 0, 0.626).sub(SW_P).normalize();   // steering column
 const R_WHEEL = 0.36;
 export const NOVA = { wheel: WHEEL, radius: R_WHEEL };
@@ -381,6 +383,9 @@ function* assemble(m, i, P) {
       if (name.startsWith("HLM_")) mesh.userData.helmet = true;
       if (part === "tub" || name === "F1_Interior") mesh.userData.solid = mesh.material;   // goes glassy in X-ray
       mesh.matrixAutoUpdate = false;   // the part's pivot drives the whole mesh
+      // Keep the closed pose and the livery in the original mesh frame
+      // when the chosen wing shape lowers both ends of the hinge.
+      if(part==="drs")mesh.matrix.makeTranslation(0,DRS_P.y-m.drs.position.y,0);
       mesh.userData.part = mesh.userData.helmet && m.parts.head ? "head" : part;
       yield mesh;
     }

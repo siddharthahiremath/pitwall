@@ -144,6 +144,20 @@ def test_car_visibility_matches_render_meshes():
     assert max(ground[:width] + ground[-width:]) < 5
 
 
+def test_movable_flap_ends_before_the_fixed_returns():
+    assets = Path(__file__).resolve().parents[2] / "static/assets"
+    for level in range(3):
+        glb = (assets / f"car_nova_l{level}.glb").read_bytes()
+        size, = struct.unpack_from("<I", glb, 12)
+        model = json.loads(glb[20:20 + size])
+        drs, = [m for m in model["meshes"] if m["name"] == f"L{level}_drs"]
+        for part in drs["primitives"]:
+            bounds = model["accessors"][part["attributes"]["POSITION"]]
+            assert bounds["min"][1] > .90
+            assert max(abs(bounds["min"][2]), abs(bounds["max"][2])) < .470
+            assert bounds["max"][2] > .45
+
+
 def test_rear_lens_and_exhaust_survive_export():
     assets = Path(__file__).resolve().parents[2] / "static/assets"
     for level in (0, 1):

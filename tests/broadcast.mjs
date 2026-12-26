@@ -14,7 +14,7 @@ import { trapPrints } from "./trap-prints.js";
 import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks } from "./racing-surface.js";
-import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown } from "./bodywork.js";
+import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
@@ -573,6 +573,12 @@ assert.ok(racing.every(s=>!s.pitReplay && s.cars.length===22 && s.race.lap>=1));
 }
 const dryClip=JSON.parse(readFileSync(new URL("../director-replay.json",import.meta.url)));
 const directed=decodeReplay(dryClip);
+{
+  const frames=[0,.17,.85,1,0].map((drs,t)=>({t,wx:[0,0],c:[[1,drs]]}));
+  const parsed=decodeReplay({fields:["id","drs"],frames,track:dryClip.track,cars:dryClip.cars});
+  assert.deepEqual(parsed.map(f=>f.cars[0].drs),[0,17,85,100,0]);
+  assert.equal(frames[2].c[0][1],.85);
+}
 assert.ok(directed.at(-1).t-directed[0].t>=55);
 assert.ok(directed.every(s=>!s.pitReplay && s.cars.length===22 && !s.weather.rain && !s.weather.wetness));
 assert.deepEqual(directed.flatMap(s=>s.events),dryClip.events);
@@ -1554,9 +1560,9 @@ assert.equal(designs.size,4);
   assert.equal(bodyDesign({owner:"A",exhibition}),bodyDesign({owner:"B",exhibition}));
   assert.equal(bodyDesign({owner:"A",exhibition}),bodyDesign({owner:"Ferrari"}));
   const frame=new BufferGeometry();
-  const pivot=new Vector3(-3.089,1.018,0);
+  const pivot=new Vector3(rearPin.x,rearPin.y,0);
   const stations=[[-3.089,1.034,0],[-2.873,.946,.47],[-2.851,.959,.47],
-    [-2.851,.959,-.47],[-3.041,.634,.55],[-2.82,.48,.25]];
+    [-2.851,.959,-.47],[-3.041,.634,.55],[-2.82,.48,.25],[pivot.x,pivot.y,rearPin.span]];
   frame.setAttribute("position",new Float32BufferAttribute(stations.flat(),3));
   frame.setAttribute("normal",new Float32BufferAttribute(stations.flatMap(()=>[0,1,0]),3));
   const hinged=frame.clone().translate(-pivot.x,-pivot.y,0);
@@ -1578,6 +1584,12 @@ assert.equal(designs.size,4);
     assert.equal(y(0),frame.attributes.position.getY(0));
     assert.equal(y(5),frame.attributes.position.getY(5));
     assert.ok(y(4)>.61 && y(4)<.634);
+    assert.ok(full.position.getZ(4)<.50,"endplate foot tapers in toward the beam wing");
+    assert.equal(full.position.getZ(2),-full.position.getZ(3));
+    const drop=d.rearDrop*rearBend(rearPin.span);
+    const pin=new Vector3().fromBufferAttribute(local.position,6);
+    pin.y+=drop;
+    assert.ok(Math.hypot(pin.x,pin.y)<1e-6,"flap rotates about the endplate bearings");
     tips.add(y(2));
   }
   assert.equal(tips.size,designs.size);

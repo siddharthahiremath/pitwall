@@ -8,6 +8,15 @@ import { BufferGeometry, Vector2 } from "three";
 // the housings, optical surface and pickup point by the same amount.
 export const mirrorLift=0.005, mirrorOut=0.016;
 
+// Transverse strain per metre of height on the rear wing. The print
+// shader unwinds the same taper before looking up the flap artwork.
+export const rearSlope=.433, rearNeutral=.903;
+export const rearPin={x:-2.985,y:1.0815,span:.472};
+export function rearBend(span) {
+  const u=Math.min(1,span/.55);
+  return u*u*(1.55-.55*u*u);
+}
+
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
 // nose width change, fin trailing height / sweep, mirror flick angle,
 // outer intake pinch, inlet extension and rear wing tip drop. Lengths are in metres.
@@ -40,10 +49,14 @@ function displace(d,x,y,z,out) {
   // the centre actuator at the factory pivot. The endplates, gurney
   // strip and lamp rails follow the mainplane into the swept tips.
   if(x< -2.13) {
-    const u=Math.min(1,s/.55);
-    const bow=u*u*(1.55-.55*u*u);
+    const bow=rearBend(s);
     const weight=ramp(.565,.754,y)*ramp(-2.27,-2.49,x)*ramp(.653,.562,s);
-    return out.set(y-d.rearDrop*bow*weight,z);
+    const fitted=y-d.rearDrop*bow*weight;
+    // Bring the foot of each endplate in to the beam wing. Taper the
+    // two foils together, leaving the exhaust and actuator on centre.
+    const fair=ramp(.306,.411,y)*ramp(-2.264,-2.435,x);
+    const flare=Math.max(ramp(.125,.398,s),ramp(.543,.746,y));
+    return out.set(fitted,z*(1+rearSlope*(fitted-rearNeutral)*fair*flare));
   }
   // The side sensors are separate from the airbox moulding. Raise their
   // stems and housings as a single piece, keeping the axes horizontal.
@@ -253,7 +266,7 @@ export function* fitBody(source,design,pivot) {
     }
     const x=position.getX(i)+dx0, y=position.getY(i)+dy0, z=position.getZ(i);
     const floor=inFloorEdge(x,y,Math.abs(z));
-    if (!floor && x<=2 && (y<=0.14 || (x<=-2.13 && y<=.565) || Math.abs(z)>=0.81)) continue;
+    if (!floor && x<=2 && (y<=0.14 || (x<=-2.13 && y<=.306) || Math.abs(z)>=0.81)) continue;
     displace(design,x,y,z,p);
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();

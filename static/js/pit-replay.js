@@ -15,6 +15,9 @@ export function decodeReplay(data) {
     const cars = c.map(row => {
       const car = { ...data.cars[row[0]] };
       data.fields.forEach((key,i) => { car[key] = row[i]; });
+      // build_frame stores the actuator fraction. The live snapshot,
+      // cockpit and wing rig use percentage points.
+      if(Number.isFinite(car.drs))car.drs=Math.round(100*car.drs);
       return car;
     });
     // Archive clips without the pit sequence run the normal race director.

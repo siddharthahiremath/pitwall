@@ -209,21 +209,23 @@ def build(level, material, mesh):
     return part.arrays(mesh, keep)
 
 
-def update(g, data, piece, level, material, builder=build, validate=None):
+def update(g, data, piece, level, material, builder=build, validate=None, *, bits=14):
     ext = piece["extensions"]["KHR_draco_mesh_compression"]
     view = g["bufferViews"][ext["bufferView"]]
     pos, length = view.get("byteOffset", 0), view["byteLength"]
     original = draco.decode(data[pos:pos+length])
     points, normals, uv, faces, colors = builder(level, material, original)
     encoded = draco.encode(points, faces, tex_coord=uv, normals=normals, colors=colors, compression_level=7,
-                           quantization_bits=14, tex_coord_quantization_bits=12, normal_quantization_bits=8)
+                           quantization_bits=bits, tex_coord_quantization_bits=12, normal_quantization_bits=8)
     mesh = draco.decode(encoded)
     if validate is not None:
         validate(mesh)
     if np.max(abs(mesh.points)) > 3.11 or not np.isfinite(mesh.normals).all():
         raise ValueError("Invalid geometry after compression")
     print(level, material, len(original.faces), "->", len(mesh.faces))
-    attrs = {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 3}
+    attrs = {"POSITION": 0, "NORMAL": 1}
+    if uv is not None:
+        attrs["TEXCOORD_0"] = 3
     if colors is not None:
         attrs["COLOR_0"] = 2
         piece["attributes"]["COLOR_0"] = len(g["accessors"])
