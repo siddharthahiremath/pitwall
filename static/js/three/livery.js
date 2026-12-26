@@ -53,6 +53,10 @@ vec4 livSample(vec3 p, vec3 nn) {
     ? vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.right)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)})
     : vec2(${n(LIV.ox)} + (${n(LIV.x1)} - p.x) * ${n(LIV.sc)}, ${n(LIV.left)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)});
   vec2 top = vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.top)} + (p.z - ${n(LIV.z0)}) * ${n(LIV.sc)});
+  #ifdef PW_ENDPLATE
+    if(p.x>1.83 && p.z*q.z<0.)
+      side=vec2(200.+sign(q.z)*(p.x-2.2)*180.,20.-(p.y-.24)*86.);
+  #endif
   vec2 uv=side / ${n(LIV.size)};
   #ifdef PW_GP_PRINT
     // The engine cover, cooling slots and outboard skin share XY in

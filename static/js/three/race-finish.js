@@ -7,7 +7,7 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, alternateFlap, maranelloFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown } from "./bodywork.js";
 import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
@@ -281,11 +281,7 @@ function chassisPrint(car,scale) {
       continue;
     }
     if(car.exhibition && team==="McLaren" && y===96) {
-      ctx.fillStyle=car.exhibition.body;ctx.fillRect(-256,-32,512,64);
-      ctx.fillStyle=car.exhibition.band;
-      ctx.font="bold 39px Arial";
-      ctx.scale(1.32,1);
-      ctx.fillText(text,0,2,288);
+      papayaFlap(ctx,car.exhibition);
       ctx.restore();
       continue;
     }
