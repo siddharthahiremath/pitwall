@@ -154,12 +154,12 @@ function components(yellow,design) {
     }
     mirror(roundedBox(0.074,0.006,0.16,0.002).rotateZ(0.04),black,0.466,0.713,0.55*s);
   }
-  // Thin whips sit on the sloping nose. Place the short probe off-axis
-  // so the air path through it clears the radio antenna's base.
-  for(const [x,y,z,h] of [[0.89,0.664,0.048,0.19],[1.037,0.626,-0.055,0.119]]) {
+  // Slender aerials on the sloping nose. Their tips rise above the
+  // bridge in the forward camera, one on each side of the post.
+  for(const [x,y,z,h] of [[0.89,0.664,0.048,0.302],[1.037,0.626,-0.031,0.291]]) {
     part(new THREE.CylinderGeometry(0.014,0.022,0.031,10),black,x,y,z);
-    part(new THREE.CylinderGeometry(0.0021,0.0035,h,6),grey,x,y+h/2,z);
-    part(new THREE.CylinderGeometry(0.005,0.005,0.012,7),black,x,y+h,z);
+    part(new THREE.CylinderGeometry(0.0011,0.0021,h,8),grey,x,y+h/2,z);
+    part(new THREE.CylinderGeometry(0.0024,0.0026,0.023,7),black,x,y+h,z);
   }
   // Pressure probe with a forward-facing opening and an insulated shank.
   part(new THREE.CylinderGeometry(0.004,0.008,0.092,8),grey,1.225,0.621,0);

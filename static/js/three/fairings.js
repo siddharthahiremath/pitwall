@@ -103,16 +103,24 @@ export function wheelBrow(side) {
 // driver. Keep the return above the driver's sightline through the mirror.
 export function mirrorCap(side,rake) {
   const section=[
-    [0.366,0.782,252],[0.354,0.784,252],[0.354,0.792,248],
-    [0.360,0.797,247],[0.390,0.801,242],[0.432,0.803,236],
-    [0.462,0.802,231],[0.482,0.795,228],[0.497,0.780,226],
-    [0.501,0.765,226],[0.487,0.772,225],[0.458,0.786,225],
-    [0.429,0.788,252],[0.380,0.785,252],[0.366,0.782,252],
+    [0.367,0.782,252],[0.358,0.778,252],[0.352,0.768,252],
+    [0.347,0.760,252],[0.340,0.759,252],[0.335,0.762,251],
+    [0.334,0.780,249],[0.336,0.791,247],[0.341,0.796,245],
+    [0.356,0.799,243],[0.386,0.802,238],[0.432,0.803,230],
+    [0.462,0.802,226],[0.482,0.795,224],[0.497,0.780,223],
+    [0.501,0.765,223],[0.487,0.772,222],[0.458,0.786,222],
+    [0.429,0.788,222],[0.380,0.785,252],[0.367,0.782,252],
   ];
   return loft(section,26,(f,[x,y,v])=>{
     const span=f*2-1, edge=span**8;
-    const sweep=0.006*span*side+0.009*edge;
-    return [x+(x<0.452 ? sweep : 0),y-0.005*edge+(0.428-x)*0.29*(rake-0.14),
+    // Curl the back towards the driver, sweeping the outboard tip
+    // forward. The eye is inboard of the lens. The painted return is
+    // outside the sightline from the helmet across the whole glass.
+    const aft=1-THREE.MathUtils.smoothstep(x,.338,.438);
+    const outer=(1+side*span)*.5;
+    const sweep=aft*(-.042+.044*outer+.031*edge*(.34+.66*outer)+.016*outer**4);
+    const hem=(.007+.010*(1-outer))*(1-THREE.MathUtils.smoothstep(y,.759,.79));
+    return [x+sweep,y+aft*hem-.004*edge+(.428-x)*.25*(rake-.14),
       0.55*side+0.085*span,336+151*span,v];
   });
 }
@@ -250,9 +258,11 @@ export function cowling(side) {
     const rear=1-THREE.MathUtils.smoothstep(t,0,.37);
     const front=THREE.MathUtils.smoothstep(t,.63,1);
     const root=.274-.024*rear-.048*front;
-    const x=-.195+.747*t-.158*k*front;
-    const y=h+.018*front-.018*k*rear+.016*rear*(1-k);
-    const z=root+lateral*(1-.18*front);
+    // The outer skin widens and rises under the mirror vane. Leave
+    // the pad and the inner edge in their original positions.
+    const x=-.195+.747*t-.139*k*front;
+    const y=h+.018*front-.018*k*rear+.016*rear*(1-k)+.039*k;
+    const z=root+lateral*(1-.18*front)+.042*k;
     return [x,y,z*side,640+side*(k-.235)*152,12+132*(1-t)];
   },side>0);
 }
@@ -283,9 +293,9 @@ export function mirrorVane(side) {
     [.445,-.022,28],[.366,-.025,77],[.352,-.024,79],
   ];
   return loft(section,22,(t,[x,y,v])=>{
-    const h=.63+.062*THREE.MathUtils.smoothstep(t,0,.31)+.025*t;
-    const chord=.81-.30*t-.20*t*t;
-    return [.461+(x-.441)*chord,h+y*(.81+.19*t),(.218+.319*t)*side,
+    const h=.632+.064*THREE.MathUtils.smoothstep(t,0,.27)+.019*t;
+    const chord=1.033-.116*t-.311*t*t;
+    return [.460+(x-.441)*chord,h+y*(.81+.19*t),(.223+.324*t)*side,
             640+111*side*(2*t-1),157+1.08*v];
   },side<0);
 }
@@ -356,8 +366,8 @@ export function fairingMaterial(team,scale=1) {
   ctx.fillRect(168,221,336,34);
   if(team) {
     ctx.save();
-    ctx.translate(336,237);
-    ctx.scale(3.15,0.68);
+    ctx.translate(336,236);
+    ctx.scale(3.5,.94);
     text(team.name==="Ferrari" ? "VGW PLAY" : team.halo,0,0,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
     ctx.restore();
   }

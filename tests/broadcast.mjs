@@ -1434,6 +1434,19 @@ const forwardLens=new PerspectiveCamera(front.fov,16/9,0.1,200);
 forwardLens.position.copy(front.want);
 forwardLens.lookAt(front.target);
 forwardLens.updateMatrixWorld();
+// Both antenna tips clear the top of the hoop. Inspect the actual
+// hardware so a change of camera mount or body scale cannot bury one.
+{
+  const terminals=new Set(), p=mount.geometry.attributes.position;
+  for(let i=0;i<p.count;i++) {
+    const point=new Vector3().fromBufferAttribute(p,i);
+    if(point.x<.8 || point.y<.91)continue;
+    const side=Math.sign(point.z);
+    point.project(forwardLens);
+    if(point.y>.29 && point.y<.45 && Math.abs(point.x)<.13)terminals.add(side);
+  }
+  assert.equal(terminals.size,2);
+}
 assert.ok(front.want.z<=-0.06 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
 assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);
@@ -1823,14 +1836,18 @@ for (const design of designs) {
     const eye=new Vector3(-0.058,0.758,-0.03);
     const fittings=new Mesh(body.geometry);
     fittings.material.side=DoubleSide;
-    let visible=0;
+    let visible=0, shaded=0;
     for(const dz of [-.06,-.03,0,.03,.06])for(const dy of [-.022,0,.022]) {
       const dest=new Vector3(.436,.754+mirrorLift+dy,side*(.55+mirrorOut+dz));
       const ray=new Raycaster(eye,dest.clone().sub(eye).normalize(),0.1,dest.distanceTo(eye)-.001);
       if(!ray.intersectObject(fittings).length)visible++;
+      const pod=forwardLens.position;
+      const above=new Raycaster(pod,dest.clone().sub(pod).normalize(),.1,dest.distanceTo(pod)-.001);
+      if(above.intersectObject(fittings).length)shaded++;
     }
     fittings.material.dispose();
-    assert.ok(visible>=13,"mirror "+side+" exposed "+visible+"/15");
+    assert.equal(visible,15,"driver sees the full mirror on side "+side);
+    assert.ok(shaded>=12,"the top skin shades the glass from the higher camera");
   }
   const flex=body.geometry.morphAttributes.position[0];
   for(let i=0;i<flex.count;i++) {

@@ -155,7 +155,7 @@ function assembly() {
     // own specular lobe. Keep these two scalars constant per piece.
     const surface=new THREE.Uint8BufferAttribute(new Uint8Array(n*2),2,true);
     const metal=tint===alloy || tint===reflector || tint===caliper;
-    const roughness=metal ? .365 : tint===edge ? .49 : printed && tint!==brow ? .42 : .565;
+    const roughness=metal ? .365 : tint===edge ? .49 : printed ? (tint===brow ? .37 : .325) : .565;
     for(let i=0;i<n;i++) {
       rgb.setXYZ(i,colour.r,colour.g,colour.b);
       surface.setXY(i,roughness,metal ? .82 : .035);

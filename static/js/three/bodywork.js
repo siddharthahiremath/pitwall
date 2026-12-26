@@ -78,8 +78,10 @@ function displace(d,x,y,z,out) {
     const side=arcZ-stay*(.039+.105*(arcZ-.26));
     return out.set(height,Math.sign(z)*side);
   }
-  if(x>0.34 && x<0.56 && y>0.635 && s>0.381) {
-    const mount=ramp(0.381,0.46,s)*ramp(0.635,0.70,y);
+  // Fade the mirror displacement into the side of the tub behind
+  // the trailing lip. Keep both faces of the lip on the same contour.
+  if(x>.266 && x<.56 && y>.635 && s>.381) {
+    const mount=ramp(.381,.46,s)*ramp(.635,.70,y)*ramp(.266,.292,x);
     return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
   }
   // Blend from the wide cockpit flange to the crash structure.
