@@ -96,6 +96,11 @@ def bake(lod, which):
         mw = e.matrix_world.copy()
         if dec: o.modifiers.remove(dec)
         me.transform(mw)
+        # A reflected object loses the sign of its scale when its world
+        # transform is baked. Restore the outside face before joining it
+        # to the other side of the car (notably the left halo rail).
+        if mw.to_3x3().determinant() < 0:
+            me.flip_normals()
         me.transform(mathutils.Matrix.Translation(-ORIGIN + mathutils.Vector((XOFF, 0, 0))))
         if WING.match(o.name):   # wings take the player's livery too: own material names so the game can tell
             for k, m in enumerate(me.materials):

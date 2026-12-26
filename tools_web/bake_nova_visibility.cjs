@@ -10,6 +10,19 @@ async function bake(lod) {
   const T = await import("three");
   const { novaStatic } = await import("/js/three/nova.js");
   const parts = await novaStatic(lod);
+  // Both crowns should face the sky. An inverted shell can have the
+  // right shape and vertex count yet store occlusion inside the tube.
+  const {position,normal}=parts.find(p=>p.name==="F1_Livery").g.attributes;
+  for(const sign of [-1,1]) {
+    let up=0, samples=0;
+    for(let i=0;i<position.count;++i) {
+      const x=position.getX(i), z=sign*position.getZ(i);
+      if(x<=-.10 || x>=.4 || z<=.143 || z>=.33 || position.getY(i)<=.932)continue;
+      up+=normal.getY(i);
+      samples++;
+    }
+    if(!samples || up<.4*samples)throw Error(`Check halo normals on LOD ${lod}, side ${sign}`);
+  }
   const renderer = new T.WebGLRenderer({ antialias:false });
   const size = 1536, target = new T.WebGLRenderTarget(size,size);
   const scene = new T.Scene();
