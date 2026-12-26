@@ -1,0 +1,5 @@
+@echo off
+rem list of shaders, file:entry:kind. scripts\shcc.py reads it from here and compiles what has changed
+rem scene:carVS:vs scene:carDepthVS:vs scene:carShadowVS:vs scene:carPS:ps cardmg:carDmgVS:vs cardmg:carDmgPS:ps scene:worldVS:vs scene:treeVS:vs scene:worldShadowVS:vs scene:treeShadowVS:vs scene:shadowPS:ps scene:worldPS:ps scene:groundPS:ps scene:thinVS:vs scene:thinPS:ps scene:skyVS:vs scene:skyPS:ps scene:envPS:ps scene:ptlVS:vs scene:poolVS:vs scene:poolPS:ps scene:wheelVS:vs scene:wheelPS:ps scene:ptlPS:ps scene:rainVS:vs scene:rainPS:ps struct:structVS:vs struct:structShadowVS:vs struct:structPS:ps struct:structCutPS:ps struct:structWallPS:ps struct:structPlainPS:ps struct:structFarPS:ps post:fsVS:vs post:aoPS:ps post:volPS:ps post:combinePS:ps post:taaPS:ps post:accPS:ps post:vblPS:ps scene:treePS:ps scene:treeFarPS:ps scene:treeShadowPS:ps scene:tuftVS:vs scene:tuftPS:ps post:dofPS:ps post:bokVS:vs post:bokPS:ps post:mbPS:ps post:downPS:ps post:upPS:ps post:finalPS:ps
+python -I "%~dp0shcc.py"
+exit /b %ERRORLEVEL%

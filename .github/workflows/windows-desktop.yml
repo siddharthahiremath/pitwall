@@ -1,0 +1,32 @@
+name: Windows app
+
+on:
+  push:
+    paths: ["desktop/**", ".github/workflows/windows-desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/windows-desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build program and shaders
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          set OUT=%GITHUB_WORKSPACE%\desktop\out
+          call desktop\build.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitwall-windows-program
+          path: desktop/out/
+          if-no-files-found: error
