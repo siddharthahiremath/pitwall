@@ -1,6 +1,7 @@
 """Rebuild NOVA's diffuser, crash structure, exhaust and warning lens after export.
 
-Run once on the exported car_nova_l{0,1,2}.glb files, before baking visibility.
+Run once on the exported car_nova_l{0,1,2}.glb files, then run shape_nova_hoop.py
+before baking visibility.
 Offline dependencies are numpy, scipy and DracoPy 2.2. Units are metres in glTF
 space. The wheel, suspension, wing pivots and paint UVs are left alone.
 """
@@ -208,15 +209,17 @@ def build(level, material, mesh):
     return part.arrays(mesh, keep)
 
 
-def update(g, data, piece, level, material):
+def update(g, data, piece, level, material, builder=build, validate=None):
     ext = piece["extensions"]["KHR_draco_mesh_compression"]
     view = g["bufferViews"][ext["bufferView"]]
     pos, length = view.get("byteOffset", 0), view["byteLength"]
     original = draco.decode(data[pos:pos+length])
-    points, normals, uv, faces, colors = build(level, material, original)
+    points, normals, uv, faces, colors = builder(level, material, original)
     encoded = draco.encode(points, faces, tex_coord=uv, normals=normals, colors=colors, compression_level=7,
                            quantization_bits=14, tex_coord_quantization_bits=12, normal_quantization_bits=8)
     mesh = draco.decode(encoded)
+    if validate is not None:
+        validate(mesh)
     if np.max(abs(mesh.points)) > 3.11 or not np.isfinite(mesh.normals).all():
         raise ValueError("Invalid geometry after compression")
     print(level, material, len(original.faces), "->", len(mesh.faces))
@@ -242,12 +245,7 @@ def update(g, data, piece, level, material):
     return data[:pos] + block + data[end:]
 
 
-def remodel(src, level):
-    size, = struct.unpack_from("<I", src, 12)
-    g = json.loads(src[20:20+size])
-    data = src[28+size:]
-    assert src[24+size:28+size] == b"BIN\0" and len(data) == g["buffers"][0]["byteLength"]
-    body, = [m for m in g["meshes"] if m["name"] == f"L{level}_body"]
+def reshape_tail(g, data, body, level):
     if not any(g["materials"][p["material"]]["name"] == "F1_Carbon" for p in body["primitives"]):
         raise ValueError("Missing NOVA carbon floor")
     for primitive in body["primitives"].copy():
@@ -260,11 +258,25 @@ def remodel(src, level):
             body["primitives"].remove(primitive)
         if material in ("F1_Carbon", "F1_RainLight", "F1_InconelHeat"):
             data = update(g, data, primitive, level, material)
+    return data
+
+
+def rewrite_body(src, level, operation):
+    size, = struct.unpack_from("<I", src, 12)
+    g = json.loads(src[20:20+size])
+    data = src[28+size:]
+    assert src[24+size:28+size] == b"BIN\0" and len(data) == g["buffers"][0]["byteLength"]
+    body, = [m for m in g["meshes"] if m["name"] == f"L{level}_body"]
+    data = operation(g, data, body, level)
     g["buffers"][0]["byteLength"] = len(data)
     desc = json.dumps(g, separators=(",", ":")).encode()
     desc += b" " * (-len(desc) % 4)
     return (src[:8] + struct.pack("<II", len(desc)+len(data)+28, len(desc)) + b"JSON" + desc
             + struct.pack("<I", len(data)) + b"BIN\x00" + data)
+
+
+def remodel(src, level):
+    return rewrite_body(src, level, reshape_tail)
 
 
 if __name__ == "__main__":
