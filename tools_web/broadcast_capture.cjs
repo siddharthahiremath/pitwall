@@ -168,7 +168,7 @@ async function capture(browser) {
       const {camera,renderer,composer}=v3.gfx;
       const c=v3.frameCar,canvas=renderer.domElement;
       return {time:t,id:c.id,shot:v3.audioShot,speed:c.v,fov:camera.fov,eye:camera.position.toArray(),
-        target:[c.x,0,-c.y],elevation:c.altitude??0,internal:[composer.readBuffer.width,composer.readBuffer.height],
+        target:[c.x,0,-c.y],elevation:c.altitude??0,internal:[v3.racePass.target.width,v3.racePass.target.height],
         output:[canvas.width,canvas.height],cars:v3.cars.size,
         pixels:canvas.toDataURL("image/jpeg",0.977).split(",")[1],
         range:depth ? readDepth(renderer,camera) : null};

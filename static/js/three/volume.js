@@ -127,7 +127,7 @@ const fragment = `
       float shade = (0.60+0.57*top)/(1.0+0.31*tau+0.33*shell*(1.0-top));
       vec3 d = p-lamp;
       float r2 = dot(d,d);
-      vec3 scatter = illumination*shade + vec3(1.64,0.012,0.003)/(0.40+r2*(1.0+0.18*r2));
+      vec3 scatter = illumination*shade + vec3(0.57,0.014,0.004)/(0.40+r2*(1.0+0.31*r2));
       sum = mix(sum,vec4(scatter,1.0),1.0-exp(-tau*pathLength));
     }
     gl_FragColor = sum;

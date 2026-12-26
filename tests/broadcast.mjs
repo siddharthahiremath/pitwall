@@ -25,6 +25,7 @@ import { applyRide, carDatum, supportBody } from "./ride.js";
 import { aeroSurface, fitAero } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
+import { TemporalPass, samples as jitterPattern } from "./temporal.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 
 import { readFileSync } from "node:fs";
@@ -510,6 +511,56 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   assert.equal(poses.uniforms.trackBody.value,false,"missing pose invalidates the next delta");
 }
 
+{
+  const camera=new PerspectiveCamera(57,16/9,0.05,1000);
+  const lens={uniforms:{},setSize(){},dispose(){}};
+  for(const key of ["invVP","prevVP","tDepth","cameraNear","cameraFar"]) lens.uniforms[key]={value:null};
+  const pass=new TemporalPass({},lens,{value:0},{value:0},null,motion(),true);
+  pass.setSize(1920,1080);
+  pass.uniforms.valid.value=true;
+  pass.setSourceSize(1497,842);
+  assert.deepEqual([pass.history.width,pass.history.height],[1920,1080]);
+  assert.equal(pass.uniforms.valid.value,true,"an adaptive step preserves resolved colour");
+  assert.deepEqual([pass.contact.front.width,pass.contact.front.height],[749,421]);
+  const sum=new Vector2();
+  assert.equal(new Set(jitterPattern.map(String)).size,16);
+  for(const [x,y] of jitterPattern) {
+    sum.x+=x;
+    sum.y+=y;
+    camera.updateProjectionMatrix();
+    pass.jitter(camera);
+    const point=new Vector3(0,0,-1).project(camera);
+    const offset=lens.uniforms.offsets.value;
+    assert.ok(Math.abs(point.x/2+offset.x)<1e-9 && Math.abs(point.y/2+offset.y)<1e-9);
+  }
+  assert.equal(sum.length(),0,"a full sample cycle is centred on the output pixel");
+  pass.setSize(1280,720);
+  assert.equal(pass.uniforms.valid.value,false,"resizing the display resets history");
+  pass.dispose();
+}
+
+{
+  const movement=motion(), body=new Matrix4();
+  const rig={lod:0,sw:new Object3D(),wheels:Array.from({length:4},()=>({spin:new Object3D(),steer:new Object3D()}))};
+  const wheel=rig.wheels[0], hub=wheel.spin.position.set(1.55,0.36,-0.8);
+  movement.follow(body,true,rig);
+  wheel.steer.position.y=0.036;
+  wheel.steer.updateMatrixWorld();
+  rig.sw.rotation.x=0.3;
+  rig.sw.updateMatrixWorld();
+  movement.follow(body,false,rig);
+  assert.equal(movement.uniforms.trackParts.value,true);
+  const delta=movement.uniforms.partDelta.value;
+  assert.ok(hub.clone().applyMatrix4(wheel.steer.matrixWorld).applyMatrix4(delta[0]).distanceTo(hub)<1e-8);
+  const knob=new Vector3(0,0.05,-0.07);
+  assert.ok(knob.clone().applyMatrix4(rig.sw.matrixWorld).applyMatrix4(delta[4]).distanceTo(knob)<1e-8);
+  movement.follow(body,true,rig);
+  assert.equal(movement.uniforms.trackParts.value,false);
+  rig.lod=2;
+  movement.follow(body,false,rig);
+  assert.equal(movement.uniforms.trackParts.value,false);
+}
+
 const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
 const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
 const pos = new Vector3(10,0,0);
@@ -646,6 +697,16 @@ assert.equal(rig.gauges.value.w,1);
 updateDashboard(rig,{v:0,brk:1});
 assert.equal(rig.gauges.value.y,1);
 assert.deepEqual(rig.pedals.value.toArray(),[0,1]);
+{
+  const waiting={gauges:{value:new Vector4()},pedals:{value:new Vector2()},
+    body:new Object3D(),sw:new Object3D(),mats:{},lod:1,hideHelmet:true};
+  updateDashboard(waiting,{v:60});
+  assert.equal(waiting.loadingScreen.visible,true);
+  assert.equal(waiting.gauges.value.x,216);
+  waiting.hideHelmet=false;
+  updateDashboard(waiting,{v:60});
+  assert.equal(waiting.loadingScreen.visible,false);
+}
 
 // Verify the cameras point through their respective pod apertures.
 // Both share chassis suspension travel and orientation.

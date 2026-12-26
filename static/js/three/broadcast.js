@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { altitude, reliefGLSL } from "./relief.js";
 import { moveClouds } from "./circuit-light.js";
 export { lightCircuit } from "./circuit-light.js";
-import { sunAt, CYCLE_SECONDS, skyGLSL } from "./cycle.js";
+import { sunAt, CYCLE_SECONDS, skyGLSL, skyField } from "./cycle.js";
 export { limits, adapt } from "./frame-budget.js";
 export { sprayVolume, tyreJets } from "./volume.js";
 
@@ -61,7 +61,7 @@ export function lighting(renderer, scene) {
   // the clearcoat even when their geometry is outside the planar reflection.
   const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
-    uniforms: { probe: { value: true },
+    uniforms: { ...skyField, probe: { value: true },
       solar:{value:new THREE.Vector3()},skyDay:{value:0},twilight:{value:0},
       cloudCover:{value:0},skyTime:{value:0} },
     vertexShader: `
@@ -121,6 +121,9 @@ export function lighting(renderer, scene) {
     u.twilight.value=dusk;
     u.skyTime.value=seconds%CYCLE_SECONDS*(Math.PI*2/CYCLE_SECONDS);
     u.cloudCover.value=cover;
+    u.skyRotation.value=0.59961-Math.atan2(z,x)/(2*Math.PI);
+    u.stormWeight.value=smooth(cover,0.025,0.74);
+    u.photoWeight.value=u.cloudPhoto.value ? smooth(y,0.055,0.41)*0.88 : 0;
     moveClouds(state,u.skyTime.value,cover);
     const sun=key.userData.dir;
     sun.copy(moon).lerp(u.solar.value,smooth(y,-0.19,0.012)).normalize();
@@ -242,10 +245,13 @@ function wetLights(reflection) {
       vec2 lightUv = lightClip.xy/lightClip.w*0.5+0.5;
       vec3 sheen = vec3(0.0);
       float jitter = (scatter-0.5)*0.016;
-      for (int j=-3; j<=3; j++) {
+      for (int j=-2; j<=2; j++) {
         vec2 sampleUv = lightUv+vec2(0.22*jitter,0.014*float(j)+jitter);
-        vec3 light = textureLod(roadImage,sampleUv,2.5).rgb;
-        sheen += max(vec3(0.0),light-0.6)*(1.0-0.19*abs(float(j)));
+        vec3 light = textureLod(roadImage,sampleUv,mix(2.8,1.35,puddle)).rgb;
+        float y=dot(light,vec3(0.2126,0.7152,0.0722));
+        // Isolate the lamp radiance so overcast sky cannot light a streak.
+        float excess=max(0.0,y-1.35)/((1.0+0.24*y)*max(y,0.001));
+        sheen += light*excess*(1.0-0.24*abs(float(j)));
       }
       reflectedLight.indirectSpecular += sheen * 0.052 * (0.32+scatter) * uWetA * roadStrength
         * smoothstep(0.0,0.08,min(lightUv.y,1.0-lightUv.y));
@@ -254,14 +260,14 @@ function wetLights(reflection) {
         vec2 delta = wp - rearLamps[i].xy;
         float forward = dot(delta,along);
         float crossTrack = dot(delta,vec2(-along.y,along.x));
-        float width = 0.075 + 0.052 * max(0.0,forward);
+        float width = mix(0.113,0.06,puddle) + mix(0.074,0.038,puddle)*max(0.0,forward);
         float spread = (0.38 - forward * grazing) / (0.14 + 0.075 * max(0.0,forward));
         float transverse = (crossTrack + (scatter-0.5)*width) / width;
         float lobe = 1.0 + transverse*transverse + spread*spread;
         glow += rearLamps[i].w * smoothstep(0.0,0.4,forward) / (lobe*lobe*(1.0+0.056*forward*forward));
       }
-      reflectedLight.indirectSpecular += vec3(11.0,0.055,0.009) * glow * uWetA * roadStrength
-        * mix(0.28,1.0,puddle) * (0.1+2.8*scatter*scatter);
+      reflectedLight.indirectSpecular += vec3(4.3,0.035,0.008) * glow * uWetA * roadStrength
+        * mix(0.18,0.93,puddle) * (0.06+2.5*scatter*scatter);
     }`;
   return lamps;
 }
@@ -349,16 +355,25 @@ export function markTrack(material) {
 
 // Recover rigid-body motion at the visible surface from depth and the two
 // poses. The tight NOVA envelopes save a second geometry/velocity pass.
-// Wheels share the chassis velocity. The road and kerbs keep camera motion.
+// Locate the steering column and the four upright assemblies in the
+// followed car's local frame. Their travel differs from the sprung body.
 export function motion(mobile = false) {
   const poses = () => Array.from({ length: 4 }, () => new THREE.Vector4());
   const current = poses(), previous = poses();
   const uniforms = { carNow: { value: current }, carThen: { value: previous }, heat: {value:new THREE.Vector2()} };
   const lastBody=new THREE.Matrix4();
+  const matrices=()=>Array.from({length:5},()=>new THREE.Matrix4());
+  const lastPart=matrices();
+  let previousRig=null;
+  uniforms.partLocal={value:matrices()};
+  uniforms.partDelta={value:matrices()};
+  uniforms.trackParts={value:false};
+  uniforms.groundFrame={value:new THREE.Matrix4()};
+  uniforms.footprintMap={value:null};
+  uniforms.footprintOpacity={value:0};
   let tracked=false;
   uniforms.bodyDelta={value:new THREE.Matrix4()};
   uniforms.trackBody={value:false};
-  uniforms.jitterDelta={value:new THREE.Vector2()};
   const ids = new Array(current.length);
   const old = poses();
   const slots = new Array(current.length);
@@ -368,7 +383,8 @@ export function motion(mobile = false) {
       uniform vec4 carNow[4], carThen[4];
       uniform mat4 bodyDelta;
       uniform bool trackBody;
-      uniform vec2 jitterDelta;
+      uniform bool trackParts;
+      uniform mat4 partLocal[5], partDelta[5];
       // Four MSAA samples can resolve to 8.75 or 16.5 at the edge of
       // a car against tagged tarmac. Still require a chassis depth hit.
       bool movingSurface(float alpha) { return alpha < 18.0; }
@@ -385,7 +401,23 @@ export function motion(mobile = false) {
             float localHeight=world.y-altitude(world.xz);
             if(localHeight<0.026 || localHeight>1.36) return world;
             vehiclePixel = true;
-            if (i==0 && trackBody) return bodyDelta*world;
+            if (i==0 && trackBody) {
+              if (trackParts) {
+                // Test the actual turned wheel in its own frame. An
+                // axis-aligned box would take part of the wishbone with it.
+                if (abs(local.y)>0.41 && localHeight<0.82) {
+                  int part=(local.x>0.0 ? 0 : 2)+(local.y>0.0 ? 1 : 0);
+                  vec3 hub=(partLocal[part]*world).xyz;
+                  if (abs(hub.z)<(part<2 ? 0.161 : 0.211) && dot(hub.xy,hub.xy)<0.139)
+                    return partDelta[part]*world;
+                } else if (abs(local.y)<0.25 && abs(local.x-0.41)<0.21) {
+                  vec3 column=(partLocal[4]*world).xyz;
+                  if (all(lessThan(abs(column),vec3(0.115,0.139,0.185))))
+                    return partDelta[4]*world;
+                }
+              }
+              return bodyDelta*world;
+            }
             world.xz = b.xy + b.zw*local.x + vec2(-b.w,b.z)*local.y;
             world.y=localHeight+altitude(world.xz);
             break;
@@ -395,12 +427,28 @@ export function motion(mobile = false) {
       }`,
     // The foremost slot belongs to the subject. Its sprung frame includes
     // roll, banking and heave, which a horizontal velocity cannot cancel.
-    follow(body,cut) {
+    follow(body,cut,rig) {
       uniforms.trackBody.value=!!body && tracked && !cut &&
         Math.hypot(body.elements[12]-lastBody.elements[12],body.elements[14]-lastBody.elements[14])<15;
       if (uniforms.trackBody.value) uniforms.bodyDelta.value.copy(body).invert().premultiply(lastBody);
       if (body) lastBody.copy(body);
       tracked=!!body;
+      const active=rig?.lod<2 && rig.sw && rig.wheels?.length===4 ? rig : null;
+      uniforms.trackParts.value=!!active && active===previousRig && uniforms.trackBody.value;
+      previousRig=active;
+      if (!active) return;
+      // Spin is already integrated over the camera exposure by the
+      // tyre and rim shaders. Track the axle centre without its phase.
+      for (let i=0;i<5;i++) {
+        const inverse=uniforms.partLocal.value[i], prev=lastPart[i];
+        if (i===4) inverse.copy(active.sw.matrixWorld).invert();
+        else {
+          const w=active.wheels[i], p=w.spin.position;
+          inverse.makeTranslation(-p.x,-p.y,-p.z).multiply(uniforms.partDelta.value[i].copy(w.steer.matrixWorld).invert());
+        }
+        uniforms.partDelta.value[i].multiplyMatrices(prev,inverse);
+        prev.copy(inverse).invert();
+      }
     },
     update(nearby, subject) {
       // The T-cam looks twenty metres down the road. Cars around that
@@ -431,6 +479,18 @@ export function motion(mobile = false) {
 // every background depth sweeps through the same angle. Rejecting the
 // foreground there would keep each tree, spectator and railing razor sharp.
 const shutter = `
+  uniform mat4 groundFrame;
+  uniform sampler2D footprintMap;
+  uniform float footprintOpacity;
+  // The close car keeps its four contact patches while the road moves
+  // underneath. Sample only on the ground after the shutter has closed.
+  float groundTransmission(vec3 world, bool car) {
+    if(car || footprintOpacity==0.0) return 1.0;
+    vec3 p=(groundFrame*vec4(world,1.0)).xyz;
+    vec2 uv=vec2(0.5)+vec2((p.x+0.25)/6.4,-p.z/2.9);
+    if(abs(p.y)>0.18 || any(greaterThan(abs(uv-0.5),vec2(0.5))))return 1.0;
+    return 1.0-footprintOpacity*textureLod(footprintMap,uv,0.0).a*(1.0-smoothstep(0.052,0.18,abs(p.y)));
+  }
   // Heat refraction grows with the path length close to hot tarmac.
   // Offset the exposure samples together, leaving temporal history stable.
   uniform vec2 heat;
@@ -465,14 +525,16 @@ const shutter = `
       // golden angle, without calling sin/cos on every texture sample.
       q += disk * blade * sqrt(fract(at + 0.5 * float(i)));
       blade = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * blade;
-      // A bilinear tap straddling the silhouette can have positive
-      // background depth but pick up the bright red LED next to it.
-      // On a pan integrate discrete background texels, so depth sign
-      // and radiance come from the same surface at every shutter time.
-      vec4 tap = pan
-        ? texelFetch(tDiffuse, clamp(ivec2(q*pixels), ivec2(0), size-ivec2(1)), 0)
-        : texture2D(tDiffuse, q);
+      // Subpixel sampling keeps thin fences and kerbs continuous through
+      // the exposure. Where signed depths diverge, a filtered tap can
+      // inherit paint or LEDs from the foreground. Use a single surface.
+      vec4 tap = texture2D(tDiffuse,q);
+      if(pan && abs(tap.a-depth)>0.10*depth)
+        tap=texelFetch(tDiffuse,clamp(ivec2(q*pixels),ivec2(0),size-ivec2(1)),0);
       if ((tap.a < 0.0) != car) continue;
+      // Very bright lamp edges can resolve into a mostly-background
+      // MSAA pixel. Do not sweep that residue into a red dotted trail.
+      if(pan && tap.r>max(1.2,4.0*center.r) && tap.r>4.0*tap.g)continue;
       if (!tripod && abs(tap.a) < depth * 0.92 - 0.5) continue;
       sum += tap.rgb;
       weight += 1.0;
@@ -692,10 +754,13 @@ export const lens = `
     vec2 image=2.0*p*normalize(vec2(aspect,1.0));
     return 0.5+p*(1.0-barrel*(1.0-dot(image,image)));
   }
-  vec3 sharpen(vec3 rgb, vec2 imageUv) {
+  vec3 sharpen(vec4 centre, vec2 imageUv) {
     vec2 p=vec2(sourcePixel.x,0.0), q=vec2(0.0,sourcePixel.y);
-    vec3 a=texture2D(tDiffuse,imageUv-p).rgb, b=texture2D(tDiffuse,imageUv+p).rgb;
-    vec3 c=texture2D(tDiffuse,imageUv-q).rgb, d=texture2D(tDiffuse,imageUv+q).rgb;
+    vec4 left=texture2D(tDiffuse,imageUv-p), right=texture2D(tDiffuse,imageUv+p);
+    vec4 below=texture2D(tDiffuse,imageUv-q), above=texture2D(tDiffuse,imageUv+q);
+    vec3 a=left.rgb,b=right.rgb,c=below.rgb,d=above.rgb,rgb=centre.rgb;
+    vec4 coverage=abs(vec4(left.a,right.a,below.a,above.a)-centre.a);
+    float boundary=clamp(dot(coverage,vec4(1.0)),0.0,1.0);
     vec3 lo=min(min(a,b),min(c,d)), hi=max(max(a,b),max(c,d));
     float contrast=dot(hi-lo,vec3(0.25,0.5,0.25));
     // Follow diagonal edges on the resolved image. This catches the
@@ -705,11 +770,22 @@ export const lens = `
     vec2 gradient=vec2(dot(b-a,Y),dot(d-c,Y));
     float extent=max(abs(gradient.x),abs(gradient.y));
     float edge=smoothstep(0.063,0.28,extent);
-    if (edge>0.0) {
+    if (boundary>0.0) {
+      // At the edge of a panning car the shutter acts on either side
+      // independently. Give the last pixel a finite lens footprint after
+      // that split. Never use the same soft filter on the dashboard text.
+      // Integrate in approximate linear light so a dark tyre does not
+      // grow an opaque one-pixel fringe against a sunlit kerb.
+      vec3 across=sqrt(0.25*(a*a+b*b+c*c+d*d));
+      vec2 slope=vec2(above.a-below.a,left.a-right.a);
+      vec2 t=sourcePixel*slope/max(0.001,length(slope));
+      vec3 along=0.5*(texture2D(tDiffuse,imageUv-t).rgb+texture2D(tDiffuse,imageUv+t).rgb);
+      rgb=mix(rgb,0.68*across+0.32*along,0.72*boundary);
+    } else if (edge>0.0) {
       vec2 tangent=vec2(-gradient.y,gradient.x)/extent;
       vec2 stepUv=0.82*sourcePixel*tangent;
       vec3 along=0.5*(texture2D(tDiffuse,imageUv-stepUv).rgb+texture2D(tDiffuse,imageUv+stepUv).rgb);
-      rgb=mix(rgb,along,edge*0.52);
+      rgb=mix(rgb,along,edge*0.36);
     }
     vec3 detail=rgb-0.25*(a+b+c+d);
     // Lens registration drifts by a fraction of a pixel at the edge.
@@ -720,8 +796,8 @@ export const lens = `
     // Preserve local luminance while rolling off colour detail above
     // the chroma sampling frequency, particularly on fine sponsor print.
     vec3 luma=vec3(dot(detail,Y));
-    float sharp=0.24-0.52*smoothstep(0.055,0.47,contrast);
-    return clamp(rgb+sharp*luma-0.46*(detail-luma),0.0,1.0);
+    float sharp=0.37-0.51*smoothstep(0.085,0.56,contrast);
+    return clamp(rgb+(1.0-boundary)*(sharp*luma-0.29*(detail-luma)),0.0,1.0);
   }
   vec3 throughGlass(vec3 scene, vec2 imageUv) {
     if (glassWet>0.001) {

@@ -473,7 +473,8 @@ function buildCircuit() {
   const asphalt = new THREE.Mesh(strip(cl, T.s, L, hw, -hw, 0.02, 0.02,
     { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right, divisions:6 }), aspMat);
   if (v3.reflection) v3.roads = [asphalt];
-  WX.mats = [[aspMat, 0.9, 0.5, 0.55, 0.45], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
+  // Local pore saturation and standing water are applied in the shader.
+  WX.mats = [[aspMat, 0.9, 0.76, 0.16, 0.105], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
   asphalt.receiveShadow = true; scene.add(asphalt);
   const white = layer(PHOTO ? worldShader(std({ color: 0xdcdcd6, roughness: 0.74 }), "diffuseColor.rgb *= mix(0.74, 1.04, fbm(vWP.xz * 1.3)) * mix(0.88, 1.0, fbm(vWP.xz * 11.0));") : std({ color: 0xeeeeee, roughness: 0.6 }), 4);
   const edgeMat = nightCircuit ? layer(nightCircuit.edgePaint(hw,rubTex,GLSL_NOISE,WX.roadWet),4) : white;
@@ -576,7 +577,7 @@ function buildCircuit() {
     for (let i = 0; i < m - 1; i++) { const a = 2 * i; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     const pitMat = PHOTO ? PH.asphaltMaterial(null, { tint: 0.95, reflection: v3.reflection, field }) : std({ color: 0x55585e, roughness: 0.9 });
-    if (PHOTO) WX.mats.push([pitMat, 0.9, 0.5, 0.55, 0.45]);
+    if (PHOTO) WX.mats.push([pitMat, 0.9, 0.76, 0.16, 0.105]);
     const pitRoad = new THREE.Mesh(g, layer(pitMat, 1));
     pitRoad.receiveShadow = true;
     if (v3.reflection) v3.roads.push(pitRoad);
@@ -990,6 +991,10 @@ class RacePass extends RenderPass {
     }
   }
   setSize(w, h) {
+    if (v3.temporal && drawWidth) {
+      w=Math.max(1,Math.floor(drawWidth*drawRatio));
+      h=Math.max(1,Math.floor(drawHeight*drawRatio));
+    }
     // Bound multisample storage to a 1440p frame. Fixed 4K has its own
     // spatial oversampling and the same temporal resolve.
     const samples=gfx.uhd || w*h>2560*1440 ? 0 : this.samples;
@@ -1029,11 +1034,13 @@ function build() {
   }
   loadCar();
   buildLighting();
+  if(broadcast && !MOBILE && renderer.capabilities.isWebGL2)hyper.streamDaylight();
+  if(!MOBILE && renderer.capabilities.maxTextureSize>=4096)finish?.loadPanels();
   if (hyper && renderer.capabilities.isWebGL2) v3.reflection = hyper.roadReflection(MOBILE, TIME, BALANCED ? 832 : 1152);
   buildCircuit();
 
   composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
-  const race = new RacePass();
+  const race = v3.racePass = new RacePass();
   composer.addPass(race);
   if (hyper && race.target.depthTexture) {
     // Use the resolved scene depth for both focus and motion, before tone mapping.
@@ -1055,7 +1062,7 @@ function build() {
     hyper.preparePostEffects(v3.bloom);
     composer.addPass(v3.bloom);
   }
-  composer.addPass(broadcast ? (v3.sensor=new SensorPass(WX.daylight)) : new OutputPass());
+  composer.addPass(broadcast ? (v3.sensor=new SensorPass(WX.daylight,v3.temporal)) : new OutputPass());
   composer.addPass(v3.grade = new ShaderPass({   // speed blur + sun glare + grade + vignette, broadcast look
     uniforms: { ...(broadcast ? { barrel: {value:0}, glassWet: {value:0}, sensorTime: {value:0}, visor: {value:null}, sourcePixel: { value:new THREE.Vector2() } } : {}),
       tDiffuse: { value: null }, blur: { value: 0 }, sunUv: { value: new THREE.Vector2(-9, -9) }, sunVis: { value: 0 }, aspect: { value: 1.6 },
@@ -1067,7 +1074,7 @@ function build() {
       void main(){
         vec2 imageUv = ${broadcast ? "opticalUv(vUv)" : "vUv"};
         vec4 c = texture2D(tDiffuse, imageUv);
-        ${broadcast ? "c.rgb=sharpen(c.rgb,imageUv);" : ""}
+        ${broadcast ? "c=vec4(sharpen(c,imageUv),1.0);" : ""}
         if (blur > 0.0) {   // radial motion blur toward the edges at speed (onboard/chase)
           vec2 dir = vUv - 0.5; float m = smoothstep(0.12, 0.62, length(dir));
           vec3 acc = c.rgb; for (int i = 1; i < 7; i++) acc += texture2D(tDiffuse, vUv - dir * blur * float(i)).rgb;
@@ -1140,7 +1147,7 @@ function renderMotionBlur(sel, dt) {
   if (mbRT) u.tDepth.value = mbRT.texture;
   u.cameraNear.value = camera.near; u.cameraFar.value = camera.far; u.jitter.value = TIME.value % 7;
   const focusMesh = sel && v3.cars.get(sel.id), focusPos = focusMesh ? focusMesh.g.position : null;
-  v3.motion?.follow(focusMesh?.body?.matrixWorld,cut);
+  v3.motion?.follow(focusMesh?.body?.matrixWorld,cut,focusMesh);
   u.hasCar.value = focusPos ? 1 : 0;
   if (focusPos) {   // keep the followed car sharp: an ellipse around it, in the depth band it occupies
     _mbP.copy(focusPos); _mbP.y += 0.6;
@@ -1867,7 +1874,9 @@ function secondaryCars(active,onboard) {
 function buildCarMeshes(m, c) {
   discardCarParts(m);
   if (finish) {
-    m.trim = m.livTex || MOBILE ? null : finish.raceTrim(c);
+    // Use a quarter of the template's pixels on Low. Custom artwork
+    // always takes precedence, including on a rebuild after streaming.
+    m.trim = m.livTex ? null : finish.raceTrim(c, MOBILE ? 0.5 : 1.5);
   }
   buildNova(m, m.color, m.livTex || m.trim, finish &&
     (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME, MOBILE ? 1 : 2)));
@@ -1941,7 +1950,7 @@ function syncCars(cars, dt, clock) {
       // On a telephoto shot, metres from the focus plane matter as well as
       // projected size. Reserve the full rig for cars in the actual battle.
       const separation=focus ? Math.hypot(c.x-focus.x,c.y-focus.y) : 0;
-      // The mid model has no LCD. Stream the detailed rig for onboard shots on Low.
+      // Stream the articulated wheel and hands for onboard shots on Low.
       m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
       const onboard=isSel && (curShot()==="cockpit" || curShot()==="tcam");
@@ -1970,7 +1979,7 @@ function syncCars(cars, dt, clock) {
     if (m.probe) finish.locateProbe(m.probe,T,v3.horizon,c,cars,m.lod<2,m.nearAero);
     if (m.lodMeshes) finish?.suspension(m, c, dt, exposure);
     if (m.rainHalo) m.rainHalo.visible = WX.cover.value > 0.02;
-    if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 28 : (c.brk || 0) > 0.1 ? 14 : m.mats ? 0.5 : 0;
+    if (m.brake) m.brake.material.emissiveIntensity = broadcast && WX.wet > 0.1 ? 13 : (c.brk || 0) > 0.1 ? 9 : m.mats ? 0.5 : 0;
     if (m.discMat) {   // brake discs heat up under hard braking at speed and cool on the straights
       m.heat = Math.max(0, Math.min(1, (m.heat || 0) + ((c.brk || 0) * Math.min(1, v / 60) * 1.6 - (m.heat || 0) * 0.45) * dt));
       // A rotor only glows at the hot end of its temperature range.
@@ -3010,11 +3019,19 @@ function resizeView(adaptiveRatio) {
   // the dimensions haven't changed. Keep presentation stable while the
   // governor resizes just the render targets.
   if (outputChanged) renderer.setDrawingBufferSize(width, height, output);
-  // Set the smaller multiplier first to avoid allocating an intermediate
-  // 4K target at the previous high-DPI scale.
-  if (ratioChanged && gfx.uhd) composer.setPixelRatio(ratio);
+  // Spend the adaptive budget on the scene, MSAA and indirect light.
+  // The HDR history and lens can then stay on the same display grid.
+  // Cap storage on low-memory devices and above 1440p supersampling.
+  const reconstruct=broadcast && v3.temporal && !MOBILE && width*height*output*output<=2560*1440+1;
+  const post=reconstruct ? output : ratio;
+  if (gfx.uhd) composer.setPixelRatio(post);
   if (resized) composer.setSize(width, height);
-  if (ratioChanged && !gfx.uhd) composer.setPixelRatio(ratio);
+  if (!gfx.uhd && (outputChanged || !reconstruct || resized)) composer.setPixelRatio(post);
+  if (v3.temporal) {
+    v3.racePass.setSize(width*ratio,height*ratio);
+    const target=v3.racePass.target;
+    v3.temporal.setSourceSize(target.width,target.height);
+  }
   if (mbRT) mbRT.setSize(Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio)));
 }
 window.addEventListener("resize", onResize);
@@ -3141,7 +3158,7 @@ function loop(now) {
     }
   }
   updateGantry();
-  const onboard = broadcast && !MOBILE && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
+  const onboard = broadcast && sel && ["cockpit","tcam"].includes(curShot()) && v3.cars.get(sel.id);
   const secondary = broadcast && (WX.wet>0.08 || onboard?.lod===0);
   if (secondary) {
     secondaryCars(true,onboard);
@@ -3152,7 +3169,7 @@ function loop(now) {
   }
   if (hyper) scene.updateMatrixWorld();
   try {
-    if (onboard?.lod===0) v3.mirrors ??= finish.mirrors(BALANCED);
+    if (onboard?.lod===0) v3.mirrors ??= finish.mirrors(BALANCED,MOBILE);
     v3.mirrors?.(renderer,scene,onboard?.lod===0 ? onboard : null,TIME.value,v3.grass?.group,v3.reflection);
     // Only the inside edge of each mirror sees our own rear wheel. Put
     // the articulated rig back before rendering the wet surface below it.
@@ -3177,9 +3194,24 @@ function loop(now) {
   renderMotionBlur(sel, dt);
   const trace=broadcast && TIER==="high" && v3.temporal?.enabled;
   if(trace)finish.reflectionFrame(v3.temporal);
+  // Only the main lens can put the contact patch back after motion blur.
+  // Mirrors, planar reflections and the other cars keep the original quad.
+  const subject=sel && v3.cars.get(sel.id);
+  const patch=subject?.shadow;
+  const relocate=patch?.visible && subject.lod<2 && v3.motion && v3.temporal?.enabled && v3.mb.enabled;
+  if(v3.motion) {
+    const u=v3.motion.uniforms;
+    u.footprintOpacity.value=relocate ? patch.material.opacity : 0;
+    if(relocate) {
+      u.groundFrame.value.copy(subject.g.matrixWorld).invert();
+      u.footprintMap.value=patch.material.map;
+      patch.visible=false;
+    }
+  }
   try {
     composer.render();
   } finally {
+    if(relocate)patch.visible=true;
     if(trace)finish.reflectionFrame(null);
   }
   if (v3.temporal) camera.updateProjectionMatrix();

@@ -3,6 +3,18 @@
 import * as THREE from "three";
 
 let rubber, lettering;
+let panelAtlas;
+// Shared by all liveries. Use a neutral slope until the lossless map
+// arrives. On smaller devices keep the analytic seams and fasteners.
+export function loadPanels() {
+  if(panelAtlas) return;
+  panelAtlas={value:null};
+  new THREE.TextureLoader().load("/assets/car_nova_panels.webp",map=>{
+    map.flipY=false;
+    map.anisotropy=4;
+    panelAtlas.value=map;
+  });
+}
 
 // Store the sparse impacts in a mipmapped texture. Step functions over
 // fractal noise alias badly on a long lens. R = rubber transfer, G = cuts
@@ -145,6 +157,7 @@ const joints=`
 `;
 
 export function bodySurface(shader, wear, print) {
+  if(panelAtlas)shader.uniforms.panelAtlas=panelAtlas;
   shader.uniforms.chassisPrint = {value:print};
   shader.uniforms.transfer = {value:transferMap()};
   shader.uniforms.stint = wear;
@@ -154,6 +167,7 @@ export function bodySurface(shader, wear, print) {
     uniform sampler2D transfer;
     uniform vec4 stint;
     uniform sampler2D chassisPrint;
+    ${panelAtlas ? "uniform sampler2D panelAtlas;" : ""}
     varying vec3 bodyPoint;
   ` + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
     #include <roughnessmap_fragment>
@@ -163,6 +177,28 @@ export function bodySurface(shader, wear, print) {
     vec2 skin = vec2(p.x+0.18*p.y+0.17*p.z,p.y-0.86*abs(p.z)+0.21*p.x);
     float footprint = max(0.00001,length(fwidth(p)));
     ${joints}
+    vec2 engraved=vec2(0.0);
+    float recess=0.0;
+    ${panelAtlas ? `
+    // Jacobian from vehicle-space metres to the two images in the atlas.
+    // Sample both sides of a shoulder continuously. The carbon on the
+    // underside and the cylindrical halo have separate surface treatments.
+    vec2 flankUv=vec2(0.5,0.03125)+p.xy*vec2(0.15625,0.3125);
+    vec2 planUv=vec2(0.5,0.546875)+vec2(p.x,side)*vec2(0.15625,0.3125);
+    vec3 flankMap=texture2D(panelAtlas,flankUv).rgb;
+    vec3 planMap=texture2D(panelAtlas,planUv).rgb;
+    float upper=smoothstep(0.26,0.78,pn.y);
+    float coatArea=smoothstep(0.15,0.59,max(abs(pn.z),pn.y))*(1.0-smoothstep(0.006,0.026,footprint));
+    coatArea*=1.0-smoothstep(0.67,0.697,p.y)*step(-0.30,p.x)*step(p.x,0.82);
+    if(textureSize(panelAtlas,0).x>1) {
+      vec3 atlas=mix(flankMap,planMap,upper);
+      recess=(1.0-atlas.b)*coatArea;
+      diffuseColor.rgb*=1.0-0.89*recess;
+      vec2 grad=(atlas.rg-128.0/255.0)*1.594*coatArea;
+      // Interpolate derivatives, not coordinates, across the projection seam.
+      vec3 dx=dFdx(p),dy=dFdy(p);
+      engraved=grad.x*vec2(dx.x,dy.x)+grad.y*mix(vec2(dx.y,dy.y),sign(p.z)*vec2(dx.z,dy.z),upper);
+    }` : ""}
     vec2 loc = skin+vec2(stint.w*1.61,stint.w);
     vec4 flecks = texture2D(transfer,loc*vec2(0.83,1.03));
     vec4 fineMarks = texture2D(transfer,loc*vec2(1.64,2.73)+0.41);
@@ -383,14 +419,13 @@ export function tyreMaterial(m, wet) {
       uniform vec4 wheelState[4], contact[4];
       varying vec3 tyrePos;
       varying vec4 beltMotion;
-      varying vec2 treadProfile;
+      varying vec3 treadProfile;
     `+shader.vertexShader
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         tyrePos=position;
         int wheel=(axle.x<0.0 ? 2 : 0)+(axle.y>0.0 ? 1 : 0);
         vec4 state=wheelState[wheel], patchState=contact[wheel];
         beltMotion=vec4(state.zw,abs(patchState.z),patchState.w);
-        treadProfile=vec2(axle.x>0.0 ? 0.153 : 0.203,patchState.x);
         vec3 localUp=vec3(state.xy,0.0);
         float y=dot(localUp,transformed)+0.36;
         float belt=smoothstep(0.245,0.315,length(position.xy));
@@ -401,11 +436,15 @@ export function tyreMaterial(m, wet) {
         squash*=1.0-smoothstep(0.002,0.011,patchState.y);
         transformed.z+=squash*((0.026+0.044*pressure)*position.z+0.006*wheelLoad.z);
         transformed-=localUp*min(y-contactPlane,(0.006+0.011*pressure)*squash);
+        // Height relative to this wheel's own patch, even on a bank or
+        // on the jack. This gradient stays still as the sidewall spins.
+        float clearance=dot(localUp,transformed)+0.36+patchState.y;
+        treadProfile=vec3(axle.x>0.0 ? 0.153 : 0.203,patchState.x,clearance);
       `);
     shader.fragmentShader = `
       varying vec3 tyrePos;
       varying vec4 beltMotion;
-      varying vec2 treadProfile;
+      varying vec3 treadProfile;
       uniform float wetRoad, treadDepth;
       uniform vec3 compound;
       uniform vec4 stint;
@@ -431,7 +470,9 @@ export function tyreMaterial(m, wet) {
       // Pick-up gathers at the shoulder. The loaded band polishes into
       // long tracks which remain visible when individual specks blur out.
       float line = z+stint.w*0.11+treadProfile.x;
-      float ripple = rubberNoise(line*168.0);
+      // Integrate the narrow circumferential ridges as they approach
+      // one pixel. The much wider bands of polished rubber remain.
+      float ripple = mix(0.5,rubberNoise(line*168.0),1.0-smoothstep(0.003,0.010,fwidth(z)));
       float polish = 0.42*rubberNoise(line*53.0)+0.19*ripple+0.39*mix(0.5,rubberNoise(line*346.0),grain);
       // The tread develops longitudinal grain and patchy pickup.
       // Sidewalls retain thin concentric lettering and mould ridges.
@@ -493,8 +534,19 @@ export function tyreMaterial(m, wet) {
     .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
       roughnessFactor -= tread*(0.27*polish+film*0.20+stint.z*0.048);
       roughnessFactor += tread*(0.15*scrub+0.096*(ripple-0.5)+0.041*shoulder)*grain;
-      roughnessFactor += (1.0-tread)*(0.105*rimShadow-0.17*mould);
-      roughnessFactor += 0.15*grooves+0.13*pickup;
+      // Mould release leaves a satin band on the sidewall, while the
+      // crown becomes glossier along the contact strip.
+      float shoulderGloss=smoothstep(0.286,0.331,r)*(1.0-smoothstep(0.345,0.359,r));
+      roughnessFactor -= (1.0-tread)*(0.064*rimShadow+0.12*mould+0.14*shoulderGloss);
+      roughnessFactor = clamp(roughnessFactor+0.15*grooves+0.13*pickup,0.23,0.91);
+    `)
+    .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+      // The contact wedge shuts out the sky and most of its reflection.
+      // Keep a narrow strip of warm, diffuse road bounce on the sidewall.
+      float openSky=smoothstep(0.0,0.225,treadProfile.z);
+      reflectedLight.indirectDiffuse*=mix(vec3(0.24,0.21,0.18),vec3(1.0),openSky);
+      reflectedLight.indirectSpecular*=0.12+0.88*openSky;
+      reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z);
     `);
   };
   return mat;

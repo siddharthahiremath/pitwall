@@ -47,12 +47,12 @@ function display(gauges,pedals) {
     `+shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
         vec2 px=max(fwidth(dial),vec2(0.0001));
         vec2 p=(dial-vec2(0.02,0.17))/vec2(0.31,0.79);
-        vec2 q=(dial-vec2(0.39,0.38))/vec2(0.19,0.56);
+        vec2 q=(dial-vec2(0.375,0.30))/vec2(0.20,0.68);
         float speed=digit(q,gauges.x/100.0)*step(100.0,gauges.x)
           +digit(q-vec2(1,0),gauges.x/10.0)*step(10.0,gauges.x)
           +digit(q-vec2(2,0),gauges.x);
         float drs=ink((dial-vec2(0.02,0.01))/vec2(0.31,0.18),vec2(0),vec2(256,96));
-        float units=ink((dial-vec2(0.57,0.235))/vec2(0.24,0.155),vec2(256,0),vec2(256,96));
+        float units=ink((dial-vec2(0.50,0.195))/vec2(0.33,0.19),vec2(256,0),vec2(256,96));
         float split=smoothstep(0.35-px.x,0.35+px.x,dial.x);
         vec3 lcd=mix(vec3(0.019,0.038,0.063),vec3(0.002,0.006,0.011),split);
         lcd+=digit(p,gauges.y)*vec3(2.15,1.58,0.43)+speed*vec3(1.55,1.85,2.0);
@@ -61,15 +61,18 @@ function display(gauges,pedals) {
           lcd=mix(vec3(0.008,0.014,0.022)+drs*vec3(0.22,0.32,0.4),
                   vec3(0.04,1.65,0.38)*(1.0-drs),gauges.w);
         }
-        if(dial.x>0.39 && dial.x<0.96 && dial.y<0.22 && dial.y>0.038) {
+        if(dial.x>0.39 && dial.x<0.96 && dial.y<0.18 && dial.y>0.038) {
           float x=(dial.x-0.39)/0.57;
-          float v=dial.y>0.13?pedals.x:pedals.y;
-          vec3 hue=dial.y>0.13?vec3(0.04,1.65,0.3):vec3(1.9,0.044,0.012);
+          float v=dial.y>0.11?pedals.x:pedals.y;
+          vec3 hue=dial.y>0.11?vec3(0.04,1.65,0.3):vec3(1.9,0.044,0.012);
           lcd=mix(hue,vec3(0.038,0.06,0.078),smoothstep(v-px.x,v+px.x,x));
-          lcd*=smoothstep(0.0,0.022+px.y,abs(dial.y-0.13));
+          lcd*=smoothstep(0.0,0.022+px.y,abs(dial.y-0.11));
         }
         if(dial.y>0.95) lcd=dial.x<gauges.z?vec3(0.08,0.66,1.1):vec3(0.04);
-        diffuseColor.rgb=lcd+vec3(0.016,0.019,0.023)*pow(max(dial.y,0.0),4.0);`);
+        diffuseColor.rgb=lcd+vec3(0.016,0.019,0.023)*pow(max(dial.y,0.0),4.0);`)
+      // Negative alpha flags live digits in the HDR scene. Geometry still
+      // follows the steering column but changes to the reading are immediate.
+      .replace("#include <opaque_fragment>","#include <opaque_fragment>\ngl_FragColor.a=-1.0;");
   };
   return panel;
 }
@@ -144,9 +147,16 @@ function wheelPrint() {
   const colors=["#2fa6ff","#f1f4fd","#fa4b31","#438aff","#5fdeaa","#ffc52a","#f1f4fd","#ffc52a"];
   for(const [i,name] of ["RAD","N","PIT","−","DRS","OT","OK","+"].entries()) {
     const k=i%4,x=(i<4?-1:1)*(k===3?85:75),y=[46,19,-8,-31][k];
+    disk(x,y-1,11.5,"#090c10");
     disk(x,y,10.5,"#747d86");
     disk(x,y,9.6,"#06090c");
     disk(x,y,6.7,colors[i]);
+    const sheen=ctx.createLinearGradient(x,-y-7,x,-y+7);
+    sheen.addColorStop(0,"#ffffffbb");
+    sheen.addColorStop(0.28,"#ffffff00");
+    sheen.addColorStop(0.75,"#00000000");
+    sheen.addColorStop(1,"#000000b0");
+    disk(x,y,6.7,sheen);
     label(x,y-0.3,name,name.length>2?4.8:6,"#06090c");
     cap(x,y,6.6,24.84);
   }
@@ -171,9 +181,11 @@ function wheelPrint() {
     cap(x,y,11.6,29.86);
   }
   for(const side of [-1,1]) for(const y of [48,5]) {
-    disk(side*59,y,3.2,"#040508");
+    disk(side*59,y-0.8,4.2,"#040508");
+    disk(side*59,y,3.4,"#555c66");
     disk(side*59,y,2.6,"#a7b0ba");
-    disk(side*59,y,1.4,"#141719");
+    disk(side*59,y,1.5,"#141719");
+    cap(side*59,y,3.4,20.9);
   }
   const geo=new THREE.BufferGeometry();
   geo.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
@@ -184,6 +196,80 @@ function wheelPrint() {
   return new THREE.Mesh(geo,new THREE.MeshStandardMaterial({
     map,roughness:0.56,emissive:0xffffff,emissiveMap:map,emissiveIntensity:0.34,
   }));
+}
+
+// The high-detail NOVA has a separate pair of gloves. Loft both hands in
+// the wheel's frame (out, up, toward driver in millimetres). Keep one
+// indexed mesh for all gloves and grips and retain the existing rig pivot.
+
+let pair;
+function drivingGloves(origin) {
+  if(pair) return pair;
+  const positions=[],colors=[],uv=[],access=[],faces=[];
+  const up=new THREE.Vector3(0,1,0);
+  const leather=0x343943, suede=0x525966, palm=0x22262c, thread=0xb7bdc3;
+  for(const side of [-1,1]) {
+    // Each section gives the centreline and two radii. Use a fixed
+    // reference axis to avoid twisting the sections around curled fingers.
+    let glove=0;
+    function loft(rows,axis=up,n=12) {
+      const centres=rows.map(([x,y,z])=>new THREE.Vector3(x,y,z));
+      for(const [i,[,,,a,b,hex]] of rows.entries()) {
+        const dir=centres[Math.min(i+1,rows.length-1)].clone().sub(centres[Math.max(i-1,0)]).normalize();
+        const right=dir.clone().cross(axis).normalize();
+        const top=right.clone().cross(dir);
+        const color=new THREE.Color(hex),base=positions.length/3;
+        for(let j=0;j<n;j++) {
+          const angle=2*Math.PI*j/n;
+          const v=centres[i].clone().addScaledVector(right,a*Math.cos(angle)).addScaledVector(top,b*Math.sin(angle));
+          positions.push(origin.x+(0.342*v.y-0.94*v.z)*0.001,
+            origin.y+(0.94*v.y+0.342*v.z)*0.001,side*v.x*0.001);
+          uv.push(glove,0);
+          colors.push(color.r,color.g,color.b);
+          access.push(THREE.MathUtils.clamp(0.35+v.y*0.004+v.z*0.001,0.06,0.82));
+          if(i===0) continue;
+          const k=base+j,l=base+(j+1)%n;
+          if(side>0) faces.push(k-n,k,l,l,l-n,k-n);
+          else faces.push(k-n,l,k,k-n,l-n,l);
+        }
+      }
+    }
+    // Rolled top and bottom of the rubber grip, beyond the leather.
+    loft([[92,59,4,7,7,palm],[112,56,5,12,12,palm],[130,55,5,14,13,leather],
+      [141,50,5,15,12,leather],[143,42,5,22,12,palm],[143,-26,5,22,11,palm],
+      [138,-40,5,23,12,leather],[125,-44,5,23,12,palm],[100,-42,5,10,7,palm]],new THREE.Vector3(0,0,1),16);
+    glove=1;
+    // Gauntlet, padded wrist, palm and knuckle line.
+    loft([[181,-95,100,34,38,palm],[181,-91,97,46,46,palm],[180,-88,95,46,46,thread],
+      [179,-85,93,45,45,thread],[179,-82,91,45,45,palm],[177,-69,84,42,43,leather],
+      [176,-66,82,40,41,palm],[175,-62,79,40,41,palm],[174,-57,75,42,43,suede],
+      [171,-37,60,36,39,leather],[168,-24,52,32,37,palm],[164,-15,46,31,39,leather],
+      [158,0,39,33,44,suede],[154,10,31,33,47,leather],[153,13,26,32,47,palm],
+      [154,15,21,31,46,leather],[157,16,10,24,42,leather],[157,14,-5,16,37,palm],
+      [153,13,-10,0,0,palm]],up,22);
+    // Four individually flexed digits curling behind the wheel.
+    for(let i=0;i<4;i++) {
+      const y=49-22*i,r=12-0.7*i;
+      loft([[160,y-4,34,0,0,palm],[164,y-2,26,r+2,r,suede],[165,y,13,r+3,r,leather],
+        [163,y,4,r+3,r,palm],[162,y,1,r+3,r,leather],[156,y,-11,r+2,r,suede],
+        [143,y,-22,r,r,leather],[129,y,-24,r,r,palm],[116,y,-19,r-2,r-1,leather],
+        [109,y,-12,0,0,palm]]);
+      loft([[169,y+8,31,0,0,leather],[174,y+7,24,1.3,1.3,thread],
+        [176-i,y+7,12,1.2,1.2,thread],[172-i,y+7,0,1,1,thread],[162,y+6,-10,0,0,palm]],up,6);
+    }
+    // Opposed thumb on the inner shoulder, clear of the switch bank.
+    loft([[153,2,43,0,0,palm],[145,12,45,18,21,leather],[134,24,45,19,19,suede],
+      [128,30,44,17,17,palm],[125,33,43,17,17,leather],[112,41,40,17,16,suede],
+      [102,44,36,15,15,leather],[96,44,31,11,12,leather],[93,44,27,0,0,palm]]);
+    loft([[158,26,51,0,0,leather],[143,32,54,1.6,1.6,thread],[128,42,52,1.5,1.5,thread],
+      [111,51,51,1.5,1.5,thread],[102,55,44,1,1,thread],[96,53,34,0,0,palm]],up,7);
+  }
+  pair=new THREE.BufferGeometry();
+  for(const [name,data,size] of [["position",positions,3],["color",colors,3],["uv",uv,2],["skyAccess",access,1]])
+    pair.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
+  pair.setIndex(faces);
+  pair.computeVertexNormals();
+  return pair;
 }
 
 function fabric(material,sw,glove) {
@@ -198,7 +284,8 @@ function fabric(material,sw,glove) {
     `+shader.vertexShader
       .replace("#include <beginnormal_vertex>",`#include <beginnormal_vertex>
         cloth=position;
-        float influence=${glove ? "1.0" : "smoothstep(0.055,0.36,position.x)*smoothstep(0.37,0.52,position.y)"};
+        ${glove ? "if(uv.x<0.5) cloth.z=0.0;" : ""}
+        float influence=${glove ? "smoothstep(0.055,0.31,position.x)" : "smoothstep(0.055,0.31,position.x)*smoothstep(0.39,0.46,position.y)*smoothstep(0.10,0.14,abs(position.z))*(1.0-smoothstep(0.38,0.43,position.x))"};
         objectNormal=normalize(mix(objectNormal,steer(objectNormal),influence));`)
       .replace("#include <begin_vertex>",`#include <begin_vertex>
         transformed=mix(transformed,wheelOrigin+steer(position-wheelOrigin),influence);`);
@@ -210,24 +297,46 @@ function fabric(material,sw,glove) {
         float weave=sin(1600.0*cloth.x)*cos(1600.0*(cloth.y+abs(cloth.z)));
         diffuseColor.rgb*=0.93+0.046*crease+0.13*weave*(1.0-smoothstep(0.0004,0.0016,edge));
         ${glove ? `
-          float knuckle=cloth.y-0.61+0.32*(0.155-abs(cloth.z));
-          float welt=abs(abs(knuckle)-0.014);
-          float pad=1.0-smoothstep(0.013-edge,0.013+edge,abs(knuckle));
-          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.074,0.08,0.094),pad*0.76);
-          diffuseColor.rgb+=vec3(0.37)*(1.0-smoothstep(0.0011-edge,0.0011+edge,welt));
-          float stitch=0.55+0.45*sin(1100.0*(cloth.x+abs(cloth.z)));
-          diffuseColor.rgb+=vec3(0.19)*stitch*(1.0-smoothstep(0.0005,0.0012+edge,abs(welt-0.003)));
-          float ribs=sin(565.0*(cloth.y+0.4*cloth.x));
-          diffuseColor.rgb*=1.0+0.24*ribs*smoothstep(0.612,0.637,cloth.y);
+          if(abs(cloth.z)>0.08) {
+            // Stretch panels follow the diagonal from wrist to thumb.
+            float u=abs(cloth.z)-0.166+0.28*(cloth.x-0.30);
+            float v=0.78*(cloth.x-0.30)+0.63*(cloth.y-0.61);
+            float arch=v+0.45*abs(u);
+            float strap=abs(arch+0.028);
+            float seam=abs(abs(u)-0.022-0.003*sin(63.0*v));
+            float stitch=0.55+0.45*sin(950.0*v);
+            float piping=1.0-smoothstep(0.0008,0.0018+edge,seam);
+            diffuseColor.rgb*=mix(0.52,1.0,smoothstep(0.0,0.006,seam));
+            diffuseColor.rgb+=vec3(0.38)*piping;
+            diffuseColor.rgb+=vec3(0.14)*stitch*(1.0-smoothstep(0.0006,0.0013+edge,abs(seam-0.004)));
+            if(strap<0.012) {
+              diffuseColor.rgb=mix(vec3(0.009),vec3(0.28),smoothstep(0.009,0.012,strap));
+            }
+            // Three reflective flashes on the padded back, matching the halo.
+            if(abs(v-0.008)<0.012 && abs(u+0.5*(v-0.008))<0.015) {
+              float flash=cos(628.319*(u+0.5*(v-0.008)));
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.93,0.94,0.95),smoothstep(-0.36,0.12,flash));
+            }
+            float ribs=sin(800.0*arch);
+            diffuseColor.rgb*=1.0+0.21*ribs*smoothstep(0.028,0.034,arch);
+          }
         ` : `
           // The footwell is recessed behind the instrument binnacle.
           float light=smoothstep(0.27,0.52,cloth.y);
           diffuseColor.rgb*=0.19+0.81*light;
-          float cuff=abs(cloth.x-0.31+0.15*(cloth.y-0.55));
-          if(cloth.y>0.44) {
-            diffuseColor.rgb*=mix(0.18,1.0,smoothstep(0.008-edge,0.008+edge,cuff));
-            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.74),1.0-smoothstep(0.0017-edge,0.0017+edge,abs(cuff-0.011)));
-          }
+          // Quilted fire suit with inset side tape and overlock seams.
+          float across=abs(cloth.z);
+          float tape=abs(across-0.147-0.057*smoothstep(0.41,0.49,cloth.y)+0.006*sin(12.0*cloth.x));
+          float hem=abs(tape-0.013);
+          float seam=1.0-smoothstep(0.001,0.002+edge,hem);
+          float quilt=abs(sin(53.0*(cloth.x+0.55*across))*sin(53.0*(cloth.x-0.55*across)));
+          diffuseColor.rgb*=0.48+0.52*smoothstep(0.0,0.15,quilt);
+          diffuseColor.rgb*=0.9+0.24*crease;
+          diffuseColor.rgb=mix(vec3(0.012,0.014,0.019),diffuseColor.rgb,smoothstep(0.012,0.015,tape));
+          diffuseColor.rgb+=vec3(0.22)*seam;
+          diffuseColor.rgb+=vec3(0.14)*(0.55+0.45*sin(1080.0*cloth.x))*
+            (1.0-smoothstep(0.0003,0.0015+edge,abs(hem-0.004)));
+          diffuseColor.rgb*=0.42+0.58*smoothstep(0.37,0.53,cloth.y);
         `}`);
   };
   // The variants use different bind weights and stitching.
@@ -236,19 +345,36 @@ function fabric(material,sw,glove) {
 
 export function instruments(m) {
   m.fascia=null;
+  m.loadingScreen=null;
   m.mirrorFeed={image:{value:null},ready:{value:false}};
   m.mats.mirrors=glass(m.mirrorFeed);
   m.gauges={value:new THREE.Vector4()};
   m.pedals={value:new THREE.Vector2()};
   m.mats.screen=display(m.gauges,m.pedals);
   m.mats.leds=shiftLights(m.gauges);
-  m.mats.gloves=new THREE.MeshStandardMaterial({color:0x292c31,roughness:0.9});
+  m.mats.gloves=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.78});
   fabric(m.mats.suit,m.sw,false);
   fabric(m.mats.gloves,m.sw,true);
 }
 
+// The mid-detail model batches its fixed steering wheel into the body
+// and omits the LCD. Fit one shared quad in that recess while the moving
+// rig streams in, using the same live data and shader as the full wheel.
+let lcdFace;
 export function updateDashboard(m,car) {
+  const waiting=m.lod===1 && m.hideHelmet;
+  if(waiting && !m.loadingScreen) {
+    lcdFace??=new THREE.PlaneGeometry(0.096,0.056).rotateY(-Math.PI/2)
+      .translate(-0.021,0.0255,0).rotateZ(-Math.PI/9);
+    m.loadingScreen=new THREE.Mesh(lcdFace,m.mats.screen);
+    m.loadingScreen.position.copy(m.sw.position);
+    m.body.add(m.loadingScreen);
+  }
+  if(m.loadingScreen) m.loadingScreen.visible=waiting;
   if(m.lod===0 && !m.fascia) {
+    for(const mesh of m.lodMeshes[0]) {
+      if(mesh.material===m.mats.gloves) mesh.geometry=drivingGloves(m.sw.position);
+    }
     fascia??=wheelPrint();
     m.fascia=fascia.clone();
     m.sw.add(m.fascia);
@@ -286,8 +412,8 @@ function glass(feed) {
   return mirror;
 }
 
-export function mirrors(balanced=false) {
-  const width=balanced ? 168 : 240, height=balanced ? 70 : 100;
+export function mirrors(balanced=false,low=false) {
+  const width=low ? 120 : balanced ? 168 : 240, height=width*5/12;
   const atlas=new THREE.WebGLRenderTarget(width*2,height,{type:THREE.HalfFloatType});
   const camera=new THREE.PerspectiveCamera(22,width/height,0.06,166);
   const aim=new THREE.Vector3();
@@ -299,8 +425,8 @@ export function mirrors(balanced=false) {
   return function render(renderer,scene,model,time,grass,reflection) {
     const feed=model?.mirrorFeed;
     const dt=time-last;
-    const both=bound!==feed || dt>(balanced ? 0.085 : 0.024);
-    const interval=balanced ? 1/34 : 1/68;
+    const both=bound!==feed || dt>(low ? 0.16 : balanced ? 0.085 : 0.024);
+    const interval=low ? 1/24 : balanced ? 1/34 : 1/68;
     if(feed && !both && time-Math.min(left,right)<2*interval && dt<interval) return;
     const older=left<=right ? -1 : 1;
     // Never sample the active colour attachment, including in a mirror
