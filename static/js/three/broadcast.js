@@ -367,15 +367,17 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
 // Road layers use polygon offset. At shallow angles the resulting depth
 // can put a visible strip of asphalt inside the car's motion envelope.
 // Tag the road in spare HDR alpha, leaving headroom for additive lights, skids
-// and wheel shadows. The temporal resolve replaces alpha with signed depth.
-export function markTrack(material) {
+// and wheel shadows. Keep full turf coverage distinct from a resolved
+// 3/4 road pixel (24.25). Both exceed the movingSurface threshold.
+const turfTag = "26.0";
+export function markTrack(material, turf = false) {
   const compile=material.onBeforeCompile;
   const key=material.customProgramCacheKey();
-  material.customProgramCacheKey=()=>key+"-road-motion";
+  material.customProgramCacheKey=()=>key+(turf ? "-turf-motion" : "-road-motion");
   material.onBeforeCompile=function(shader,renderer) {
     compile.call(this,shader,renderer);
     shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",
-      "#include <opaque_fragment>\ngl_FragColor.a=32.0;");
+      `#include <opaque_fragment>\ngl_FragColor.a=${turf ? turfTag : "32.0"};`);
   };
   return material;
 }
@@ -554,7 +556,8 @@ export function motion(mobile = false) {
 // foreground there would keep each tree, spectator and railing razor sharp.
 const shutter = `
   uniform mat4 groundFrame[4];
-  uniform sampler2D footprintMap;
+  uniform sampler2D footprintMap,groundScene;
+  uniform vec3 groundEye;
   uniform vec4 footprintOpacity;
   // Reject distant fragments before transforming. A contact print
   // never extends more than four metres from the chassis origin.
@@ -565,8 +568,19 @@ const shutter = `
       vec2 delta=world.xz-carNow[i].xy;
       if(footprintOpacity[i]<=0.0 || dot(delta,delta)>16.0)continue;
       vec3 p=(groundFrame[i]*vec4(world,1.0)).xyz;
+      if(abs(p.y)>.18)continue;
+      // The grass ranges from roots below the tyre to blades above it.
+      // Intersect the viewing ray with the local tyre plane, limiting
+      // the correction near the horizon. Keep kerb and gravel profiles.
+      ivec2 size=textureSize(groundScene,0);
+      ivec2 pixel=clamp(ivec2((vUv-offsets.xy)*vec2(size)),ivec2(0),size-1);
+      float tag=texelFetch(groundScene,pixel,0).a;
+      if(abs(tag-${turfTag})<1.25) {
+        vec3 ray=mat3(groundFrame[i])*(world-groundEye);
+        p.xz+=ray.xz*p.y/max(.001,max(.025*length(ray),-ray.y));
+      }
       vec2 uv=vec2(0.5)+vec2((p.x+0.25)/6.4,-p.z/2.9);
-      if(abs(p.y)>0.18 || any(greaterThan(abs(uv-0.5),vec2(0.5))))continue;
+      if(any(greaterThan(abs(uv-0.5),vec2(0.5))))continue;
       float coverage=textureLod(footprintMap,uv,0.0).a*(1.0-smoothstep(0.052,0.18,abs(p.y)));
       alpha=max(alpha,footprintOpacity[i]*coverage);
     }

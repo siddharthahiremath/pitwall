@@ -695,6 +695,14 @@ const shader={fragmentShader:"#include <opaque_fragment>"};
 road.onBeforeCompile(shader);
 assert.ok(shader.original && shader.fragmentShader.includes("gl_FragColor.a=32.0"));
 assert.notEqual(road.customProgramCacheKey(),"asphalt");
+const verge=markTrack({customProgramCacheKey:()=>"asphalt",onBeforeCompile(){}},true);
+const turfShader={fragmentShader:"#include <opaque_fragment>"};
+verge.onBeforeCompile(turfShader);
+assert.notEqual(road.customProgramCacheKey(),verge.customProgramCacheKey());
+const tag=Number(turfShader.fragmentShader.match(/gl_FragColor.a=([\d.]+)/)[1]);
+assert.ok(tag>18 && tag>24.25+1.25 && tag<32-1.25,
+  "grass must remain ground and distinguishable from a 3/4 MSAA road edge");
+assert.ok(poses.shutter.includes("abs(tag-"+tag+".0)"));
 const car = { id: 42, x: 15, y: 20, h: 0 };
 poses.update([{ c: car }]);
 car.x = 18;

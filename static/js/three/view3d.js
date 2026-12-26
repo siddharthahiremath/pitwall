@@ -414,7 +414,7 @@ function buildCircuit() {
     field.traffic={value:water.texture};
     grassMat.addEventListener("dispose",()=>water.texture.dispose());
   }
-  v3.groundMat = broadcast.markTrack(grassMat);
+  v3.groundMat = broadcast.markTrack(grassMat,true);
   const ground = new THREE.Mesh(meadow(span), grassMat);
   ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -0.03, -cy); ground.receiveShadow = true;
   scene.add(ground);
@@ -733,7 +733,7 @@ function buildCircuit() {
       clumps: !!broadcast, width: broadcast ? 0.286 : hyper ? 0.58 : 1, height: broadcast ? 0.206 : hyper ? 0.48 : 1 });
     // A car running wide can straddle the verge. Blades between its
     // wheels still belong to the ground, including in the wheel camera.
-    for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat);
+    for (const mat of new Set(v3.grass.group.children.map(tile=>tile.material))) broadcast.markTrack(mat,true);
     if (hyper) {
       v3.grass.U.uGain.value.set(1.11, 1.22);
       v3.grass.U.uMean.value.multiply(broadcast ? new THREE.Vector3(0.60, 0.60, 0.55) : new THREE.Vector3(0.7, 0.84, 0.88));
@@ -1078,6 +1078,8 @@ function build() {
     v3.mb.uniforms.tDepth.value = race.target.depthTexture;
     v3.mb.shutter = PQ.get("mb") === "0" ? 0 : pnum("mblur", 4) / 1000;
     if (broadcast) {
+      v3.mb.uniforms.groundScene={value:race.target.texture};
+      v3.mb.uniforms.groundEye={value:camera.position};
       v3.mist = broadcast.sprayVolume(race.target.depthTexture, TIME, WX.daylight);
       v3.visor = visor.visorFilm();
       v3.jets = broadcast.tyreJets(scene,TIME,MOBILE,PIV);
