@@ -116,8 +116,14 @@ function displace(d,x,y,z,out) {
     const incidence=0.458+0.32*d.rake+0.142*arch-0.142*throat;
     const camber=(y-0.091)*(incidence-1)*chord;
     const up=span*(clearance+camber-0.006*throat);
-    const tipInset=(0.018+0.064*d.rake)*ramp(0.24,0.92,s)*span;
-    return out.set(y+d.rise*nose+up,z*(1-narrow-tipInset)+cheek);
+    // Let the flaps rise into a taller endplate while keeping the
+    // leading edge down by the track. Stretch around the middle of
+    // the foil stack so the slots and their fasteners follow it.
+    const tipInset=(.003+.022*d.rake)*ramp(.24,.92,s)*span;
+    const rise=ramp(.41,.97,s);
+    const fence=rise*rise*ramp(2.014,2.119,x);
+    const lip=.45*fence*(y+up-.151);
+    return out.set(y+d.rise*nose+up+lip,z*(1-narrow-tipInset)+cheek);
   }
 
   // Roll the edge down to a thin floor between the tunnels. Keep the

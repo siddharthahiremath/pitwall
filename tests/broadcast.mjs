@@ -1767,6 +1767,23 @@ glass.setAttribute("normal",new Float32BufferAttribute([-1,0,0,-1,0,0],3));
     for(let i=1;i<p.count;i++)assert.ok(p.getY(i)<p.getY(i-1),"no ridge over the inboard wing at "+p.getX(i));
   }
 }
+{
+  // Sample the NOVA outer skin from the lower strip to the crest.
+  // Each flap and its spacers must follow the same monotone section.
+  const edge=new BufferGeometry();
+  const points=Array.from({length:29},(_,i)=>[2.354,.035+.01*i,.975]);
+  edge.setAttribute("position",new Float32BufferAttribute(points.flat(),3));
+  edge.setAttribute("normal",new Float32BufferAttribute(points.flatMap(()=>[0,0,1]),3));
+  for(const design of designs) {
+    const {position:p}=bodyGeometry(edge,design).attributes;
+    assert.ok(p.getY(0)>.04 && p.getY(0)<.06);
+    assert.ok(p.getY(p.count-1)>.32 && p.getY(p.count-1)<.35);
+    for(let i=1;i<p.count;i++) {
+      assert.ok(p.getY(i)>p.getY(i-1));
+      assert.ok(p.getZ(i)>.96 && p.getZ(i)<.99);
+    }
+  }
+}
 const noses = new Set();
 {
   // Sections through the crash structure, the fixed flap and the
