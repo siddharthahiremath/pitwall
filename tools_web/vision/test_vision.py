@@ -219,6 +219,30 @@ class Verification(unittest.TestCase):
             _, labels = reference_control.pairs([row, thumbnail], "train", 192, "cpu")
             np.testing.assert_array_equal(labels, [0, 1])
 
+    def test_residual_checkpoints(self):
+        torch = train.torch
+        torch.set_num_threads(2)
+        with self.assertRaises(ValueError):
+            train.network(3, residual=True)
+        for a, b in [({}, {"residual": True}), ({"residual": True}, {})]:
+            with self.assertRaises(ValueError):
+                train.check_references(a, b)
+            with self.assertRaises(ValueError):
+                compare.compare(a, b)
+        with tempfile.TemporaryDirectory() as directory:
+            # One tiny fit checks train, evaluation and the portable
+            # checkpoint on the same code path used for both holdouts.
+            x = torch.linspace(-1, 1, 4*3*18*32).reshape(4, 3, 18, 32)
+            model = train.fit(x, np.array([0, 0, 1, 1]), 43, 1, residual=True)
+            self.assertEqual(sum(p.numel() for p in model.parameters()), 1367521)
+            path = Path(directory, "example.npz")
+            np.savez(path, **{k: v.numpy() for k, v in model.state_dict().items()})
+            restored = train.restore_model(path, residual=True)
+            scores = train.predict(restored, x)
+            self.assertEqual(scores.shape, (4,))
+            self.assertTrue(np.isfinite(scores).all())
+            np.testing.assert_allclose(scores, train.predict(model, x), rtol=1e-4, atol=1e-6)
+
     def test_fit_is_balanced(self):
         self.assertEqual(sum(p.numel() for p in train.network().parameters()), 6793)
         self.assertEqual(sum(p.numel() for p in train.network(3).parameters()), 56665)

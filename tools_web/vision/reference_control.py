@@ -33,7 +33,7 @@ def pairs(rows, split, width, device):
     return x, np.array([int(r.shot == "photo") for r in batch])
 
 
-def experiment(directory, out, device, scales):
+def experiment(directory, out, device, scales, residual=False):
     torch.set_num_threads(4)
     cv2.setNumThreads(1)
     originals, thumbs = inputs(directory)
@@ -41,13 +41,15 @@ def experiment(directory, out, device, scales):
     report = dict(uploads_sha256=input_digest(originals), thumbnails_sha256=input_digest(thumbs),
                   train_pairs=sum(r.split == "train" for r in originals),
                   dev_pairs=sum(r.split == "dev" for r in originals), epochs=28, runs=[])
+    if residual:
+        report["residual"] = True
     for width in (192, 384):
         x, y = pairs(rows, "train", width, device)
         v, truth = pairs(rows, "dev", width, device)
         for scale in scales:
             runs = []
             for seed in SEEDS:
-                net = fit(x, y, seed, report["epochs"], scale)
+                net = fit(x, y, seed, report["epochs"], scale, residual=residual)
                 scores = predict(net, v)
                 result = metrics(truth, scores)
                 result["upload_recall"] = result.pop("real_recall")
@@ -66,5 +68,6 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--scales", type=int, nargs="+", default=[1])
+    parser.add_argument("--residual", action="store_true")
     parser.add_argument("--device", default="cpu", choices=("cpu", "mps", "cuda"))
     experiment(**vars(parser.parse_args()))

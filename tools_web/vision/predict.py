@@ -19,7 +19,8 @@ def classify(directory, files, photos=False):
     seeds = [row["seed"] for row in info["seeds"]]
     if not seeds or any(type(seed) is not int for seed in seeds):
         raise ValueError("Expected numeric checkpoint seeds")
-    models = [restore_model(directory / f"seed-{seed}.npz", info["scale"]) for seed in seeds]
+    models = [restore_model(directory / f"seed-{seed}.npz", info["scale"], residual=info.get("residual", False))
+              for seed in seeds]
     for first in range(0, len(files), 32):
         source = "original" if photos and info.get("references") == "originals" else "photo"
         rows = [Frame(str(p), "", "", int(not photos), p, source) for p in files[first:first+32]]

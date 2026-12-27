@@ -184,7 +184,35 @@ def pixels(frame, width=WIDTH):
     return cv2.resize(image, (width, width*9//16), interpolation=cv2.INTER_AREA)[:, :, ::-1]
 
 
-def network(scale=1):
+class Residual(nn.Module):
+    """A pair of spatial convolutions at a fixed resolution."""
+
+    def __init__(self, channels):
+        super().__init__()
+        self.path = nn.Sequential(
+            nn.Conv2d(channels, channels, 3, padding=1, bias=False),
+            nn.BatchNorm2d(channels), nn.SiLU(),
+            nn.Conv2d(channels, channels, 3, padding=1, bias=False),
+            nn.BatchNorm2d(channels),
+        )
+        self.activation = nn.SiLU()
+
+    def forward(self, x):
+        return self.activation(x + self.path(x))
+
+
+def network(scale=1, *, residual=False):
+    # Independent depth check. Match the final output stride and the
+    # number of training examples. Never reuse a trained feature extractor.
+    if residual:
+        if scale != 1:
+            raise ValueError("The residual network has fixed channel counts")
+        layers, prev = [], 3
+        for n in (32, 64, 128, 192):
+            layers.extend([nn.Conv2d(prev, n, 3, stride=2, padding=1, bias=False),
+                           nn.BatchNorm2d(n), nn.SiLU(), Residual(n)])
+            prev = n
+        return nn.Sequential(*layers, nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(prev, 1))
     # Global pooling keeps the parameter count independent of image size.
     layers = []
     prev = 3
@@ -199,9 +227,9 @@ def network(scale=1):
     return nn.Sequential(*layers, nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(prev, 1))
 
 
-def restore_model(checkpoint, scale=1):
+def restore_model(checkpoint, scale=1, *, residual=False):
     """Read numeric tensors only, with strict key and shape checks."""
-    net = network(scale)
+    net = network(scale, residual=residual)
     with np.load(checkpoint, allow_pickle=False) as saved:
         net.load_state_dict({k: torch.from_numpy(v) for k, v in saved.items()})
     return net.eval()
@@ -233,10 +261,10 @@ def predict(model, x):
     return torch.cat([model(b).flatten() for b in x.split(64)]).cpu().numpy()
 
 
-def fit(x, labels, seed, epochs, scale=1):
+def fit(x, labels, seed, epochs, scale=1, *, residual=False):
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
-    net = network(scale).to(x.device, memory_format=torch.channels_last)
+    net = network(scale, residual=residual).to(x.device, memory_format=torch.channels_last)
     loss = nn.BCEWithLogitsLoss()
     opt = torch.optim.AdamW(net.parameters(), lr=0.003, weight_decay=0.01)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, epochs, eta_min=0.00015)
@@ -263,6 +291,8 @@ def load(rows, width, device):
 
 
 def check_references(prior, settings):
+    if prior.get("residual", False) != settings.get("residual", False):
+        raise ValueError("Mismatched network architectures for saved weights")
     # Older runs all used the web thumbnails. Keep the distinction
     # symmetric even when restoring a run without a references key.
     if prior.get("references", "thumbnails") != settings.get("references", "thumbnails"):
@@ -274,6 +304,8 @@ def run(args):
     cv2.setNumThreads(1)
     if args.scale < 1 or args.width < 32 or args.width % 16 or args.epochs < 1:
         raise ValueError("Positive epochs and scale, and a width divisible by 16 (at least 32) required")
+    if args.residual and args.scale != 1:
+        raise ValueError("The residual network has fixed channel counts")
     index = json.loads(args.index.read_text())
     split, seeds = ("test", FINAL_SEEDS) if args.final else ("dev", SEEDS)
     if args.external:
@@ -293,6 +325,8 @@ def run(args):
     settings = dict(width=args.width, scale=args.scale, epochs=args.epochs, split=split,
                     manifest_sha256=hashlib.sha256(args.index.read_bytes()).hexdigest(),
                     director_sha256=director_digest(rows), scenes=args.shots, counts=stats)
+    if args.residual:
+        settings["residual"] = True
     if args.originals:
         settings["references"] = "originals"
     first = next(r for r in train if r.sim)
@@ -325,9 +359,9 @@ def run(args):
     predictions = []
     for seed in seeds:
         if source:
-            net = restore_model(source / f"seed-{seed}.npz", args.scale).to(args.device)
+            net = restore_model(source / f"seed-{seed}.npz", args.scale, residual=args.residual).to(args.device)
         else:
-            net = fit(x, y, seed, args.epochs, args.scale)
+            net = fit(x, y, seed, args.epochs, args.scale, residual=args.residual)
         train_scores = predict(net, x)
         scores = predict(net, v)
         run_stats = dict(seed=seed, train=metrics(y, train_scores), evaluation=metrics(truth, scores))
@@ -362,6 +396,7 @@ if __name__ == "__main__":
     p.add_argument("--shots", choices=("tv", "all"), default="tv")
     p.add_argument("--width", type=int, default=WIDTH)
     p.add_argument("--scale", type=int, default=1)
+    p.add_argument("--residual", action="store_true", help="Use the 12-convolution depth check with fixed channels")
     p.add_argument("--epochs", type=int, default=28)
     p.add_argument("--grid", choices=("stock", "gp"), help="Require this paint scheme across all races")
     source = p.add_mutually_exclusive_group()

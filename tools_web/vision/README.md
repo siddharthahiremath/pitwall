@@ -180,6 +180,25 @@ in seconds, focus distance and gate height in metres, and the radius
 of the defocus disc at infinity in output pixels. These fields let you
 check the lens at each point in a zoom. The classifier only sees RGB.
 
+### Use a deeper classifier
+
+The separate `--residual` run fits 1,367,521 parameters from scratch.
+Each of four stages starts with a stride-two convolution, then adds
+two more convolutions on a residual path. Stage widths are 32, 64, 128
+and 192. The input, splits, batch composition, training schedule and
+decision threshold stay the same. Use a fresh output directory. For
+the four-layer model, `--scale 3` and `--scale 6` instead test width
+at 56,665 and 222,193 parameters. Keep results separate for each model.
+
+```sh
+python "$V/train.py" --photos masters --originals --captures after --grid gp \
+    --residual --width 192 --out deep-dev
+```
+
+Pass `--residual` to the reference control or either held-out evaluation
+to test that architecture there too. The prediction tool reads the
+architecture from the weights directory's `results.json`.
+
 ### Check how the photo source affects the classifier
 
 The Commons thumbnails and the full uploads have different fine detail.
