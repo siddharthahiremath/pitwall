@@ -2733,7 +2733,7 @@ def bot_path(user):
 LIVERY_DIR = os.path.join(DATA_DIR, "liveries")
 LIVERY_MAX = 256 * 1024
 DISCARD_MAX = 8 * 1024 * 1024    # an upload over the limit is read and thrown away up to this size, so its 413 arrives
-LIVERY_SIZES = ((1024, 1024), (512, 512))
+LIVERY_SIZES = ((2048, 2048), (1024, 1024), (512, 512))
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 LIVERY_LAST = {}
 DESIGN_LAST = {}                                           # livery_design.rate_ok: save times per user
@@ -2784,7 +2784,7 @@ def clean_png(raw, sizes=LIVERY_SIZES):
         return None, "truncated PNG"
     w, h, depth, ctype, comp, filt, inter = hdr
     if (w, h) not in sizes:
-        return None, "a livery is 1024 x 1024 pixels (or 512 x 512); this one is %d x %d" % (w, h)
+        return None, "use a square 2048, 1024 or 512 pixel livery (received %d x %d)" % (w, h)
     chans = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
     if chans is None or comp or filt or inter or not (depth in (1, 2, 4, 8) if ctype == 3 else depth == 8):
         return None, "use an 8-bit, non-interlaced PNG"

@@ -182,7 +182,7 @@ def test_design_routes(server):
     except (ConnectionError, urllib.error.URLError):        # the server answers 413 and hangs up without reading the body
         pass
 
-    code, r = call(base, "POST", "/api/my/livery", raw=png_bytes(), token=tok, ctype="image/png")
+    code, r = call(base, "POST", "/api/my/livery", raw=png_bytes(2048, 2048), token=tok, ctype="image/png")
     assert code == 200, r
     ver = r["livery"]
     code, r = call(base, "POST", D, {"design": design()}, tok)

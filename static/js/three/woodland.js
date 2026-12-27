@@ -89,7 +89,7 @@ function spruce(seed, width, mobile) {
   // Sweep each textured bough down from its attachment and lift the new
   // growth at the tip. Offset the two edges to break up flat fan shapes.
   function bough(g, origin, dir, side, length, droop, half, shade, roll, segments) {
-    const normal = dir.clone().multiplyScalar(0.65).add(up).normalize();
+    const normal = new THREE.Vector3();
     for (let j = 0; j <= segments; j++) {
       const t = j / segments;
       const p = origin.clone().addScaledVector(dir, length * t);
@@ -98,6 +98,10 @@ function spruce(seed, width, mobile) {
       for (const k of [-1, 1]) {
         const v = p.clone().addScaledVector(side, half * k);
         g.pos.push(v.x, v.y + k * roll * half, v.z);
+        // Round the light across each spray and lift the fresh tips.
+        normal.copy(dir).multiplyScalar(0.42+0.55*t)
+          .addScaledVector(side,0.61*k+0.24*roll)
+          .addScaledVector(up,0.36+0.44*t-droop).normalize();
         g.nor.push(normal.x, normal.y, normal.z);
         g.uv.push((k + 1) / 2, 1 - t);
         const light = shade * (0.48 + t * 0.52);
@@ -106,18 +110,22 @@ function spruce(seed, width, mobile) {
       if (j) g.idx.push(base - 2, base - 1, base, base, base - 1, base + 1);
     }
   }
-  for (let i = 0; i < 13; i++) {
-    const t = i / 12, start = random() * Math.PI * 2;
-    const n = Math.round(12 - 6 * t), reach = width * (1 - t) ** 0.78 + 0.045;
+  // Stagger the attachment heights. Denser, upswept young branches
+  // fill the leader while long lower boughs sag under their own weight.
+  const tiers = mobile ? 17 : 20;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers-1), start = random() * Math.PI * 2;
+    const n = Math.round(10 - 4*t), reach = width * (1 - t) ** 0.69 + 0.064;
     for (let j = 0; j < n; j++) {
       const angle = start + (j + 0.45 * random()) * Math.PI * 2 / n;
       const dir = radial(angle, 1, 0), side = radial(angle + Math.PI / 2, 1, 0);
-      const root = new THREE.Vector3(0, 0.245 + 0.8 * t + (random() - 0.5) * 0.05, 0);
-      const len = reach * (0.65 + random() * 0.45);
-      const droop = 0.22 - t * 0.45 + (random() - 0.5) * 0.19;
-      const shade = 0.65 + 0.31 * t + random() * 0.15, roll = random() - 0.5;
-      bough(near, root, dir, side, len, droop, len * 0.32, shade, roll, mobile ? 1 : 2);
-      if (j % 2 === 0) bough(far, root, dir, side, len, droop, len * 0.48, shade, roll, 1);
+      const root = new THREE.Vector3(0, 0.235 + 0.80*t + (random()-0.5)*0.068, 0);
+      const len = reach * (0.69+random()*0.45);
+      const droop = 0.24 - 0.34*t - 0.44*t**5 + (random()-0.5)*0.42;
+      const shade = 0.73+0.32*t+random()*0.19, roll = 1.6*(random()-0.5);
+      const half = len*0.30+0.013;
+      bough(near, root, dir, side, len, droop, half, shade, roll, mobile ? 1 : 2);
+      if (j%2===0) bough(far, root, dir, side, len, droop, half*1.32, shade, roll, 1);
     }
   }
   const low=finishGeo(far);

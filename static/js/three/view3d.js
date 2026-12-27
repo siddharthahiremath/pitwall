@@ -1761,7 +1761,7 @@ function discardCarParts(m) {
     m.body.geometry.dispose();
     m.body.material.dispose();
   }
-  m.trim?.dispose();
+  m.trim?.userData.release();
   m.print?.dispose();
 }
 // Distant cars subtend only a few pixels in the mirror atlas and the
@@ -1795,7 +1795,7 @@ function secondaryCars(active,onboard) {
 function buildCarMeshes(m, c) {
   discardCarParts(m);
   if (finish) {
-    m.trim = m.livTex || MOBILE ? null : finish.raceTrim(c);
+    m.trim = m.livTex ? null : finish.raceTrim(c);
   }
   buildNova(m, m.color, m.livTex || m.trim, finish &&
     (rig => finish.detailRig(rig, c, WX.roadWet, GLSL_NOISE, broadcast?.panelLights, hyper, broadcast && TIME)));
@@ -1838,6 +1838,9 @@ function syncCars(cars, dt) {
     let m = v3.cars.get(c.id);
     if (!m) { m = newCar(c); v3.cars.set(c.id, m); }
     if (c.color && c.color !== m.color) { m.color = c.color; m.dirty = true; m.tag = ""; }   // recoloured live
+    if (c.num !== m.num || (!c.owner && c.name !== m.name)) {
+      m.num=c.num; m.name=c.name; m.dirty=true;
+    }
     const liv = c.liv || null;
     if (liv !== m.liv || c.owner !== m.owner) {
       if (c.owner !== m.owner) { m.owner=c.owner; m.livTex=null; m.dirty=true; }
