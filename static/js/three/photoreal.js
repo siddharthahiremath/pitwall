@@ -730,18 +730,22 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // paving variation and rubber streaks intact.
       float age=rb.a;
       float polish=clamp(1.05*rb.r+0.72*rb.g,0.0,1.0);
-      float aggregate=clamp(0.772+0.216*age-0.243*polish+0.125*(mixGrade-0.5),0.53,0.99);
-      aggregateBump=clamp(0.716+0.186*age-0.248*polish+0.132*(mixGrade-0.5),0.48,0.96);
+      // Smooth, tar-rich asphalt has fewer open pores. Keep the grain
+      // of the base scan in weathered sections and on the outer line.
+      float exposed=smoothstep(.06,.93,age-.43*polish+.15*(patina-other));
+      float grit=mix(.42,.96,exposed);
+      float aggregate=clamp(.608+.34*exposed-.184*polish+.081*(mixGrade-.5),.40,.99);
+      aggregateBump=clamp(.51+.368*exposed-.208*polish+.102*(mixGrade-.5),.33,.94);
       vec3 asphaltMean=textureLod(map,vec2(0.5),11.0).rgb;
       g=mix(asphaltMean*mix(1.31,1.0,uWetA),g,aggregate);
       // Exposed chip faces range from dark basalt to pale quartz. Use
       // the scanned aggregate itself so highlights follow the stones.
       vec3 chipsRGB=0.52*ga+0.48*gb-asphaltMean;
       float stone=dot(chipsRGB,vec3(0.21,0.72,0.07));
-      // Fine shards of the same stone vary in brightness far more
-      // than hue. Save the colour variation for the larger veins.
-      g=mix(g,vec3(dot(g,vec3(.21,.72,.07))),0.74*(1.-uWetA));
-      g*=clamp(1.0+14.9*stone*aggregate*(1.0-polish*0.38),0.30,1.97);
+      // The scan carries the warm and cool faces of individual chips.
+      // Lift their colour from the binder without raising the mean.
+      g=max(vec3(.002),g+(chipsRGB-stone)*.75*(1.-uWetA));
+      g*=clamp(1.0+11.2*stone*aggregate*(1.0-polish*0.38),0.34,1.92);
       ` : ""}
       g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
@@ -775,8 +779,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // Broader veins are already present in the base colour layer.
       vec2 gritUv=wp/6.51+warp*.128;
       float chip=texture2D(map,gritUv).g-texture2D(map,gritUv,1.54).g;
-      float fragments=clamp(48.0*chip,-.68,1.10);
-      speckle=(speckle+clast*(1.19-.51*polish+.26*age))*0.78;
+      float fragments=clamp(42.0*chip,-.68,1.10)*grit;
+      speckle=(speckle+clast*(1.19-.51*polish+.26*age))*(.81*grit);
       speckle+=fragments*(1.18-.49*polish+.18*age)*(1.-.58*uWetA);
       ` : ""}
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
@@ -791,7 +795,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float iron=veins+0.71*(patina-other)+0.56*(local.r-0.5)+0.68*shale;
       vec3 mineralColour=vec3(0.077,-0.007,-0.089)*wornStone
         +vec3(0.054,-0.025,0.044)*iron+vec3(0.015,0.007,-0.012)*ridge.b;
-      g *= 1.0+mineralColour*(1.0-0.58*uWetA)*0.28;
+      g *= 1.0+mineralColour*(1.0-0.58*uWetA)*${paving ? "0.56" : "0.28"};
       g *= 1.0 + 0.27*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
@@ -812,7 +816,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // aligned with the paver, even around a hairpin.
       float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.31*(age-polish),0.0,1.0);
       g*=mix(vec3(0.957,0.979,1.032),vec3(1.042,1.017,0.971),fines);
-      g*=1.0+0.178*(lay-0.5)+0.119*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      g*=1.0+0.131*(lay-0.5)+0.082*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
       float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
       g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.05;
