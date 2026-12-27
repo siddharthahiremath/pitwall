@@ -1,7 +1,7 @@
 // /team/:name : one player's team: season points, their two cars, recent results, live status.
 import { mountProfile } from "./profile.js";
 import { S } from "../../store.js";
-import { getData } from "../../net.js";
+import { getData, want } from "../../net.js";
 import * as C from "../components.js";
 import { esc, seasonName, carParts, raceTime, lap, tyreName, pct, day, at } from "../../fmt.js";
 import { page, sampleNote, teamColor, teamApi, loading, errorBox } from "./common.js";
@@ -39,8 +39,9 @@ export async function mount(el, { name }) {
       ${t && t.history && t.history.length ? `<section class="card"><h2 class="card__h">Results<small>latest first</small></h2><div class="table-wrap"><table class="tbl tbl--compact"><thead><tr><th class="l">RACE</th><th>POINTS</th><th>TOTAL</th></tr></thead><tbody>
         ${t.history.slice().reverse().map((h) => `<tr><td class="l"><a href="/race/${esc(h.race_id)}">${esc(h.at ? day(h.at) + " · " + at(h.at) : h.race_id.slice(0, 10) + " · " + raceTime(h.race_id))}</a></td><td>${h.points}</td><td><b>${h.total}</b></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
   };
+  const release = want();   // keep the live feed open for the NOW / battery rows (it closes 15 s after the race page)
   render();
   const cleanup = S.sample ? null : mountProfile(intro, name);
   const iv = setInterval(render, 2000);
-  return () => { clearInterval(iv); cleanup?.(); };
+  return () => { clearInterval(iv); release(); cleanup?.(); };
 }
