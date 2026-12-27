@@ -174,8 +174,18 @@ function displace(d,x,y,z,out) {
   const span=ramp(0.395,0.683,s);
   const flare=aperture*(-0.055+(0.109-0.55*d.pinch)*span);
   const lip=aperture*(0.023+0.013*span+(0.012+0.026*span)*ramp(0.56,0.399,y));
-  return out.set(y+shoulder+floorLift+airboxLift+lip,
-    z*(1-airboxInset)+Math.sign(z)*(d.waist*engine-cut+flare));
+  // The upper skin runs continuously into the head surround and the
+  // mirror stand. Fade BOTH offsets to zero before the rigid sections
+  // above. A step here inverts the normal where its 0.5 mm stencil
+  // crosses the join, even when the triangles still face upwards.
+  let shell=1;
+  if(y>.50 && x>-.49) {
+    const surround=ramp(.553,.675,y)*ramp(-.49,-.325,x);
+    const stand=ramp(.50,.635,y)*ramp(.30,.381,s)*ramp(.14,.266,x)*ramp(.77,.56,x);
+    shell=(1-surround)*(1-stand);
+  }
+  return out.set(y+shell*(shoulder+lip)+floorLift+airboxLift,
+    z*(1-airboxInset)+Math.sign(z)*(d.waist*engine+shell*(flare-cut)));
 }
 
 // NOVA's cowl and nose meet at a return only a few millimetres deep.

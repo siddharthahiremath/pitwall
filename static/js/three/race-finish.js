@@ -824,8 +824,10 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     if(active && !m.closePrint) {
       m.closePrint=chassisPrint(car,2*printScale);
       print.value=m.closePrint;
+      m.fittings?.[0].material.printDetail(m,true);
     } else if(!active && m.closePrint) {
       print.value=m.print;
+      m.fittings?.[0].material.printDetail(m,false);
       m.closePrint.dispose();
       m.closePrint=null;
     }

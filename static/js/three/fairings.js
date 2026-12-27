@@ -250,10 +250,12 @@ export function cockpitRim() {
 // opening clear. Span runs from the headrest to the scuttle.
 export function cowling(side) {
   const section=[
-    [-.024,.536,0],[-.025,.626,.01],[-.024,.661,.016],
-    [-.020,.67,.027],[-.012,.671,.043],[.002,.67,.086],[.021,.667,.146],
-    [.061,.661,.343],[.084,.657,.461],[.106,.648,.576],
-    [.123,.633,.659],[.138,.612,.741],[.155,.594,.819],
+    [-.035,.536,0],[-.037,.63,.006],[-.037,.66,.012],
+    [-.036,.667,.018],[-.034,.67,.024],[-.030,.672,.033],
+    [-.022,.673,.048],[-.011,.673,.069],[-.009,.672,.073],
+    [-.006,.6725,.081],[.011,.671,.143],[.027,.669,.199],
+    [.046,.663,.273],[.061,.655,.343],[.084,.644,.461],[.106,.635,.576],
+    [.123,.625,.659],[.138,.61,.741],[.155,.594,.819],
     [.181,.582,.906],[.203,.567,.96],[.218,.535,1],
   ];
   return loft(section,27,(t,[lateral,h,k])=>{
@@ -263,9 +265,12 @@ export function cowling(side) {
     // The outer skin widens and rises under the mirror vane. Leave
     // the pad and the inner edge in their original positions.
     const x=-.195+.747*t-.139*k*front;
-    const y=h+.018*front-.018*k*rear+.016*rear*(1-k)+.039*k;
+    const crown=.0035*Math.sin(t*4.6)*THREE.MathUtils.smoothstep(k,.08,.32);
+    const y=h+.018*front-.018*k*rear+.016*rear*(1-k)+.039*k+crown;
     const z=root+lateral*(1-.18*front)+.042*k;
-    return [x,y,z*side,640+side*(k-.17)*152,12+132*(1-t)];
+    // Distinct strips for the left and right shells. Keep the latches
+    // and the join inboard of the paint on both sides of the driver.
+    return [x,y,z*side,640+side*(3+122*k),12+132*(1-t)];
   },side>0);
 }
 
@@ -273,8 +278,8 @@ export function cowling(side) {
 // the upright foam edge inside the outer laminate all the way forward.
 export function cockpitPad(side) {
   const rim=[[-.025,.476],[-.046,.542],[-.046,.636],
-    [-.044,.658],[-.038,.668],[-.030,.671],[-.024,.672],
-    [-.017,.664],[-.014,.63],[-.012,.548],[-.025,.476]];
+    [-.044,.652],[-.042,.658],[-.038,.661],[-.034,.661],
+    [-.031,.655],[-.029,.63],[-.024,.548],[-.025,.476]];
   return loft(rim,28,(t,[lateral,h])=>{
     const rear=1-THREE.MathUtils.smoothstep(t,0,.37);
     const front=THREE.MathUtils.smoothstep(t,.63,1);
@@ -304,10 +309,7 @@ export function mirrorVane(side) {
 
 // One small atlas for the fittings shared by teammates. The unprinted
 // parts sample the white corner and keep their original vertex colours.
-const finishes=new Map();
-export function fairingMaterial(team,scale=1) {
-  const key=(team?.name ?? "stock")+":"+scale;
-  if(finishes.has(key))return finishes.get(key);
+function fittingPrint(team,scale) {
   const sheet=document.createElement("canvas");
   sheet.width=768*scale; sheet.height=256*scale;
   const ctx=sheet.getContext("2d");
@@ -325,17 +327,61 @@ export function fairingMaterial(team,scale=1) {
   };
   ctx.fillStyle=team?.name==="McLaren" ? team.band : team?.body ?? "#212329";
   ctx.fillRect(512,0,256,256);
-  ctx.fillStyle="rgba(0,0,0,.55)";
-  ctx.fillRect(609,8,1,136);
-  ctx.fillRect(678,8,1,136);
-  if(team?.name==="Ferrari") {
+  // Removable head surround. One texel is about 2.2 mm across and
+  // 5.7 mm along the shoulder. Draw the bevel at actual panel width.
+  for(const sign of [-1,1]) {
     ctx.save();
-    ctx.translate(640,54);
-    ctx.scale(1.87,.69);
-    text("°", -7.2,-1.5,9,5,"#f9b149");
-    text("C",1,0,15,12,"#fffdf7");
-    text("CELSIUS",0,9.5,5.4,21,"#fffdf7");
+    ctx.translate(640,0);
+    ctx.scale(sign,1);
+    const join=()=>{
+      ctx.beginPath();
+      ctx.moveTo(34,21);
+      ctx.lineTo(13,27);
+      ctx.quadraticCurveTo(10,28,10,30);
+      ctx.lineTo(10,60);
+      ctx.quadraticCurveTo(10,63,13,65);
+      ctx.lineTo(17,68);
+      ctx.quadraticCurveTo(20,70,20,73);
+      ctx.lineTo(20,115);
+      ctx.lineTo(40,119);
+    };
+    ctx.save();
+    ctx.translate(.35,0);
+    join();
+    ctx.strokeStyle="rgba(255,219,187,.28)";
+    ctx.lineWidth=.475;
+    ctx.stroke();
     ctx.restore();
+    join();
+    ctx.strokeStyle="rgba(12,9,13,.78)";
+    ctx.lineWidth=.585;
+    ctx.stroke();
+    ctx.fillStyle="rgba(16,12,14,.69)";
+    ctx.fillRect(49.2,15,.59,116);
+    for(const [x,y] of [[15,36],[15,77],[15,100],[46,70],[46,97]]) {
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.scale(1,.407);
+      for(const [r,ink] of [[2.04,"#211c1e"],[1.52,"#96918b"],[.94,"#2d2826"]]) {
+        ctx.fillStyle=ink;
+        ctx.beginPath();ctx.arc(0,0,r,0,2*Math.PI);ctx.fill();
+      }
+      ctx.fillStyle="#dfdad2";
+      ctx.fillRect(-.94,-1.47,1.88,.56);
+      ctx.restore();
+    }
+    ctx.restore();
+    if(team?.name==="Ferrari") {
+      ctx.save();
+      ctx.translate(640+sign*27,54);
+      ctx.scale(1.27,.698);
+      text("°",-7.2,-1.5,9,5,"#f9b149");
+      text("C",1,0,15,12,"#fffdf7");
+      text("CELSIUS",0,9.5,5.4,21,"#fffdf7");
+      ctx.restore();
+    }
+  }
+  if(team?.name==="Ferrari") {
     ctx.save();
     ctx.fillStyle="#fffaf8";
     ctx.translate(640,209);
@@ -397,12 +443,45 @@ export function fairingMaterial(team,scale=1) {
   map.colorSpace=THREE.SRGBColorSpace;
   map.flipY=false;
   map.anisotropy=8;
+  return map;
+}
+
+const finishes=new Map();
+export function fairingMaterial(team,scale=1) {
+  const key=(team?.name ?? "stock")+":"+scale;
+  if(finishes.has(key))return finishes.get(key);
+  const map=fittingPrint(team,scale);
   const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:0.435,metalness:0.16});
+  // A team can share one material through a live cut between drivers.
+  // Drop the large atlas only once the last close rig has released it.
+  const close=new Set();
+  mat.printDetail=(rig,active)=>{
+    if(active) {
+      if(!close.size)mat.map=fittingPrint(team,scale*2);
+      close.add(rig);
+    } else if(close.delete(rig) && !close.size) {
+      mat.map.dispose();
+      mat.map=map;
+    }
+  };
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader="attribute vec4 surface; varying vec4 fittingSurface;\n"+shader.vertexShader
-      .replace("#include <color_vertex>","#include <color_vertex>\n fittingSurface=surface;");
-    shader.fragmentShader="varying vec4 fittingSurface;\n"+shader.fragmentShader
-      .replace("#include <roughnessmap_fragment>","float roughnessFactor=fittingSurface.x;")
+    const varyings=`
+      varying vec4 fittingSurface;
+      varying vec3 fittingPoint, coatingRay;
+    `;
+    shader.vertexShader="attribute vec4 surface;\n"+varyings+shader.vertexShader
+      .replace("#include <project_vertex>",`#include <project_vertex>
+        fittingSurface=surface;
+        fittingPoint=transformed;
+        vec3 eye=(cameraPosition-modelMatrix[3].xyz)*mat3(modelMatrix)-transformed;
+        coatingRay=reflect(-eye,objectNormal);
+      `);
+    shader.fragmentShader=varyings+shader.fragmentShader
+      .replace("#include <roughnessmap_fragment>",`
+        // Carbon occupies the first 160 pixels of the print.
+        bool lacquer=vMapUv.x>160./768.;
+        float roughnessFactor=lacquer ? .239 : fittingSurface.x;
+      `)
       .replace("#include <metalnessmap_fragment>","float metalnessFactor=fittingSurface.y;")
       .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
         // The exposed, unpolished carbon over the tyre has a rough
@@ -417,6 +496,26 @@ export function fairingMaterial(team,scale=1) {
         float opening=clamp(fittingSurface.w*1.10,0.,1.);
         reflectedLight.indirectDiffuse*=.17+.83*opening;
         reflectedLight.indirectSpecular*=.06+.94*opening;
+        // Trace the close reflections in car space. The flange sees
+        // the underside of the mirror support before it sees the sky.
+        // Broaden each edge by the footprint of the specular lobe.
+        if(lacquer && fittingPoint.y<.72) {
+          vec3 ray=normalize(coatingRay);
+          vec3 p=fittingPoint;
+          ray.z*=sign(p.z);
+          p.z=abs(p.z);
+          if(ray.y>.025) {
+            vec2 gap=(vec2(.703,.783)-p.y)/ray.y;
+            vec2 arm=abs(p.xz+gap.x*ray.xz-vec2(.435,.408))-vec2(.073,.132);
+            vec2 cap=abs(p.xz+gap.y*ray.xz-vec2(.419,.566))-vec2(.087,.084);
+            vec2 blur=vec2(.004,.011)+.134*max(gap,0.);
+            vec2 edge=vec2(max(arm.x,arm.y),max(cap.x,cap.y));
+            vec2 hit=(1.-smoothstep(-blur,blur,edge))*smoothstep(.003,.036,gap);
+            float cover=max(hit.x,hit.y)*smoothstep(.025,.22,ray.y);
+            vec3 below=.044*reflectedLight.indirectDiffuse;
+            reflectedLight.indirectSpecular=mix(reflectedLight.indirectSpecular,below,cover);
+          }
+        }
       `);
   };
   finishes.set(key,mat);

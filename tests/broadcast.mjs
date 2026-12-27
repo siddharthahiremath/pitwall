@@ -21,7 +21,7 @@ import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning,
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
-import { wheelBrow, wheelFairing, cockpitRim, cowling, cockpitPad, mirrorVane, helmetVents, mirrorCap } from "./fairings.js";
+import { wheelBrow, wheelFairing, cockpitRim, cowling, cockpitPad, mirrorVane, helmetVents, mirrorCap, fairingMaterial } from "./fairings.js";
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
@@ -1972,6 +1972,31 @@ const stations=[[.449,.938,.002],[.195,.905,.256],[-.043,.914,.287],[-.070,.855,
 const rails=stations.flatMap(([x,y,z])=>[x,y,-z,x,y,z]);
 arch.setAttribute("position",new Float32BufferAttribute(rails,3));
 arch.setAttribute("normal",new Float32BufferAttribute(rails.map((_,i)=>Number(i%3===1)),3));
+// A cut between teammates can select the new driver before releasing
+// the previous one. Both share the same material and shadow program.
+{
+  const context=new Proxy({}, {get:()=>()=>{}});
+  globalThis.document={createElement:()=>({getContext:()=>context})};
+  try {
+    const mat=fairingMaterial(null), field=mat.map;
+    const first={}, second={};
+    mat.printDetail(first,true);
+    const close=mat.map;
+    assert.equal(close.image.width,2*field.image.width);
+    assert.equal(close.image.height,2*field.image.height);
+    let disposed=0;
+    close.addEventListener("dispose",()=>disposed++);
+    mat.printDetail(second,true);
+    mat.printDetail(first,false);
+    assert.equal(mat.map,close);
+    assert.equal(disposed,0);
+    mat.printDetail(second,false);
+    assert.equal(mat.map,field);
+    assert.equal(disposed,1);
+  } finally {
+    delete globalThis.document;
+  }
+}
 // The first car can finish building before the optional visibility file arrives.
 {
   const ready=aeroRig([...designs][0]);
@@ -2012,6 +2037,23 @@ for (const design of designs) {
     assert.ok(Math.min(...access)<.10 && Math.max(...access)>.81,"occluded and exposed fittings");
   }
   for(const side of [-1,1]) {
+    // A single inverted smooth normal can leave a black triangle in
+    // otherwise continuous paint. Check the fitted surface, including
+    // the transition to the mirror, on every shoulder profile.
+    const skin=bodyGeometry(cowling(side),design);
+    const {position,normal}=skin.attributes;
+    const corners=skin.index.array;
+    const a=new Vector3(),b=new Vector3(),c=new Vector3(),n=new Vector3();
+    for(let i=0;i<corners.length;i+=3) {
+      a.fromBufferAttribute(position,corners[i]);
+      b.fromBufferAttribute(position,corners[i+1]).sub(a);
+      c.fromBufferAttribute(position,corners[i+2]).sub(a);
+      const face=b.cross(c).normalize();
+      for(let j=0;j<3;j++) {
+        n.fromBufferAttribute(normal,corners[i+j]);
+        assert.ok(n.dot(face)>.5,"cowling normals follow the fitted skin");
+      }
+    }
     const cap=bodyGeometry(mirrorCap(side,design.rake),design).attributes;
     let top=0;
     for(let i=0;i<cap.position.count;i++) {
