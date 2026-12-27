@@ -43,9 +43,9 @@ function stadiumReflections(renderer, source) {
         Math.abs(dusk-last.dusk),Math.abs(cover-last.cover))<0.006) return;
     last={power,day,dusk,cover};
     lamps.setRGB(1,0.97,0.92).multiplyScalar(power);
-    sky.setRGB(0.11+0.15*day,0.14+0.31*day,0.19+0.57*day);
+    sky.setRGB(0.11+0.25*day,0.14+0.36*day,0.19+0.54*day);
     sky.lerp(overcast,day*cover*0.85);
-    horizon.setRGB(0.32+0.57*day,0.37+0.64*day,0.45+0.74*day);
+    horizon.setRGB(0.32+0.83*day,0.37+0.85*day,0.45+0.91*day);
     horizon.lerp(overcast,day*cover*0.68).lerp(sunset,dusk*(0.85-0.55*cover));
     const prior=renderer.getRenderTarget();
     renderer.setRenderTarget(atlas);
@@ -156,14 +156,14 @@ export function lighting(renderer, scene) {
     sun.y=Math.max(0.035,sun.y);
     sun.normalize();
     key.color.copy(warmth).lerp(daylight,smooth(y,0.015,0.5)).lerp(blue,1-smooth(y,-0.18,-0.025));
-    // Direct normal irradiance relative to the diffuse dome. Near noon
-    // a sunlit 18% card should read about 2 stops above open shade.
+    // Shift some clear-day energy from the hard beam to light from
+    // the sky and pavement. Vertical surfaces see both hemispheres.
     const clear=direct*(1-cover)*smooth(y,0.08,0.54);
-    key.intensity=(1-day)*1.24+direct*4.85*(1-0.97*cover)+4.83*clear*(1-0.42*cover);
+    key.intensity=(1-day)*1.24+direct*4.85*(1-0.97*cover)+3.60*clear*(1-0.42*cover);
     pavementLight(key,state,seed,wet);
     hemi.color.setRGB(0.62+0.164*day,0.762+0.089*day,1.0-0.044*day).lerp(warmth,dusk*(0.38-0.17*cover));
-    hemi.groundColor.setRGB(0.255,0.214+0.026*day,0.23-0.022*day).multiplyScalar(1-0.46*day);
-    hemi.intensity=0.44+day*(0.57+0.5*cover)-0.37*clear+1.56*highCloud*(1-rainCloud);
+    hemi.groundColor.setRGB(0.255,0.214+0.026*day,0.23-0.022*day);
+    hemi.intensity=0.44+day*(0.72+0.5*cover)+1.56*highCloud*(1-rainCloud);
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
     world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
     const haze=Math.hypot(baseFog*(0.54+1.40*rainCloud),0.0037*rainCloud);

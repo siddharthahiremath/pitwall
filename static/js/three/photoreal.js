@@ -462,7 +462,7 @@ float vergeHeight(float cover) { return 1.0 - smoothstep(0.34, 0.53, cover); }
 // and back on the next. Each stripe's grass is bent along the pass, so it shows its sheen looking one way along the
 // track and its shaded side looking the other: a stripe swaps between light and dark as the camera turns around.
 // uTF (trackField) holds the distance to the centre line and the track's direction, both in world xz.
-uniform float drySeason;
+uniform float drySeason,thatch;
 vec3 grassTrack(vec2 wp) {
   vec2 tuv = (wp - uTFbox.xy) / uTFbox.zw;
   vec4 tf = (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0) ? vec4(999.0, 1.0, 0.0, 0.0) : textureLod(uTF, tuv, 0.0);
@@ -491,20 +491,22 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // the blades, across the mowing passes and into the distant field.
     float roots=vn(wp*0.23);
     float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(.32,.89,sod+.12*(1.-tk.z)+.53*(drySeason-.5));
     // The mown strip contains both living blades and last season's
-    // thatch. More dry tips catch the light in exposed, parched soil.
-    // Leave the roots and thin patches of earth visible through them.
-    float stems=smoothstep(.08,.9,.67*drySeason+.33*dry);
-    g*=mix(vec3(1.48,1.54,.38),vec3(2.77,1.39,.246),dry);
-    g.r*=1.+.235*stems;
-    g*=.756+.229*roots+.059*tk.x;
-    // Apply bleaching to the sampled albedo and the blade colour, so
-    // straw and sandy track margins agree on either side of a LOD cut.
-    vec3 straw=mix(vec3(1.05,.98,.37),vec3(1.32,.91,.214),dry);
-    float dust=(.016+.16*stems+.13*dry)*(.73+.27*tk.z);
-    g=mix(g,straw*dot(g,vec3(0.21,0.72,0.07)),dust);
-    return mix(g,vec3(1.22,0.63,0.81)*g,tk.y);
+    // thatch. Straw and exposed soil reflect a broader spectrum than
+    // tips with live chlorophyll. Keep the boundary in world space,
+    // shared by the cut blades and the field under them.
+    float dry=smoothstep(.36,.79,sod+.15*(1.-tk.z)+.48*(drySeason-.49));
+    float stems=smoothstep(.07,.95,.64*drySeason+.36*dry);
+    g*=mix(vec3(1.62,1.54,.57),vec3(3.18,1.38,.29),dry);
+    g.r*=1.+.17*stems;
+    g*=.809+.131*roots+.039*tk.x;
+    // Different soils drain at different rates. Keep green islands
+    // even in the drier months, especially beside the white line.
+    float exposed=smoothstep(.27,.84,roots+.12*dry+.23*(thatch-.5));
+    float straw=.09*thatch+.11*stems+.10*dry+.39*exposed;
+    vec3 hay=mix(vec3(1.14,1.05,.35),vec3(1.36,.99,.43),dry);
+    g=mix(g,hay*dot(g,vec3(.21,.72,.07)),straw*(.84+.16*tk.z));
+    return mix(g,vec3(1.14,.69,.87)*g,tk.y);
   #else
     return grassWorn(g, tk.y, wp);
   #endif
@@ -513,7 +515,7 @@ float tussocks(vec2 wp, float dcam, float foot) {
   #ifdef GRASS_CLUMPS
     float tips=1.0-smoothstep(.034,.136,foot);
     float clods=1.0-smoothstep(.108,.412,foot);
-    return 1.0+tips*(vn(wp*8.0+3.0)-.5)*.36+clods*(vn(wp*2.6+7.0)-.5)*.19;
+    return 1.0+tips*(vn(wp*8.0+3.0)-.5)*.17+clods*(vn(wp*2.6+7.0)-.5)*.125;
   #else
     float nd=1.0-smoothstep(25.0,140.0,dcam);
     return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
@@ -595,8 +597,9 @@ export function grassMaterial(night = false, seed = 0) {
   const { map, normal, mean } = surfaceMaps("sod");
   const tfU = trackUniforms();
   tfU.drySeason={value:((seed>>>20)&255)/255};
+  tfU.thatch={value:((seed>>>4)&255)/255};
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
-    normal, bed:night, tile: GRASS_TILE, tile2: night ? 2.36 : 3.7, bumpNear: night ? 0.96 : 1.1, bumpFar: 0.0,
+    normal, bed:night, tile: GRASS_TILE, tile2: night ? 2.36 : 3.7, bumpNear: night ? 0.63 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
     // Continue the response of the individual blades beyond the
     // distance at which they merge into the sod. A smooth dielectric
@@ -614,7 +617,21 @@ export function grassMaterial(night = false, seed = 0) {
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
       #ifdef GRASS_CLUMPS
-        g *= 0.91 + (tufts-0.5)*0.21 + detail*(wisps-0.5)*0.32;
+        g *= 0.91 + (tufts-0.5)*0.134 + detail*(wisps-0.5)*0.14;
+        // Clover and cut stems in patches of longer growth. Integrate
+        // the seed heads across the pixel footprint and let the blades
+        // in front occlude them at grazing angles.
+        vec2 cell=wp*3.8;
+        vec3 h=fract(floor(cell).xyx*vec3(.123,.157,.097));
+        h+=dot(h,h.yzx+19.19);
+        h=fract((h.xxy+h.yzz)*h.zyx);
+        float clusterRate=smoothstep(.45,.73,tufts)*(.32-.24*drySeason);
+        vec2 offset=(fract(cell)-.5-.72*(h.xy-.5))/3.8;
+        float r=mix(.009,.018,h.x);
+        float footprint=r*r+.20*soilFoot*soilFoot;
+        float seed=max(0.,1.-.58*dot(offset,offset)/footprint)*r*r/footprint;
+        seed*=step(h.z,clusterRate)*(1.-smoothstep(.019,.064,soilFoot));
+        g=mix(g,vec3(.53,.44,.26),seed);
       #else
         g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
       #endif`,

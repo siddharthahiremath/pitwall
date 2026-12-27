@@ -43,12 +43,12 @@ const response=`
     // Retain a nonzero slope for the dark cockpit and carbon weave.
     float y=dot(light,vec3(0.2126,0.7152,0.0722));
     vec3 c=light*(0.115+1.196*y/(y+0.052));
-    // Put the knee above diffuse paint. At 0.85 the slope is still one.
-    // This leaves narrow sun glints room to separate from white decals.
-    // The photosites saturate independently. When red clips, green
-    // and blue can still resolve a change of angle on the paint.
-    vec3 excess=max(c-0.85,vec3(0.));
-    c-=excess*excess/(excess+0.15);
+    // Start the shoulder before the brightest white ink. Keep unit
+    // slope up to the knee and approach saturation smoothly.
+    // The photosites saturate independently. Green and blue can still
+    // resolve a change of angle on the paint when red clips.
+    vec3 excess=max(c-0.69,vec3(0.));
+    c-=excess*excess/(excess+0.31);
     gl_FragColor=sRGBTransferOETF(vec4(c,1.0));
   }`;
 
