@@ -61,7 +61,7 @@ export function privacy(el) {
   <h2>Who we share it with</h2>
   <p>We don’t sell your personal information and don’t share it for targeted advertising. We share it only with:</p>
   <ul>
-    <li><b>Service providers that host PITWALL:</b> Vercel (the website) and the provider running the race server. They process data only to provide hosting.</li>
+    <li><b>Service providers that host PITWALL:</b> Cloudflare Pages and Vercel (website hosting) and the provider running the race server. They process data only to provide hosting.</li>
     <li><b>Google</b>, only if you use Sign in with Google.</li>
     <li><b>YouTube or a team’s own media host</b>, only when you play a team anthem or video, or allow team anthems on the broadcast. Those sites then see your IP address and may use their own storage.</li>
     <li><b>Discord</b>, where race results and site events may be posted.</li>

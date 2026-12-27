@@ -1,4 +1,4 @@
-// Vercel only. The Python server and local tools still use the source modules.
+// Static hosting builds. The Python server and local tools still use the source modules.
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -33,3 +33,18 @@ const html = await readFile("index.html", "utf8");
 if (!entry || !html.includes('src="/js/main.js"')) throw new Error("Missing race app entry point");
 // Update both the preload and the script. HTML and config.js must revalidate.
 await writeFile("dist/index.html", html.replaceAll("/js/main.js", entry.slice("dist".length)));
+
+if (process.env.CF_PAGES === "1" || process.argv.includes("--pages")) {
+  // Share the security and cache policy with the fallback deployment. Missing
+  // paths serve the SPA, so only mark the files we actually built immutable.
+  const { headers } = JSON.parse(await readFile("vercel.json", "utf8"));
+  const rules = headers.flatMap(({ source, headers }) => {
+    const paths = source === "/js/bundle/(.*)"
+      ? Object.keys(metafile.outputs).map(file => file.slice("dist".length))
+      : [source.replace("(.*)", "*")];
+    const fields = headers.map(({ key, value }) => `  ${key}: ${value}`).join("\n");
+    return paths.map(path => `${path}\n${fields}\n`);
+  });
+  if (rules.length > 100) throw new Error("Cloudflare Pages allows at most 100 header rules");
+  await writeFile("dist/_headers", rules.join("\n"));
+}

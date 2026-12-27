@@ -162,6 +162,7 @@ python3 server.py           # http://localhost:8765
 
 The [live race benchmark](benchmarks/README.md) measures page load times and browser, server and bot CPU usage with a full 22-car grid.
 
+- **Hosting the frontend on [Cloudflare Pages](deploy/pages.md)** uses the same race server and accounts.
 - **Making it public from your own machine:** `./go_live.sh` keeps your Mac awake, runs the server, and opens a
   free [Cloudflare quick tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/).
   It then publishes the tunnel address to a secret gist that the static site (in `static/`) reads.
