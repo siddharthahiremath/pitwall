@@ -36,3 +36,11 @@ See the [Garage guide](../GARAGE.md) for browser dependencies and the local sign
 Use the [Broadcast evaluation guide](broadcast-evaluation.md) to compare the same race on two builds and measure real-time frame pacing before testing the live HUD.
 
 Open `/?fixtures` and dismiss the guest invitation. Open the Car tab before selecting a driver, then select a standings row and check the driver card. Rotate the display and verify that the timing panel, camera controls and navigation remain reachable. Repeat with `/?fixtures&phase=quali` to check qualifying order.
+
+## Vercel request counts
+
+Run `npm ci && npm run build` from `static/`. Vercel publishes `static/dist/`. The Python server, the livery editor and the design tools can still use the original modules.
+
+1. Open `/?fixtures` on a preview with browser caching enabled. Verify the live screen, the 3D car and textures, audio, and navigation to standings. The network panel should show a single hashed entry for both the module preload and the script. Three add-ons should arrive in the bundle. The Draco decoder and audio worklet load separately.
+2. Navigate to the same URL again without a forced reload. Count network requests to the site, including 304 responses. Exclude memory and disk cache entries. Unchanged files under `/js/bundle/` should come from the browser cache. HTML and `/config.js` should still revalidate.
+3. On the live feed, separate requests by host. With the committed configuration, the socket and fallback snapshot polling go to the race server. Compare CDN traffic with full page starts, allowing for consent and clients that never execute JavaScript. In-app navigation can load a route module without starting another session.

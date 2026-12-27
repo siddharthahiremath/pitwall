@@ -123,7 +123,7 @@ export async function createFleet(A, opts) {
   let node, post;
   if (ctx.audioWorklet && typeof AudioWorkletNode!=="undefined") {
     try {
-      await ctx.audioWorklet.addModule(new URL("./engine-worklet.js",import.meta.url));
+      await ctx.audioWorklet.addModule("/js/sound/engine-worklet.js");
       node=new AudioWorkletNode(ctx,"field-engines",{numberOfInputs:0,numberOfOutputs:2,outputChannelCount:[2,2]});
       node.connect(A.verb,1);
       post=msg=>node.port.postMessage(msg,msg.a ? [msg.a.buffer] : []);
