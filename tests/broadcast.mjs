@@ -1142,6 +1142,18 @@ const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
   assert.ok(approach<rig.shutterRatio);
   setTVShutter(rig,{...head,cut:true,across:.1},70);
   assert.equal(rig.gate,.02025);
+  // Zoom, pan and the speed of the car must not resize the sensor.
+  for(const [x,format] of [[-9,.00742],[0,.01365],[9,.02025]]) {
+    const station=new Vector3(x,20,0);
+    setTVShutter(rig,{station,directed:true,cut:true,across:.16},38);
+    assert.equal(rig.gate,format);
+    const start=rig.shutterRatio;
+    setTVShutter(rig,{station,directed:true,pan:true,across:.98},84);
+    assert.equal(rig.gate,format);
+    assert.ok(rig.shutterRatio>start);
+    setTVShutter(rig,{station,directed:true,cut:true,pan:true,across:.98},38);
+    assert.equal(rig.gate,format);
+  }
   setTVShutter(rig,null,70);
   setTVShutter(rig,{...head,directed:false,across:1},30);
   assert.equal(rig.shutterRatio,rig.headTime,"the manual shutter stays fixed");

@@ -1135,16 +1135,20 @@ export function setTVShutter(rig,frame,speed) {
     // the direction of travel at the cut as well as the mounting.
     const remote=p.y-altitude(p.x,p.z)<2.04;
     const pan=frame.pan || (remote && (!frame.directed || frame.across>.59));
-    const approach=remote ? .146+.108*preset : .042+.061*preset;
-    const time=frame.directed ? (pan ? .485+.448*preset : approach)
+    const approach=remote ? .123+.092*preset : .038+.023*preset;
+    const time=frame.directed ? (pan ? .362+.385*preset : approach)
       : (pan ? .58+.57*preset : .044+.043*preset);
     rig.headTime=time*(1-.28*fast);
-    rig.passTime=.35+.12*preset;
+    rig.passTime=.268+.135*preset;
     rig.stop=pan ? 5+(frame.directed ? 4 : 5)*preset : 1+3*preset;
-    // Super 35 remote or a full-frame telephoto, both cropped to 16:9.
-    rig.gate=frame.directed ? (remote ? .01365 : .02025) : undefined;
+    // Assign each surveyed station a fixed 16:9 camera format, from a
+    // compact remote to a Super 35 or full-frame long lens. Changing
+    // sensor area changes pupil size at the requested field of view.
+    const format=Math.sin(.17*p.x+.043*p.z);
+    const gate=format<-.77 ? .00742 : !remote && format>.72 ? .02025 : .01365;
+    rig.gate=frame.directed ? gate : undefined;
   }
-  const across=frame.directed ? smooth(frame.across ?? 0,.54,.89) : 0;
+  const across=frame.directed ? smooth(frame.across ?? 0,.58,.91) : 0;
   const minimum=rig.passTime*(1-.28*fast);
   rig.shutterRatio=THREE.MathUtils.lerp(rig.headTime,Math.max(rig.headTime,minimum),across);
 }
