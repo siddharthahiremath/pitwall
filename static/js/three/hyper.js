@@ -375,7 +375,7 @@ export function canopy(stand, material, merge) {
 
 // Two concentric shadow maps. The second light only supplies depth, so adding
 // coverage can't change the amount of sunlight or the weather response.
-const broadcastRadius=11, defaultRadius=44;
+const broadcastRadius=7, defaultRadius=44;
 let stadium=false;
 export function shadowRanges(scene, light, mobile, broadcast = false) {
   stadium=broadcast;
@@ -392,8 +392,8 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
   far.shadow.normalBias = broadcast ? 0.06 : 0.075;
   if (wide) scene.add(far, far.target);
   if (broadcast) {
-    light.shadow.bias = mobile ? -0.000025 : -0.000005;
-    light.shadow.normalBias = mobile ? 0.022 : 0.0035;
+    light.shadow.bias = mobile ? -0.000025 : -0.0000025;
+    light.shadow.normalBias = mobile ? 0.022 : 0.00135;
   }
   const sun=light.userData.dir;
   const right = new THREE.Vector3().crossVectors(light.up, sun).normalize();
@@ -404,11 +404,12 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
       Object.assign(camera, { left: -radius, right: radius, bottom: -radius, top: radius, near: 1, far: 900 });
       camera.updateProjectionMatrix();
     }
-    // Move by whole shadow texels in the sun's coordinate system. Small
-    // movements of the camera then leave the projected shadow grid still.
+    // Anchor the fine grid to the moving car. Snapping it to the circuit
+    // makes narrow wing shadows jump across the nose by a texel at a time.
+    // Keep the distant map and single-map presets fixed in world space.
     const step = 2 * radius / source.shadow.mapSize.x;
     const centre = source.target.position.copy(focus);
-    for (const axis of [right, up]) {
+    if (!(broadcast && wide && source===light)) for (const axis of [right, up]) {
       const offset = focus.dot(axis);
       centre.addScaledVector(axis, Math.round(offset / step) * step - offset);
     }
@@ -452,7 +453,7 @@ const shadowGLSL = span => `
   // Estimate the caster-to-receiver distance with four taps, then open
   // the kernel with that distance. A tyre touching the road keeps its
   // edge while a fence or tree several metres above casts a soft shadow.
-  float contactShadow(sampler2D depths, DirectionalLightShadow s, vec4 coord, vec3 footprint, float metres) {
+  float contactShadow(sampler2D depths, DirectionalLightShadow s, vec4 coord, vec3 footprint, float metres, vec2 slope) {
     if (metres>=0.5) return sampleRange(depths,s,coord,footprint,metres);
     vec2 texel=1.0/s.shadowMapSize;
     vec3 p=coord.xyz/coord.w;
@@ -467,9 +468,27 @@ const shadowGLSL = span => `
       blocked+=hit;
     }
     float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/${span}.0,0.0,3.25);
-    // Sub-texel penumbrae retain Three's bilinear PCF. Larger ones use
-    // the same tap budget distributed over a disc in light space.
-    if (radius<0.78) return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
+    if (radius<0.78) {
+      #ifdef PITWALL_WORK_LINE
+        // A quadratic footprint rolls continuously between shadow texels
+        // as the car turns. Evaluate the receiver plane at each sample
+        // so the thin blades don't need a large normal bias.
+        vec2 uv=p.xy*s.shadowMapSize;
+        vec2 f=fract(uv)-.5;
+        vec2 a=.5*(.5-f)*(.5-f), b=.5*(.5+f)*(.5+f);
+        vec3 wx=vec3(a.x,1.-a.x-b.x,b.x);
+        vec3 wy=vec3(a.y,1.-a.y-b.y,b.y);
+        float vis=0.;
+        for(int j=0;j<9;j++) {
+          vec2 offset=(vec2(float(j%3),float(j/3))-1.-f)*texel;
+          float receiver=p.z+dot(slope,offset);
+          vis+=wx[j%3]*wy[j/3]*texture2DCompare(depths,p.xy+offset,receiver);
+        }
+        return vis;
+      #else
+        return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
+      #endif
+    }
     float total=texture2DCompare(depths,p.xy,p.z);
     vec2 v=vec2(0.9659,0.2588);
     for(int j=0;j<12;j++) {
@@ -488,10 +507,16 @@ const shadowGLSL = span => `
     float fade = edgeBlend(vDirectionalShadowCoord[1]);
     vec3 nearStep = dFdy(vDirectionalShadowCoord[0].xyz);
     vec3 farStep = dFdy(vDirectionalShadowCoord[1].xyz);
+    vec2 slope=vec2(0.);
+    #ifdef PITWALL_WORK_LINE
+      // Derivatives must be taken before the per-fragment cascade branch.
+      vec3 plane=cross(dFdx(vDirectionalShadowCoord[0].xyz),nearStep);
+      slope=clamp(-plane.xy*sign(plane.z)/max(abs(plane.z),1.e-14),-.09,.09);
+    #endif
     float metres = length(dFdy(vViewPosition));
     float closeVisibility = 1.0, distantVisibility = 1.0;
     if (blend < 1.0) {
-      closeVisibility = contactShadow(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres);
+      closeVisibility = contactShadow(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres, slope);
     }
     if (blend > 0.0 && fade < 1.0) {
       distantVisibility = sampleRange(directionalShadowMap[1], directionalLightShadows[1], vDirectionalShadowCoord[1], farStep, metres);
