@@ -646,14 +646,15 @@ function wheelDisc(m,wet) {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint,
       hubInk:{value:ring},hubBand:{value:new THREE.Vector2(trim?.[1] ?? .161,trim?.[2] ?? .003)},
       innerInk:{value:new THREE.Color(trim?.[3] ?? 0x212124)},collarInk:{value:new THREE.Color(trim?.[4] ?? 0xa58340)},
-      sectors:{value:m.exhibition==="McLaren" ? 1 : 0},sweep:m.sweep});
+      sectors:{value:m.exhibition==="McLaren" ? 1 : 0},
+      pinstripes:{value:m.exhibition==="Ferrari" ? 1 : 0},sweep:m.sweep});
     shader.vertexShader = "varying vec3 coverPoint;\n"+shader.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\n coverPoint=position;");
     shader.fragmentShader = wheelBands+`
       uniform float rotationBlur,discWet;
       uniform vec3 hubInk,innerInk,collarInk;
       uniform vec2 hubBand;
-      uniform float sectors,sweep;
+      uniform float sectors,pinstripes,sweep;
       uniform vec4 stint;
       varying vec3 coverPoint;
 
@@ -671,7 +672,7 @@ function wheelDisc(m,wet) {
         float px = max(0.0001,fwidth(r));
         float spinning = smoothstep(0.02,0.45,rotationBlur);
         float lip = ringCoverage(r-0.225,0.003,px);
-        float lock = 1.0-smoothstep(0.031,0.034,r);
+        float lock = ringCoverage(r,0.032,px);
         float machined = lip+lock+0.55*ringCoverage(r-0.047,0.003,px);
         float lathe = sin(r*1470.0)*(1.0-smoothstep(0.0008,0.004,px));
         float weave = sin((hub.x-hub.y)*980.0)*sin((hub.x+hub.y)*980.0);
@@ -694,15 +695,28 @@ function wheelDisc(m,wet) {
         diffuseColor.rgb += vec3(0.041,0.031,0.018)*lipShade*dust*stint.x;
         // Painted annulus on the fairing, with an exposed alloy lip.
         float annulus=ringCoverage(r-hubBand.x,hubBand.y,px);
-        float pin=ringCoverage(r-0.211,0.0021,px);
-        float liner=ringCoverage(r-0.089,0.004,px);
+        float pin=ringCoverage(r-.211,.0013,px);
+        float liner=ringCoverage(r-.089,.004,px);
+        float keyline=0.;
+        if(pinstripes>.5) {
+          // Two separate arcs of ink round the centre recess. Integrate
+          // the edges separately when both fall in the same display pixel.
+          liner=ringCoverage(r-.113,.0049,px);
+          keyline=ringCoverage(r-.1015,.0054,px);
+        }
         float keeper=ringCoverage(r,0.012,px);
-        float rim=ringCoverage(r-0.171,.009,px);
-        float hole=0.142*sqrt(max(0.,1.-pow(min(1.,abs(r-.170)/.008),2.)));
-        float extent=max(.002,10.*sweep+px*9.36);
+        // Integrate fastener cut-outs over the exposure and projected
+        // footprint. The radial derivative alone broadens holes on
+        // the leading and trailing edge of a wheel seen obliquely.
+        vec2 tangent=vec2(-hub.y,hub.x)/max(.001,r);
+        float trail=abs(dot(dFdx(hub),tangent))+abs(dot(dFdy(hub),tangent));
+        float rim=ringCoverage(r-.169,.0096,px);
+        float chord=clamp(1.-pow(min(1.,abs(r-.169)/.0096),2.),0.,1.);
+        float hole=mix(.181*sqrt(chord),.142*rim,smoothstep(.005,.018,px));
+        float extent=max(.002,10.*sweep+trail*9.42);
         float phaseHoles=a*1.59154943+.5*hole;
         float air=(openings(phaseHoles+.5*extent,hole)-openings(phaseHoles-.5*extent,hole))/extent;
-        air=mix(air,.092*rim,smoothstep(.003,.013,px));
+        air=clamp(air,0.,1.);
         vec3 enamel=hubInk;
         if(sectors>0.5) {
           // Each of the four sectors subtends a quarter turn. Integrate
@@ -715,12 +729,14 @@ function wheelDisc(m,wet) {
           enamel=share.x*vec3(.88,.037,.012)+share.y*vec3(.96,.56,.009)
             +share.z*vec3(.008,.47,.057)+share.w*vec3(.009,.099,.83);
         }
-        float transfer=(.64-.29*stint.x*dust)*(.87+.13*lipShade+.06*rotor)*slot;
+        float transfer=(.924-.221*stint.x*dust)*(.82+.18*lipShade+.06*rotor)*slot;
         diffuseColor.rgb=mix(diffuseColor.rgb,enamel*transfer,annulus);
         diffuseColor.rgb=mix(diffuseColor.rgb,innerInk*transfer,liner);
-        diffuseColor.rgb+=vec3(.093,.096,.105)*pin;
-        diffuseColor.rgb+=vec3(.30,.298,.29)*machined*(1.+.16*lathe)*(1.-.8*lock*spline);
-        diffuseColor.rgb=mix(diffuseColor.rgb,collarInk*.87,keeper);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.86,.83)*transfer,keyline);
+        diffuseColor.rgb+=vec3(.054,.056,.063)*pin;
+        diffuseColor.rgb+=vec3(.30,.298,.29)*(machined-.64*lip)*(1.+.16*lathe)*(1.-.8*lock*spline);
+        diffuseColor.rgb=mix(diffuseColor.rgb,collarInk,keeper);
+        diffuseColor.rgb*=1.-.75*ringCoverage(r,.005,px);
         diffuseColor.rgb*=1.-.985*air;
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
         if(inboard) {
@@ -732,7 +748,7 @@ function wheelDisc(m,wet) {
         }
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor = inboard ? .548 : clamp(0.43+0.10*dust+0.19*outlet+0.24*vents*ports-0.20*machined-0.13*annulus+0.34*air-0.12*discWet,0.23,0.87);
+        roughnessFactor = inboard ? .548 : clamp(0.34+0.09*dust+0.20*outlet+0.24*vents*ports-0.145*machined-0.054*annulus+0.46*air-0.12*discWet,0.23,0.87);
       `)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
         metalnessFactor = inboard ? .09 : mix(0.16*(1.-annulus),0.74,clamp(machined-0.66*keeper,0.0,1.0));

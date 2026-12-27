@@ -1583,6 +1583,12 @@ for(const front of [true,false]) {
     assert.ok(hit.face.normal.z<0,"inner skin faces the suspension");
   }
   assert.equal(inside(.216).length,0,"cooling gap before the rim bore");
+  const crown=r=>new Raycaster(new Vector3(r,0,.4),new Vector3(0,0,-1),0,.35)
+    .intersectObject(mesh)[0].point.z-mesh.position.z;
+  const crest=crown(.154);
+  assert.ok(crest>crown(.093)+.005,"the annulus curves up from the recessed centre");
+  assert.ok(crest>crown(.18)+.004 && crown(.18)>crown(.192)+.012,
+    "the fairing rolls over its outer edge before the outlet");
   mesh.material.dispose();
 }
 for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {

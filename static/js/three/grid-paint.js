@@ -40,9 +40,9 @@ const helmets={
 
 // Paint, radius, half-width, secondary ring and retention collar.
 export const exhibitionBands={
-  McLaren:      [0xe77811,.127,.024,0xa5c624,0xc4ec25],
+  McLaren:      [0xe77811,.127,.021,0xc4f623,0xd1fa34],
   Mercedes:     [0x009881,.147,.003,0x176652,0x99aa9f],
-  Ferrari:      [0xc41522,.136,.047,0xffce09,0xc6f810],
+  Ferrari:      [0xe50c20,.14,.049,0xffc821,0xd7fa25],
   "Red Bull":   [0xce1024,.201,.006,0xd6ef22,0xd6ef22],
   Alpine:       [0x0088e9,.158,.011,0x263951,0x80df29],
   Aston:        [0xbabd11,.090,.004,0x003931,0xb43619],
