@@ -45,16 +45,10 @@ const response=`
     vec3 c=light*(0.115+1.196*y/(y+0.052));
     // Put the knee above diffuse paint. At 0.85 the slope is still one.
     // This leaves narrow sun glints room to separate from white decals.
-    float peak=max(c.r,max(c.g,c.b));
-    if(peak>0.85) {
-      float white=1.0-0.0225/(peak-0.7); // 1 - (1-k)^2 / (peak+1-2k)
-      // At the start of the knee, a bright single channel can still be
-      // diffuse pigment. Let the common energy in all three channels
-      // drive the approach to paper white under specular illumination.
-      float neutral=min(c.r,min(c.g,c.b));
-      float over=(peak-white)*smoothstep(0.06,0.66,neutral);
-      c=mix(c*(white/peak),vec3(white),over/(4.0+over));
-    }
+    // The photosites saturate independently. When red clips, green
+    // and blue can still resolve a change of angle on the paint.
+    vec3 excess=max(c-0.85,vec3(0.));
+    c-=excess*excess/(excess+0.15);
     gl_FragColor=sRGBTransferOETF(vec4(c,1.0));
   }`;
 

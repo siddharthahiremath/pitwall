@@ -408,14 +408,14 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.047+0.283*satinWeight+0.052*carbon+0.013*streaks+0.24*dirt+0.022*layup+variance
+      material.clearcoatRoughness = clamp(0.047+0.317*satinWeight+0.052*carbon+0.013*streaks+0.24*dirt+0.022*layup+variance
         -0.185*paintWet-0.058*film*bead,0.072,0.65);
-      material.clearcoat = (0.84-0.505*satinWeight-0.094*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      material.clearcoat = (0.84-0.415*satinWeight-0.094*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       // Satin finish keeps the reflected sun from erasing the print
       // along the curved top face of the driver's halo.
       material.clearcoatRoughness=mix(material.clearcoatRoughness,0.33,haloFinish*(1.0-paintWet));
       material.clearcoat*=1.0-0.31*haloFinish;
-      material.clearcoat*=1.0-.74*satinWeight;
+      material.clearcoat*=1.0-.46*satinWeight;
       // With a refractive index near 1.5, the ray transmitted into
       // the paint cannot exceed 42 degrees from the surface
       // normal. Reflected rays meet that interface twice. The ink
@@ -461,9 +461,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       clearcoatSpecularIndirect*=dryGloss*dryGloss;
       reflectedLight.indirectSpecular*=binder*binder;
       reflectedLight.directSpecular*=binder;
-      float satin=1.-.873*matte;
+      float satin=1.-.875*matte;
       reflectedLight.directSpecular*=satin*satin;
-      clearcoatSpecularDirect*=satin*satin*satin;
+      clearcoatSpecularDirect*=satin*satin;
       // The physical shader accounts for the clearcoat Fresnel term
       // when it combines lobes. Avoid charging that loss a second time.
       // Diffuse fill from the lower hemisphere falls away close to the
