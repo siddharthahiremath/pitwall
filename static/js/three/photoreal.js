@@ -709,8 +709,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
   const paving=lanes && rubberTex.isDataTexture;
   const wet=wetRoadSurface({paving,normalGain:paving ? 1.24 : 1.08});
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: paving ? 3.18 : ASPHALT_TILE, bumpNear: paving ? 0.81 : 0.49, bumpFar: 0.16, rubber: rubberTex,
-    bumpScale: wet.bumpScale, tile2: paving ? 1.83 : 1.37,
+    normal, tile: ASPHALT_TILE, bumpNear: paving ? 0.81 : 0.49, bumpFar: 0.16, rubber: rubberTex,
+    bumpScale: wet.bumpScale, tile2: paving ? 1.72 : 1.37,
    
     post: (paving ? `
       // A dry, burnished line picks up the sky at low viewing angles.
@@ -805,19 +805,19 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // not pick up a repeating pattern at the scale of the whole tile.
       float speckle=(broken.g-0.5)*0.051+ridge.g*2.11+ridge.r*1.36;
       ${paving ? `
-      vec2 mineralUv=q/17.72+warp*.16;
+      vec2 mineralUv=q/9.72+warp*.112;
       vec3 fracture=texture2D(surfaceAge,mineralUv).rgb
         -texture2D(surfaceAge,mineralUv,1.82).rgb;
       float clast=dot(fracture,vec3(1.06,-.69,1.49));
       // Light and dark inclusions in the aggregate. Let the sampler
       // integrate a footprint along the road, including at grazing angles.
       // Broader veins are already present in the base colour layer.
-      vec2 gritUv=wp/6.51+warp*.128;
+      vec2 gritUv=wp/2.15+warp*.128;
       float chip=texture2D(map,gritUv).g-texture2D(map,gritUv,1.54).g;
-      float fragments=clamp(42.0*chip,-.68,1.10)*grit;
-      speckle=(speckle+clast*(1.19-.51*polish+.26*age))*(.81*grit);
+      float fragments=clamp(66.*chip,-.66,.98)*grit;
+      speckle=(speckle+clast*(.83-.32*polish+.25*age))*(.62*grit);
       speckle+=fragments*(1.18-.49*polish+.18*age)*(1.-.58*uWetA);
-      speckle*=.79;
+      speckle*=.82;
       ` : ""}
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
       g *= max(0.16, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)

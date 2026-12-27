@@ -160,6 +160,86 @@ export function rubberBanks({length,s,curvature,half_width},line,uv,gravelBeds) 
   return out;
 }
 
+// The shader resolves thin flakes in the surface. A handful of larger
+// pieces stand proud of it, particularly in the view down a straight.
+// Sample the finished triangles so that even a small fragment follows
+// the actual bank and camber rather than a second terrain estimate.
+export function roadDebris(road,random) {
+  const {position,banks}=road.attributes;
+  const matrices=[],colours=[];
+  const a=new THREE.Vector3(),u=a.clone(),v=a.clone(),normal=a.clone();
+  const right=a.clone(),across=a.clone(),centre=a.clone(),size=a.clone();
+  const pose=new THREE.Matrix4(),turn=new THREE.Matrix4();
+  const tint=new THREE.Color();
+  for(let i=0;i<road.index.count;i+=3) {
+    const j=road.index.getX(i),k=road.index.getX(i+1),l=road.index.getX(i+2);
+    a.fromBufferAttribute(position,j);
+    u.fromBufferAttribute(position,k).sub(a);
+    v.fromBufferAttribute(position,l).sub(a);
+    normal.crossVectors(u,v);
+    const area=normal.length()*.5;
+    // Whole and fractional clusters per square metre, independent of
+    // subdivision. Leave the swept lane and quiet straights clear.
+    const clusters=Math.floor(area*.236+random());
+    if(!clusters)continue;
+    normal.normalize();
+    right.copy(u).normalize();
+    across.crossVectors(right,normal);
+    const run=u.length(),skew=v.dot(right),rise=v.dot(across);
+    const field=(axis,s,t)=>(1-s-t)*banks.getComponent(j,axis)+s*banks.getComponent(k,axis)+t*banks.getComponent(l,axis);
+    for(let b=0;b<clusters;b++) {
+      let s=random(),t=random();
+      if(s+t>1) { s=1-s; t=1-t; }
+      const offset=field(0,s,t),d=Math.abs(offset);
+      if(d<1.62)continue;
+      const bank=field(offset<0 ? 1 : 2,s,t);
+      const strip=THREE.MathUtils.smoothstep(d,1.62,2.68)*(1-.64*THREE.MathUtils.smoothstep(d,4.2,7.1));
+      const stone=field(3,s,t)*.48;
+      const r=random();
+      if(r>=stone+bank*strip)continue;
+      const gravel=r<stone;
+      const count=1+Math.floor(5*random()**2);
+      for(let m=0;m<count;m++) {
+        // Scatter in metres on the road plane. A long, skewed triangle
+        // must not stretch a cluster or carry a chip back onto the line.
+        const dt=m ? .4*(random()-.5)/rise : 0;
+        const p=m ? s+(.4*(random()-.5)-skew*dt)/run : s, q=t+dt;
+        if(p<0 || q<0 || p+q>1 || Math.abs(field(0,p,q))<1.62)continue;
+        if(gravel && field(3,p,q)<=0)continue;
+        centre.copy(a).addScaledVector(u,p).addScaledVector(v,q);
+        const w=.007+.012*random();
+        if(gravel) {
+          size.set(w*1.27,w*(.57+.6*random()),w);
+          tint.setHex(0xcab394).multiplyScalar(.28+.63*random());
+        } else {
+          size.set(.012+.036*random(),w*(.4+.52*random()),w*.85);
+          tint.setHex(0x282429).multiplyScalar(.48+.89*random());
+        }
+        pose.makeBasis(right,normal,across).multiply(turn.makeRotationY(2*Math.PI*random()));
+        pose.scale(size).setPosition(centre).toArray(matrices,matrices.length);
+        tint.toArray(colours,colours.length);
+      }
+    }
+  }
+  if(!colours.length)return null;
+  // Sink the foot into the road. A dark contact edge rolls into the
+  // exposed broken faces and the top ridge picks up the sun.
+  const g=new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.Float32BufferAttribute([
+    -1,-.13,-.32, -.52,-.13,.76, .6,-.13,1, 1,-.13,-.02, .31,-.13,-.91,
+    -.41,.72,.12, .22,1,-.04],3));
+  g.setIndex([0,1,5, 1,2,5, 2,6,5, 2,3,6, 3,4,6, 4,0,5, 4,5,6]);
+  g.setAttribute("color",new THREE.Float32BufferAttribute([.18,.26,.17,.24,.2,.81,1].flatMap(c=>[c,c,c]),3));
+  g.computeVertexNormals();
+  const mat=new THREE.MeshStandardMaterial({roughness:.87,vertexColors:true});
+  const mesh=new THREE.InstancedMesh(g,mat,colours.length/3);
+  mesh.name="Loose rubber and gravel";
+  mesh.instanceMatrix.array.set(matrices);
+  mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(colours),3);
+  mesh.receiveShadow=true;
+  return mesh;
+}
+
 // R: rubbered groove, G: braking/exit scrub, B: fluid stains, A: surface age.
 // One filtered texture replaces the fixed circuit bake. The datums are at
 // texel centres. U wraps at the timing line and V spans -10..10 metres.

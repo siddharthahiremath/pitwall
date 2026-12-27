@@ -952,6 +952,13 @@ function buildCircuit() {
     scene.add(poles, flags);
   }
   contour(scene.children.slice(first));
+  if(nightCircuit && !MOBILE && !BALANCED) {
+    const debris=nightCircuit.roadDebris(asphalt.geometry,PH.rng(T.scenery_seed^0x6a17b));
+    if(debris) {
+      broadcast.markTrack(debris.material);
+      scene.add(debris);
+    }
+  }
   fx = v3.fx = buildFx(); buildRain();
   // TV camera positions: every ~250 m outside the wall
   if (broadcast) v3.trackside = broadcast.trackside(T,offset,v3.fenceRuns,clearOf,

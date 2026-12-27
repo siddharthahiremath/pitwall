@@ -11,9 +11,9 @@ import { catchFence, tyreFacing, tyreStack } from "./catch-fence.js";
 import { barrierPlan, boardSpan, boardPlan } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
 import { trapPrints } from "./trap-prints.js";
-import { setTrackField } from "./photoreal.js";
+import { setTrackField, rng } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
-import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks } from "./racing-surface.js";
+import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks, roadDebris } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
 import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
@@ -428,6 +428,52 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
     const dust=rubberBanks({...layout,half_width:7.5},s.map(()=>0),probe,new Map([[1,bed]]));
     assert.deepEqual(Array.from({length:5},(_,i)=>dust.getW(i)),[1,0,0,.5,0]);
     assert.equal(b.getW(3),0);
+  }
+  {
+    // A bank sloping one in ten. Instances must lie on its triangles,
+    // with no stones where there is no gravel and none on the line.
+    const road=new BufferGeometry();
+    const xyz=[0,0,0, 0,.6,6, 68,0,0, 68,.6,6];
+    road.setAttribute("position",new Float32BufferAttribute(xyz,3));
+    road.setIndex([0,1,2, 1,3,2]);
+    function scatter(offset,load,spill) {
+      road.setAttribute("banks",new Float32BufferAttribute(Array(4).fill([offset,0,load,spill]).flat(),4));
+      return roadDebris(road,rng(533));
+    }
+    assert.equal(scatter(.5,1,1),null);
+    assert.equal(scatter(4,0,0),null);
+    assert.equal(scatter(-3,1,0),null);
+    const bits=scatter(3,1,0), stones=scatter(5,0,1);
+    assert.ok(bits.count>80 && stones.count>25);
+    assert.ok(bits.receiveShadow);
+    assert.deepEqual(bits.instanceMatrix.array,scatter(3,1,0).instanceMatrix.array);
+    const up=new Vector3(0,1,-.1).normalize(),pose=new Matrix4();
+    const axis=new Vector3(),p=new Vector3();
+    for(const mesh of [bits,stones])for(let i=0;i<mesh.count;i++) {
+      mesh.getMatrixAt(i,pose);
+      p.setFromMatrixPosition(pose);
+      assert.ok(p.x>=0 && p.x<=68 && p.z>=0 && p.z<=6);
+      assert.ok(Math.abs(p.y-.1*p.z)<1e-6);
+      assert.ok(pose.determinant()>0);
+      axis.setFromMatrixColumn(pose,1);
+      assert.ok(axis.length()>.002 && axis.length()<.024);
+      assert.ok(axis.normalize().dot(up)>.99999);
+      assert.equal(mesh.instanceColor.getX(i)>.08,mesh===stones);
+    }
+    assert.deepEqual(road.attributes.position.array,new Float32Array(xyz));
+    // Give the swept lane a boundary running through both triangles.
+    // Every member of a cluster must stay outside it.
+    road.setAttribute("banks",new Float32BufferAttribute(
+      [-3,3,-3,3].flatMap(offset=>[offset,1,1,1]),4));
+    const edges=roadDebris(road,rng(31));
+    const sides=new Set();
+    for(let i=0;i<edges.count;i++) {
+      edges.getMatrixAt(i,pose);
+      const offset=p.setFromMatrixPosition(pose).z-3;
+      assert.ok(Math.abs(offset)>=1.62-1e-6);
+      sides.add(Math.sign(offset));
+    }
+    assert.equal(sides.size,2);
   }
   const map=circuitWear(track,true), repeat=circuitWear(track,true);
   assert.deepEqual(map.image.data,repeat.image.data);
