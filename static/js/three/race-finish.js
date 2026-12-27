@@ -509,6 +509,7 @@ export function suspension(m, car, dt, exposure) {
   if(m.probe?.trackStation.value.w>1.5)locateWheels(m.probe,m.body,m.wheels);
   updateDashboard(m,car);
   m.pod.visible = !m.xrayK;
+  m.aerials.visible = m.nearAero && m.lod<2;
   if (m.fittings) {
     for(const bit of m.fittings) bit.visible=m.nearAero && !m.xrayK && m.lod<2;
     const pressure=m.load.value.x;
@@ -792,6 +793,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   };
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);
+  m.aerials=m.pod.getObjectByName("Radio aerials");
   if(lights) {
     warningLenses(mats.rain);
     m.fittings=fitAero(m,design,hyper.receiveShadows,fairingMaterial(car.exhibition,printScale));

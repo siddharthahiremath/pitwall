@@ -985,7 +985,11 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   resolve.setSize(1280,720,2);
   assert.deepEqual([resolve.source.width,resolve.source.height,resolve.source.samples],[2560,1440,0]);
   assert.equal(resolve.uniforms.depth.value,resolve.source.depthTexture);
+  resolve.setSize(960,540,2,4);
+  assert.deepEqual([resolve.source.width,resolve.source.height,resolve.source.samples],[1920,1080,4]);
+  assert.equal(resolve.uniforms.depth.value,resolve.source.depthTexture);
   resolve.setSize(1079,641,1.5);
+  assert.equal(resolve.source.samples,0,"release coverage samples after a scale change");
   assert.deepEqual([resolve.source.width,resolve.source.height],[1619,962]);
   assert.deepEqual(resolve.uniforms.scale.value.toArray(),[1619/1079,962/641]);
   resolve.setSize(1280,720,2);
@@ -1496,10 +1500,28 @@ forwardLens.updateMatrixWorld();
 // Both antenna tips clear the top of the hoop. Inspect the actual
 // hardware so a change of camera mount or body scale cannot bury one.
 {
-  const terminals=new Set(), p=mount.geometry.attributes.position;
+  const wires=mount.getObjectByName("Radio aerials");
+  const other=instrumentPod({num:1}).getObjectByName("Radio aerials");
+  assert.notEqual(wires,other,"the two cars have independent visibility");
+  assert.equal(wires.geometry,other.geometry);
+  assert.equal(wires.material.transparent,true);
+  assert.equal(wires.material.depthWrite,true);
+  const terminals=new Set(), {position:p,uv}=wires.geometry.attributes;
+  assert.equal(p.count,8);
+  assert.equal(wires.geometry.index.count,12);
+  for(let i=0;i<p.count;i+=2) {
+    assert.equal(uv.getX(i),-1);
+    assert.equal(uv.getX(i+1),1);
+    assert.equal(uv.getY(i),uv.getY(i+1));
+    assert.ok(new Vector3().fromBufferAttribute(p,i).equals(new Vector3().fromBufferAttribute(p,i+1)));
+  }
   for(let i=0;i<p.count;i++) {
     const point=new Vector3().fromBufferAttribute(p,i);
     if(point.x<.8 || point.y<.91)continue;
+    // The quad ends at the top of the 23 mm sleeve. Project the centre
+    // of that terminal, as with the former cylindrical cap.
+    assert.equal(uv.getY(i),0);
+    point.y-=.0115;
     const side=Math.sign(point.z);
     point.project(forwardLens);
     if(point.y>.29 && point.y<.45 && Math.abs(point.x)<.13)terminals.add(side);

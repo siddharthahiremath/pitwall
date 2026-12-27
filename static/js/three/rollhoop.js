@@ -42,8 +42,7 @@ export function mountedView(body, heading, origin, up, eye, sight, fov) {
   return {want, target, fov};
 }
 
-// Round only the exposed edges of the cast housings. Both sides, optics
-// and the instrument aerials share one draw call and one geometry per cap.
+// Round only the exposed edges of the cast housings.
 function roundedBox(width,height,depth,radius) {
   const g=new THREE.BoxGeometry(width,height,depth,4,4,4);
   const inner=new THREE.Vector3(width,height,depth).multiplyScalar(0.5).addScalar(-radius);
@@ -86,6 +85,60 @@ function airbox() {
   shell.setIndex(indices);
   shell.computeVertexNormals();
   return shell;
+}
+
+const aerials=[[.89,.664,.048,.302],[1.037,.626,-.031,.291]];
+// The steel shafts taper to 2.2 mm. A solid triangle mesh blinks out
+// between samples on a long pan. Integrate each shaft's cross section
+// over the raster pixel, before the camera resolves depth and motion.
+function whips() {
+  const vertices=[],uv=[],indices=[];
+  for(const [x,y,z,h] of aerials) {
+    const i=vertices.length/3;
+    for(const dy of [.01,h+.0115])for(const side of [-1,1]) {
+      vertices.push(x,y+dy,z);
+      uv.push(side,h+.0115-dy);
+    }
+    indices.push(i,i+1,i+2,i+2,i+1,i+3);
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+  geo.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  geo.setIndex(indices);
+  const mat=new THREE.MeshStandardMaterial({
+    color:0x44444a,roughness:.57,metalness:.18,transparent:true,
+    // Blend light while replacing the background's motion tag.
+    blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,
+    blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.OneFactor,
+    blendDstAlpha:THREE.ZeroFactor
+  });
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader="varying vec2 wire;\n"+shader.vertexShader
+      .replace("#include <beginnormal_vertex>",`
+        vec3 eye=(cameraPosition-modelMatrix[3].xyz)*mat3(modelMatrix)-position;
+        vec3 face=vec3(eye.x,0.,eye.z);
+        vec3 objectNormal=face/max(length(face),.00001);
+      `)
+      .replace("#include <begin_vertex>",`
+        float depth=abs((modelViewMatrix*vec4(position,1.)).z);
+        float halfSpan=.0027+.004*depth/projectionMatrix[1][1];
+        wire=vec2(uv.x*halfSpan,uv.y);
+        vec3 transformed=position+vec3(objectNormal.z,0.,-objectNormal.x)*wire.x;
+      `);
+    shader.fragmentShader="varying vec2 wire;\n"+shader.fragmentShader
+      .replace("#include <color_fragment>",`#include <color_fragment>
+        vec2 pixel=max(vec2(.000001),fwidth(wire));
+        float sleeve=1.-smoothstep(.023-.5*pixel.y,.023+.5*pixel.y,wire.y);
+        float radius=mix(.0011+.0033*wire.y,.0025,sleeve);
+        float area=min(2.*radius,radius+.5*pixel.x-abs(wire.x));
+        if(area<=.008*pixel.x)discard;
+        diffuseColor.a=clamp(area/pixel.x,0.,1.);
+        diffuseColor.rgb*=1.-.73*sleeve;
+      `);
+  };
+  const mesh=new THREE.Mesh(geo,mat);
+  mesh.name="Radio aerials";
+  return mesh;
 }
 
 const variants=new Map();
@@ -157,10 +210,8 @@ function components(yellow,design) {
   }
   // Slender aerials on the sloping nose. Their tips rise above the
   // bridge in the forward camera, one on each side of the post.
-  for(const [x,y,z,h] of [[0.89,0.664,0.048,0.302],[1.037,0.626,-0.031,0.291]]) {
+  for(const [x,y,z] of aerials) {
     part(new THREE.CylinderGeometry(0.014,0.022,0.031,10),black,x,y,z);
-    part(new THREE.CylinderGeometry(0.0011,0.0021,h,8),grey,x,y+h/2,z);
-    part(new THREE.CylinderGeometry(0.0024,0.0026,0.023,7),black,x,y+h,z);
   }
   // Pressure probe with a forward-facing opening and an insulated shank.
   part(new THREE.CylinderGeometry(0.004,0.008,0.092,8),grey,1.225,0.621,0);
@@ -170,6 +221,7 @@ function components(yellow,design) {
   const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.43,metalness:0.24});
   const hardware=new THREE.Mesh(geo,mat);
   hardware.name="Camera pod and probes";
+  hardware.add(whips());
   hardware.castShadow=hardware.receiveShadow=true;
   return hardware;
 }

@@ -49,7 +49,11 @@ export class SurfaceResolve extends ShaderPass {
     });
     this.uniforms.depth.value=this.source.depthTexture;
   }
-  setSize(w,h,scale) {
+  setSize(w,h,scale,samples=0) {
+    if (this.source.samples!==samples) {
+      this.source.dispose();
+      this.source.samples=samples;
+    }
     this.source.setSize(Math.round(scale*w),Math.round(scale*h));
     this.uniforms.scale.value.set(this.source.width/w,this.source.height/h);
   }

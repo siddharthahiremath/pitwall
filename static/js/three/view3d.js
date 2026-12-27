@@ -1034,7 +1034,11 @@ class RacePass extends RenderPass {
     this.shading=gov.shading;
     if (this.shading>1) {
       this.coverage ??= new hyper.SurfaceResolve();
-      this.coverage.setSize(w,h,this.shading);
+      // Below full HD, take extra silhouette samples at the same
+      // shading rate. Keep the sample count inside the UHD budget.
+      const budget=w*h*this.shading*this.shading*this.samples;
+      const samples=this.shading===2 && budget<=3840*2160 ? this.samples : 0;
+      this.coverage.setSize(w,h,this.shading,samples);
     } else if (this.coverage) {
       this.coverage.dispose();
       this.coverage=null;
