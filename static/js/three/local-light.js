@@ -29,10 +29,13 @@ export function bakeHorizon(track,runs,sections,trees,exhibition=false) {
       if(i) u+=Math.hypot(q[0]-p[0],q[1]-p[1])*span.scale;
       const k=4*((span.first+i)%n+(sign<0 ? n : 0));
       const row=plan[Math.floor(u/10)%plan.length];
-      const col=row===-3 ? whiteRail : colours[row] ?? grey;
+      // CanvasTexture uploads the top of the printed atlas at v=1.
+      // Both meshes sample upwards from v=0, so slot zero reflects
+      // the last of the six designs drawn by signs().
+      const col=row===-3 ? whiteRail : colours[5-row] ?? grey;
       data[k]=255*col.r; data[k+1]=255*col.g; data[k+2]=255*col.b; data[k+3]=255;
       if(row>=6) {
-        const high=colours[row-6], j=k+16*n;
+        const high=colours[5-(row-6)], j=k+16*n;
         data[j]=255*high.r; data[j+1]=255*high.g; data[j+2]=255*high.b; data[j+3]=255;
       }
     }

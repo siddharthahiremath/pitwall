@@ -459,6 +459,30 @@ const shadowGLSL = span => `
     }
     return sum / 12.0;
   }
+  #if defined(PITWALL_WORK_LINE) || defined(PW_BOARD)
+  float filterPlane(sampler2D depths, DirectionalLightShadow s, vec3 p, vec2 slope) {
+    vec2 texel=1.0/s.shadowMapSize;
+    // A quadratic footprint rolls continuously between shadow texels
+    // during a pan. Evaluate the receiver plane at each sample
+    // so the thin surfaces don't need a large normal bias.
+    vec2 uv=p.xy*s.shadowMapSize;
+    vec2 f=fract(uv)-.5;
+    vec2 a=.5*(.5-f)*(.5-f), b=.5*(.5+f)*(.5+f);
+    vec3 wx=vec3(a.x,1.-a.x-b.x,b.x);
+    vec3 wy=vec3(a.y,1.-a.y-b.y,b.y);
+    float vis=0.;
+    for(int j=0;j<9;j++) {
+      vec2 offset=(vec2(float(j%3),float(j/3))-1.-f)*texel;
+      float receiver=p.z+dot(slope,offset);
+      vis+=wx[j%3]*wy[j/3]*texture2DCompare(depths,p.xy+offset,receiver);
+    }
+    return vis;
+  }
+  vec2 depthSlope(vec3 dx,vec3 dy,float limit) {
+    vec3 plane=cross(dx,dy);
+    return clamp(-plane.xy*sign(plane.z)/max(abs(plane.z),1.e-14),-limit,limit);
+  }
+  #endif
   // Use the actual near cascade width. Both cameras span 899 metres in depth.
   // Estimate the caster-to-receiver distance with four taps, then open
   // the kernel with that distance. A tyre touching the road keeps its
@@ -480,21 +504,7 @@ const shadowGLSL = span => `
     float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/${span}.0,0.0,3.25);
     if (radius<0.78) {
       #ifdef PITWALL_WORK_LINE
-        // A quadratic footprint rolls continuously between shadow texels
-        // as the car turns. Evaluate the receiver plane at each sample
-        // so the thin blades don't need a large normal bias.
-        vec2 uv=p.xy*s.shadowMapSize;
-        vec2 f=fract(uv)-.5;
-        vec2 a=.5*(.5-f)*(.5-f), b=.5*(.5+f)*(.5+f);
-        vec3 wx=vec3(a.x,1.-a.x-b.x,b.x);
-        vec3 wy=vec3(a.y,1.-a.y-b.y,b.y);
-        float vis=0.;
-        for(int j=0;j<9;j++) {
-          vec2 offset=(vec2(float(j%3),float(j/3))-1.-f)*texel;
-          float receiver=p.z+dot(slope,offset);
-          vis+=wx[j%3]*wy[j/3]*texture2DCompare(depths,p.xy+offset,receiver);
-        }
-        return vis;
+        return filterPlane(depths,s,p,slope);
       #else
         return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
       #endif
@@ -509,7 +519,27 @@ const shadowGLSL = span => `
     return total/13.0;
   }
   float sunVisibility() {
-    #if NUM_DIR_LIGHT_SHADOWS == 1
+    // The sun grazes the long flat sheets beside the track. Comparing
+    // every tap to the centre depth produces moving diagonal bands,
+    // particularly on the far map, whose texels span several decimetres.
+    #ifdef PW_BOARD
+      vec3 p=vDirectionalShadowCoord[0].xyz;
+      vec2 slope=depthSlope(dFdx(p),dFdy(p),4.);
+      p.z+=directionalLightShadows[0].shadowBias;
+      float amount=1.;
+      float blend=edgeBlend(vDirectionalShadowCoord[0]);
+      #if NUM_DIR_LIGHT_SHADOWS > 1
+        vec3 q=vDirectionalShadowCoord[1].xyz;
+        vec2 farSlope=depthSlope(dFdx(q),dFdy(q),4.);
+        q.z+=directionalLightShadows[1].shadowBias;
+        float fade=edgeBlend(vDirectionalShadowCoord[1]);
+        if(blend>0. && fade<1.)
+          amount=mix(filterPlane(directionalShadowMap[1],directionalLightShadows[1],q,farSlope),1.,fade);
+      #endif
+      if(blend<1.)
+        amount=mix(filterPlane(directionalShadowMap[0],directionalLightShadows[0],p,slope),amount,blend);
+      return amount;
+    #elif NUM_DIR_LIGHT_SHADOWS == 1
       DirectionalLightShadow s = directionalLightShadows[0];
       return getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
     #else
@@ -520,8 +550,7 @@ const shadowGLSL = span => `
     vec2 slope=vec2(0.);
     #ifdef PITWALL_WORK_LINE
       // Derivatives must be taken before the per-fragment cascade branch.
-      vec3 plane=cross(dFdx(vDirectionalShadowCoord[0].xyz),nearStep);
-      slope=clamp(-plane.xy*sign(plane.z)/max(abs(plane.z),1.e-14),-.09,.09);
+      slope=depthSlope(dFdx(vDirectionalShadowCoord[0].xyz),nearStep,.09);
     #endif
     float metres = length(dFdy(vViewPosition));
     float closeVisibility = 1.0, distantVisibility = 1.0;

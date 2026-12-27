@@ -319,7 +319,7 @@ export function vergeArt(scene,track,strip,merge,beds,nearPit,atlas,noise,wet) {
 export function barrier(shader, noise, banner) {
   shader.uniforms.finishScan=weathering();
   shader.uniforms.bookings={value:banner.userData.bookings};
-  shader.fragmentShader = noise+boardGLSL+"\nuniform sampler2D finishScan;\n"+shader.fragmentShader.replace("#include <map_fragment>", `
+  shader.fragmentShader = "#define PW_BOARD\n"+noise+boardGLSL+"\nuniform sampler2D finishScan;\n"+shader.fragmentShader.replace("#include <map_fragment>", `
     vec2 uv=vMapUv;
     vec2 tc=vec2(uv.x*8.4,uv.y);
     float design=booking(uv.x);

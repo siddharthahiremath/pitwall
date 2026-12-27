@@ -239,6 +239,17 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
     assert.equal(backing.image.data[(32+i)*4+3],0);
   }
   backing.dispose();
+  // The second row from the bottom of the exhibition atlas is yellow.
+  // Its reflection belongs at the right elevation on both mountings.
+  for(const slot of [1,7]) {
+    const offset=plan.indexOf(slot)*10;
+    assert.ok(offset>=0);
+    const run=[track.wall_left,false,1,{first:0,offset,scale:1/8.4}];
+    const probe=bakeHorizon({...track,scenery_seed:19,heading:line(0).map(()=>0)},[run],[],[],true);
+    const {data}=probe.image,k=slot===1 ? 0 : 16*track.centerline.length;
+    assert.ok(data[k]>data[k+1] && data[k+1]>data[k+2]*4 && data[k+3]===255);
+    probe.dispose();
+  }
   const stack = tyreStack();
   stack.computeBoundingBox();
   const facing = tyreFacing(belts).geometry;
@@ -362,6 +373,28 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   }
   assert.equal(fence.children[2].material.depthWrite,false);
   assert.ok(fence.children[0].count>100);
+  // Cross from an open span into two sheets in the middle of one
+  // unusually long fence segment. Keep both sides readable from track.
+  for(const sign of [1,-1]) {
+    const scene=new Scene(), wall=[[0,22*sign],[50.4,22*sign]];
+    const runs=[[wall,false,sign,{offset:8,scale:1/8.4}]];
+    const boards={userData:{bookings:[-1,9]}};
+    catchFence(scene,runs,boards);
+    assert.equal(scene.children.length,4);
+    const sheet=scene.children[3],g=sheet.geometry;
+    assert.equal(sheet.material.transparent,false);
+    assert.equal(sheet.material.depthWrite,true);
+    assert.ok(sheet.castShadow && sheet.receiveShadow);
+    g.computeBoundingBox();
+    assert.ok(Math.abs(g.boundingBox.min.x-16.812)<.001 && Math.abs(g.boundingBox.max.x-50.388)<.001);
+    const {normal,position,uv}=g.attributes;
+    for(let i=0;i<position.count;i++) {
+      assert.ok(sign*normal.getZ(i)>.99 && sign*position.getZ(i)>-21.94);
+      assert.equal(Math.floor(6*uv.getY(i)),3);
+      assert.ok(uv.getX(i)>=0 && uv.getX(i)<=1);
+    }
+    assert.ok((uv.getX(3)-uv.getX(0))*sign>.99);
+  }
   const line=racingLine(track);
   assert.equal(line.length,track.centerline.length);
   for (let i=0;i<line.length;i++) {
