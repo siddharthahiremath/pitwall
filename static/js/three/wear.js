@@ -221,6 +221,12 @@ export function bodySurface(shader, wear, print, trim) {
     rim.set(colour.r,colour.g,colour.b,trim.split ? .205 : -2);
   }
   shader.uniforms.rimCoat={value:rim};
+  const lip=new THREE.Vector4(.012,.014,.018,.95);
+  if(trim?.intake) {
+    const colour=new THREE.Color(trim.intake);
+    lip.set(colour.r,colour.g,colour.b,.04);
+  }
+  shader.uniforms.intakeCoat={value:lip};
   if(panelAtlas)shader.uniforms.panelAtlas=panelAtlas;
   shader.uniforms.chassisPrint = print;
   shader.uniforms.transfer = {value:transferMap()};
@@ -231,7 +237,7 @@ export function bodySurface(shader, wear, print, trim) {
     uniform sampler2D transfer;
     uniform vec4 stint;
     uniform sampler2D chassisPrint;
-    uniform vec4 rimCoat;
+    uniform vec4 rimCoat, intakeCoat;
     ${panelAtlas ? "uniform sampler2D panelAtlas;" : ""}
     varying vec3 bodyPoint;
   ` + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
@@ -250,16 +256,16 @@ export function bodySurface(shader, wear, print, trim) {
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.013,0.014,0.019),mask);
       carbon=mix(carbon,0.92,mask);
     }
-    // The return inside the intake is bare carbon, with a fine exposed
-    // edge around the rim. Keep this on the shell behind the driver.
+    // Wrap the return separately from the engine-cover print. The
+    // exposed seam borders either a painted lip or the bare carbon.
     if(p.y>0.757 && p.x< -0.27 && p.x> -0.61 && abs(p.z)<0.145) {
       float band=p.x+0.52*p.y;
       float lip=smoothstep(0.045,0.074,band)*smoothstep(0.757,0.828,p.y);
       float seam=(1.0-smoothstep(0.002,0.004+footprint,abs(band-0.052)))
                 *min(1.0,0.006/footprint)*smoothstep(0.776,0.831,p.y);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.012,0.014,0.018),lip);
+      diffuseColor.rgb=mix(diffuseColor.rgb,intakeCoat.rgb,lip);
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.33,0.295,0.272),seam);
-      carbon=mix(carbon,0.95,lip);
+      carbon=mix(carbon,intakeCoat.a,lip);
     }
     ${joints}
     vec2 engraved=vec2(0.0);

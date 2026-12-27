@@ -7,7 +7,7 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, glovePatches, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, bybit, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, glovePatches, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown, rearBend, rearPin } from "./bodywork.js";
 import { fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
@@ -277,6 +277,11 @@ function chassisPrint(car,scale) {
     if(car.exhibition && team==="Haas" && y===96) {
       ctx.fillStyle=car.exhibition.accent;ctx.fillRect(-256,-32,512,64);
       haasWord(ctx,0,0,360,51);
+      ctx.restore();
+      continue;
+    }
+    if(car.exhibition && team==="Red Bull" && y===96) {
+      bybit(ctx,0,2,364,47);
       ctx.restore();
       continue;
     }

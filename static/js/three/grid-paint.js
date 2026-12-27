@@ -9,7 +9,7 @@ const grid=[
   // halo, rear plane, nose, car numbers and satin fraction.
   ["Ferrari",   "#cf0d19",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
   ["Mercedes",  "#1e242b","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
-  ["Red Bull",  "#182852","#ee0930","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
+  ["Red Bull",  "#1b2946","#ed1729","#ffbf07",milk, "Red Bull",  "ORACLE",    "Sui",          "BYBIT",       "Mobil 1",  [1,11],0.94],
   ["McLaren",   "#ff8016",black,    "#ec6414",black,"Chrome",    "OKX",       "android",      "OKX",        "DP WORLD", [4,81],0.63],
   ["Alpine",    "#12151d","#ee85b1","#0644ac","#084778","E-TECH", "BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
   ["Aston",     "#007e6c","#b2dc08","#023e3c",milk, "ASTON MARTIN","aramco",  "BOSS",         "Valvoline",     "JCB",      [14,18],0.05],
@@ -59,7 +59,8 @@ export function exhibitionTrim(team,number) {
   const hoop=["Ferrari","McLaren","Alfa","Racing Point"].includes(team.name);
   const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
     : team.name==="McLaren" && +number===4 ? 3 : 0;
-  return {shell,flash,split:team.name==="Ferrari",hoop:team.name==="Haas" ? milk : hoop ? team.body : null,style};
+  return {shell,flash,split:team.name==="Ferrari",hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
+    intake:team.name==="Red Bull" ? team.accent : null,style};
 }
 
 
@@ -404,6 +405,23 @@ function bridgeMark(ctx,text,x,y,width,angle) {
   ctx.restore();
 }
 
+// One mark straddles the two upper flaps. Their independent chord
+// charts put the slot through the counters of the lettering.
+export function bybit(ctx,x,y,w,h) {
+  ctx.save();
+  ctx.translate(x-w/2,y-h/2);
+  ctx.scale(w/126,h/32);
+  ctx.fillStyle=milk;
+  const b=new Path2D("M0 0H15Q26 0 26 8Q26 14 21 16Q27 18 27 24Q27 32 16 32H0Z " +
+    "M8 6H14Q18 6 18 10Q18 13 14 13H8Z M8 19H15Q19 19 19 22.5Q19 26 15 26H8Z");
+  ctx.fill(b,"evenodd");
+  ctx.fill(new Path2D("M28 0H37L43 13L49 0H58L47 20V32H39V20Z M98 0H126V7H116V32H108V7H98Z"));
+  ctx.save();ctx.translate(59,0);ctx.fill(b,"evenodd");ctx.restore();
+  ctx.fillStyle="#feb817";
+  ctx.fillRect(88,-4,7.6,32);
+  ctx.restore();
+}
+
 export function papayaFlap(ctx,team) {
   ctx.fillStyle=team.body;
   ctx.fillRect(-256,-32,512,64);
@@ -528,6 +546,19 @@ export function hoopDecals(ctx,team) {
     for(const s of [-1,1]) {
       text("CROWDSTRIKE",s*97,0,100,15);
       text("AMD",s*180,0,45,16);
+    }
+    return;
+  }
+  if(name==="Red Bull") {
+    for(const s of [-1,1]) {
+      // The word on the front face reads from the track. The others
+      // are on the upper shoulders and read from the onboard camera.
+      ctx.save();
+      ctx.scale(-1,1);
+      text("Sui",s*47,-9,28,17);
+      ctx.restore();
+      text("ROKT",s*124,1,46,13);
+      text("ORACLE",s*198,0,56,11);
     }
     return;
   }
@@ -783,8 +814,9 @@ export function drawExhibition(ctx,layout,team,number) {
       }
       silverStar(-245,-99,5.8,"#bf0b1c");
     } else if(name==="Red Bull") {
-      dot(accent,-132,-134,35);
-      shape(accent,[[246,-71],[342,-46],[341,-25],[303,-30],[279,-53]]);
+      dot(accent,-123,-150,42);
+      shape(accent,[[-152,-183],[-99,-192],[-46,-191],[-45,-113],[-104,-120]]);
+      shape(accent,[[277,-69],[336,-41],[336,-31],[304,-32],[280,-53]]);
       shape(band,[[-246,-63],[-98,-54],[21,-59],[-50,-50],[-180,-54]]);
       shape(band,[[252,-67],[324,-54],[305,-50],[310,-39],[289,-49]]);
       chargingBull(ctx,team);
@@ -849,8 +881,9 @@ export function drawExhibition(ctx,layout,team,number) {
       continue;
     }
     if(name==="Red Bull") {
-      text(number,-79*x,-144,30,24,milk,-.13*x,1.4);
-      text("Red Bull",-138*x,-97,64,13,band,-.11*x,1.2);
+      text(number,-245*x,-101,23,21,milk,-.13*x,1.4);
+      text("Red Bull",-141*x,-95,73,14,band,-.11*x,1.2);
+      text("HONDA",-242*x,-79,54,11,milk,-.16*x);
     } else if(haas) {
       moneyGram(ctx,-109*x,-147,22);
       text(number,-257*x,-90,33,26);
@@ -906,6 +939,8 @@ export function drawExhibition(ctx,layout,team,number) {
       ctx.restore();
       papayaBadge(ctx,-6*x,-94,51,-.068*x);
       bridgeMark(ctx,text,-85*x,-74,69,-.08*x);
+    } else if(name==="Red Bull") {
+      text(pod,-78*x,-77,141,35,ink,-.078*x,1.3,milk);
     } else if(haas) {
       haasWord(ctx,-67*x,-76,172,38,-.103*x);
     } else if(merc) {
@@ -920,6 +955,9 @@ export function drawExhibition(ctx,layout,team,number) {
       text("cadence",-181*x,-75,41,9,black,-.15*x);
       rect("#e7a321",24*x-18,-40,36,8);
       text(sill,24*x,-36,34,9,black);
+    } else if(name==="Red Bull") {
+      text(nose,-155*x,-54,38,9);
+      text("HRC",-73*x,-49,33,7);
     } else if(!haas && !merc) {
       text(nose,-180*x,-62,50,11,milk,-0.16*x,0.98);
       text(sill,-164*x,-46,41,10,milk);
@@ -956,6 +994,17 @@ export function drawExhibition(ctx,layout,team,number) {
       text("Jack Daniel's",237*x,-90,51,9,black,.15*x);
       papayaBadge(ctx,367*x,-47,41,-.14*x);
       text("McLaren",408*x,-29,35,7,milk,-.08*x);
+    } else if(name==="Red Bull") {
+      text("ROKT",23*x,-128,32,9);
+      bybit(ctx,100*x,-93,44,11);
+      text("telcel",100*x,-81,34,8);
+      text("Claro",390*x,-53,42,12);
+      ctx.save();
+      ctx.translate(82*x,-47);
+      ctx.fillStyle=accent;
+      ctx.beginPath();ctx.ellipse(0,0,20,8,0,0,Math.PI*2);ctx.fill();
+      text("RAUCH",0,0,33,8,black);
+      ctx.restore();
     } else {
       text(scoop,33*x,-105,41,9,noseInk,-.01*x,.55);
       text(mirror,133*x,-79,45,8.7,noseInk,.05*x);
@@ -999,10 +1048,11 @@ export function drawExhibition(ctx,layout,team,number) {
       continue;
     }
     shape(band,[[-320,81],[-186,126],[-73,130],[52,110],[8,138],[-164,159],[-314,115]]);
-    shape(name==="Ferrari" ? "#a2081a" : accent,
+    if(name!=="Red Bull")shape(name==="Ferrari" ? "#a2081a" : accent,
       [[129,43],[212,35],[403,15],[357,24],[247,37],[137,51]]);
     shape(body,[[370,197],[387,168],[441,155],[455,193]]);
     if(name==="Red Bull") {
+      shape(accent,[[-147,0],[-85,30],[-55,34],[-53,0]]);
       shape(accent,[[299,13],[391,8],[420,16],[332,19],[305,24]]);
       shape(band,[[265,36],[302,22],[329,17],[299,32],[281,32]]);
     }
@@ -1037,22 +1087,27 @@ export function drawExhibition(ctx,layout,team,number) {
   if(print)print.nose();
   else if(name==="Red Bull") {
     rect(black,-190,336,380,132);
-    shape(accent,[[-31,317],[-20,367],[-15,412],[15,412],[20,367],[31,317]]);
-    shape(body,[[-35,301],[-28,337],[-15,331],[0,335],[15,331],[28,337],[35,301]]);
-    text(number,0,236,47,42,band,0,1.7);
-    for(const [str,y,w,h] of [["VISA",267,42,14],["ORACLE",281,48,10],
-        ["ZOOM",294,41,10],["Mobil 1",307,41,11],["RAUCH",320,36,9]])text(str,0,y,w,h);
-    dot(black,0,399,5);
-    dot(band,0,399,3.7);
+    shape(accent,[[-33,299],[-24,381],[-18,426],[18,426],[24,381],[33,299]]);
+    shape(body,[[-37,290],[-27,325],[-14,320],[0,322],[14,320],[27,325],[37,290]]);
+    rect(milk,-20,181,40,9);
+    text("Red Bull",0,186,33,8,band);
+    if(+number===1)shape(band,[[-17,218],[10,218],[10,248],[-7,248],[-7,227],[-17,227]]);
+    else text(number,0,233,47,38,band,0,1.7);
+    for(const [str,y,w,h] of [["VISA",261,42,14],["ORACLE",273,48,10],
+        ["zoom",284,41,12],["AT&T",294,39,8],["Pirelli",303,36,8],["Mobil 1",314,41,11]])text(str,0,y,w,h);
+    text("HRC",0,391,16,7,black);
+    ctx.fillStyle=black;
+    ctx.beginPath();ctx.ellipse(0,410,5,2.2,0,0,Math.PI*2);ctx.fill();
     for(const sign of [-1,1]) {
-      const x=sign*110;
-      for(const start of [352,377,431]) {
-        const w=start===431 ? 86 : 76;
-        text("BYB",x-w*.21,start,w*.58,18);
-        rect(accent,x+w*.11,start-7,2.8,13);
-        text("T",x+w*.265,start,w*.2,18);
-      }
-      rect(band,x-34,391,68,2);
+      const x=sign*109;
+      ctx.save();
+      ctx.scale(sign,1);
+      shape(band,[[7,325],[18,319],[31,315],[27,350],[20,338]]);
+      shape(accent,[[17,325],[22,324],[25,327]]);
+      ctx.restore();
+      bybit(ctx,x,365,106,33);
+      rect(band,x-46,394,92,2);
+      rect(band,x-62,414,124,2);
     }
   } else if(merc) {
     text(upper,0,179,45,12,black);
