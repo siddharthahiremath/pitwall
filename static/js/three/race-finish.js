@@ -398,18 +398,6 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       roughnessFactor = clamp(roughnessFactor+0.078+0.15*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
-      #ifdef PW_GP_PRINT
-        // Model a wider primary set for the solid inks on the exhibition
-        // sheet. The delta from linear Display P3 to linear sRGB applies
-        // only to diffuse pigment. Leave white decals, customer paint,
-        // and the reflection at the surface of the film alone.
-        vec3 ink=material.diffuseColor;
-        vec3 tint=vec3(.22494*(ink.r-ink.g),.042057*(ink.g-ink.r),
-          .019638*(ink.b-ink.r)+.078636*(ink.b-ink.g));
-        float solids=smoothstep(.035,.32,max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)
-          -min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b));
-        material.diffuseColor+=tint*(.56*solids);
-      #endif
     `)
     .replace("#include <lights_fragment_begin>", `
       vec3 dxP = dFdx(-vViewPosition), dyP = dFdy(-vViewPosition);

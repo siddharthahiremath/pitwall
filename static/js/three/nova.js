@@ -238,6 +238,20 @@ ${liv ? liveryGLSL : "varying vec3 vLivP;\nvarying vec3 vLivN;\n"}
   vec3 base = mix(mix(cPri, cSec, mk.r), cTer, mk.b);
   ${liv ? "{ vec4 lv = livSample(vLivP, vLivN); base = base * (1.0 - lv.a) + lv.rgb; }" : ""}
   float carbon = mk.g;
+  #ifdef PW_GP_PRINT
+    // The original cut vinyl leaves isolated bits of carbon on the
+    // engine panel and the pod. These sheets wrap both painted faces.
+    // Keep the floor, inside of the intake and exposed shoulder intact.
+    vec3 pos=vLivP;
+    float transverse=abs(pos.z);
+    float cheek=smoothstep(.51,.56,transverse)*smoothstep(.27,.33,pos.y)
+      *(1.-smoothstep(.49,.535,pos.y))*smoothstep(-1.23,-1.06,pos.x)
+      *(1.-smoothstep(-.015,.107,pos.x));
+    float back=smoothstep(.555,.61,pos.y)*(1.-smoothstep(.85,.91,pos.y))
+      *smoothstep(-1.53,-1.31,pos.x)*(1.-smoothstep(-.546,-.388,pos.x))
+      *(1.-smoothstep(.27,.36,transverse));
+    carbon*=1.-max(cheek,back)*smoothstep(.42,.79,abs(normalize(vLivN).z));
+  #endif
   diffuseColor.rgb = mix(base, vec3(0.018, 0.018, 0.021), carbon);`)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
   metalnessFactor = mix(0.55 * (1.0 - max(mk.r, mk.b)), 0.25, carbon);`)

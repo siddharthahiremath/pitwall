@@ -7,10 +7,10 @@ const black="#2b2c30", milk="#dededf", red="#dd1126";
 const grid=[
   // Body, contrast panel, accent, sidepod ink, engine cover, sidepod,
   // halo, rear plane, nose, car numbers and satin fraction.
-  ["Ferrari",   "#df0a1d",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
+  ["Ferrari",   "#cf0d19",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
   ["Mercedes",  "#1e242b","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
   ["Red Bull",  "#182852","#ee0930","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
-  ["McLaren",   "#ff8809",black,    "#ec6414",black,"Chrome",    "OKX",       "android",      "OKX",        "DP WORLD", [4,81],0.63],
+  ["McLaren",   "#ff850a",black,    "#ec6414",black,"Chrome",    "OKX",       "android",      "OKX",        "DP WORLD", [4,81],0.63],
   ["Alpine",    "#12151d","#ee85b1","#0644ac","#084778","E-TECH", "BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
   ["Aston",     "#007e6c","#b2dc08","#023e3c",milk, "ASTON MARTIN","aramco",  "BOSS",         "Valvoline",     "JCB",      [14,18],0.05],
   ["Haas",      "#1d1e25",milk,     "#da1127",milk,"MoneyGram","HAAS",    "Haas",         "HAAS",       "MG",       [20,27],0.29],
@@ -42,7 +42,7 @@ const helmets={
 export const exhibitionBands={
   McLaren:      [0xe77811,.127,.021,0xc4f623,0xd1fa34],
   Mercedes:     [0x009881,.147,.003,0x176652,0x99aa9f],
-  Ferrari:      [0xe50c20,.14,.049,0xffc821,0xd7fa25],
+  Ferrari:      [0xda111b,.14,.049,0xffc821,0xd7fa25],
   "Red Bull":   [0xce1024,.201,.006,0xd6ef22,0xd6ef22],
   Alpine:       [0x0088e9,.158,.011,0x263951,0x80df29],
   Aston:        [0xbabd11,.090,.004,0x003931,0xb43619],
@@ -773,8 +773,8 @@ export function drawExhibition(ctx,layout,team,number) {
     if(!haas && !merc && !print && !papaya)shape(name==="Red Bull" ? body : band,[[345,-32],[433,-44],[461,-20],[455,-6],[351,-12]]);
     // Two removable body panels with flush hex fasteners.
     for(const [x,y] of [[-220,-103],[-62,-128],[163,-103],[285,-77]]) {
-      ctx.strokeStyle="rgba(8,11,16,.64)";
-      ctx.lineWidth=0.83;
+      ctx.strokeStyle="rgba(8,11,16,.44)";
+      ctx.lineWidth=0.56;
       ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-11,y+44);ctx.stroke();
       for(let i=1;i<4;i++) {
         dot(black,x-i*2.75,y+i*11,1.4);

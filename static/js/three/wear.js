@@ -167,7 +167,13 @@ const joints=`
     if (p.x>1.94) join.x=p.x-2.192-0.62*side*side;
   }
   if (p.x> -1.68 && p.x<0.42 && p.y>0.196 && p.y<0.613 && side>0.304) {
-    float flank=side-0.642+0.161*pow(max(-p.x-0.58,0.0),2.0);
+    // Measure the break along the skin. Where the undercut turns
+    // parallel to the joint plane, a fixed width in Z would leave
+    // a large black patch across a nearly vertical sidepod.
+    float taper=max(-p.x-.58,0.);
+    vec3 grad=vec3(-.322*taper,0.,sign(p.z));
+    float along=length(grad-pn*dot(pn,grad));
+    float flank=(side-.642+.161*taper*taper)/max(.096,along);
     float duct=p.x-0.213+0.55*(side-0.5)+0.52*max(0.45-p.y,0.0);
     join=abs(flank)<abs(duct) ? vec2(flank,p.x) : vec2(duct,side-p.y);
   }
@@ -176,10 +182,10 @@ const joints=`
     if(p.x< -1.22) cover=p.x+1.635-0.37*(p.y-0.565);
     if (p.y>0.57+0.17*(p.x+0.6)-0.31*side) join=vec2(cover,p.y-side);
   }
-  float fw=max(0.00025,0.38*footprint);
+  float fw=clamp(.5*fwidth(join.x),max(.00016,.09*footprint),max(.0003,.77*footprint));
   float resolve=1.0-smoothstep(0.008,0.032,footprint);
   float edgeD=abs(join.x);
-  float gap=(1.0-smoothstep(0.00165-fw,0.00165+fw,edgeD))*min(1.0,0.0023/fw);
+  float gap=clamp((min(join.x+fw,.00112)-max(join.x-fw,-.00112))/(2.*fw),0.,1.);
   float lip=(1.0-smoothstep(0.0027,0.0042+fw,edgeD))*resolve;
   float pitch=0.166;
   vec2 fastener=vec2(join.x-0.013,mod(join.y+0.038,pitch)-0.5*pitch);
@@ -271,7 +277,7 @@ export function bodySurface(shader, wear, print, trim) {
     coatArea*=1.0-smoothstep(0.67,0.697,p.y)*step(-0.30,p.x)*step(p.x,0.82);
     if(textureSize(panelAtlas,0).x>1) {
       vec3 atlas=mix(flankMap,planMap,upper);
-      recess=(1.0-atlas.b)*coatArea;
+      recess=(1.0-atlas.b)*coatArea*.78;
       diffuseColor.rgb*=1.0-0.89*recess;
       vec2 grad=(atlas.rg-128.0/255.0)*1.594*coatArea;
       // Interpolate derivatives, not coordinates, across the projection seam.
