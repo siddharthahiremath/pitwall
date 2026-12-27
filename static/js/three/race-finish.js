@@ -398,6 +398,18 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       roughnessFactor = clamp(roughnessFactor+0.078+0.15*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
+      #ifdef PW_GP_PRINT
+        // Model a wider primary set for the solid inks on the exhibition
+        // sheet. The delta from linear Display P3 to linear sRGB applies
+        // only to diffuse pigment. Leave white decals, customer paint,
+        // and the reflection at the surface of the film alone.
+        vec3 ink=material.diffuseColor;
+        vec3 tint=vec3(.22494*(ink.r-ink.g),.042057*(ink.g-ink.r),
+          .019638*(ink.b-ink.r)+.078636*(ink.b-ink.g));
+        float solids=smoothstep(.035,.32,max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)
+          -min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b));
+        material.diffuseColor+=tint*(.56*solids);
+      #endif
     `)
     .replace("#include <lights_fragment_begin>", `
       vec3 dxP = dFdx(-vViewPosition), dyP = dFdy(-vViewPosition);
@@ -408,20 +420,22 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.094+0.223*satinWeight+0.024*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
-        -0.185*paintWet-0.058*film*bead,0.12,0.65);
+      material.clearcoatRoughness = clamp(0.047+0.283*satinWeight+0.052*carbon+0.013*streaks+0.24*dirt+0.022*layup+variance
+        -0.185*paintWet-0.058*film*bead,0.072,0.65);
       material.clearcoat = (0.84-0.505*satinWeight-0.094*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
-      // Clear resin and the paint binder share a refractive interface.
-      // A second full-strength air/paint reflection below the clear coat
-      // makes the middle of the panel look milky even away from the sun.
       // Satin finish keeps the reflected sun from erasing the print
       // along the curved top face of the driver's halo.
       material.clearcoatRoughness=mix(material.clearcoatRoughness,0.33,haloFinish*(1.0-paintWet));
       material.clearcoat*=1.0-0.31*haloFinish;
       material.clearcoat*=1.0-.74*satinWeight;
-      float bonded=material.clearcoat*(1.0-carbon)*(1.0-fitting);
-      material.specularColor*=1.0-0.86*bonded;
-      material.specularF90*=1.0-0.70*bonded;
+      // With a refractive index near 1.5, the ray transmitted into
+      // the paint cannot exceed 42 degrees from the surface
+      // normal. Reflected rays meet that interface twice. The ink
+      // underneath the resin never sees the external grazing angle.
+      float bonded=(1.-fitting)*(1.-.47*carbon)*(1.-.79*satinWeight);
+      float uncovered=1.-bonded;
+      material.specularColor*=.032+.968*uncovered*uncovered;
+      material.specularF90*=uncovered*uncovered;
       // On a dry matte surface the microfacets in the path to the eye
       // mask some of the reflection at grazing angles.
       float scatter=(1.0-paintWet)*max(satinWeight,0.26*carbon);
@@ -454,12 +468,12 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // The rough film screens both the reflected sun and the surrounding
       // sky. Preserve the narrow reflection on a rolled shoulder.
       float screen=matte*smoothstep(.04,.245,abs(dot(normal,viewRay)));
-      float dryGloss=1.-0.61*screen;
-      float binder=1.-0.39*screen;
+      float dryGloss=1.-0.55*screen;
+      float binder=1.-0.35*screen;
       clearcoatSpecularIndirect*=dryGloss*dryGloss;
       reflectedLight.indirectSpecular*=binder*binder;
       reflectedLight.directSpecular*=binder;
-      float satin=1.-.91*matte;
+      float satin=1.-.873*matte;
       reflectedLight.directSpecular*=satin*satin;
       clearcoatSpecularDirect*=satin*satin*satin;
       // The physical shader accounts for the clearcoat Fresnel term
@@ -473,7 +487,20 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // open sky even when the roll structure blocks direct sunlight.
       float rimSky=haloFinish*smoothstep(-.68,.32,pn.y)*(.21+.79*photoWeight);
       reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.42,.48,.60)*rimSky;
+      #ifdef PW_GP_PRINT
+        float fibre=resin*(1.-paintWet)*(1.-fitting);
+        reflectedLight.indirectDiffuse*=1.-.18*fibre;
+        clearcoatSpecularIndirect*=1.-.18*fibre;
+      #endif
       clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
+    `)
+    .replace("#include <opaque_fragment>", `
+      #ifdef PW_GP_PRINT
+        // Clip out-of-gamut channels after the clearcoat and the ink
+        // have been combined, before filtering neighbouring pixels.
+        outgoingLight=max(outgoingLight,vec3(0.));
+      #endif
+      #include <opaque_fragment>
     `);
 }
 

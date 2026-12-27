@@ -232,19 +232,29 @@ export function tvFov(distance, aspect) {
   return THREE.MathUtils.clamp(2 * Math.atan2(halfHeight, distance) * 180 / Math.PI, 1.5, 85);
 }
 
-export function focusLens(u, camera, shot, hasCar, daylight=0, stop=0, broadcast=false) {
-  // Recover the focal length from the Director's field of view. A 2/3"
-  // broadcast zoom covers 9.6 x 5.4 mm in 16:9. Treating the same view
-  // as a 24 mm high gate makes the defocus disc over four times too wide.
+export function focusLens(u, camera, shot, hasCar, daylight=0, stop=0, broadcast=false, tvGate=.0054) {
+  // Recover focal length from the Director's field of view. The manual
+  // broadcast zoom has a 5.4 mm high gate. Surveyed trackside heads
+  // carry larger sensors. Their gate stays fixed through the take.
   const fieldCamera=broadcast && shot==="tv";
-  const gate=fieldCamera ? 0.0054 : 0.024;
+  const gate=fieldCamera ? tvGate : 0.024;
   const focal=0.5*gate/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
   const focus = u.carDepth.value;
   const tracking = hasCar && ["tv", "chase", "orbit", "parade"].includes(shot);
   // Panning heads stop down further for the longer exposure. The shutter
   // integrates this infinity radius at each actual surface depth.
   const fStop=2.8+daylight*(fieldCamera ? 3.43+0.41*stop : 0);
-  const radius=tracking ? focal*focal/(2*fStop*Math.max(0.1,focus-focal)*gate) : 0;
+  // Keep an approaching wing within the lens's depth of field. Stop
+  // down until the front of a 6 m subject falls inside the circle of
+  // confusion, or until the iris reaches f/16. This affects defocus
+  // with distance only, never the surface definition at focus.
+  let pupil=focal/fStop;
+  if(fieldCamera && tvGate>.0054) {
+    const clear=Math.max(.1,focus-focal);
+    const limit=2*gate*clear*(.00047/3)*Math.max(0,focus-3)/focal;
+    pupil=Math.min(pupil,.082,Math.max(focal/16,limit));
+  }
+  const radius=tracking ? focal*pupil/(2*Math.max(0.1,focus-focal)*gate) : 0;
   u.aperture.value.set(radius / camera.aspect, radius);
 }
 

@@ -175,6 +175,11 @@ responses. This gives the new graphics the exact same Director lenses
 and stations as the baseline. It requires strict pose matching. The
 production viewer and the full update use no substitution.
 
+For trackside shots, the capture records the actual shutter interval
+in seconds, focus distance and gate height in metres, and the radius
+of the defocus disc at infinity in output pixels. These fields let you
+check the lens at each point in a zoom. The classifier only sees RGB.
+
 ### Check how the photo source affects the classifier
 
 The Commons thumbnails and the full uploads have different fine detail.

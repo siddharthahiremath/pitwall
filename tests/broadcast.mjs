@@ -17,7 +17,7 @@ import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks } from "./r
 import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
-import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
+import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
@@ -1047,7 +1047,30 @@ const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
     focusLens(u,camera,shot,tracking,1,1,true);
     assert.equal(u.aperture.value.length(),0);
   }
+  // Only change the gate and iris. The lens must keep the car's
+  // 3 m near extent sharp at 1080p, subject to the f/16 iris limit.
+  for(const gate of [.01365,.02025]) {
+    focusLens(u,camera,"tv",true,1,2,true,gate);
+    const radius=u.aperture.value.y;
+    const focal=gate*200/5.4;
+    const iris=focal*focal/(2*16*(75-focal)*gate);
+    assert.ok(radius>0 && radius<y);
+    assert.ok(Math.abs(radius-Math.max(iris,.00047*72/3))<1e-7);
+    assert.ok(Math.abs(u.aperture.value.x*camera.aspect-radius)<1e-8);
+  }
   assert.equal(camera.fov,fov);
+}
+{
+  const view=new Matrix4();
+  for(const dt of [1/20,1/30,1/60,1/120]) {
+    const car={v:84,h:-Math.PI/2};
+    const previous=95+car.v*dt;
+    assert.ok(Math.abs(pullFocus(95,previous,dt,car,view)-95)<1e-10);
+    assert.ok(Math.abs(pullFocus(previous,95,dt,{...car,h:Math.PI/2},view)-previous)<1e-10);
+    assert.equal(pullFocus(70,70,dt,{...car,h:0},view),70);
+    assert.equal(pullFocus(44,null,dt,car,view),44);
+    assert.ok(Math.abs(pullFocus(44,100,dt,car,view)-44)<.361);
+  }
 }
 {
   const sensor=new SensorPass(), hdr={}, target={};
@@ -1088,6 +1111,17 @@ const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
   assert.equal(rig.shutterRatio,rig.headTime,"an existing tracking shutter is preserved");
   setTVShutter(rig,null,57);
   assert.equal(rig.shutterRatio,undefined);
+  assert.equal(rig.gate,undefined);
+  const remote={...head,station:new Vector3(0,.35,0)};
+  setTVShutter(rig,{...remote,cut:true,across:.18},70);
+  const approach=rig.shutterRatio;
+  assert.equal(rig.gate,.01365);
+  setTVShutter(rig,{...remote,across:.95},70);
+  assert.equal(rig.gate,.01365);
+  assert.ok(approach<rig.shutterRatio);
+  setTVShutter(rig,{...head,cut:true,across:.1},70);
+  assert.equal(rig.gate,.02025);
+  setTVShutter(rig,null,70);
   setTVShutter(rig,{...head,directed:false,across:1},30);
   assert.equal(rig.shutterRatio,rig.headTime,"the manual shutter stays fixed");
 }

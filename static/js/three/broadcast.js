@@ -1108,25 +1108,43 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
   };
 }
 
+// Project a car's speed along the optical axis. A focus pull driven
+// solely by the last distance lags behind the nose on a fast approach.
+// Predict the new distance, then damp the remaining error.
+export function pullFocus(depth,previous,dt,car,view) {
+  if(previous==null || !(dt>0))return depth;
+  const h=car.h || 0, m=view.elements;
+  const approach=(car.v || 0)*(Math.cos(h)*m[2]-Math.sin(h)*m[10]);
+  const predicted=previous-approach*dt;
+  return depth+clamp((predicted-depth)*Math.exp(-dt*18),-.36,.36);
+}
+
 // A long approach can end in a broadside pass on the same head.
 // Keep the aperture fixed through the take. As the car crosses the
 // optical axis, let the road and rolling tyres travel during exposure.
 export function setTVShutter(rig,frame,speed) {
   if(!frame) {
-    rig.headTime=rig.passTime=rig.shutterRatio=rig.stop=undefined;
+    rig.headTime=rig.passTime=rig.shutterRatio=rig.stop=rig.gate=undefined;
     return;
   }
   const fast=smooth(speed,43,88);
   if(frame.cut || rig.headTime===undefined) {
     const p=frame.station;
     const preset=.5+.5*Math.sin(.19*p.x-.13*p.z);
-    const pan=frame.pan || p.y-altitude(p.x,p.z)<2.04;
-    const time=pan ? .58+.57*preset : .044+.043*preset;
+    // A low remote can face down the straight. Base its shutter on
+    // the direction of travel at the cut as well as the mounting.
+    const remote=p.y-altitude(p.x,p.z)<2.04;
+    const pan=frame.pan || (remote && (!frame.directed || frame.across>.59));
+    const approach=remote ? .146+.108*preset : .042+.061*preset;
+    const time=frame.directed ? (pan ? .485+.448*preset : approach)
+      : (pan ? .58+.57*preset : .044+.043*preset);
     rig.headTime=time*(1-.28*fast);
-    rig.passTime=.345+.13*preset;
-    rig.stop=pan ? 5+5*preset : 1+3*preset;
+    rig.passTime=.35+.12*preset;
+    rig.stop=pan ? 5+(frame.directed ? 4 : 5)*preset : 1+3*preset;
+    // Super 35 remote or a full-frame telephoto, both cropped to 16:9.
+    rig.gate=frame.directed ? (remote ? .01365 : .02025) : undefined;
   }
-  const across=frame.directed ? smooth(frame.across ?? 0,.45,.88) : 0;
+  const across=frame.directed ? smooth(frame.across ?? 0,.54,.89) : 0;
   const minimum=rig.passTime*(1-.28*fast);
   rig.shutterRatio=THREE.MathUtils.lerp(rig.headTime,Math.max(rig.headTime,minimum),across);
 }
