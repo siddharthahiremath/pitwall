@@ -446,8 +446,10 @@ function maranelloNose(ctx,number,body,accent) {
   for(const sign of [-1,1]) {
     ctx.save();
     ctx.scale(sign,1);
-    shape("#f3e7cf",[[38,163],[40,171],[30,265],[25,304],[18,366],[20,304]]);
-    shape(accent,[[35,167],[38,168],[30,238],[27,262]]);
+    // The gold and ivory lines turn down the shoulders of the tub.
+    // Leave the sides of the detachable crash nose in Rosso Corsa.
+    shape("#f3e7cf",[[35,203],[36,212],[35,231],[33.9,210]]);
+    shape(accent,[[33.7,205],[35,205],[34.8,216],[32.7,223]]);
     shape(milk,[[46,340],[121,340],[111,364],[106,387],[46,387]]);
     shape(body,[[30,414],[126,414],[170,430],[181,441],[20,439]]);
     ctx.restore();
@@ -457,7 +459,7 @@ function maranelloNose(ctx,number,body,accent) {
   }
   // The two coach lines turn towards the centre below the tub.
   for(const [offset,colour] of [[0,"#f4f0d7"],[3.2,accent]]) {
-    ctx.lineWidth=1.8;
+    ctx.lineWidth=1.26;
     ctx.strokeStyle=colour;
     ctx.beginPath();
     ctx.moveTo(-35,206+offset);ctx.quadraticCurveTo(-34,198+offset,-28,198+offset);
@@ -466,33 +468,39 @@ function maranelloNose(ctx,number,body,accent) {
   text("VGW",0,181,47,14);
   ctx.save();
   ctx.translate(0,232);
-  ctx.transform(1,0,-.20,1.07,0,0);
+  ctx.transform(1,0,-.10,.88,0,0);
   ctx.font="italic 900 40px Arial, sans-serif";
   ctx.lineJoin="round";
   ctx.lineWidth=5.8;
   ctx.strokeStyle="#6f1419";
   ctx.strokeText(number,0,0,48);
-  ctx.lineWidth=3.3;
+  ctx.lineWidth=2.1;
   ctx.strokeStyle=accent;
   ctx.strokeText(number,0,0,48);
   ctx.fillStyle="#f4efe7";
   ctx.fillText(number,0,0,48);
   ctx.restore();
-  shell(0,282,21);
+  shell(0,282,19.5);
   text("aws",0,312,31,16);
   ctx.lineWidth=.85;
   ctx.strokeStyle=milk;
   ctx.beginPath();ctx.moveTo(-14,319);ctx.quadraticCurveTo(-2,325,12,319);ctx.stroke();
-  text("Palantir",0,335,41,10);
-  text("PIRELLI",0,350,37,12);
-  text("CELSIUS",0,364,34,9);
+  ctx.lineWidth=.94;
+  ctx.beginPath();ctx.arc(-15.6,334.1,2.1,0,Math.PI*2);ctx.stroke();
+  shape(milk,[[-18.2,337.1],[-15.6,338.7],[-13,337.1],[-13,338.8],[-15.6,340.4],[-18.2,338.8]]);
+  text("Palantir",3,335,30,9);
+  rect(milk,-17,343.2,32.3,2.1);
+  text("PIRELLI",0,350,34,9.8);
+  text("°C",-12.5,364,10,11);
+  text("CELSIUS",5,363,23,7);
   shape(milk,[[-1,372],[1,365],[5,375],[3,379],[-4,379],[-6,374],[-3,373],[-2,376]]);
-  text("Santander",0,387,35,8);
+  text("Santander",0,387,32,8);
   rect(accent,-4.1,404,8.2,13.6);
   for(const [i,c] of ["#078653",milk,body].entries())rect(c,-4.1+2.74*i,403,2.75,2);
   shape(black,[[-1,413],[-3,416],[0,415],[1,412],[2,414],[3,411],[2,412],
     [1,409],[2,407],[0,406],[-2,408],[0,408],[0,410],[-3,409],[-1,411]]);
-  rect(black,-2.8,421,5.6,2.2);
+  shape("#2a0710",[[-3,420],[3,420],[2.4,422.7],[-2.4,422.7]]);
+  shape("#880c12",[[-2.4,422.7],[2.4,422.7],[0,426]]);
 }
 
 // Use a continuous strip over the two shoulders of the halo. The second
