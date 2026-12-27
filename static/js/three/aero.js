@@ -101,36 +101,123 @@ function printFoils(source,upper) {
   return result;
 }
 
-// A single relative morph travels through the colour and shadow passes.
-// Its weight is dynamic pressure, shared with the tyre load estimate.
+// Relative targets move with both shadow and beauty passes. The body
+// owns the inner pivots. The ends of the six carbon links follow the
+// two uprights independently, including over a kerb. NOVA models the
+// links as straight sections with a single ring of points at each end.
 const flexed=new WeakSet();
-function flexibleWing(geo) {
+const travelScale=.04;
+function flexibleParts(geo) {
   if(flexed.has(geo))return geo;
   flexed.add(geo);
   const p=geo.attributes.position;
-  let delta;
+  const target=()=>new THREE.BufferAttribute(new Float32Array(p.count*3),3);
+  let wing,left,right;
   for(let i=0;i<p.count;i++) {
-    const x=p.getX(i),span=Math.abs(p.getZ(i));
-    if(x<2.06 || span<=0.27 || p.getY(i)>0.45)continue;
-    const u=THREE.MathUtils.clamp((span-0.27)/0.72,0,1);
+    const x=p.getX(i),span=Math.abs(p.getZ(i)),y=p.getY(i);
+    if(x>1.38 && x<1.8 && span>.48 && span<.742 && y>.145 && y<.60) {
+      left??=target();
+      right??=target();
+      (p.getZ(i)<0 ? left : right).setY(i,travelScale);
+    }
+    if(x<2.06 || span<=.27 || y>.45)continue;
+    const u=THREE.MathUtils.clamp((span-.27)/.72,0,1);
     const flap=1-THREE.MathUtils.smoothstep(x,2.14,2.6);
-    delta??=new THREE.BufferAttribute(new Float32Array(p.count*3),3);
-    delta.setXYZ(i,0,-u*u*(0.006+0.005*flap),0);
+    wing??=target();
+    wing.setY(i,-u*u*(.006+.005*flap));
   }
-  if(delta) {
+  if(wing || left) {
     geo.morphTargetsRelative=true;
-    geo.morphAttributes.position=[delta];
+    geo.morphAttributes.position=wing ? [wing] : [];
+    if(left)geo.morphAttributes.position.push(left,right);
     geo.computeBoundingSphere();
   }
   return geo;
 }
 
-export function* fitSurface(geo,name,design,lod) {
+// Compare the aligned upright with the sprung body at the middle of
+// the kingpin. Their transforms share the same car frame (metres).
+function jointTravel(wheel,heave,roll,pitch) {
+  const z=Math.sign(wheel.at.z)*.6675;
+  const lean=wheel.hub.rotation.x;
+  const lift=wheel.hub.position.y-z*Math.sin(lean)+wheel.at.y*(Math.cos(lean)-1);
+  return (lift-heave-wheel.at.x*pitch+z*roll)/travelScale;
+}
+
+function driveLinks(mesh,pressure,left,right) {
+  const weights=mesh.morphTargetInfluences;
+  if(!weights)return;
+  // A wing contributes one target, the axle contributes a pair.
+  // The fittings carry all three, other meshes may have just one set.
+  if(weights.length!==2)weights[0]=pressure;
+  if(weights.length>=2) {
+    weights[weights.length-2]=left;
+    weights[weights.length-1]=right;
+  }
+}
+
+export function articulateFront(m) {
+  const {rotation,position}=m.body;
+  const roll=Math.sin(rotation.x),pitch=Math.sin(rotation.z);
+  const left=jointTravel(m.wheels[0],position.y,roll,pitch);
+  const right=jointTravel(m.wheels[1],position.y,roll,pitch);
+  const pressure=m.load.value.x;
+  driveLinks(m.fittings[0],pressure,left,right);
+  for(const piece of m.lodMeshes[m.lod])driveLinks(piece,pressure,left,right);
+}
+
+// The stock link joins the upper rocker to the bottom of the upright.
+// Rotate that same carbon profile to the upper ball joint on pull-rod
+// cars. Select whole triangles spanning NOVA's two narrow mounting rings
+// before fitting the nose, leaving the livery, fasteners and base rig alone.
+const pullRods=new WeakMap();
+function pullRod(source) {
+  if(pullRods.has(source))return pullRods.get(source);
+  const {index,attributes}=source, {position:p,normal:n}=attributes;
+  const rings=new Uint8Array(p.count);
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i);
+    if(x<=1.45 || x>=1.56)continue;
+    const y=p.getY(i),z=Math.abs(p.getZ(i));
+    if(z>.17 && z<.207 && y>.419 && y<.444)rings[i]=1;
+    if(z>.694 && z<.71 && y>.195 && y<.22)rings[i]=1;
+  }
+  const selected=new Set();
+  for(let i=0,count=index?.count ?? p.count;i<count;i+=3) {
+    const a=index ? index.getX(i) : i;
+    if(!rings[a])continue;
+    const b=index ? index.getX(i+1) : i+1, c=index ? index.getX(i+2) : i+2;
+    if(!rings[b] || !rings[c])continue;
+    selected.add(a).add(b).add(c);
+  }
+  if(!selected.size) {
+    pullRods.set(source,source);
+    return source;
+  }
+  const result=new THREE.BufferGeometry().setIndex(index);
+  for(const [key,attr] of Object.entries(attributes))result.setAttribute(key,attr);
+  const pos=p.clone(), normal=n.clone();
+  const cos=Math.cos(.915), sin=Math.sin(.915);
+  for(const i of selected) {
+    const side=Math.sign(p.getZ(i)), y=p.getY(i)-.43,z=Math.abs(p.getZ(i))-.19;
+    pos.setY(i,.235+cos*y+sin*z);
+    pos.setZ(i,side*(.19-sin*y+cos*z));
+    normal.setY(i,cos*n.getY(i)+side*sin*n.getZ(i));
+    normal.setZ(i,cos*n.getZ(i)-side*sin*n.getY(i));
+  }
+  result.setAttribute("position",pos).setAttribute("normal",normal);
+  pullRods.set(source,result);
+  return result;
+}
+
+export function* fitSurface(geo,name,design,lod,pull=false) {
   if(name==="HLM_Livery" && lod===0)return helmetVents(geo);
   if(lod===2)return bodyGeometry(geo,design);
   const foil=name==="LIVW_F1_Carbon" || name==="LIVW_F1_Accent";
-  const source=foil ? printFoils(geo,name==="LIVW_F1_Accent") : geo;
-  return flexibleWing(yield* fitBody(source,design));
+  const carbon=name.startsWith("NOVA_") || name==="Rig fittings";
+  const source=foil ? printFoils(geo,name==="LIVW_F1_Accent")
+    : pull && carbon ? pullRod(geo) : geo;
+  return flexibleParts(yield* fitBody(source,design));
 }
 
 function assembly() {
@@ -325,13 +412,12 @@ function bodyFittings(design) {
       plate([[x,y],[x-0.02,y+0.038],[x-0.072,y+0.046],[x-0.049,y-0.004]],
         (0.782+0.006*i)*side,0.037,carbon);
     }
-    // Outboard pushrod clevises and the short exposed sections of
-    // polished link between the composites and machined joints.
-    const pickup=[1.248,0.532,0.203*side], joint=[1.304,0.513,0.269*side];
-    rod(pickup,joint,0.018,alloy,0.012);
-    rod(joint,[1.521,0.218,0.653*side],0.014,carbon,0.01);
-    part(new THREE.SphereGeometry(0.016,10,6),edge,...joint);
-    rod([1.507,0.237,0.628*side],[1.529,0.207,0.664*side],0.009,alloy);
+    // Both wishbones and the diagonal spring link are already in
+    // NOVA's carbon mesh. Only add the exposed ball joint housings.
+    for(const [x,y,z] of [[1.54,0.207,0.68],[1.54,0.51,0.666]]) {
+      rod([x,y,(z-0.017)*side],[x,y,(z+0.022)*side],0.017,edge,0.014);
+      rod([x,y,(z-0.021)*side],[x,y,(z-0.016)*side],0.011,alloy);
+    }
     rod([1.727,0.246,0.546*side],[1.688,0.235,0.669*side],0.008,edge,0.006);
     part(new THREE.CylinderGeometry(0.014,0.014,0.026,8),alloy,1.69,0.235,0.66*side);
     // Pickups over the moulded wishbones. The last centimetres of each
@@ -345,7 +431,7 @@ function bodyFittings(design) {
     }
   }
   // Use exactly the same deformation and transformed normals as the skin.
-  return flexibleWing(bodyGeometry(finishGeometry(),design));
+  return flexibleParts(bodyGeometry(finishGeometry(),design));
 }
 
 function upright(side) {

@@ -9,7 +9,7 @@ export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, bybit, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, glovePatches, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown, rearBend, rearPin } from "./bodywork.js";
-import { fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
+import { articulateFront, fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
 import { driverPose, seatDriver } from "./helmet.js";
@@ -505,12 +505,7 @@ export function suspension(m, car, dt, exposure) {
   m.aerials.visible = m.nearAero && m.lod<2;
   if (m.fittings) {
     for(const bit of m.fittings) bit.visible=m.nearAero && !m.xrayK && m.lod<2;
-    const pressure=m.load.value.x;
-    if (m.lod>=0 && m.lod<2) {
-      m.fittings[0].morphTargetInfluences[0]=pressure;
-      for(const piece of m.lodMeshes[m.lod]) if(piece.morphTargetInfluences)
-        piece.morphTargetInfluences[0]=pressure;
-    }
+    if (m.lod>=0 && m.lod<2)articulateFront(m);
   }
   driverPose(m,car,dt);
   for (const cover of m.covers) cover.visible = m.lod < 2 && !m.xrayK;
@@ -793,12 +788,13 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   const mats = m.mats;
   const design=bodyDesign(car);
   m.drs.position.y-=design.rearDrop*rearBend(rearPin.span);
+  const pull=car.exhibition?.name==="Red Bull" || car.exhibition?.name==="McLaren";
   m.shape=(geo,name,lod,pivot)=>{
     if(pivot)return fitBody(geo,design,pivot);
     const panel=car.exhibition ? exhibitionWings(geo) : geo;
     const root=name==="F1_Livery" && car.exhibition ? wingRoots(panel) : panel;
     const source=name==="F1_Livery" ? noseCrown(root) : root;
-    return lights ? fitSurface(source,name,design,lod) : fitBody(source,design);
+    return lights ? fitSurface(source,name,design,lod,pull) : fitBody(source,design);
   };
   m.pod=instrumentPod(car,design);
   m.body.add(m.pod);

@@ -29,7 +29,7 @@ import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { alignAxle, applyRide, carDatum, supportBody } from "./ride.js";
-import { fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
+import { articulateFront, fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 import { driverPose } from "./helmet.js";
@@ -1660,6 +1660,56 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   assert.ok(loads.load.value.x>0.999 && loads.load.value.y>0.999 && loads.load.value.z>0.94);
   updateWear(loads,{v:0,str:0.4,brk:1},1);
   assert.ok(loads.load.value.length()<0.0001);
+}
+{
+  // Small strip from each side of the carbon strut with a nearby
+  // triangle on the chassis sharing the same inboard mounting area.
+  const rods=new BufferGeometry();
+  const side=[1.48,.43,.19,1.485,.432,.192,1.535,.207,.702,1.54,.21,.7];
+  const points=side.map((v,i)=>i%3===2 ? -v : v).concat(side,[1.48,.43,.19,1.4,.42,.19,1.44,.3,.19]);
+  rods.setAttribute("position",new Float32BufferAttribute(points,3));
+  rods.setAttribute("normal",new Float32BufferAttribute(Array(11).fill([0,1,0]).flat(),3));
+  rods.setIndex([0,1,2,2,1,3,4,5,6,6,5,7,8,9,10]);
+  const design=bodyDesign({owner:"Test"});
+  const fit=(pull,lod=0)=>fitSurface(rods,lod ? "Rig fittings" : "NOVA_carbon",design,lod,pull).next().value;
+  const push=fit(false);
+  const pull=fit(true);
+  const p=pull.attributes.position, n=pull.attributes.normal;
+  assert.equal(fit(true,1),pull);
+  assert.equal(fit(false),push);
+  assert.equal(pull.index,rods.index);
+  assert.ok(push.attributes.position.getY(2)<.22);
+  assert.ok(p.getY(2)>.49 && p.getY(0)<.27);
+  assert.equal(p.getY(6),p.getY(2));
+  assert.equal(p.getZ(6),-p.getZ(2));
+  assert.ok(n.getZ(6)<-.75 && n.getZ(2)>.75);
+  assert.ok(Math.abs(Math.hypot(n.getY(6),n.getZ(6))-1)<1e-6);
+  assert.equal(p.getY(8),push.attributes.position.getY(8));
+  assert.deepEqual(rods.attributes.position.array,new Float32Array(points));
+
+  const [left,right]=pull.morphAttributes.position;
+  assert.equal(left.getY(0),0);
+  assert.equal(left.getY(6),0);
+  assert.equal(right.getY(2),0);
+  assert.ok(Math.abs(left.getY(2)-.04)<1e-6);
+  const links=new Mesh(pull),wing={morphTargetInfluences:[0]}, nose={morphTargetInfluences:[0,0,0]};
+  const body=new Object3D();
+  const wheels=[-1,1].map(side=>({at:new Vector3(1.55,.36,side*.8),hub:new Object3D()}));
+  const car={body,wheels,load:{value:new Vector3(.7,0,0)},fittings:[nose],lod:0,lodMeshes:[[wing,links,{}]]};
+  wheels[0].hub.position.y=.02;
+  body.position.y=.005;
+  articulateFront(car);
+  const weights=links.morphTargetInfluences;
+  assert.deepEqual(wing.morphTargetInfluences,[.7]);
+  assert.deepEqual(nose.morphTargetInfluences,[.7,...weights]);
+  assert.ok(Math.abs(weights[0]*left.getY(2)-.015)<1e-6);
+  assert.ok(Math.abs(weights[1]*right.getY(6)+.005)<1e-6);
+  body.rotation.set(.01,0,-.005);
+  articulateFront(car);
+  for(let i=0;i<2;i++) {
+    const joint=body.position.y+1.55*Math.sin(-.005)-(2*i-1)*.6675*Math.sin(.01);
+    assert.ok(Math.abs(.04*weights[i]+joint-wheels[i].hub.position.y)<1e-6);
+  }
 }
 {
   // The two elements share a station in plan. Their 24 mm slot already
