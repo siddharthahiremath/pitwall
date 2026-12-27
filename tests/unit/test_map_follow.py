@@ -11,7 +11,7 @@ def test_map_follow(tmp_path):
     js = Path(__file__).resolve().parents[2] / "static/js"
     (tmp_path / "ui").mkdir()
     shutil.copy(js / "ui/decisions.js", tmp_path / "ui")
-    for name in ("map2d.js", "store.js", "pace.js", "fmt.js", "road-contact.js"):
+    for name in ("map2d.js", "runoff.js", "store.js", "pace.js", "fmt.js", "road-contact.js"):
         shutil.copy(js / name, tmp_path)
     (tmp_path / "package.json").write_text('{"type":"module"}')
     (tmp_path / "net.js").write_text("export const api = async () => ({}); export const setLidarCar = () => {};")

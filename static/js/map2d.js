@@ -1,5 +1,6 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
+import { planRunoff, runoffEdge } from "./runoff.js";
 import { plankSparks } from "./road-contact.js";
 import { S, on, emit, interpCars, renderTime, select, local } from "./store.js";
 import { decisionFor, drawDecision, drawDecisionReadout, inspecting } from "./ui/decisions.js";
@@ -82,6 +83,22 @@ function buildPaths() {
   paths.center = polyPath(T.centerline);
   paths.road = polyPath(T.left);
   paths.road.addPath(polyPath(T.right));
+  // Cache the same tapered boundaries used for wheel contact in 3D.
+  const { sides, palette } = planRunoff(T);
+  paths.apron = new Path2D();
+  paths.gravel = new Path2D();
+  paths.paint = new Path2D();
+  paths.accent = "#" + palette[0].toString(16).padStart(6,"0");
+  for (const side of sides) {
+    const seam = runoffEdge(T, side, side.paved);
+    const shoulder = side.paved.map((w,i) => Math.min(w,T.kerb+1.66)*side.paint[i]);
+    for (const [path,inner,outer] of [[paths.apron,side.edge,seam],
+      [paths.gravel,seam,runoffEdge(T,side,side.width)],
+      [paths.paint,side.edge,runoffEdge(T,side,shoulder)]]) {
+      path.addPath(polyPath(inner));
+      path.addPath(polyPath(outer));
+    }
+  }
   // kerbs: runs where curvature is high, on both edges
   paths.kerbs = new Path2D();
   const thr = 1 / 260;
@@ -145,8 +162,9 @@ function drawTrack(ctx, z) {
   ctx.strokeStyle = pal.barrier; ctx.lineWidth = 2 * T.wall + Math.max(1.4, 2 * px); ctx.stroke(paths.center);
   ctx.strokeStyle = "#7c2a2a"; ctx.lineWidth = 2 * T.wall + Math.max(0.5, 0.8 * px); ctx.stroke(paths.center);
   ctx.strokeStyle = paths.grass; ctx.lineWidth = 2 * T.wall; ctx.stroke(paths.center);
-  // runoff tarmac strip next to the kerbs
-  ctx.strokeStyle = "rgba(120,128,110,0.22)"; ctx.lineWidth = 2 * (T.half_width + T.kerb + 3); ctx.stroke(paths.center);
+  ctx.fillStyle = "#55595b"; ctx.fill(paths.apron, "evenodd");
+  ctx.fillStyle = "#93826b"; ctx.fill(paths.gravel, "evenodd");
+  ctx.fillStyle = paths.accent; ctx.fill(paths.paint, "evenodd");
   // pit lane surface on top of grass
   ctx.strokeStyle = "#30343c"; ctx.lineWidth = 8; ctx.stroke(paths.pit);
   ctx.strokeStyle = "#30343c"; ctx.lineWidth = 7; ctx.stroke(paths.boxLane);

@@ -124,7 +124,8 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   for (let i=0; i<p.count; i++) {
     const x = p.getX(i), z = p.getZ(i);
     // A long cut bank with a flattened crest and irregular shoulder.
-    const ridge = Math.min(1,(1-x*x)*1.45)*Math.max(0,1-z*z);
+    const outline = x*x+(z+0.16*Math.sin(4*x))**2+0.066*Math.sin(8*x+3*z);
+    const ridge = Math.min(1,1.45*Math.max(0,1-outline))*(1-z*z)*(1-x*x);
     p.setY(i,ridge*(0.86+0.11*Math.sin(5*x+2*z)+0.035*Math.cos(12*x-3*z)+0.042*rnd()));
   }
   hill.computeVertexNormals();
@@ -246,6 +247,81 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
       part(tyre,steel,trim,x,0.52,0,0.29,0.29,2.68);
     }
     for (let x=-6.5;x<4;x+=2.5) lamp(amber,x,1.22,1.34,0.1,0.065,0.06);
+  }
+
+  // A mobile recovery crane staged beside the service lane. Keep its
+  // telescoping boom parallel to the road and the hook over the pad.
+  function crane() {
+    const yellow=0xf4a718, black=0x20272a;
+    part(hardstanding,steel,0x555854,0,0.012,0,22,1,10);
+    block(black,-2,1,0,11,0.62,2.7);
+    for(const x of [-6.1,-4.4,0.5,2.2]) {
+      part(tyre,steel,black,x,0.67,0,1.34,1.34,2.93);
+      part(tyre,steel,metal,x,0.67,0,0.76,0.76,3.02);
+    }
+    for(const x of [-6,1.7]) {
+      block(yellow,x,0.91,0,0.51,0.43,7.2);
+      for(const z of [-3.4,3.4]) {
+        block(black,x,0.6,z,0.36,1.2,0.36);
+        block(metal,x,0.1,z,0.85,0.18,0.85);
+      }
+    }
+    block(yellow,-3.9,2.05,0,6.5,1.47,2.86);
+    block(0x293e47,-1.6,3.15,1.06,2.1,1.6,1.42);
+    block(yellow,-1.6,4,1.06,2.32,0.14,1.62);
+    for(let i=0;i<5;i++) block(black,-6.5+i*0.46,2.07,1.45,0.22,1.13,0.04,-0.39);
+    const tilt=1.01+rnd()*0.19, c=Math.cos(tilt), s=Math.sin(tilt);
+    const boom=(d,w,h,color)=>block(color,-4+c*d,2.8+s*d,0,w,h,h,tilt);
+    for(let i=0;i<3;i++) {
+      boom(4+8*i,8.2,1.17-i*0.22,i===1 ? 0xc4c9c5 : yellow);
+      boom(7.8+8*i,0.44,1.3-i*0.22,black);
+    }
+    const x=-4+c*24, top=2.8+s*24;
+    for(const dx of [-0.2,0.2]) block(black,x+dx,top-2.8,0,0.045,5.6,0.045);
+    block(yellow,x,top-5.7,0,0.73,0.84,0.52);
+    block(black,x,top-6.33,0,0.15,0.51,0.14);
+    lamp(amber,x,top+0.39,0,0.15,0.19,0.15);
+  }
+
+  function streetBlock() {
+    const floors=4+Math.floor(12*rnd()), h=3.45*floors;
+    const facade=rnd()<0.5 ? 0xb4ab98 : 0x77818c;
+    part(hardstanding,steel,0x656566,0,0.01,0,36,1,27);
+    block(facade,0,h/2,0,29,h,20);
+    block(0x505961,0,h+0.26,0,29.8,0.52,20.8);
+    block(facade,-4,h+1.64,-2,10,3,9);
+    block(metal,7,h+0.94,2,4,1.9,5);
+    for(let i=0;i<floors;i++) {
+      const y=i*3.45+1.87;
+      block(0x293e4b,0,y,0,29.18,2.28,20.19);
+      if(rnd()<0.48) lamp(0xc3a77b,Math.floor(rnd()*7-3)*4,y,10.11,3.76,2.14,0.04);
+    }
+    for(let i=-3.5;i<=3.5;i++) block(facade,i*4,h/2,0,0.26,h,20.47);
+    for(let i=-2;i<=2;i++) block(facade,0,h/2,i*4,29.43,h,0.25);
+  }
+
+  // Reserve sites before banks, trucks and trees. Use a conservative disc
+  // including the entire footprint, with room for the service road.
+  let nextCrane=0, nextBlock=0;
+  for(let i=0;i<cl.length;i++) {
+    const turn=track.curvature[i];
+    const site=(side,distance,radius)=>{
+      const [x,y]=offset(cl,i,side*(wall+distance));
+      if(!clearOf(x,y,wall+8+radius)) return false;
+      frame.makeRotationY(heading[i]+(side<0 ? Math.PI : 0)).setPosition(x,0,-y);
+      addPt(x,y);
+      return true;
+    };
+    if(s[i]>=nextCrane && Math.abs(turn)>0.008 && site(turn>0 ? -1 : 1,22,12)) {
+      crane();
+      nextCrane=s[i]+550+300*rnd();
+    }
+    if(track.type==="street" && s[i]>=nextBlock) {
+      for(const side of [-1,1]) {
+        if(site(side,37+36*rnd(),23)) streetBlock();
+      }
+      nextBlock=s[i]+47+42*rnd();
+    }
   }
 
   let next = 0;

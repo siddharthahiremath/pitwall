@@ -9,8 +9,11 @@ import { crownGeometry } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
 import { catchFence, tyreStack } from "./catch-fence.js";
 import { barrierPlan } from "./barriers.js";
+import { planRunoff, runoffEdge } from "../runoff.js";
+import { runoffGeometry } from "./runoff.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
-import { setTrackField } from "./photoreal.js";
+import { grassShoots, meadowPlants } from "./grass-shoots.js";
+import { rng, setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { circuitWear, racingLine } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, mirrorLift, mirrorOut } from "./bodywork.js";
@@ -34,6 +37,25 @@ import { wakeFlux, visorFilm } from "./visor.js";
 
 import { sunAt, CYCLE_SECONDS } from "./cycle.js";
 
+{
+  for (const make of [grassShoots,meadowPlants]) {
+    const {pos,normal,leaf,index}=make(rng(42));
+    assert.deepEqual(pos.array,make(rng(42)).pos.array,"plants stay fixed on replay");
+    assert.notDeepEqual(pos.array,make(rng(43)).pos.array,"different venues vary the growth");
+    assert.equal(normal.count,pos.count);
+    assert.equal(leaf.count,pos.count);
+    assert.ok(index.array.every(i=>i<pos.count));
+    for(let i=0;i<pos.count;i++) {
+      assert.ok(Math.abs(new Vector3().fromBufferAttribute(normal,i).length()-1)<1e-5);
+      assert.ok(leaf.getX(i)>=0 && leaf.getX(i)<=1,"wind weight in range");
+      if(leaf.getX(i)===0) assert.equal(pos.getY(i),0,"roots sit on the turf");
+    }
+    for(let i=0;i<index.count;i+=3) {
+      const [a,b,c]=[0,1,2].map(k=>new Vector3().fromBufferAttribute(pos,index.getX(i+k)));
+      assert.ok(b.sub(a).cross(c.sub(a)).length()>1e-9,"no collapsed faces");
+    }
+  }
+}
 {
   // A straight with the racing line offset to the left. Compare the same
   // world positions to a neutral field to isolate drainage from noise.
@@ -104,6 +126,54 @@ for (let t=0;t<1200;t++) {
 }
 
 const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.url)));
+{
+  const track=archive.track;
+  const plan=planRunoff(track);
+  assert.deepEqual(plan,planRunoff(track),"the same corner gets the same treatment on next reveal");
+  assert.notDeepEqual(plan.palette,planRunoff({...track,scenery_seed:track.scenery_seed+1}).palette);
+  const { paved,gravel }=runoffGeometry(track);
+  const bed=gravelBed();
+  bed.add(gravel);
+  const pointAxle={F:[0,0,0],R:[0,0,0]};
+  let plain=0,painted=0,grass=0,traps=0;
+  for(const side of plan.sides) {
+    const { sign,edge,width,paved:depth,paint }=side;
+    const seam=runoffEdge(track,side,depth);
+    const outer=runoffEdge(track,side,width);
+    for(let i=0;i<width.length;i++) {
+      assert.ok(depth[i]>=0 && depth[i]<=width[i] && width[i]<=track.wall-track.half_width);
+      if(width[i]===0) grass++;
+      if(depth[i]>8 && paint[i]===0) plain++;
+      if(depth[i]>8 && paint[i]===1) painted++;
+      const distance=(track.s[i]-track.pit.entry_s+track.length)%track.length;
+      if(sign<0 && distance<track.pit.length-5) {
+        assert.equal(width[i],depth[i],"no gravel at pit entry or exit");
+        assert.equal(paint[i],0);
+      }
+      function sample(a,b) {
+        const x=(a[0]+b[0])/2,y=(a[1]+b[1])/2;
+        return bed.wheels({x,y,st:"track",surf:"grass"},pointAxle,1,0);
+      }
+      if(depth[i]>1) assert.equal(sample(edge[i],seam[i]),0,"no dust on tarmac");
+      if(width[i]-depth[i]>1) {
+        assert.equal(sample(seam[i],outer[i]),15,"gravel reaches the rendered boundary");
+        traps++;
+      }
+    }
+  }
+  assert.ok(plain && painted && grass && traps,"varied runoff on one lap");
+  for(const g of [paved,gravel]) {
+    assert.ok(g.index.count>0);
+    assert.ok(g.attributes.position.array.every(Number.isFinite));
+    const p=g.attributes.position, stride=2*(track.s.length+1);
+    for(const offset of [0,1,stride,stride+1]) {
+      for(const get of ["getX","getZ"]) assert.equal(p[get](offset),p[get](offset+stride-2));
+    }
+  }
+  const street=runoffGeometry({...track,type:"street"});
+  assert.equal(street.gravel,null,"street circuits have a sealed apron");
+  assert.ok(street.paved.index.count>paved.index.count);
+}
 {
   const line = y => Array.from({length:32},(_,i)=>[i*4,y]);
   const track = {centerline:line(0),wall_left:line(22),wall_right:line(-22),
