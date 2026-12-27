@@ -792,8 +792,12 @@ export function tyreMaterial(m, wet) {
       // Keep a narrow strip of warm, diffuse road bounce on the sidewall.
       float openSky=smoothstep(0.0,0.225,treadProfile.z);
       reflectedLight.indirectDiffuse*=mix(vec3(0.24,0.21,0.18),vec3(1.0),openSky);
-      // The sky is occluded at contact. Above the footprint there
-      // is still warm bounce from the pavement on the vertical rubber.
+      // At the footprint the small opening between the tyre and the
+      // road also limits the line of sight to the reflected ground.
+      float wedge=smoothstep(.002,.092,treadProfile.z);
+      reflectedLight.indirectDiffuse*=.29+.71*wedge;
+      reflectedLight.directDiffuse*=.33+.67*wedge;
+      // Above it, warm pavement is visible to the vertical rubber.
       reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(0.076,0.071,0.065)*openSky;
       reflectedLight.indirectSpecular*=0.065+0.935*openSky;
       reflectedLight.directSpecular*=smoothstep(0.0,0.085,treadProfile.z)*(1.0-0.14*loaded);
@@ -825,14 +829,24 @@ export function tyreMaterial(m, wet) {
         float sky=reflectedLight.indirectDiffuse.g/max(.012,material.diffuseColor.g);
         float lit=clamp(.48*sun+.81*sky,.16,1.95);
         float struck=loaded*openSky*(.80+.2*slick);
-        float dust=clamp(.094+.064*scuff+.076*pores+.035*(coarse.b-.073)*grain+.017*grazing,.012,.146);
+        // The centre of the driven tyre is scrubbed under traction.
+        // Its thicker layer of torn rubber scatters the light over
+        // a wider area than the clean, rounded shoulder of a front.
+        float drive=smoothstep(.164,.196,treadProfile.x);
+        float scrubbed=drive*lane*(.73+.27*stint.z);
+        float dust=clamp(.087+.096*scuff+.117*pores+.049*ridges+.015*grazing,.008,.176);
         // The belt sees a broad band of sky between the crown
         // and the road-facing side. At a grazing angle, leave
         // the polished crown to reflect the background itself.
         float smoothTop=smoothstep(.23,.82,receiverNormal.y)*(.65+.35*lane);
-        float shade=.31+1.92*dome*(1.-.668*smoothTop);
-        reflectedLight.indirectSpecular+=struck*lit*shade*skyReturn*dust;
-        float mottled=loaded*clamp(.57*ridges-.43*bite,-.62,.60);
+        float shade=.195+2.15*dome*(1.-.61*smoothTop);
+        // Direct light reaches the same grains as the diffuse sky.
+        // Honour both the wheel fairing's shadow and the exposed tread.
+        vec3 field=skyReturn*lit*shade*(1.+.39*scrubbed);
+        vec3 beam=reflectedLight.directDiffuse/max(material.diffuseColor,vec3(.012));
+        field+=beam*(.397+.26*scrubbed);
+        reflectedLight.indirectSpecular+=struck*field*dust*vec3(1.057,1.,.941);
+        float mottled=loaded*clamp(1.01*ridges-.71*bite,-.77,.76);
         reflectedLight.directDiffuse*=1.+mottled;
         reflectedLight.indirectDiffuse*=1.+mottled;
         reflectedLight.indirectSpecular*=1.+mottled;
