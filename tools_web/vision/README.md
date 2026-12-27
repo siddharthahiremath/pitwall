@@ -164,10 +164,14 @@ render loop, simulation data, subject selection and camera operator.
 `--match` checks the replay, tick, driver, car count, position, speed,
 Director choice and actual shot. Omit `--compare-lenses` when no camera
 logic changed. With it, the operator may use another fixed head or lens
-at the same surveyed TV site. A changed preceding lens can affect the
-suspension history of a distant car. At an onboard cut allow less than
-0.5 mm mount travel and 0.1 px angular displacement. Other non-TV shots
-retain their original pose tolerance.
+at the same surveyed TV site. The forward camera also has two documented
+changes from the old 55.8° lens. The standard barrel is now 48.1° and
+the exhibition AlphaTauri carries a 52.1° lens. For these changes the
+check removes the known local sightline rotation from both poses before
+comparing the mount. It rejects arbitrary focal lengths or aim changes.
+A preceding cut can affect the suspension history of a distant car.
+Onboard shots allow less than 0.5 mm mount travel and 0.1 px angular
+displacement. Other non-TV shots retain their original pose tolerance.
 
 The optional `--control=previous` run substitutes the previous renderer's
 camera functions `trackside`, `tvFraming` and `onCar` in local module

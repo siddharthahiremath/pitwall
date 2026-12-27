@@ -54,6 +54,25 @@ test("a TV change cannot reposition a different camera",()=>{
   }
 });
 
+test("a recalibrated T-cam must still be on the same mount",()=>{
+  // The same automatic shot at Wolfsried, one second into the replay.
+  const forward={...shot,choice:"tcam",shot:"tcam",driver:19};
+  const first={...forward,fov:55.8,look:[-.06877199,-.70877687,-.06430181,.69912162]};
+  const pod={...forward,fov:48.1,look:[-.10587434,-.71436037,-.10508964,.68369295]};
+  const wide={...forward,fov:52.1,look:[-.06720838,-.70596452,-.06216165,.70230553]};
+  checkFrame(pod,first,true);
+  checkFrame(wide,first,true,"AlphaTauri");
+  checkFrame(wide,pod,true,"AlphaTauri");
+  checkFrame({...wide,look:wide.look.map(x=>-x)},pod,true,"AlphaTauri");
+  assert.throws(()=>checkFrame(wide,pod,false,"AlphaTauri"),/focal/);
+  assert.throws(()=>checkFrame(wide,pod,true,"Ferrari"),/lens/);
+  assert.throws(()=>checkFrame(wide,{...pod,fov:49},true,"AlphaTauri"),/lens/);
+  for(const changed of [{fov:52.2},{eye:[0,1.201,20]},{look:pod.look},
+    {look:wide.look.map((x,i)=>i===0 ? x+.001 : x)},{driver:18}]){
+    assert.throws(()=>checkFrame({...wide,...changed},pod,true,"AlphaTauri"));
+  }
+});
+
 test("capture records at 20 Hz with a one-second interval by default",()=>{
   const args=["--out=/tmp/captures","clip.json"];
   const {width,height,fps,every,seconds}=options(args);

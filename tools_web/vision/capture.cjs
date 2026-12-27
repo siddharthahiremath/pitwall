@@ -65,7 +65,20 @@ function cameraControl(current,previous,names=["trackside","tvFraming"]) {
   return current;
 }
 
-function checkFrame(a,b,lenses=false) {
+// The barrel sits on the same T-cam mount in all three builds. Its
+// sightline changed along with its focal length. Undo just those known
+// sightlines so the chassis under the lens can still be checked.
+function mountRotation([x,y,z,w],pitch,side) {
+  // Inverse of the look-at rotation for (20, pitch, side), up = +Y.
+  const h=-Math.atan2(pitch,Math.hypot(20,side))*.5;
+  const v=-Math.atan2(-20,-side)*.5;
+  const c=Math.cos(h),s=Math.sin(h),a=Math.cos(v),b=Math.sin(v);
+  // Postmultiply first by the inverse pitch, then the inverse yaw.
+  const i=x*c+w*s,j=y*c+z*s,k=z*c-y*s,l=w*c-x*s;
+  return [i*a-k*b,j*a+l*b,k*a+i*b,l*a-j*b];
+}
+
+function checkFrame(a,b,lenses=false,team) {
   for(const key of ["index","shot","choice","driver","cars","time","canvas","scene","mode","locked"])
     assert.deepEqual(a[key],b[key],"Director frame "+a.index+" differs in "+key);
   if(b.samples!=null)assert.equal(a.samples,b.samples,"Different temporal sample at "+a.index);
@@ -76,14 +89,27 @@ function checkFrame(a,b,lenses=false) {
     assert.equal((a.site||a.eye)[axis],(b.site||b.eye)[axis],"Different TV station");
   for(const key of ["target","speed"])assert.deepEqual(a[key],b[key],"Changed "+key+" at "+a.index);
   if(changing)return;
-  assert.equal(a.fov,b.fov,"Different focal length");
+  let now=a.look,then=b.look;
+  if(lenses && a.shot==="tcam" && a.fov!==b.fov) {
+    // The older 55.8 degree pod and the intermediate 48.1 degree
+    // barrel have distinct fixed axes. A different field of view
+    // must never excuse a moved camera or a change of subject.
+    const near=(u,v)=>Math.abs(u-v)<1e-8;
+    const wide=team==="AlphaTauri";
+    assert.ok(near(a.fov,wide ? 52.1 : 48.1),"Unknown forward lens");
+    assert.ok(near(b.fov,55.8) || (wide && near(b.fov,48.1)),"Unknown previous lens");
+    now=wide ? mountRotation(a.look,-3.71,.11) : mountRotation(a.look,-6.19,.875);
+    then=near(b.fov,55.8) ? mountRotation(b.look,-3.82,.28) : mountRotation(b.look,-6.19,.875);
+  } else assert.equal(a.fov,b.fov,"Different focal length");
   const distance=k=>Math.hypot(...a[k].map((v,i)=>v-b[k][i]));
   // A different preceding lens can change the distant mesh's suspension
   // history. Allow sub-millimetre mount travel and <0.1 px of optical-axis
   // drift at an onboard cut. All other cameras must repeat their pose.
   if(lenses && ["tcam","rear"].includes(a.shot)){
     const focal=a.canvas[1]/(2*Math.tan(a.fov*Math.PI/360));
-    assert.ok(distance("eye")<0.0005 && 2*distance("look")*focal<0.1,"Changed mount at "+a.index);
+    // A quaternion and its negative represent the same orientation.
+    const q=sign=>Math.hypot(...now.map((v,i)=>v-sign*then[i]));
+    assert.ok(distance("eye")<0.0005 && 2*Math.min(q(1),q(-1))*focal<0.1,"Changed mount at "+a.index);
   } else {
     for(const key of ["eye","look"])assert.ok(distance(key)<0.0001,"Changed "+key+" at "+a.index);
   }
@@ -246,6 +272,7 @@ async function record(browser,cfg,file) {
     await page.waitForFunction(()=>!!window.step);
     await page.evaluate(setClock,{fps,seed,epoch});
     const grid=await page.evaluate(()=>Array.from(v3.cars,([id,m])=>[id,m.exhibition || null]));
+    const teams=new Map(grid);
     if(cfg.gp) {
       assert.equal(grid.length,22);
       assert.ok(grid.every(([,team])=>team),"Exhibition paint did not load");
@@ -267,7 +294,7 @@ async function record(browser,cfg,file) {
       assert.deepEqual(frame.canvas,[width,height]);
       assert.deepEqual(frame.scene,frame.canvas);
       assert.equal(frame.cars,frames[0].c.length);
-      if(prior)checkFrame(frame,prior.frames[results.length],cfg.lenses);
+      if(prior)checkFrame(frame,prior.frames[results.length],cfg.lenses,teams.get(frame.driver));
       const name=String(i).padStart(5,"0")+".png";
       const pixels=Buffer.from(png,"base64");
       assert.ok(pixels.length>width*height/8,"Unexpectedly empty render");
