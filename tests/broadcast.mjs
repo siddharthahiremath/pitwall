@@ -29,7 +29,7 @@ import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { alignAxle, applyRide, carDatum, supportBody } from "./ride.js";
-import { fitSurface, fitAero, wingRoots } from "./aero.js";
+import { fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
 import { driverPose } from "./helmet.js";
@@ -1743,7 +1743,8 @@ function aeroRig(design) {
     const {position,surface}=g.attributes;
     assert.ok(p.castShadow && p.receiveShadow);
     assert.equal(surface.count,position.count);
-    assert.equal(surface.itemSize,3);
+    assert.equal(surface.itemSize,4);
+    assert.equal(surface.normalized,true);
     let alloy=0,matte=0,feet=0,brow=0;
     for(let i=0;i<position.count;i++) {
       if(surface.getY(i)>.75) alloy++;
@@ -1880,6 +1881,19 @@ const stations=[[.449,.938,.002],[.195,.905,.256],[-.043,.914,.287],[-.070,.855,
 const rails=stations.flatMap(([x,y,z])=>[x,y,-z,x,y,z]);
 arch.setAttribute("position",new Float32BufferAttribute(rails,3));
 arch.setAttribute("normal",new Float32BufferAttribute(rails.map((_,i)=>Number(i%3===1)),3));
+// The first car can finish building before the optional visibility file arrives.
+{
+  const ready=aeroRig([...designs][0]);
+  const bytes=Uint8Array.from(readFileSync(new URL("./car_nova_fittings.bin",import.meta.url)));
+  assert.throws(()=>applyFittingLight(bytes.buffer.slice(0,-1)),/Invalid fitting/);
+  assert.throws(()=>applyFittingLight(new Uint8Array([...bytes,0]).buffer),/Trailing fitting/);
+  for(const part of ready) {
+    const {surface}=part.geometry.attributes;
+    for(let i=0;i<surface.count;i++)assert.equal(surface.getW(i),1);
+  }
+  applyFittingLight(bytes.buffer);
+  for(const part of ready)assert.ok(part.geometry.attributes.surface.version>0);
+}
 for (const design of designs) {
   const fitted=bodyGeometry(arch,design).attributes.position;
   let span=0;
@@ -1901,6 +1915,11 @@ for (const design of designs) {
   assert.ok(Math.abs(mirrors.getY(0)-0.754-mirrorLift)<1e-6);
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
+  for(const part of [body,left,right]) {
+    const {surface}=part.geometry.attributes;
+    const access=Array.from({length:surface.count},(_,i)=>surface.getW(i));
+    assert.ok(Math.min(...access)<.10 && Math.max(...access)>.81,"occluded and exposed fittings");
+  }
   for(const side of [-1,1]) {
     const cap=bodyGeometry(mirrorCap(side,design.rake),design).attributes;
     let top=0;

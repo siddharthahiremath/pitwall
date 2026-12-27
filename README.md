@@ -92,10 +92,10 @@ node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/' --mode=auto --second
 node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?broadcast=pit' --mode=auto --level=low --seconds=27 --cpu=4 --uncapped
 ```
 
-After re-exporting the NOVA car meshes, rebuild the Broadcast lighting data with the static server running. The bake records how much light reaches each vertex at all three levels of detail. The graphics tests check that the resulting file still matches the meshes.
+After re-exporting the NOVA car meshes, rebuild the broadcast lighting data with Chrome and `playwright-core`. The offline bake records how much light reaches each vertex at all three levels of detail, on all four chassis profiles and on both front uprights. If only the procedural fittings changed, pass `--fittings-only`. The graphics tests check the files against the meshes.
 
 ```sh
-node tools_web/bake_nova_visibility.cjs http://127.0.0.1:4174
+node tools_web/bake_nova_visibility.cjs
 python3 -m pytest tests/unit/test_graphics.py
 ```
 

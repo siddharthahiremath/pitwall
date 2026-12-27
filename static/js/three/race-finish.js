@@ -9,7 +9,7 @@ export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, glovePatches, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown, rearBend, rearPin } from "./bodywork.js";
-import { fitSurface, fitAero, wingRoots } from "./aero.js";
+import { fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
 import { driverPose, seatDriver } from "./helmet.js";
@@ -541,6 +541,16 @@ export function visibilityData(buffer) {
   };
 }
 
+export async function loadFittingLight() {
+  try {
+    const r=await fetch("/assets/car_nova_fittings.bin");
+    if(!r.ok)throw new Error(r.statusText);
+    applyFittingLight(await r.arrayBuffer());
+  } catch(e) {
+    console.warn("NOVA fitting visibility unavailable",e);
+  }
+}
+
 export async function loadVisibility() {
   try {
     const r = await fetch("/assets/car_nova_visibility.bin");
@@ -677,11 +687,11 @@ function wheelDisc(m,wet) {
           enamel=share.x*vec3(.88,.037,.012)+share.y*vec3(.96,.56,.009)
             +share.z*vec3(.008,.47,.057)+share.w*vec3(.009,.099,.83);
         }
-        float transfer=(.78-.38*stint.x*dust)*(.85+.16*lipShade+.06*rotor)*slot;
+        float transfer=(.64-.29*stint.x*dust)*(.87+.13*lipShade+.06*rotor)*slot;
         diffuseColor.rgb=mix(diffuseColor.rgb,enamel*transfer,annulus);
         diffuseColor.rgb=mix(diffuseColor.rgb,innerInk*transfer,liner);
-        diffuseColor.rgb+=vec3(.17,.16,.15)*pin;
-        diffuseColor.rgb+=vec3(.36,.32,.27)*machined*(1.+.16*lathe)*(1.-.8*lock*spline);
+        diffuseColor.rgb+=vec3(.093,.096,.105)*pin;
+        diffuseColor.rgb+=vec3(.30,.298,.29)*machined*(1.+.16*lathe)*(1.-.8*lock*spline);
         diffuseColor.rgb=mix(diffuseColor.rgb,collarInk*.87,keeper);
         diffuseColor.rgb*=1.-.985*air;
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));

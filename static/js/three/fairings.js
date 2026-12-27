@@ -400,9 +400,9 @@ export function fairingMaterial(team,scale=1) {
   map.anisotropy=8;
   const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:0.435,metalness:0.16});
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader="attribute vec3 surface; varying vec3 fittingSurface;\n"+shader.vertexShader
+    shader.vertexShader="attribute vec4 surface; varying vec4 fittingSurface;\n"+shader.vertexShader
       .replace("#include <color_vertex>","#include <color_vertex>\n fittingSurface=surface;");
-    shader.fragmentShader="varying vec3 fittingSurface;\n"+shader.fragmentShader
+    shader.fragmentShader="varying vec4 fittingSurface;\n"+shader.fragmentShader
       .replace("#include <roughnessmap_fragment>","float roughnessFactor=fittingSurface.x;")
       .replace("#include <metalnessmap_fragment>","float metalnessFactor=fittingSurface.y;")
       .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
@@ -410,6 +410,14 @@ export function fairingMaterial(team,scale=1) {
         // resin surface. Mask steep grazing reflections on the turned lip.
         material.specularF90*=1.-.82*fittingSurface.z;
         material.specularColor*=1.-.66*fittingSurface.z;
+      `)
+      .replace("#include <aomap_fragment>", `#include <aomap_fragment>
+        // Recesses between the mirror arm and the cockpit, and the
+        // turned edges of the wheel brows, see very little sky. Keep
+        // the moving sun and its shadows independent of that opening.
+        float opening=clamp(fittingSurface.w*1.10,0.,1.);
+        reflectedLight.indirectDiffuse*=.17+.83*opening;
+        reflectedLight.indirectSpecular*=.06+.94*opening;
       `);
   };
   finishes.set(key,mat);

@@ -48,7 +48,7 @@ const PARTS = ["body", "tub", "drs", "swheel", "hub_FL", "hub_FR", "hub_RL", "hu
 let proto = null, inside = null, insideLoading = null, maskTex = null;
 const loader = () => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath("/vendor/three/examples/jsm/libs/draco/gltf/"));
 
-function pivotOf(part) {
+export function pivotOf(part) {
   if (part.startsWith("spin_")) return WHEEL[part.slice(5)];
   if (part.startsWith("steer_")) return KING[part.slice(6)][0];
   if (part === "drs") return DRS_P;

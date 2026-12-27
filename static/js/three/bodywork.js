@@ -20,7 +20,7 @@ export function rearBend(span) {
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
 // nose width change, fin trailing height / sweep, mirror flick angle,
 // outer intake pinch, inlet extension and rear wing tip drop. Lengths are in metres.
-const designs = [
+export const bodyProfiles = [
   { lift: 0.048, inset: 0.067, waist: -0.024, rise: -0.035, width: -0.14, tip: 0.76, sweep: 0.18, rake: 0.07, pinch:0.046, brow:0.036, rearDrop:0.032 },
   { lift:-0.029, inset: 0.016, waist:  0.019, rise:  0.019, width:  0.12, tip: 0.61, sweep: 0.05, rake: 0.19, pinch:0.004, brow:0.009, rearDrop:0.018 },
   { lift: 0.016, inset: 0.089, waist:  0.012, rise: -0.013, width:  0.04, tip: 0.82, sweep: 0.29, rake: 0.13, pinch:0.024, brow:0.073, rearDrop:0.041 },
@@ -31,7 +31,7 @@ export function bodyDesign(car) {
   const name = String(car.exhibition?.name || car.owner || car.name || car.slot || "").split("#")[0].toLowerCase();
   let hash = 2166136261;
   for (let i=0;i<name.length;i++) hash = Math.imul(hash ^ name.charCodeAt(i),16777619);
-  return designs[(hash >>> 12) % designs.length];
+  return bodyProfiles[(hash >>> 12) % bodyProfiles.length];
 }
 
 function ramp(a,b,x) {

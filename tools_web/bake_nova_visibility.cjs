@@ -1,15 +1,15 @@
-// Rebuild after exporting NOVA. Serve static/ and run with Playwright and Chrome:
-// node tools_web/bake_nova_visibility.cjs http://127.0.0.1:4174
+// Rebuild with playwright-core and Chrome after exporting NOVA or editing the fittings.
+// node tools_web/bake_nova_visibility.cjs [--fittings-only] [optional static site URL]
 // The loader and vertex order must match the live renderer. One byte per
 // vertex and one shared 256 x 116 road occlusion map for the whole field.
-const { chromium } = require("playwright");
+const { chromium } = require("playwright-core");
 const fs = require("node:fs");
 const path = require("node:path");
 
-async function bake(lod) {
+async function bake({lod,profile}) {
   const T = await import("three");
-  const { novaStatic } = await import("/js/three/nova.js");
-  const parts = await novaStatic(lod);
+  const { novaStatic, pivotOf } = await import("/js/three/nova.js");
+  let parts = await novaStatic(lod);
   // Both crowns should face the sky. An inverted shell can have the
   // right shape and vertex count yet store occlusion inside the tube.
   const {position,normal}=parts.find(p=>p.name==="F1_Livery").g.attributes;
@@ -22,6 +22,25 @@ async function bake(lod) {
       samples++;
     }
     if(!samples || up<.4*samples)throw Error(`Check halo normals on LOD ${lod}, side ${sign}`);
+  }
+  // Fittings are produced by the live assembly, so the visible
+  // positions and vertex order are exactly the ones being shaded.
+  const occluders=[];
+  if(profile!==undefined) {
+    const {bodyGeometry,bodyProfiles,noseCrown}=await import("/js/three/bodywork.js");
+    const {fitAero}=await import("/js/three/aero.js");
+    const design=bodyProfiles[profile];
+    for(const {name,g} of parts) {
+      occluders.push(bodyGeometry(name==="F1_Livery" ? noseCrown(g) : g,design));
+    }
+    const wheels=["FL","FR"].map(k=>({k,front:true,steer:new T.Object3D()}));
+    const objects=fitAero({body:new T.Object3D(),wheels},design,()=>{});
+    parts=objects.map(({geometry},i)=>{
+      if(!i)return {g:geometry};
+      // Every steering mesh is local to its lower ball joint.
+      const p=pivotOf("steer_"+wheels[i-1].k);
+      return {g:geometry.clone().translate(p.x,p.y,p.z)};
+    });
   }
   const renderer = new T.WebGLRenderer({ antialias:false });
   const size = 1536, target = new T.WebGLRenderTarget(size,size);
@@ -36,6 +55,7 @@ async function bake(lod) {
       gl_FragColor = vec4(floor(z)/255.0,fract(z),0.0,1.0);
     }`,
   });
+  for(const geo of occluders)scene.add(new T.Mesh(geo,mat));
   const counts = parts.map(p => p.g.attributes.position.count);
   const count = counts.reduce((a,b)=>a+b,0);
   const xyz = new Float32Array(3*count), normals = new Float32Array(3*count);
@@ -82,6 +102,7 @@ async function bake(lod) {
     }
   }
   renderer.dispose();
+  renderer.forceContextLoss();
   return { counts, values:Array.from(total,(weight,i)=>weight ? Math.round(255*open[i]/weight) : 255) };
 }
 
@@ -136,10 +157,48 @@ async function ground() {
   const browser = await chromium.launch({ channel:"chrome", args:["--enable-gpu"] });
   try {
     const page = await browser.newPage();
-    await page.goto((process.argv[2] || "http://127.0.0.1:4174")+"/design/studio/#schedule");
+    const site=process.argv.slice(2).find(x=>!x.startsWith("--"));
+    if(site)await page.goto(site+"/design/studio/#schedule");
+    else {
+      // Use only the browser's import map and local files. Starting a race
+      // would compete for the same GPU and cache a second copy of each mesh.
+      const host="http://127.0.0.1:8195";
+      const root=path.resolve(__dirname,"../static");
+      const html=fs.readFileSync(path.join(root,"index.html"),"utf8");
+      const map=html.match(/<script type="importmap">[\s\S]*?<\/script>/);
+      if(!map)throw Error("Missing import map");
+      await page.route("**/*",r=>{
+        const url=new URL(r.request().url());
+        if(url.origin!==host)return r.abort();
+        if(url.pathname==="/bake")return r.fulfill({contentType:"text/html",body:map[0]});
+        const file=path.resolve(root,"."+decodeURIComponent(url.pathname));
+        if(!file.startsWith(root+path.sep) || !fs.statSync(file,{throwIfNoEntry:false})?.isFile())return r.abort();
+        return r.fulfill({path:file});
+      });
+      await page.goto(host+"/bake");
+    }
+    // Only the body batch changes between designs. The two upright
+    // batches follow the same pair of kingpins on every car.
+    const count=await page.evaluate(async()=> (await import("/js/three/bodywork.js")).bodyProfiles.length);
+    const batches=[];
+    for(let profile=0;profile<count;profile++) {
+      const {counts,values}=await page.evaluate(bake,{lod:0,profile});
+      if(counts.length!==3)throw Error("Expected a body and two uprights");
+      const [body,left]=counts;
+      batches[profile]=Buffer.from(values.slice(0,body));
+      if(profile===0) {
+        batches[count]=Buffer.from(values.slice(body,body+left));
+        batches[count+1]=Buffer.from(values.slice(body+left));
+      }
+      console.log("Fittings",profile,counts);
+    }
+    const layout=Buffer.alloc(4*batches.length);
+    batches.forEach((b,i)=>layout.writeUInt32LE(b.length,4*i));
+    fs.writeFileSync(path.resolve(__dirname,"../static/assets/car_nova_fittings.bin"),Buffer.concat([layout,...batches]));
+    if(process.argv.includes("--fittings-only"))return;
     const data = [];
     for (const lod of [0,1,2]) {
-      const {counts,values} = await page.evaluate(bake,lod);
+      const {counts,values} = await page.evaluate(bake,{lod});
       const header = Buffer.alloc(4*(counts.length+1));
       [counts.length,...counts].forEach((n,i)=>header.writeUInt32LE(n,4*i));
       data.push(header,Buffer.from(values));

@@ -3,7 +3,7 @@
 // travel with the sprung body. Each assembly is a single shared mesh.
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { bodyGeometry, fitBody, rearPin } from "./bodywork.js";
+import { bodyGeometry, bodyProfiles, fitBody, rearPin } from "./bodywork.js";
 import { cockpitRim, cowling, cockpitPad, mirrorVane, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
@@ -142,12 +142,12 @@ function assembly() {
     const rgb=new THREE.BufferAttribute(new Float32Array(n*3),3);
     // Carbon skins and machined pins share a draw, but each has its
     // own specular lobe. Keep the finish constant per piece.
-    const surface=new THREE.Uint8BufferAttribute(new Uint8Array(n*3),3,true);
+    const surface=new THREE.Uint8BufferAttribute(new Uint8Array(n*4),4,true);
     const metal=tint===alloy || tint===reflector || tint===caliper;
     const roughness=metal ? .365 : tint===edge ? .49 : printed ? (tint===brow ? .52 : .325) : .565;
     for(let i=0;i<n;i++) {
       rgb.setXYZ(i,colour.r,colour.g,colour.b);
-      surface.setXYZ(i,roughness,metal ? .82 : .035,tint===brow ? 1 : 0);
+      surface.setXYZW(i,roughness,metal ? .82 : .035,tint===brow ? 1 : 0,1);
     }
     g.setAttribute("surface",surface);
     g.setAttribute("color",rgb);
@@ -381,6 +381,41 @@ function upright(side) {
   return finishGeometry();
 }
 
+// The procedural pieces are already in the frame of their parent
+// pivot. Store one byte per vertex in the unused surface channel. The
+// chassis and each front upright share their geometry across the grid.
+const fittingLight=new Map();
+function fitVisibility(geo,key) {
+  const samples=fittingLight.get(key), attr=geo.attributes.surface;
+  if(samples?.length!==attr.count)return;
+  for(let i=0;i<attr.count;i++)attr.setW(i,samples[i]/255);
+  attr.needsUpdate=true;
+}
+
+export function applyFittingLight(buffer) {
+  const keys=[...bodyProfiles,-1,1];
+  const header=new DataView(buffer);
+  const fields=[];
+  let offset=4*keys.length;
+  for(let i=0;i<keys.length;i++) {
+    const count=header.getUint32(4*i,true);
+    if(!count || offset+count>buffer.byteLength)throw Error("Invalid fitting visibility");
+    fields.push(new Uint8Array(buffer,offset,count));
+    offset+=count;
+  }
+  if(offset!==buffer.byteLength)throw Error("Trailing fitting data");
+  for(const [i,key] of keys.entries()) {
+    fittingLight.set(key,fields[i]);
+    const geo=typeof key==="number" ? uprights.get(key) : bodies.get(key);
+    if(geo)fitVisibility(geo,key);
+  }
+}
+
+function remember(cache,key,geo) {
+  fitVisibility(geo,key);
+  cache.set(key,geo);
+}
+
 export function fitAero(m,design,receive,material=finish) {
   const add=(group,geometry)=>{
     const mesh=new THREE.Mesh(geometry,material);
@@ -390,11 +425,11 @@ export function fitAero(m,design,receive,material=finish) {
     group.add(mesh);
     return mesh;
   };
-  if(!bodies.has(design)) bodies.set(design,bodyFittings(design));
+  if(!bodies.has(design)) remember(bodies,design,bodyFittings(design));
   const fittings=[add(m.body,bodies.get(design))];
   for(const wheel of m.wheels) if(wheel.front) {
     const side=wheel.k==="FR" ? 1 : -1;
-    if(!uprights.has(side)) uprights.set(side,upright(side));
+    if(!uprights.has(side)) remember(uprights,side,upright(side));
     fittings.push(add(wheel.steer,uprights.get(side)));
   }
   return fittings;

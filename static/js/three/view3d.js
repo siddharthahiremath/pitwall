@@ -1923,6 +1923,7 @@ function modelPose(c) {
 }
 function loadCar() {
   const visibility=finish?.loadVisibility();
+  if(broadcast)finish?.loadFittingLight();
   if(broadcast) visibility?.then(v=>{
     if(!v?.ground)return;
     // The distant field can already be on screen with the fallback

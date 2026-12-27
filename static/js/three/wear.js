@@ -554,10 +554,10 @@ export function tyreCasing(wheel,lod) {
   const width=front ? 0.153 : 0.203;
   const edge=lod===0 ?
     [[0.235,0.016],[0.244,0.009],[0.251,0.006],[0.254,0.006],[0.256,0.004],
-      [0.265,0.002],[0.286,0],[0.305,0.0006],[0.322,0.003],[0.332,0.006],
-      [0.339,0.009],[0.345,0.014],[0.351,0.021],[0.354,0.029],[0.356,0.04],
-      [0.3578,0.057],[0.3591,0.079],[0.3598,0.113]] :
-    [[0.235,0.016],[0.255,0.004],[0.291,0],[0.331,0.005],[0.346,0.015],[0.354,0.029],[0.3576,0.055],[0.3594,0.094]];
+      [0.265,0.002],[0.286,0],[0.305,0.0006],[0.322,0.0034],[0.331,0.0065],
+      [0.339,0.0105],[0.346,0.0175],[0.350,0.025],[0.353,0.034],[0.355,0.045],
+      [0.357,0.062],[0.3587,0.089],[0.3597,0.12]] :
+    [[0.235,0.016],[0.255,0.004],[0.291,0],[0.331,0.006],[0.346,0.017],[0.354,0.039],[0.357,0.062],[0.359,0.098]];
   const section=edge.map(([r,d])=>new THREE.Vector2(r,d-width));
   const back=section.map(p=>new THREE.Vector2(p.x,-p.y)).reverse();
   const shape=new THREE.LatheGeometry([...section,new THREE.Vector2(0.36,0),...back],
@@ -738,11 +738,11 @@ export function tyreMaterial(m, wet) {
       float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.55+0.080*rib*grain+0.215*lip+0.31*mould)*(0.53+0.47*rimShadow);
+      float sidewall=(0.55+0.080*rib*grain+0.215*lip+0.31*mould)*(0.46+.47*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.006)*(0.85*marking+compoundRings*printWear*
+      diffuseColor.rgb += (compound+0.006)*(0.70*marking+compoundRings*printWear*
         (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
       float rubbed=loaded*(.44+.36*treadProfile.y+.20*stint.z);
@@ -755,11 +755,11 @@ export function tyreMaterial(m, wet) {
       vec2 beltUv=vec2(patchUv.x,(z+stint.w)*0.825+.137+origin.y);
       vec4 rasp=textureGrad(transfer,beltUv,across*vec2(1.,.5),along);
       float pores=(rasp.a-.5)*0.53*(1.-.58*smear);
-      float textureSlope=clamp(.35*(polish-.5)+.18*(ripple-.5)*grain+.16*scuff+.22*pores,-.22,.22);
+      float textureSlope=clamp(.25*(polish-.5)+.097*(ripple-.5)*grain+.17*scuff+.20*pores,-.22,.22);
       diffuseColor.rgb*=1.+loaded*(-.336+.734*pores+.32*textureSlope);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
       diffuseColor.rgb += vec3(0.084,0.063,0.048)*(pickup+edge*ripple*stint.z*0.61)*tread;
-      diffuseColor.rgb+=loaded*vec3(.017,.012,.008)*(.53+.49*stint.z)*(1.+.72*scuff);
+      diffuseColor.rgb+=loaded*vec3(.011,.010,.009)*(.46+.52*stint.z)*(1.+.72*scuff);
       float channel = abs(fract(z*15.0)-0.5);
       float cut = abs(fract(a*8.91268+abs(z)*11.0)-0.5);
       float slash = mix(1.0-smoothstep(0.035,0.11,cut),0.145,spin);
@@ -811,16 +811,28 @@ export function tyreMaterial(m, wet) {
       // surface. The wide lobe receives the whole sky, even when the
       // reflected sun has moved beyond the camera.
       #ifdef PITWALL_WORK_LINE
-        float dome=smoothstep(-.36,.89,receiverNormal.y);
+        // The running face can see either asphalt or the sky. Use the
+        // same prefiltered radiance as the underlying dielectric, with
+        // a broad lobe for the abrasion on the rubber.
+        float dome=smoothstep(-.48,.84,receiverNormal.y);
+        vec3 skyReturn=groundFlux;
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          skyReturn=.835*groundFlux+min(.35*radiance,vec3(.73));
+        #endif
         // Use the irradiance at this wheel, including the self-shadow
         // under the deflector and the shadow of a neighbouring car.
         float sun=reflectedLight.directDiffuse.g/max(.012,material.diffuseColor.g);
         float sky=reflectedLight.indirectDiffuse.g/max(.012,material.diffuseColor.g);
         float lit=clamp(.48*sun+.81*sky,.16,1.95);
         float struck=loaded*openSky*(.80+.2*slick);
-        float dust=clamp(0.067+.062*scuff+.085*pores+0.03*(coarse.b-.073)*grain+.029*grazing,.01,.131);
-        reflectedLight.indirectSpecular+=struck*lit*(.36+1.78*dome)*groundFlux*vec3(1.04,1.0,.965)*dust;
-        float mottled=loaded*clamp(0.70*ridges-0.51*bite,-.69,.64);
+        float dust=clamp(.094+.064*scuff+.076*pores+.035*(coarse.b-.073)*grain+.017*grazing,.012,.146);
+        // The belt sees a broad band of sky between the crown
+        // and the road-facing side. At a grazing angle, leave
+        // the polished crown to reflect the background itself.
+        float smoothTop=smoothstep(.23,.82,receiverNormal.y)*(.65+.35*lane);
+        float shade=.31+1.92*dome*(1.-.668*smoothTop);
+        reflectedLight.indirectSpecular+=struck*lit*shade*skyReturn*dust;
+        float mottled=loaded*clamp(.57*ridges-.43*bite,-.62,.60);
         reflectedLight.directDiffuse*=1.+mottled;
         reflectedLight.indirectDiffuse*=1.+mottled;
         reflectedLight.indirectSpecular*=1.+mottled;
