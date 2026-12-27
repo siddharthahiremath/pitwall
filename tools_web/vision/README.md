@@ -170,8 +170,8 @@ suspension history of a distant car. At an onboard cut allow less than
 retain their original pose tolerance.
 
 The optional `--control=previous` run substitutes the previous renderer's
-two camera functions, `trackside` and `tvFraming`, in the local module
-response. This gives the new graphics the exact same Director lenses
+camera functions `trackside`, `tvFraming` and `onCar` in local module
+responses. This gives the new graphics the exact same Director lenses
 and stations as the baseline. It requires strict pose matching. The
 production viewer and the full update use no substitution.
 

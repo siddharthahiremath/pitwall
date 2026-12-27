@@ -3,10 +3,13 @@ const assert=require("node:assert/strict");
 const test=require("node:test");
 const {checkFrame,options,cameraControl,schedule}=require("./capture.cjs");
 
-test("render-only control imports both original cameras and enforces a strict match",()=>{
+test("render-only control imports trackside and mounted cameras and enforces a strict match",()=>{
   const code=n=>"export function trackside(){\n  return "+n+";\n}\nexport function tvFraming(){\n  return "+n+";\n}";
   assert.equal(cameraControl("current\n"+code(2),"old\n"+code(1)),"current\n"+code(1));
   assert.throws(()=>cameraControl(code(2),"unrelated"));
+  const pod=n=>"export function onCar(){\n  return "+n+";\n}";
+  assert.equal(cameraControl(pod(2)+code(2),pod(1)+code(1),["onCar"]),pod(1)+code(2));
+  assert.throws(()=>cameraControl(pod(2),code(1),["onCar"]),/onCar/);
   const args=["--out=new","--control=old","data.json"];
   assert.throws(()=>options(args));
   assert.ok(options([...args,"--match=before"]).control);

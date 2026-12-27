@@ -49,11 +49,11 @@ function* schedule({fps,seconds,every,sequence}) {
   }
 }
 
-// For the rendering-only comparison, run the two original camera functions
+// For the rendering-only comparison, run the original camera functions
 // inside the current scene. All choices still come from the live Director.
 // Strict pose checks below must pass for every frame, including non-TV cuts.
-function cameraControl(current,previous) {
-  for(const name of ["trackside","tvFraming"]) {
+function cameraControl(current,previous,names=["trackside","tvFraming"]) {
+  for(const name of names) {
     const body=src=>{
       const start=src.indexOf("export function "+name+"(");
       const end=src.indexOf("\n}",start);
@@ -211,10 +211,12 @@ async function record(browser,cfg,file) {
       return r.fulfill({path:file});
     });
     if(cfg.control) {
-      const module="/js/three/broadcast.js";
-      const source=dir=>fs.readFileSync(path.join(dir,module),"utf8");
-      const body=cameraControl(source(root),source(cfg.control));
-      await page.route(host+module,r=>r.fulfill({contentType:"application/javascript",body}));
+      for(const [file,names] of [["broadcast",["trackside","tvFraming"]],["rollhoop",["onCar"]]]) {
+        const module="/js/three/"+file+".js";
+        const source=dir=>fs.readFileSync(path.join(dir,module),"utf8");
+        const body=cameraControl(source(root),source(cfg.control),names);
+        await page.route(host+module,r=>r.fulfill({contentType:"application/javascript",body}));
+      }
     }
     await page.route(host+"/fixtures/pit-replay.json",r=>r.fulfill({body:input,contentType:"application/json"}));
     // Replace only the wall-clock feeder with an archive handle. Warming
