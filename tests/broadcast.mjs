@@ -1,7 +1,7 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
 import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
-import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint } from "./circuit-light.js";
+import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint, roadStone } from "./circuit-light.js";
 import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
@@ -384,7 +384,15 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
     assert.equal(b.getY(2),0);
     assert.equal(b.getZ(2),1);
     assert.ok(b.getY(3)>b.getY(4) && b.getY(4)>b.getY(0) && b.getY(0)>b.getY(1));
-    assert.deepEqual(b.array.slice(0,3),b.array.slice(-3));
+    assert.deepEqual(b.array.slice(0,4),b.array.slice(-4));
+    // The gravel channel respects the actual side of the trap,
+    // interpolation through the timing line and the swept centre.
+    const bed=new Uint8Array(s.length);
+    bed[63]=1;
+    const probe=new Float32BufferAttribute([63/64,.875,63/64,.125,63/64,.5,63.5/64,.875,1,.875],2);
+    const dust=rubberBanks({...layout,half_width:7.5},s.map(()=>0),probe,new Map([[1,bed]]));
+    assert.deepEqual(Array.from({length:5},(_,i)=>dust.getW(i)),[1,0,0,.5,0]);
+    assert.equal(b.getW(3),0);
   }
   const map=circuitWear(track,true), repeat=circuitWear(track,true);
   assert.deepEqual(map.image.data,repeat.image.data);
@@ -442,7 +450,16 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
   const beam=circuitLight.roadBeam.value;
   pavementLight(key,{y:.5,day:1},track.scenery_seed,0);
   assert.deepEqual(beam.toArray(),[.5,.4,.3,roadTint(track.scenery_seed)]);
+  const stone=roadStone(track.scenery_seed);
+  assert.deepEqual(circuitLight.roadStone.value,stone);
+  const stones=Array.from({length:80},(_,i)=>roadStone(i*12513));
+  assert.ok(stones.some(c=>c.b>c.r+.1)&&stones.some(c=>c.r>c.b+.1),"aggregate varies by venue");
+  for (const c of stones) {
+    assert.ok(Math.abs(.2126*c.r+.7152*c.g+.0722*c.b-1)<1e-6);
+    assert.ok(Math.min(c.r,c.g,c.b)>.77 && Math.max(c.r,c.g,c.b)<1.23);
+  }
   pavementLight(key,{y:-.1,day:0},track.scenery_seed,1);
+  assert.deepEqual(circuitLight.roadStone.value,stone,"mineral hue stays constant across weather changes");
   assert.equal(beam.x+beam.y+beam.z,0,"no solar return at night");
   assert.ok(beam.w<roadTint(track.scenery_seed),"wet pores diffuse less sunlight");
   lightBoxes([]);

@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { altitude, reliefGLSL } from "./relief.js";
 import { moveClouds, pavementLight } from "./circuit-light.js";
-export { lightCircuit, roadTint } from "./circuit-light.js";
+export { lightCircuit, roadTint, roadStone } from "./circuit-light.js";
 import { sunAt, CYCLE_SECONDS, skyGLSL, skyField } from "./cycle.js";
 export { limits, adapt } from "./frame-budget.js";
 export { sprayVolume, tyreJets } from "./volume.js";

@@ -11,6 +11,7 @@ export const circuitLight = {
   workSize:{value:new THREE.Vector3()},
   groundFlux:{value:new THREE.Vector3()},
   roadBeam:{value:new THREE.Vector4(0,0,0,1)},
+  roadStone:{value:new THREE.Color()},
   fieldSpace:{value:new THREE.Vector4()},
   fieldMap:{value:null},
 };
@@ -18,7 +19,18 @@ export const circuitLight = {
 // Both the road material and the light that bounces off it use the
 // same mix of dark binder and pale aggregate.
 export function roadTint(seed) {
-  return .58+1.37*((seed>>>4)&255)/255;
+  return .617+1.375*((seed>>>4)&255)/255;
+}
+
+// The local stone can run from iron-rich quartzite to cool basalt.
+// Vary its hue separately from surface age, holding linear luminance
+// constant. Use the same stone under the tyres and in the car's bounce.
+export function roadStone(seed,out=new THREE.Color()) {
+  const hash=Math.imul(seed,0x9e3779b1)>>>0;
+  const iron=.017+.121*(((hash>>>16)&255)/127.5-1);
+  const olive=.003+.035*((hash&255)/127.5-1);
+  const level=1-(.2126-.0722)*iron-.7152*olive;
+  return out.setRGB(level+iron,level+olive,level-iron);
 }
 
 export function pavementLight(key,sun,seed,wet) {
@@ -26,6 +38,7 @@ export function pavementLight(key,sun,seed,wet) {
   // the surface. Leave the diffuse sky and pit lights to groundFlux.
   const flux=key.intensity*Math.max(sun.y,0)*sun.day/Math.PI;
   const {r,g,b}=key.color;
+  roadStone(seed,circuitLight.roadStone.value);
   circuitLight.roadBeam.value.set(r*flux,g*flux,b*flux,roadTint(seed)*(1-.56*wet));
 }
 

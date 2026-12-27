@@ -401,7 +401,7 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, bed=f
     if (rubber) sh.uniforms.rubber = { value: rubber };
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWP;" + (rubber ? "\nattribute vec2 uvR; varying vec2 vUvR;" : "")
-        + (rubber?.isDataTexture ? "\nattribute vec3 banks; varying vec3 vBanks;" : ""))
+        + (rubber?.isDataTexture ? "\nattribute vec4 banks; varying vec4 vBanks;" : ""))
       .replace("#include <fog_vertex>", "#include <fog_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;" + (rubber ? "\nvUvR = uvR;" : "")
         + (rubber?.isDataTexture ? "\nvBanks=banks;" : ""));
     sh.fragmentShader = sh.fragmentShader
@@ -645,7 +645,7 @@ float crackAt(vec2 p, float cs, float freq) {
 // A long-lens pan can then resolve chips without flickering on a distant
 // straight. This runs only on the track proper.
 const looseRubber = `
-varying vec3 vBanks;
+varying vec4 vBanks;
 float flake(vec2 r) {
   return 1.0-smoothstep(.51,1.51,dot(r,r));
 }
@@ -661,18 +661,29 @@ vec3 looseChips(vec3 bed, vec2 p, float offLine, float patchiness, vec3 light, o
   float bank=smoothstep(1.15,2.62,across)*(1.-.68*smoothstep(3.6,7.4,across));
   float density=bank*(.13+1.32*loading)*sqrt(offLine)*
     smoothstep(.30,.89,.67*drift+.33*patchiness);
-  if(footprint>.021 || density<.004)return bed;
+  if(footprint>.021)return bed;
+  // A wheel returning through the loose edge scatters a handful of
+  // pale stones among the dark rubber flakes. Both sit on the pavement
+  // and share the same projected footprint and sun direction.
+  float gravel=vBanks.w*offLine*smoothstep(.28,1.05,across);
+  if(gravel>0.) {
+    float group=vn(.21*p+drift*.32);
+    gravel*=.68*smoothstep(.42,.85,.58*group+.42*patchiness);
+  }
+  if(density+gravel<.004)return bed;
   vec2 tile=p*8.0;
   vec2 cell=floor(tile);
   float chance=h21(cell);
-  float amount=smoothstep(chance-.017,chance+.017,density)*(1.-smoothstep(.004,.021,footprint));
+  float amount=smoothstep(chance-.017,chance+.017,density+gravel)*(1.-smoothstep(.004,.021,footprint));
   if(amount<.001)return bed;
   vec2 centre=.235+.53*vec2(h21(cell+.25),h21(cell+.5));
   float r=h21(cell+.75);
   float angle=6.2831853*h21(cell+vec2(.25,.5));
   vec2 axis=vec2(cos(angle),sin(angle));
   mat2 turn=mat2(axis.x,-axis.y,axis.y,axis.x);
-  vec2 size=vec2(.007+.024*r,.004+.010*h21(cell+vec2(.5,.25)));
+  float mineral=step(chance,gravel)*step(.001,gravel);
+  float split=h21(cell+vec2(.5,.25));
+  vec2 size=mix(vec2(.007+.024*r,.004+.010*split),vec2(.006+.009*r,.004+.008*split),mineral);
   vec2 a=turn*dx,b=turn*dy;
   vec2 radius=sqrt(size*size+.31*(a*a+b*b));
   amount*=size.x*size.y/(radius.x*radius.y);
@@ -685,6 +696,8 @@ vec3 looseChips(vec3 bed, vec2 p, float offLine, float patchiness, vec3 light, o
   float shade=flake((q+lean)/(radius*1.13));
   float edge=clamp(.48*dot(norm,sun)+.18*norm.x,0.,.48);
   vec3 chip=vec3(.014,.013,.015)+vec3(.067)*edge;
+  vec3 grit=mix(vec3(.144,.105,.079),vec3(.63,.57,.473),split);
+  chip=mix(chip,grit*(.82+.94*edge+.26*clamp(dot(norm,sun),-1.,1.)),mineral);
   marb=amount*cover;
   return mix(bed*(1.-.43*amount*shade),chip,marb);
 }
@@ -713,7 +726,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // reflection. Pits and fractured faces interrupt that same sky
       // highlight until they fill with water.
       float scatterStone=(1.-smoothstep(0.,.51,localWet))*min(1.,.13+grazing*1.32);
-      float crest=clamp(1.+scatterStone*(0.87*fragments+0.47*speckle),.18,2.26);
+      float crest=clamp(1.+scatterStone*(0.65*fragments+0.409*speckle),.18,2.26);
       reflectedLight.indirectSpecular*=(mix(.45,1.,puddle)+glaze*0.7)*crest;
       // At road level a ray to an exposed chip crosses the aggregate
       // in front of it. Smooth rubber and a film of water close the
@@ -756,8 +769,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // of the base scan in weathered sections and on the outer line.
       float exposed=smoothstep(.06,.93,age-.43*polish+.15*(patina-other));
       float grit=mix(.42,.96,exposed);
-      float aggregate=clamp(.608+.34*exposed-.184*polish+.081*(mixGrade-.5),.40,.99);
-      aggregateBump=clamp(.51+.368*exposed-.208*polish+.102*(mixGrade-.5),.33,.94);
+      float aggregate=clamp(.558+.305*exposed-.147*polish+.078*(mixGrade-.5),.37,.89);
+      aggregateBump=clamp(.433+.292*exposed-.18*polish+.089*(mixGrade-.5),.28,.8);
       vec3 asphaltMean=textureLod(map,vec2(0.5),11.0).rgb;
       g=mix(asphaltMean*mix(1.31,1.0,uWetA),g,aggregate);
       // Exposed chip faces range from dark basalt to pale quartz. Use
@@ -767,7 +780,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // The scan carries the warm and cool faces of individual chips.
       // Lift their colour from the binder without raising the mean.
       g=max(vec3(.002),g+(chipsRGB-stone)*.75*(1.-uWetA));
-      g*=clamp(1.0+11.2*stone*aggregate*(1.0-polish*0.38),0.34,1.92);
+      g*=clamp(1.0+8.68*stone*aggregate*(1.0-polish*0.38),0.34,1.92);
       ` : ""}
       g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
       g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
@@ -804,6 +817,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float fragments=clamp(42.0*chip,-.68,1.10)*grit;
       speckle=(speckle+clast*(1.19-.51*polish+.26*age))*(.81*grit);
       speckle+=fragments*(1.18-.49*polish+.18*age)*(1.-.58*uWetA);
+      speckle*=.79;
       ` : ""}
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
       g *= max(0.16, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
@@ -890,7 +904,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float patches=vn(vec2(sTr*.84,lat*2.64)+vec2(.36,.59)*mixGrade);
       float transfer=smoothstep(.49,.91,dragBand*.74+stripLight*.26);
       float streakEdge=smoothstep(.24,.97,rr+scuff+.21*transfer);
-      float streakVis=1.-smoothstep(.045,.285,fwidth(lat));
+      float streakVis=.84*(1.-smoothstep(.045,.285,fwidth(lat)));
       rr*=1.+(.22+.16*streakEdge)*streakVis*(dragBand-.5);
       g*=1.+streakVis*((patches-.5)*.132+(stripLight-.5)*.126
         -(.073+.25*streakEdge)*transfer*(.91+.37*patches));

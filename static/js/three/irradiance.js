@@ -89,10 +89,11 @@ export const diffuseFieldGLSL=reliefGLSL+`
   uniform sampler2D fieldMap;
   uniform vec3 groundFlux;
   uniform vec4 roadBeam;
+  uniform vec3 roadStone;
   // Use the same surface in the diffuse bounce and the glossy
   // reflection when the actual road is outside the camera view.
   vec3 groundAlbedo(float grass) {
-    return mix(vec3(.095,.092,.090)*roadBeam.w,vec3(.076,.118,.029),grass);
+    return mix(vec3(.095,.092,.090)*roadStone*roadBeam.w,vec3(.121,.145,.032),grass);
   }
   void diffuseField(vec3 p, vec3 n, vec3 albedo, float sunshine, inout vec3 diffuse, inout vec3 specular) {
     vec2 uv=(p.xz-fieldSpace.xy)*fieldSpace.zw;

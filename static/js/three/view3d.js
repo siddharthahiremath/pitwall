@@ -465,6 +465,7 @@ function buildCircuit() {
   // Mixes range from recently laid bitumen to pale, weathered aggregate.
   const tint=broadcast ? broadcast.roadTint(T.scenery_seed) : 1;
   const aspMat = layer(PHOTO ? PH.asphaltMaterial(rubTex, { tint, trackLen: L, reflection: v3.reflection, field }) : std({ map: aspTex, normalMap: aspNrm, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.9, metalness: 0 }), 2);
+  if (broadcast) aspMat.userData.stone=broadcast.roadStone(T.scenery_seed);
   aspMat.addEventListener("dispose",()=>rubTex.dispose());
   if (!PHOTO) aspMat.onBeforeCompile = (sh) => {
     sh.uniforms.rubber = { value: rubTex };
@@ -479,8 +480,6 @@ function buildCircuit() {
   };
   const asphalt = new THREE.Mesh(strip(cl, T.s, L, hw, -hw, 0.02, 0.02,
     { su: 1 / 9, sv: 1 / 9, rub: true, edge0: T.left, edge1: T.right, divisions:6, bend:true }), aspMat);
-  if (nightCircuit) asphalt.geometry.setAttribute("banks",
-    nightCircuit.rubberBanks(T,racingLine,asphalt.geometry.attributes.uvR));
   if (v3.reflection) v3.roads = [asphalt];
   // Local pore saturation and standing water are applied in the shader.
   WX.mats = [[aspMat, 0.9, 0.76, 0.16, 0.105], [grassMat, 0.97, 0.88, 0.25, 0.0]];   // [material, dry rough, wet rough, darken, extra env]
@@ -527,6 +526,8 @@ function buildCircuit() {
       scene.add(Object.assign(new THREE.Mesh(gg, grav), { receiveShadow: true }));
     }
   }
+  if (nightCircuit) asphalt.geometry.setAttribute("banks",
+    nightCircuit.rubberBanks(T,racingLine,asphalt.geometry.attributes.uvR,gravelBeds));
   nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T), rubTex);
   nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
   const nearPit = pitNear(T);
@@ -1342,6 +1343,7 @@ function updateWeather() {
   for (const [m, dry, wetR, dark, env] of WX.mats) {   // wet track: darker with a soft sheen (not a mirror)
     m.roughness = dry + (wetR - dry) * wt;
     m.color.setScalar((m.userData.tint ?? 1) * (1 - dark * wt));
+    if (m.userData.stone) m.color.multiply(m.userData.stone);
     m.envMapIntensity = (m.userData.envBase ?? 1) + env * wt;
     if (m.userData.wetU) m.userData.wetU.value = wt;
   }

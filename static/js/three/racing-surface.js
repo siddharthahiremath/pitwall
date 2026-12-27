@@ -128,7 +128,7 @@ function pavingPlan(length,seed) {
 // towards the outside of bends. Carry the load out of the corner in
 // metres. Sampling the stations keeps the distribution independent of
 // the resolution of the wear texture and of the road tessellation.
-export function rubberBanks({length,s,curvature},line,uv) {
+export function rubberBanks({length,s,curvature,half_width},line,uv,gravelBeds) {
   const n=line.length;
   const banks=new Float32Array(n*2);
   for(let i=0;i<n;i++) {
@@ -142,14 +142,20 @@ export function rubberBanks({length,s,curvature},line,uv) {
       banks[2*i+side]=Math.max(banks[2*i+side],deposit);
     }
   }
-  const out=new THREE.BufferAttribute(new Float32Array(3*uv.count),3);
+  const out=new THREE.BufferAttribute(new Float32Array(4*uv.count),4);
   for(let i=0,k=0;i<uv.count;i++) {
     const dist=uv.getX(i)*length;
     while(k<n-1 && s[k+1]<=dist)k++;
     const b=(k+1)%n, t=(dist-s[k])/((b ? s[b] : length)-s[k]);
     const mix=(x,y)=>x+t*(y-x);
-    out.setXYZ(i,uv.getY(i)*20-10-mix(line[k],line[b]),
-      mix(banks[2*k],banks[2*b]),mix(banks[2*k+1],banks[2*b+1]));
+    // A light stone can only be carried back onto the track from
+    // a gravel bed on this side. Fade out towards the swept centre.
+    const lateral=uv.getY(i)*20-10;
+    const trap=gravelBeds?.get(lateral<0 ? -1 : 1);
+    const edge=trap ? Math.max(0,Math.min(1,2*Math.abs(lateral)/half_width-1)) : 0;
+    out.setXYZW(i,lateral-mix(line[k],line[b]),
+      mix(banks[2*k],banks[2*b]),mix(banks[2*k+1],banks[2*b+1]),
+      trap ? edge*mix(trap[k],trap[b]) : 0);
   }
   return out;
 }
