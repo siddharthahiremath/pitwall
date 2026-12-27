@@ -60,7 +60,7 @@ export function exhibitionTrim(team,number) {
   const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
     : team.name==="McLaren" && +number===4 ? 3 : 0;
   return {shell,flash,split:team.name==="Ferrari",hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
-    intake:team.name==="Red Bull" ? team.accent : null,style};
+    intake:team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null,style};
 }
 
 
@@ -465,8 +465,8 @@ function maranelloNose(ctx,number,body,accent) {
   }
   text("VGW",0,181,47,14);
   ctx.save();
-  ctx.translate(0,229);
-  ctx.transform(1,0,-.20,.92,0,0);
+  ctx.translate(0,232);
+  ctx.transform(1,0,-.20,1.07,0,0);
   ctx.font="italic 900 40px Arial, sans-serif";
   ctx.lineJoin="round";
   ctx.lineWidth=5.8;

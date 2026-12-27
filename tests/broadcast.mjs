@@ -15,7 +15,7 @@ import { setTrackField } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
-import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
@@ -65,6 +65,8 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
       fillText:s=>calls.push([s])};
     const p={text:(...args)=>calls.push(args),dot(){},rect(){},shape(){}};
     const num=team.numbers[car.num-1];
+    const trim=exhibitionTrim(team,num);
+    assert.equal(trim.intake,team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null);
     const wrap=seasonPrint(ctx,p,team,num);
     if(wrap) {
       wraps.add(team.name);
@@ -1660,6 +1662,29 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   assert.ok(loads.load.value.x>0.999 && loads.load.value.y>0.999 && loads.load.value.z>0.94);
   updateWear(loads,{v:0,str:0.4,brk:1},1);
   assert.ok(loads.load.value.length()<0.0001);
+}
+{
+  // A carbon tub and the front hardware can occupy the same inboard
+  // space. Only the batch with outboard steering joints owns the links.
+  const design=bodyDesign({owner:"Test"});
+  const fit=src=>fitSurface(src,"Rig fittings",design,1).next().value;
+  const part=points=>{
+    const g=new BufferGeometry();
+    g.setAttribute("position",new Float32BufferAttribute(points.flat(),3));
+    g.setAttribute("normal",new Float32BufferAttribute(points.flatMap(()=>[0,1,0]),3));
+    return g;
+  };
+  const rear=[1.24,.546,.20],rack=[1.69,.244,.657],lower=[1.57,.193,.642];
+  const tub=part([rear,[1.02,.564,.2],[1.25,.55,.26]]);
+  assert.equal(fit(tub),bodyGeometry(tub,design));
+  const src=part([rear,rack,lower]);
+  const plain=bodyGeometry(src,design).attributes.position;
+  const linked=fit(src).attributes.position;
+  assert.ok(linked.getY(0)<plain.getY(0)-.04);
+  assert.ok(Math.abs(linked.getY(1)-.349)<1e-6);
+  assert.equal(linked.getY(2),plain.getY(2));
+  assert.deepEqual(src.attributes.position.array,new Float32Array([...rear,...rack,...lower]));
+  assert.equal(fit(src).attributes.position,linked);
 }
 {
   // Small strip from each side of the carbon strut with a nearby

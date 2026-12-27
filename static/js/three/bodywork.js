@@ -103,6 +103,9 @@ function displace(d,x,y,z,out) {
     const root=ramp(0.805,1.585,x);
     const taper=root*ramp(0.385,0.185,s)*ramp(0.064,0.172,y);
     const nose=ramp(1.22,1.67,x)*ramp(2.67,2.23,x)*taper;
+    // Raise the front bulkhead over the rack. The continuous fall
+    // towards the tip carries its paint and both wishbone roots with it.
+    const bridge=ramp(.852,1.556,x)*ramp(2.506,1.723,x)*ramp(.19,.41,y)*ramp(.449,.224,s);
     const narrow=taper*(0.246-0.51*d.width+0.021*ramp(2.05,2.64,x));
 
     // Carry the front pick-ups and the four wing roots out with the
@@ -141,7 +144,7 @@ function displace(d,x,y,z,out) {
     const rise=ramp(.41,.97,s);
     const fence=rise*rise*wing;
     const lip=.45*fence*(y+up-.151)*curl-.005*flap*roll;
-    return out.set(y+d.rise*nose+up+lip,z*(1-narrow-tipInset+reach)+cheek);
+    return out.set(y+d.rise*nose+up+lip+.074*bridge,z*(1-narrow-tipInset+reach)+cheek);
   }
 
   // Roll the edge down to a thin floor between the tunnels. Keep the
