@@ -7,7 +7,7 @@ import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, 
 export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
-import { drawExhibition, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { drawExhibition, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, glovePatches, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { bodyDesign, fitBody, noseCrown, rearBend, rearPin } from "./bodywork.js";
 import { fitSurface, fitAero, wingRoots } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
@@ -323,6 +323,7 @@ function chassisPrint(car,scale) {
   }
   // Leave the bottom right of the GP sheet for the driver's temple
   // graphics. The switch labels are still many texels across.
+  if(car.exhibition?.name==="Ferrari")glovePatches(ctx);
   if(car.exhibition) {
     ctx.translate(357,172);
     ctx.scale(.64,.64);
@@ -415,8 +416,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // makes the middle of the panel look milky even away from the sun.
       // Satin finish keeps the reflected sun from erasing the print
       // along the curved top face of the driver's halo.
-      material.clearcoatRoughness=mix(material.clearcoatRoughness,0.41,haloFinish*(1.0-paintWet));
-      material.clearcoat*=1.0-0.51*haloFinish;
+      material.clearcoatRoughness=mix(material.clearcoatRoughness,0.33,haloFinish*(1.0-paintWet));
+      material.clearcoat*=1.0-0.31*haloFinish;
       material.clearcoat*=1.0-.74*satinWeight;
       float bonded=material.clearcoat*(1.0-carbon)*(1.0-fitting);
       material.specularColor*=1.0-0.86*bonded;
@@ -759,7 +760,6 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     m.fittings=fitAero(m,design,hyper.receiveShadows,fairingMaterial(car.exhibition,printScale));
     hyper.receiveShadows(m.pod);
   }
-  instruments(m);
   const seed = Array.from(String(car.id)).reduce((n,ch)=>(31*n+ch.charCodeAt(0))>>>0,17);
   m.stint = {value:new THREE.Vector4(0,0,0,(seed*0.61803398875)%1)};
   m.tyreMotion = {value:0};
@@ -776,6 +776,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   // Reserve the fine sheet for the onboard subject, including through
   // changes of mesh level and any later shader compilations.
   const print={value:m.print};
+  instruments(m,car.exhibition?.name==="Ferrari" ? print : null);
   m.printDetail=active=>{
     if(active && !m.closePrint) {
       m.closePrint=chassisPrint(car,2*printScale);

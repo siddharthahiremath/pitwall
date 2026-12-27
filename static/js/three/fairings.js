@@ -265,7 +265,7 @@ export function cowling(side) {
     const x=-.195+.747*t-.139*k*front;
     const y=h+.018*front-.018*k*rear+.016*rear*(1-k)+.039*k;
     const z=root+lateral*(1-.18*front)+.042*k;
-    return [x,y,z*side,640+side*(k-.235)*152,12+132*(1-t)];
+    return [x,y,z*side,640+side*(k-.17)*152,12+132*(1-t)];
   },side>0);
 }
 
@@ -330,24 +330,25 @@ export function fairingMaterial(team,scale=1) {
   ctx.fillRect(678,8,1,136);
   if(team?.name==="Ferrari") {
     ctx.save();
-    ctx.translate(640,59);
-    ctx.scale(2.3,.75);
-    text("C",0,0,15,12,"#fffdf7");
-    text("CELSIUS",0,10,6,24,"#fffdf7");
+    ctx.translate(640,54);
+    ctx.scale(1.87,.69);
+    text("°", -7.2,-1.5,9,5,"#f9b149");
+    text("C",1,0,15,12,"#fffdf7");
+    text("CELSIUS",0,9.5,5.4,21,"#fffdf7");
     ctx.restore();
     ctx.save();
     ctx.fillStyle="#fffaf8";
     ctx.translate(640,209);
     ctx.scale(1,1.42);
-    ctx.font="italic 900 24px Georgia";
-    ctx.fillText("Riva",0,0,70);
+    ctx.font="italic 900 19px Georgia";
+    ctx.fillText("Riva",0,0,58);
     ctx.restore();
     ctx.fillStyle="#fafaff";
-    ctx.beginPath();ctx.arc(80,139,46,0,Math.PI*2);ctx.fill();
-    hpRoundel(ctx,80,139,42);
-    text("PERONI",336,131,43,185,"#faf8f5");
-    text("NASTRO AZZURRO",336,156,15,165,"#faf8f5");
-    text("0.0%",336,179,26,85,"#faf8f5");
+    ctx.beginPath();ctx.ellipse(80,138,55,49,0,0,Math.PI*2);ctx.fill();
+    hpRoundel(ctx,80,138,51,45);
+    text("PERONI",336,126,47,222,"#f0ebe4");
+    text("NASTRO AZZURRO",336,152,15,199,"#f0ebe4");
+    text("0.0%",336,182,34,109,"#f0ebe4");
   } else if(team) {
     ctx.fillStyle=team.band;
     ctx.fillRect(22,110,116,8);
@@ -368,9 +369,16 @@ export function fairingMaterial(team,scale=1) {
   ctx.fillRect(168,221,336,34);
   if(team) {
     ctx.save();
-    ctx.translate(336,236);
-    ctx.scale(3.5,.94);
-    text(team.name==="Ferrari" ? "VGW PLAY" : team.halo,0,0,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
+    if(team.name==="Ferrari") {
+      ctx.translate(336,234);
+      ctx.scale(5.4,.56);
+      text("VGW",-9.8,0,10.8,25,team.ink);
+      text("PLAY",13,0,9,19,team.accent);
+    } else {
+      ctx.translate(336,236);
+      ctx.scale(3.5,.94);
+      text(team.halo,0,0,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
+    }
     ctx.restore();
   }
   if(team?.name==="Ferrari" || team?.name==="McLaren") {

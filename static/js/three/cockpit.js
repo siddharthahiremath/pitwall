@@ -28,10 +28,13 @@ function display(gauges,pedals) {
   const panel=new THREE.MeshBasicMaterial({color:0x10181e});
   panel.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,{gauges,pedals,lcdAtlas:{value:glyphs??=lcdType()}});
-    shader.vertexShader="varying vec2 dial;\n"+shader.vertexShader
+    const cover="varying vec3 vDialEye, vDialFace;\n";
+    shader.vertexShader=cover+"varying vec2 dial;\n"+shader.vertexShader
       .replace("#include <begin_vertex>",`#include <begin_vertex>
-        dial=vec2(0.5+position.z/0.096,(position.y-0.0048)/0.05265);`);
-    shader.fragmentShader=`
+        dial=vec2(0.5+position.z/0.096,(position.y-0.0048)/0.05265);
+        vDialEye=-(modelViewMatrix*vec4(position,1.)).xyz;
+        vDialFace=normalMatrix*normal;`);
+    shader.fragmentShader=cover+`
       varying vec2 dial;
       uniform vec4 gauges;
       uniform vec2 pedals;
@@ -82,7 +85,12 @@ function display(gauges,pedals) {
         if(dial.y>0.95) lcd=dial.x<gauges.z?vec3(0.08,0.66,1.1):vec3(0.04);
         vec2 edge=min(dial,1.0-dial);
         float frame=smoothstep(0.0,0.026,min(edge.x,edge.y));
-        diffuseColor.rgb=lcd*frame+vec3(0.023,0.033,0.047)*pow(max(dial.y,0.0),4.0);`)
+        // Anti-reflection cover over the backlit display. The black
+        // mask is hidden against the surround except at grazing angles.
+        float ray=clamp(abs(dot(normalize(vDialEye),normalize(vDialFace))),0.,1.);
+        float coat=.012+.13*pow(1.-ray,4.);
+        diffuseColor.rgb=lcd*frame*(.58+.12*ray)+vec3(.7,.84,1.)*coat*
+          (.35+.65*pow(max(dial.y,0.),2.));`)
       // Negative alpha flags live digits in the HDR scene. Geometry still
       // follows the steering column but changes to the reading are immediate.
       .replace("#include <opaque_fragment>","#include <opaque_fragment>\ngl_FragColor.a=-1.0;");
@@ -102,8 +110,9 @@ function shiftLights(gauges) {
         vec3 hue=lamp< -2.0?vec3(0.04,0.91,0.16):lamp>2.0?vec3(0.076,0.24,1.0):vec3(1.0,0.042,0.004);
         float lit=step(0.74+0.254*(lamp+7.0)/14.0,gauges.z);
         vec2 lens=vec2(led.x-0.009*lamp,led.y-0.0657)/0.003;
-        float core=1.0-smoothstep(0.22,1.2,length(lens));
-        vec3 diode=hue*(0.05+lit*(1.1+core*3.5))+lit*core*core*0.55;
+        float core=1.0-smoothstep(0.18,1.14,length(lens));
+        float dome=1.0-smoothstep(.72,1.1,length(lens));
+        vec3 diode=mix(vec3(.009),hue*(.04+lit*(.62+core*2.8))+lit*core*core*.44,dome);
         diffuseColor.rgb=led.y>0.05?diode:vec3(0.68,0.013,0.01);`);
   };
   return lights;
@@ -285,8 +294,10 @@ function drivingGloves(origin) {
   return pair;
 }
 
-function fabric(material,sw,glove) {
+function fabric(material,sw,glove,patches=null) {
+  if(patches)material.defines.PW_GAUNTLET=1;
   material.onBeforeCompile=shader=>{
+    if(patches)shader.uniforms.gloveSheet=patches;
     shader.uniforms.wheelQ={value:sw.quaternion};
     shader.uniforms.wheelOrigin={value:sw.position};
     shader.vertexShader=`
@@ -302,7 +313,11 @@ function fabric(material,sw,glove) {
         objectNormal=normalize(mix(objectNormal,steer(objectNormal),influence));`)
       .replace("#include <begin_vertex>",`#include <begin_vertex>
         transformed=mix(transformed,wheelOrigin+steer(position-wheelOrigin),influence);`);
-    shader.fragmentShader="varying vec3 cloth;\n"+shader.fragmentShader
+    shader.fragmentShader=`varying vec3 cloth;
+      #ifdef PW_GAUNTLET
+        uniform sampler2D gloveSheet;
+      #endif
+    `+shader.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
         float edge=max(0.00025,0.5*length(fwidth(cloth)));
         float fold=cloth.x+0.19*cloth.y+0.008*sin(105.0*cloth.y+32.0*abs(cloth.z));
@@ -325,11 +340,24 @@ function fabric(material,sw,glove) {
             if(strap<0.012) {
               diffuseColor.rgb=mix(vec3(0.009),vec3(0.28),smoothstep(0.009,0.012,strap));
             }
-            // Three reflective flashes on the padded back, matching the halo.
-            if(abs(v-0.008)<0.012 && abs(u+0.5*(v-0.008))<0.015) {
-              float flash=cos(628.319*(u+0.5*(v-0.008)));
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.93,0.94,0.95),smoothstep(-0.36,0.12,flash));
-            }
+            #ifdef PW_GAUNTLET
+              // Both badges turn with the grip. Project along the
+              // back of the hand before the wheel quaternion is applied.
+              vec2 back=vec2(sign(cloth.z)*(abs(cloth.z)-.165+.16*(cloth.x-.33)),
+                -.78*(cloth.x-.33)-.63*(cloth.y-.63));
+              vec2 printCoord=back*vec2(672.,508.);
+              vec4 badge=texture2D(gloveSheet,(vec2(475.,170.)+printCoord)/vec2(512.,256.));
+              float border=1.-smoothstep(27.,31.,max(abs(printCoord.x),abs(printCoord.y)));
+              float embroidery=.88+.058*crease+.064*weave*(1.-smoothstep(.0004,.0016,edge));
+              diffuseColor.rgb=diffuseColor.rgb*vec3(.42,.39,.37)*(1.-badge.a*border)
+                +badge.rgb*(border*.68*embroidery);
+            #else
+              // Three reflective flashes on the padded back, matching the halo.
+              if(abs(v-0.008)<0.012 && abs(u+0.5*(v-0.008))<0.015) {
+                float flash=cos(628.319*(u+0.5*(v-0.008)));
+                diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.93,0.94,0.95),smoothstep(-0.36,0.12,flash));
+              }
+            #endif
             float ribs=sin(800.0*arch);
             diffuseColor.rgb*=1.0+0.21*ribs*smoothstep(0.028,0.034,arch);
           }
@@ -356,7 +384,7 @@ function fabric(material,sw,glove) {
   material.customProgramCacheKey=()=>glove?"driver-glove":"driver-suit";
 }
 
-export function instruments(m) {
+export function instruments(m,patches=null) {
   m.fascia=null;
   m.loadingScreen=null;
   m.mirrorFeed={image:{value:null},ready:{value:false}};
@@ -367,7 +395,7 @@ export function instruments(m) {
   m.mats.leds=shiftLights(m.gauges);
   m.mats.gloves=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.78});
   fabric(m.mats.suit,m.sw,false);
-  fabric(m.mats.gloves,m.sw,true);
+  fabric(m.mats.gloves,m.sw,true,patches);
 }
 
 // The mid-detail model batches its fixed steering wheel into the body

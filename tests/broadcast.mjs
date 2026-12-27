@@ -1451,10 +1451,10 @@ assert.ok(Array.from({length:cap.count},(_,i)=>i).some(i=>
 }
 assert.ok(front.target.x>front.want.x && back.target.x<back.want.x);
 assert.ok(front.want.x>back.want.x);
-assert.ok(front.fov>50 && front.fov<52);
+assert.ok(front.fov>47.9 && front.fov<48.3);
 assert.ok(Math.abs(back.fov-56)<1e-6);
 const horizon=0.5+(front.target.y-front.want.y)/(40*Math.tan(front.fov*Math.PI/360));
-assert.ok(horizon>0.17 && horizon<0.21,"the forward barrel covers the cockpit and the approach");
+assert.ok(horizon>0.14 && horizon<0.17,"the forward barrel covers the cockpit and the approach");
 const forwardLens=new PerspectiveCamera(front.fov,16/9,0.1,200);
 forwardLens.position.copy(front.want);
 forwardLens.lookAt(front.target);
@@ -1474,7 +1474,7 @@ forwardLens.updateMatrixWorld();
 }
 assert.ok(front.want.z<=-0.06 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
-assert.ok(Math.abs(front.want.clone().lerp(front.target,0.25).z)<1e-6);
+assert.ok(Math.abs(front.want.clone().lerp(front.target,1.60/20).z)<1e-6);
 const narrow=onCar(chassis,0,false,new Vector3(),up,0.54);
 assert.ok(narrow.fov>front.fov && narrow.fov<=84 && narrow.want.equals(front.want));
 chassis.position.y=0.04;

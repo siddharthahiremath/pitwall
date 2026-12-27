@@ -267,6 +267,33 @@ function printTools(ctx,name) {
   return {shape,rect,dot,text,shell};
 }
 
+// The small square beside the isolator holds the badges on both
+// gauntlets. Leave a gutter between the cuff and the helmet strip.
+export function glovePatches(ctx) {
+  const {rect,shell}=printTools(ctx,"Ferrari");
+  ctx.save();
+  ctx.translate(475,170);
+  ctx.scale(.62,.625);
+  ctx.translate(0,-23);
+  const shield=new Path2D("M-18 -18 Q0 -22 18 -18 L17 -1 Q17 13 0 22 Q-17 13 -17 -1 Z");
+  ctx.fillStyle="#ffcd16";
+  ctx.fill(shield);
+  ctx.strokeStyle="#131317";
+  ctx.lineWidth=1.3;
+  ctx.stroke(shield);
+  rect("#128157",-16,-17,11,2.3);
+  rect("#fafafa",-5,-17,10,2.3);
+  rect("#c71118",5,-17,11,2.3);
+  ctx.fillStyle="#151516";
+  ctx.fill(new Path2D("M-6 -14 L-4 -12 Q1 -12 1 -7 L2 -5 L5 -3 Q10 -1 7 4 "+
+    "L5 6 L6 12 L8 14 L3 14 L3 6 L1 5 L-3 11 L-3 14 L-7 14 L-5 10 L0 3 "+
+    "L-3 0 L-8 0 L-11 5 L-11 0 L-9 -2 L-5 -2 L-9 -5 L-12 -3 L-10 -7 L-4 -5 "+
+    "L-3 -9 L-8 -8 L-9 -10 Z M7 0 Q11 0 11 -6 L14 -10 L13 -4 Q12 3 7 2 Z"));
+  ctx.translate(0,44);
+  shell(0,0,17);
+  ctx.restore();
+}
+
 // The same four slashes appear on a curved halo, the rear plane and
 // the front slots. Scale the two axes separately for each projection.
 export function hpRoundel(ctx,x,y,rx,ry=rx) {
@@ -387,18 +414,27 @@ export function hoopDecals(ctx,team) {
   const {name,halo,body}=team;
   const {text,shell,dot,rect}=printTools(ctx,name);
   if(name==="Ferrari") {
-    rect(milk,-23,-32,46,64);
-    hpRoundel(ctx,0,0,14,19);
-    shell(-74,0,13);
-    text("SCUDERIA",76,-8,47,11);
-    text("FERRARI APP",76,8,52,11);
-    text("aws",-138,-6,35,24);
+    rect(milk,-36,-32,72,64);
+    hpRoundel(ctx,0,0,13.35,17.25);
+    shell(-75,1,13.6);
+    text("SCUDERIA",73,-5,36,8.5);
+    text("FERRARI APP",73,6,41,8.4);
+    text("aws",-133,-5,31,21);
     ctx.strokeStyle=milk;
     ctx.lineWidth=1.3;
-    ctx.beginPath();ctx.moveTo(-156,4);ctx.quadraticCurveTo(-140,15,-122,5);
+    ctx.beginPath();ctx.moveTo(-149,3);ctx.quadraticCurveTo(-133,14,-118,5);
     ctx.stroke();
-    text("RICHARD MILLE",146,0,73,15);
-    for(const side of [-1,1])text("Bitdefender",side*204,side<0 ? 10 : 1,36,11);
+    text("RICHARD MILLE",141,1,64,13.2);
+    for(const side of [-1,1]) {
+      const x=side*(side<0 ? 195 : 203), y=side<0 ? 8 : 1;
+      text("Bitdefender",x,y,37,10.5);
+      ctx.strokeStyle=milk;
+      ctx.beginPath();
+      ctx.ellipse(x-22,y,2.55,5.25,0,0,Math.PI*2);
+      ctx.lineWidth=.64;
+      ctx.stroke();
+      text("B",x-22,y,3.4,7);
+    }
     return;
   }
   if(name==="McLaren") {

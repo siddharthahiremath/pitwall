@@ -84,7 +84,7 @@ const haloTrim=`
     haloFinish=fade;
     // Keep the junction continuous. Projected body graphics otherwise
     // cross the nose of the tube and leave slivers of unrelated paint.
-    vec3 colour=vec3(0.034,0.037,0.044);
+    vec3 colour=vec3(0.022,0.024,0.028);
     // Coloured fairings cover the outer crown. Exposed carbon remains
     // inside the hoop and at the foot of the centre post.
     float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
@@ -212,7 +212,7 @@ export function bodySurface(shader, wear, print, trim) {
   const rim=new THREE.Vector4(0,0,0,2);
   if(trim?.hoop) {
     const colour=new THREE.Color(trim.hoop);
-    rim.set(colour.r,colour.g,colour.b,trim.split ? .24 : -2);
+    rim.set(colour.r,colour.g,colour.b,trim.split ? .205 : -2);
   }
   shader.uniforms.rimCoat={value:rim};
   if(panelAtlas)shader.uniforms.panelAtlas=panelAtlas;
