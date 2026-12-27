@@ -214,15 +214,18 @@ resize. The task here is to tell the two sources apart.
 | 192×108 | 6,793 | 51.62% | 0.5593 | 89.81% |
 | 192×108 | 56,665 | 51.39% | 0.5264 | 97.69% |
 | 192×108 | 222,193 | 50.69% | 0.5383 | 93.98% |
+| 192×108 | 1,367,521 | 50.46% | 0.5095 | 75.46% |
 | 384×216 | 6,793 | 67.59% | 0.7766 | 100.00% |
 | 384×216 | 56,665 | 66.20% | 0.7469 | 100.00% |
 | 384×216 | 222,193 | 64.81% | 0.7355 | 100.00% |
+| 384×216 | 1,367,521 | 51.85% | 0.5490 | 95.83% |
 
 The last column counts pairs where the thumbnail scores higher than
 its own source. Comparing a picture to itself removes scene variation,
 so that number can be high even when a single decision threshold works
-poorly across different races. [Per-seed results](reference_results.json)
-use 28 epochs and seeds 13, 43 and 71. These scores measure sensitivity
+poorly across different races. Both the [four-layer classifiers](reference_results.json)
+and the [residual classifier](reference_residual.json) used 28 epochs
+and seeds 13, 43 and 71. These scores measure sensitivity
 to the photo pipeline. They cannot be subtracted from the real versus
 simulated scores.
 
@@ -233,6 +236,7 @@ commands use Apple MPS. Omit `--device mps` for CPU training.
 ```sh
 python "$V/fetch.py" . --originals
 python "$V/reference_control.py" . reference_results.json --device mps --scales 1 3 6
+python "$V/reference_control.py" . reference_residual.json --device mps --residual
 ```
 
 For a second real versus simulated run, point `train.py` at

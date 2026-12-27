@@ -243,6 +243,36 @@ class Verification(unittest.TestCase):
             self.assertTrue(np.isfinite(scores).all())
             np.testing.assert_allclose(scores, train.predict(model, x), rtol=1e-4, atol=1e-6)
 
+    def test_published_photo_controls(self):
+        # Verify membership from the ledgers, without downloading any images.
+        ledger = json.loads((train.HERE / "originals.json").read_text())
+        rows = [p for p in self.index["photos"] if p["split"] in ("train", "dev")]
+
+        def digest(master):
+            return train.input_digest([
+                train.Frame(str(p["id"]), p["track"], p["split"], 0, Path(),
+                            sha256=ledger[str(p["id"])] if master else p["sha256"])
+                for p in rows])
+
+        for file, residual in (("reference_results.json", False), ("reference_residual.json", True)):
+            report = json.loads((train.HERE / file).read_text())
+            self.assertEqual(report.get("residual", False), residual)
+            self.assertEqual(report["uploads_sha256"], digest(True))
+            self.assertEqual(report["thumbnails_sha256"], digest(False))
+            for split in ("train", "dev"):
+                self.assertEqual(report[split + "_pairs"], sum(p["split"] == split for p in rows))
+            self.assertEqual(report["epochs"], 28)
+            scales = [1] if residual else [1, 3, 6]
+            self.assertCountEqual([(r["width"], r["scale"]) for r in report["runs"]],
+                                  [(w, s) for w in (192, 384) for s in scales])
+            for run in report["runs"]:
+                model = train.network(run["scale"], residual=residual)
+                self.assertEqual(run["parameters"], sum(p.numel() for p in model.parameters()))
+                self.assertEqual(tuple(r["seed"] for r in run["seeds"]), train.SEEDS)
+                for metric, value in run["mean"].items():
+                    scores = [r["evaluation"][metric] for r in run["seeds"]]
+                    self.assertAlmostEqual(value, np.mean(scores))
+
     def test_fit_is_balanced(self):
         self.assertEqual(sum(p.numel() for p in train.network().parameters()), 6793)
         self.assertEqual(sum(p.numel() for p in train.network(3).parameters()), 56665)

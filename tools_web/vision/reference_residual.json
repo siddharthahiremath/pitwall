@@ -1,0 +1,98 @@
+{
+  "uploads_sha256": "36640418ae88f469f0909c6022110bfceb8473a06fcf48470b85dd5b19a7f77c",
+  "thumbnails_sha256": "4244154d73dbd1c80f711f86265d4e23afb62475f0ea51d28880a1c8aa60f490",
+  "train_pairs": 214,
+  "dev_pairs": 72,
+  "epochs": 28,
+  "runs": [
+    {
+      "width": 192,
+      "scale": 1,
+      "parameters": 1367521,
+      "seeds": [
+        {
+          "seed": 13,
+          "evaluation": {
+            "balanced_accuracy": 0.5,
+            "auc": 0.5054012345679012,
+            "upload_recall": 0.5277777777777778,
+            "thumbnail_recall": 0.4722222222222222,
+            "pair_order": 0.5416666666666666
+          }
+        },
+        {
+          "seed": 43,
+          "evaluation": {
+            "balanced_accuracy": 0.5069444444444444,
+            "auc": 0.5127314814814814,
+            "upload_recall": 0.4305555555555556,
+            "thumbnail_recall": 0.5833333333333334,
+            "pair_order": 0.875
+          }
+        },
+        {
+          "seed": 71,
+          "evaluation": {
+            "balanced_accuracy": 0.5069444444444444,
+            "auc": 0.5104166666666667,
+            "upload_recall": 0.4305555555555556,
+            "thumbnail_recall": 0.5833333333333334,
+            "pair_order": 0.8472222222222222
+          }
+        }
+      ],
+      "mean": {
+        "balanced_accuracy": 0.5046296296296297,
+        "auc": 0.5095164609053497,
+        "upload_recall": 0.46296296296296297,
+        "thumbnail_recall": 0.5462962962962963,
+        "pair_order": 0.7546296296296297
+      }
+    },
+    {
+      "width": 384,
+      "scale": 1,
+      "parameters": 1367521,
+      "seeds": [
+        {
+          "seed": 13,
+          "evaluation": {
+            "balanced_accuracy": 0.5069444444444444,
+            "auc": 0.519483024691358,
+            "upload_recall": 0.5694444444444444,
+            "thumbnail_recall": 0.4444444444444444,
+            "pair_order": 0.9027777777777778
+          }
+        },
+        {
+          "seed": 43,
+          "evaluation": {
+            "balanced_accuracy": 0.5486111111111112,
+            "auc": 0.611304012345679,
+            "upload_recall": 0.4861111111111111,
+            "thumbnail_recall": 0.6111111111111112,
+            "pair_order": 1.0
+          }
+        },
+        {
+          "seed": 71,
+          "evaluation": {
+            "balanced_accuracy": 0.5,
+            "auc": 0.5162037037037036,
+            "upload_recall": 0.1388888888888889,
+            "thumbnail_recall": 0.8611111111111112,
+            "pair_order": 0.9722222222222222
+          }
+        }
+      ],
+      "mean": {
+        "balanced_accuracy": 0.5185185185185185,
+        "auc": 0.5489969135802468,
+        "upload_recall": 0.39814814814814814,
+        "thumbnail_recall": 0.638888888888889,
+        "pair_order": 0.9583333333333334
+      }
+    }
+  ],
+  "residual": true
+}
