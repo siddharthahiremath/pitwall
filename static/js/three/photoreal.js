@@ -589,6 +589,13 @@ export function grassMaterial(night = false, seed = 0) {
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
     normal, bed:night, tile: GRASS_TILE, tile2: night ? 2.36 : 3.7, bumpNear: night ? 1.24 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
+    // Continue the response of the individual blades beyond the
+    // distance at which they merge into the sod. A smooth dielectric
+    // sheet otherwise produces a white band across the whole infield.
+    post: night ? `
+      reflectedLight.directSpecular*=.20;
+      reflectedLight.indirectSpecular*=.60;
+    ` : "",
     albedo: `
       g = grassMacro(g, wp, dcam, ${night ? 'soilFoot' : '0.0'});
       // Self-shadowing belongs to the turf, never a dark disc moving
@@ -689,7 +696,8 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // chips still affect the rough reflection, without sparkling.
       vec3 eyeDir=normalize(cameraPosition-vWP);
       vec3 roadNormal=normalize(cross(dFdx(vWP),dFdy(vWP)));
-      float grazing=pow(1.0-clamp(abs(dot(eyeDir,roadNormal)),0.0,1.0),3.5);
+      float elevation=clamp(abs(dot(eyeDir,roadNormal)),0.,1.);
+      float grazing=pow(1.-elevation,3.5);
       float glaze=grazing*(1.0-smoothstep(0.0,0.54,localWet))*
         clamp(0.26+0.83*polish+0.28*(lay-.5)-0.11*age,0.10,1.0);
       // At a low viewing angle more of the light arrives through
@@ -698,7 +706,12 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float scatterStone=(1.-smoothstep(0.,.51,localWet))*min(1.,.13+grazing*1.32);
       float crest=clamp(1.+scatterStone*(0.87*fragments+0.47*speckle),.18,2.26);
       reflectedLight.indirectSpecular*=(mix(.45,1.,puddle)+glaze*0.7)*crest;
-      reflectedLight.directSpecular*=(1.+.31*glaze)*crest;
+      // At road level a ray to an exposed chip crosses the aggregate
+      // in front of it. Smooth rubber and a film of water close the
+      // gaps, so the long reflection survives down a wet racing line.
+      float occlusion=(1.-smoothstep(.028,.47,elevation))*(1.-smoothstep(0.,.43,localWet));
+      float facet=mix(1.,.275+.37*polish+.074*(1.-age),occlusion);
+      reflectedLight.directSpecular*=facet*crest;
     ` : "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);") + (reflection?.post || ""),
     uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
     defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + (paving ? looseRubber : "") + puddleGLSL + wet.defs + (reflection?.defs || ""),
@@ -981,6 +994,7 @@ export function gravelMaterial(outer = 0, wet, seed=0) {
         g *= 0.645+0.465*patches;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
+      post: "reflectedLight.directSpecular*=mix(.34,1.,soaked);",
       bumpFar: 0.55,
     } : {
       albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
