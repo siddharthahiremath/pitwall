@@ -3,7 +3,7 @@
 // travel with the sprung body. Each assembly is a single shared mesh.
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { bodyGeometry, bodyProfiles, fitBody, rearPin } from "./bodywork.js";
+import { bodyGeometry, bodyProfiles, fitBody, fitPoint, rearPin } from "./bodywork.js";
 import { cockpitRim, cowling, cockpitPad, mirrorVane, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
@@ -166,62 +166,45 @@ export function articulateFront(m) {
   for(const piece of m.lodMeshes[m.lod])driveLinks(piece,pressure,left,right);
 }
 
-// The front axle is present only in the main NOVA hardware batches.
-// The lower links meet the bottom kingpin. The steering rack ends
-// separately at hub height. Keep the trailing upper pickup below the
-// forward one, clear of the raised nose. Use the same joints on L0/L1.
-const links=[new WeakMap(),new WeakMap()];
-function frontLinks(source,pull) {
-  const cache=links[+pull];
-  if(cache.has(source))return cache.get(source);
-  const {index,attributes}=source, {position:p,normal:n}=attributes;
-  const rack=[],rear=[];
-  const rings=pull ? new Uint8Array(p.count) : null;
+// The arms and rack are baked in their working positions. The spring
+// link alone swaps ends between a push-rod and pull-rod chassis. Limit
+// the rotation to its two rings and their caps on both detailed rigs.
+const links=new WeakMap();
+function pullRod(source) {
+  if(links.has(source))return links.get(source);
+  const {index,attributes}=source,{position:p,normal:n}=attributes;
+  const rings=new Uint8Array(p.count);
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i);
-    if(x<1.20 || x>1.765)continue;
+    if(x<1.45 || x>1.56)continue;
     const y=p.getY(i),z=Math.abs(p.getZ(i));
-    if(x>1.642 && z>.49 && z<.718 && y>.21 && y<.27)rack.push(i);
-    if(x<1.29 && z>.135 && z<.258 && y>.492 && y<.575)rear.push(i);
-    if(!pull || x<=1.45 || x>=1.56)continue;
-    if(z>.17 && z<.207 && y>.419 && y<.444)rings[i]=1;
-    if(z>.694 && z<.71 && y>.195 && y<.22)rings[i]=1;
+    if(Math.abs(z-.19)<.004 && Math.abs(y-.430)<.013)rings[i]=1;
+    if(Math.abs(z-.702)<.004 && Math.abs(y-.207)<.013)rings[i]=1;
   }
-  // Rotate the diagonal spring link from the bottom of the upright
-  // to the upper joint for a pull-rod layout. Select whole triangles
-  // on its two mounting rings to leave neighbouring fasteners alone.
   const selected=new Set();
-  if(pull)for(let i=0,count=index?.count ?? p.count;i<count;i+=3) {
+  for(let i=0,count=index?.count ?? p.count;i<count;i+=3) {
     const a=index ? index.getX(i) : i;
     if(!rings[a])continue;
-    const b=index ? index.getX(i+1) : i+1, c=index ? index.getX(i+2) : i+2;
+    const b=index ? index.getX(i+1) : i+1,c=index ? index.getX(i+2) : i+2;
     if(rings[b] && rings[c])selected.add(a).add(b).add(c);
   }
-  if(!rack.length && !selected.size) {
-    cache.set(source,source);
+  if(!selected.size) {
+    links.set(source,source);
     return source;
   }
   const result=new THREE.BufferGeometry().setIndex(index);
-  for(const [key,attr] of Object.entries(attributes))result.setAttribute(key,attr);
-  const pos=p.clone();
+  for(const [key,attribute] of Object.entries(attributes))result.setAttribute(key,attribute);
+  const pos=p.clone(),normal=n.clone(),cos=Math.cos(.915),sin=Math.sin(.915);
+  for(const i of selected) {
+    const side=Math.sign(p.getZ(i)),y=p.getY(i)-.43,z=Math.abs(p.getZ(i))-.19;
+    pos.setY(i,.235+cos*y+sin*z);
+    pos.setZ(i,side*(.19-sin*y+cos*z));
+    normal.setY(i,cos*n.getY(i)+side*sin*n.getZ(i));
+    normal.setZ(i,cos*n.getZ(i)-side*sin*n.getY(i));
+  }
   result.setAttribute("position",pos);
-  // The tub has carbon panels near the rear joint, but no tie rod.
-  if(rack.length) {
-    for(const i of rack)pos.setY(i,p.getY(i)+.105);
-    for(const i of rear)pos.setY(i,p.getY(i)-.095);
-  }
-  if(selected.size) {
-    const normal=n.clone(),cos=Math.cos(.915),sin=Math.sin(.915);
-    for(const i of selected) {
-      const side=Math.sign(p.getZ(i)), y=p.getY(i)-.43,z=Math.abs(p.getZ(i))-.19;
-      pos.setY(i,.235+cos*y+sin*z);
-      pos.setZ(i,side*(.19-sin*y+cos*z));
-      normal.setY(i,cos*n.getY(i)+side*sin*n.getZ(i));
-      normal.setZ(i,cos*n.getZ(i)-side*sin*n.getY(i));
-    }
-    result.setAttribute("normal",normal);
-  }
-  cache.set(source,result);
+  result.setAttribute("normal",normal);
+  links.set(source,result);
   return result;
 }
 
@@ -231,7 +214,7 @@ export function* fitSurface(geo,name,design,lod,pull=false) {
   const foil=name==="LIVW_F1_Carbon" || name==="LIVW_F1_Accent";
   const carbon=name.startsWith("NOVA_") || name==="Rig fittings";
   const source=foil ? printFoils(geo,name==="LIVW_F1_Accent")
-    : carbon ? frontLinks(geo,pull) : geo;
+    : carbon && pull ? pullRod(geo) : geo;
   return flexibleParts(yield* fitBody(source,design));
 }
 
@@ -256,10 +239,10 @@ function assembly() {
     g.translate(x,y,z);
     pieces.push(g);
   }
-  function rod(from,to,r,tint,tip=r) {
+  function rod(from,to,r,tint,tip=r,segments=6) {
     const a=new THREE.Vector3(...from), b=new THREE.Vector3(...to);
     const d=b.clone().sub(a);
-    const geo=new THREE.CylinderGeometry(tip,r,d.length(),6,1);
+    const geo=new THREE.CylinderGeometry(tip,r,d.length(),segments,1);
     geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up,d.normalize()));
     a.lerp(b,0.5);
     part(geo,tint,a.x,a.y,a.z);
@@ -306,6 +289,36 @@ function assembly() {
     return result;
   }
   return {part,rod,plate,lip,finishGeometry};
+}
+
+// The straight tie rod runs between two deformed mounts. Fitting
+// the sleeve to the curved nose itself makes it bend off the rod.
+function steeringCovers(skin,design) {
+  const {rod,finishGeometry}=assembly();
+  const a=fitPoint(design,1.805,.364,.198),b=fitPoint(design,1.685,.421,.656);
+  for(const side of [-1,1]) {
+    const at=t=>{
+      const p=a.clone().lerp(b,t);
+      return [p.x,p.y,side*p.z];
+    };
+    rod(at(.055),at(.079),.022,carbon,.024,12);
+    rod(at(.079),at(.093),.024,caliper,.024,12);
+    rod(at(.093),at(.199),.024,edge,.022,12);
+    rod(at(.199),at(.207),.022,alloy,.022,12);
+    rod(at(.207),at(.293),.022,edge,.020,12);
+    rod(at(.293),at(.302),.020,carbon,.016,12);
+  }
+  // The outboard bearing follows the upright. Each band travels a
+  // fraction of that stroke, proportional to its station along the rod.
+  const geo=flexibleParts(mergeGeometries([skin,finishGeometry()]));
+  const p=geo.attributes.position,axis=b.sub(a),offset=new THREE.Vector3();
+  const [left,right]=geo.morphAttributes.position.slice(-2);
+  axis.multiplyScalar(travelScale/axis.lengthSq());
+  for(let i=skin.attributes.position.count;i<p.count;i++) {
+    offset.set(p.getX(i),p.getY(i),Math.abs(p.getZ(i))).sub(a);
+    (p.getZ(i)<0 ? left : right).setY(i,offset.dot(axis));
+  }
+  return geo;
 }
 
 function bodyFittings(design) {
@@ -432,16 +445,16 @@ function bodyFittings(design) {
     }
     // Both wishbones and the diagonal spring link are already in
     // NOVA's carbon mesh. Only add the exposed ball joint housings.
-    for(const [x,y,z] of [[1.54,0.207,0.68],[1.54,0.51,0.666]]) {
+    for(const [x,y,z] of [[1.54,0.245,0.68],[1.54,0.51,0.666]]) {
       rod([x,y,(z-0.017)*side],[x,y,(z+0.022)*side],0.017,edge,0.014);
       rod([x,y,(z-0.021)*side],[x,y,(z-0.016)*side],0.011,alloy);
     }
-    rod([1.727,0.351,0.546*side],[1.688,0.34,0.669*side],0.008,edge,0.006);
-    part(new THREE.CylinderGeometry(0.014,0.014,0.026,8),alloy,1.69,0.34,0.66*side);
+    rod([1.727,0.417,0.546*side],[1.688,0.421,0.669*side],0.008,edge,0.006);
+    part(new THREE.CylinderGeometry(0.014,0.014,0.026,8),alloy,1.69,0.421,0.66*side);
     // Pickups over the moulded wishbones. The last centimetres of each
     // bearing are bare metal with a smaller dark centre on the cap.
-    for(const [x,y,z] of [[1.234,0.436,0.202],[1.244,0.214,0.207],
-      [1.711,0.434,0.152],[1.793,0.246,0.154],[-1.963,0.511,0.21],[-2.197,0.503,0.201]]) {
+    for(const [x,y,z] of [[1.234,0.436,0.202],[1.244,0.267,0.207],
+      [1.711,0.434,0.152],[1.793,0.282,0.154],[-1.963,0.511,0.21],[-2.197,0.503,0.201]]) {
       const shell=new THREE.SphereGeometry(1,12,8).scale(0.052,0.023,0.048).rotateZ(-0.22);
       part(shell,carbon,x,y,z*side);
       rod([x,y,(z+0.037)*side],[x,y,(z+0.049)*side],0.012,alloy);
@@ -449,7 +462,7 @@ function bodyFittings(design) {
     }
   }
   // Use exactly the same deformation and transformed normals as the skin.
-  return flexibleParts(bodyGeometry(finishGeometry(),design));
+  return steeringCovers(bodyGeometry(finishGeometry(),design),design);
 }
 
 function upright(side) {

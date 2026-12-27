@@ -2,7 +2,7 @@
 // Each profile defines a continuous change of coordinates shared by the
 // various material islands, level meshes and shadow passes. Kingpins, the
 // cockpit aperture, wheel housings and the floor stay on their hardpoints.
-import { BufferGeometry, Vector2 } from "three";
+import { BufferGeometry, Vector2, Vector3 } from "three";
 
 // Keep the lower T-cam's view of both mirrors clear of the halo. Move
 // the housings, optical surface and pickup point by the same amount.
@@ -259,6 +259,13 @@ export function noseCrown(geo) {
   }
   crowns.set(geo,result);
   return result;
+}
+
+// Rigid accessories must join the same displaced mounts as the
+// surrounding carbon, without warping their circular cross-sections.
+export function fitPoint(design,x,y,z) {
+  const p=displace(design,x,y,z,new Vector2());
+  return new Vector3(x,p.x,p.y);
 }
 
 const profiles = new WeakMap();

@@ -14,7 +14,7 @@ import { trapPrints } from "./trap-prints.js";
 import { setTrackField, rng } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks, roadDebris } from "./racing-surface.js";
-import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
+import { bodyDesign, bodyGeometry, fitBody, fitPoint, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
 import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings, hoopDecals } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
@@ -1726,8 +1726,8 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
   assert.ok(loads.load.value.length()<0.0001);
 }
 {
-  // A carbon tub and the front hardware can occupy the same inboard
-  // space. Only the batch with outboard steering joints owns the links.
+  // The baked rack is already separate from both wishbones. Fitting
+  // either rig keeps the original mounting heights on the upright.
   const design=bodyDesign({owner:"Test"});
   const fit=src=>fitSurface(src,"Rig fittings",design,1).next().value;
   const part=points=>{
@@ -1736,15 +1736,15 @@ for(const lod of [0,1])for(const wheel of ["FL","FR","RL","RR"]) {
     g.setAttribute("normal",new Float32BufferAttribute(points.flatMap(()=>[0,1,0]),3));
     return g;
   };
-  const rear=[1.24,.546,.20],rack=[1.69,.244,.657],lower=[1.57,.193,.642];
+  const rear=[1.245,.451,.204],rack=[1.685,.421,.656],lower=[1.555,.245,.650];
   const tub=part([rear,[1.02,.564,.2],[1.25,.55,.26]]);
   assert.equal(fit(tub),bodyGeometry(tub,design));
   const src=part([rear,rack,lower]);
   const plain=bodyGeometry(src,design).attributes.position;
   const linked=fit(src).attributes.position;
-  assert.ok(linked.getY(0)<plain.getY(0)-.04);
-  assert.ok(Math.abs(linked.getY(1)-.349)<1e-6);
-  assert.equal(linked.getY(2),plain.getY(2));
+  assert.deepEqual(linked.array,plain.array);
+  assert.ok(Math.abs(linked.getY(1)-.421)<1e-6);
+  assert.ok(Math.abs(linked.getY(2)-.245)<1e-6);
   assert.deepEqual(src.attributes.position.array,new Float32Array([...rear,...rack,...lower]));
   assert.equal(fit(src).attributes.position,linked);
 }
@@ -2208,6 +2208,27 @@ for (const design of [...designs,openShell]) {
   assert.ok(Math.abs(mirrors.getY(0)-0.754-mirrorLift)<1e-6);
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
+  // Sleeves should stay concentric after fitting the nose. They would
+  // otherwise curve away from the straight shaft on the wider chassis.
+  for(const side of [-1,1]) {
+    const root=fitPoint(design,1.805,.364,.198*side),tip=fitPoint(design,1.685,.421,.656*side);
+    const length=root.distanceTo(tip);
+    const axis=tip.sub(root).normalize();
+    const [leftSlide,rightSlide]=body.geometry.morphAttributes.position.slice(-2);
+    const point=new Vector3(),vertices=body.geometry.attributes.position;
+    let rings=0;
+    for(let i=0;i<vertices.count;i++) {
+      point.fromBufferAttribute(vertices,i).sub(root);
+      const t=point.dot(axis);
+      if(t<.055 || t>.122)continue;
+      const r=point.addScaledVector(axis,-t).length();
+      if(r<.019 || r>.025)continue;
+      assert.ok(Math.abs((side<0 ? leftSlide : rightSlide).getY(i)-.04*t/length)<1e-6);
+      assert.equal((side<0 ? rightSlide : leftSlide).getY(i),0);
+      rings++;
+    }
+    assert.ok(rings>=64,"the turned sleeve and both bands follow the steering shaft");
+  }
   for(const part of [body,left,right]) {
     const {surface}=part.geometry.attributes;
     const access=Array.from({length:surface.count},(_,i)=>surface.getW(i));

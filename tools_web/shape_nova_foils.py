@@ -1,6 +1,6 @@
 """Loft the four front wing elements from NOVA's inboard sections.
 
-Run after shape_nova_outlets.py and before bake_nova_visibility.cjs.
+Run after shape_nova_outlets.py and before shape_nova_links.py.
 Retain the endplates, nose, attachment span and the existing materials.
 """
 import argparse
