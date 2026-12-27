@@ -491,13 +491,18 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // the blades, across the mowing passes and into the distant field.
     float roots=vn(wp*0.23);
     float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(0.36,0.84,sod+0.12*(1.-tk.z)+0.54*(drySeason-0.5));
-    g*=mix(vec3(0.71,1.17,0.31),vec3(1.95,1.03,0.48),dry);
-    g*=0.65+0.44*roots+0.095*tk.x;
+    float dry=smoothstep(.32,.89,sod+.12*(1.-tk.z)+.53*(drySeason-.5));
+    // The mown strip contains both living blades and last season's
+    // thatch. More dry tips catch the light in exposed, parched soil.
+    // Leave the roots and thin patches of earth visible through them.
+    float stems=smoothstep(.08,.9,.67*drySeason+.33*dry);
+    g*=mix(vec3(1.48,1.54,.38),vec3(2.77,1.39,.246),dry);
+    g.r*=1.+.235*stems;
+    g*=.756+.229*roots+.059*tk.x;
     // Apply bleaching to the sampled albedo and the blade colour, so
     // straw and sandy track margins agree on either side of a LOD cut.
-    vec3 straw=mix(vec3(1.05,1.00,0.58),vec3(1.48,0.96,0.48),dry);
-    float dust=(0.016+0.19*smoothstep(0.49,0.87,drySeason)+0.13*dry)*(0.73+0.27*tk.z);
+    vec3 straw=mix(vec3(1.05,.98,.37),vec3(1.32,.91,.214),dry);
+    float dust=(.016+.16*stems+.13*dry)*(.73+.27*tk.z);
     g=mix(g,straw*dot(g,vec3(0.21,0.72,0.07)),dust);
     return mix(g,vec3(1.22,0.63,0.81)*g,tk.y);
   #else
@@ -508,7 +513,7 @@ float tussocks(vec2 wp, float dcam, float foot) {
   #ifdef GRASS_CLUMPS
     float tips=1.0-smoothstep(.034,.136,foot);
     float clods=1.0-smoothstep(.108,.412,foot);
-    return 1.0+tips*(vn(wp*8.0+3.0)-.5)*.41+clods*(vn(wp*2.6+7.0)-.5)*.32;
+    return 1.0+tips*(vn(wp*8.0+3.0)-.5)*.36+clods*(vn(wp*2.6+7.0)-.5)*.19;
   #else
     float nd=1.0-smoothstep(25.0,140.0,dcam);
     return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
@@ -519,7 +524,11 @@ vec3 grassMacro(vec3 g, vec2 wp, float dcam, float foot) {
   g *= mix(0.78, 1.2, m1) * mix(0.88, 1.12, m2) * mix(0.93, 1.07, m3);
   // tufts and clumps at 4 / 12 / 35 cm: what the eye reads as "grass" between 5 and 60 m, where the blade texture itself has mipped away
   g *= tussocks(wp,dcam,foot);
-  g *= mix(vec3(1.0),vec3(1.64,1.12,0.64),smoothstep(0.28,0.71,fbm(wp*0.007+3.0)+0.32*(m2-0.5)));
+  #ifdef GRASS_CLUMPS
+    g *= mix(vec3(1.04,1.0,.91),vec3(1.38,1.11,.76),smoothstep(.28,.71,fbm(wp*.007+3.)+.32*(m2-.5)));
+  #else
+    g *= mix(vec3(1.0),vec3(1.64,1.12,0.64),smoothstep(0.28,0.71,fbm(wp*0.007+3.0)+0.32*(m2-0.5)));
+  #endif
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
   return grassField(g, tk, wp);
@@ -587,7 +596,7 @@ export function grassMaterial(night = false, seed = 0) {
   const tfU = trackUniforms();
   tfU.drySeason={value:((seed>>>20)&255)/255};
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
-    normal, bed:night, tile: GRASS_TILE, tile2: night ? 2.36 : 3.7, bumpNear: night ? 1.24 : 1.1, bumpFar: 0.0,
+    normal, bed:night, tile: GRASS_TILE, tile2: night ? 2.36 : 3.7, bumpNear: night ? 0.96 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
     // Continue the response of the individual blades beyond the
     // distance at which they merge into the sod. A smooth dielectric
@@ -605,7 +614,7 @@ export function grassMaterial(night = false, seed = 0) {
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
       #ifdef GRASS_CLUMPS
-        g *= 0.91 + (tufts-0.5)*0.31 + detail*(wisps-0.5)*0.42;
+        g *= 0.91 + (tufts-0.5)*0.21 + detail*(wisps-0.5)*0.32;
       #else
         g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
       #endif`,

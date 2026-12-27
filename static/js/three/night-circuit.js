@@ -100,8 +100,8 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
         float block=abs(fract(q.x/6.0+0.5)-0.5)*6.0;
         float joint=(1.0-smoothstep(0.012,0.032+w,block))*(1.0-smoothstep(0.04,0.16,w));
         float age=h21(vec2(floor(q.x/6.0),floor(kerbUV.y*0.04)));
-        vec3 white=vec3(.59,.58,.552);
-        vec3 paint=mix(white,stripeTint,red);
+        vec3 white=vec3(.438,.433,.411);
+        vec3 paint=mix(white,stripeTint*.86,red);
         // Black bituminous joint between the track stripe and precast
         // blocks. Patches feather into the first centimetres of paint.
         float across=q.y-shoulder.x;
@@ -155,7 +155,7 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
             vec3 colour=shoulder.z>3.5 ? mix(apronTint,edgeBase,.81) : apronTint;
             float border=1.-smoothstep(.045-fw,.045+fw,abs(v-.36));
             float seal=1.-smoothstep(.27-fw,.27+fw,v);
-            paint=mix(colour*(.82+.36*tar),vec3(.71,.70,.64),border);
+            paint=mix(colour*(.82+.36*tar),white,border);
             paint=mix(paint,slab,seal);
           }
           fill*=.36;
@@ -257,10 +257,11 @@ export function vergeArt(scene,track,strip,merge,beds,nearPit,atlas,noise,wet) {
   const paint=new THREE.MeshStandardMaterial({map:atlas,roughness:0.93});
   paint.onBeforeCompile=shader=>{
     shader.uniforms.turfWet=wet;
+    shader.uniforms.finishScan=weathering();
     const mixes=[0x535353,0x5e5c5c,0x777671,0x46494c,0x8e8675];
     shader.uniforms.vergeMix={value:new THREE.Color(mixes[(track.scenery_seed>>>6)%mixes.length])};
     shader.uniforms.vergeSpan={value:new THREE.Vector2(inner,outer)};
-    shader.fragmentShader=noise+"uniform float turfWet; uniform vec3 vergeMix; uniform vec2 vergeSpan;\n"+shader.fragmentShader
+    shader.fragmentShader=noise+"uniform float turfWet; uniform sampler2D finishScan; uniform vec3 vergeMix; uniform vec2 vergeSpan;\n"+shader.fragmentShader
       .replace("#include <map_fragment>",`
         if(vMapUv.y<0.0) {
           vec2 p=vec2(vMapUv.x,-vMapUv.y-vergeSpan.x);
@@ -279,24 +280,31 @@ export function vergeArt(scene,track,strip,merge,beds,nearPit,atlas,noise,wet) {
           float white=1.0-smoothstep(0.045,0.064+width.y,stripe);
           float grate=1.0-smoothstep(0.11,0.13+width.y,abs(across-p.y-0.28));
           float drain=0.5+0.5*cos(131.0*p.x)*(1.0-smoothstep(0.012,0.046,width.x));
-          base=mix(base,vec3(0.52,0.50,0.44),white*(0.73+0.32*chips-0.33*damp));
+          base=mix(base,vec3(.407,.399,.362),white*(0.73+0.32*chips-0.33*damp));
           diffuseColor.rgb*=mix(base,vec3(0.018+0.049*drain),grate);
         } else {
-        vec2 q=vec2(vMapUv.x,fract(vMapUv.y));
-        float row=floor(vMapUv.y);
-        float logo=clamp((q.x-0.07)/0.86,0.005,0.995);
-        vec3 ink=texture2D(map,vec2(logo,(row+0.07+0.86*q.y)/6.0)).rgb;
-        float dash=abs(fract((q.x+0.051*q.y)*43.0)-0.5);
-        float tip=min(q.x,1.0-q.x);
-        float bars=(1.0-smoothstep(0.05,0.07,tip))*smoothstep(0.065,0.10,dash);
-        float edge=min(q.y,1.0-q.y);
-        float line=1.0-smoothstep(0.019,0.036,edge);
-        float fibre=vn(q*vec2(334.0,43.0));
-        float pass=vn(q*vec2(2.4,17.0));
-        float tufts=smoothstep(0.59,0.92,fibre*0.72+0.28*pass);
-        ink=mix(ink,vec3(0.68,0.67,0.65),max(line,bars*0.61));
-        ink=mix(ink,vec3(0.12,0.127,0.043),0.08+0.48*tufts);
-        diffuseColor.rgb*=ink*(0.58+0.39*fibre+0.26*pass-0.29*turfWet);
+          vec2 q=vec2(vMapUv.x,fract(vMapUv.y));
+          float row=floor(vMapUv.y);
+          float logo=clamp((q.x-.07)/.86,.005,.995);
+          vec3 ink=texture2D(map,vec2(logo,(row+.07+.86*q.y)/6.)).rgb;
+          vec2 aa=clamp(.5*fwidth(q),vec2(.002),vec2(.09));
+          float dash=(q.x+.051*q.y)*43.;
+          float tip=min(q.x,1.-q.x);
+          float bars=(1.-smoothstep(.06-aa.x,.06+aa.x,tip))
+            *mix(.85,smoothstep(.065,.10,abs(fract(dash)-.5)),1.-smoothstep(.16,.76,fwidth(dash)));
+          float edge=min(q.y,1.-q.y);
+          float line=(1.-smoothstep(.028-aa.y,.028+aa.y,edge))*min(1.,.028/aa.y);
+          // Grass paint sticks to the tips. Fill, roller overlap and
+          // worn patches belong to the ground, not the banner atlas.
+          vec2 patchUV=q*vec2(7.42,1.07)+vec2(row*.16,.37);
+          vec3 fibres=texture2D(finishScan,patchUV).rgb;
+          float pass=vn(q*vec2(2.4,17.0));
+          float film=.51*fibres.g+.27*pass+.22*fibres.r;
+          float wear=smoothstep(.54,.79,film+.08*line);
+          vec3 roots=vec3(.133,.141,.026)*(.47+fibres.b);
+          ink=mix(ink,vec3(.59,.58,.54),max(line,bars*.61));
+          ink*=.33+.31*fibres.b+.207*pass;
+          diffuseColor.rgb*=mix(ink,roots,.055+.71*wear)*(1.-.32*turfWet);
         }
       `);
   };
