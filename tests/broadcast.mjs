@@ -1459,6 +1459,10 @@ assert.equal(locked.airSpeed.value,1);
       const road=new Vector3(x,y,subject.crossSlope.value.getComponent(i));
       road.applyQuaternion(w.spin.quaternion).applyQuaternion(w.steer.quaternion);
       assert.ok(road.distanceTo(up)<1e-10,"the loaded contact stays level as the wheel turns");
+      const forward=new Vector3(y,-x,0).applyQuaternion(w.spin.quaternion).applyQuaternion(w.steer.quaternion);
+      const axle=new Vector3(0,0,1).applyQuaternion(w.steer.quaternion);
+      assert.ok(forward.distanceTo(up.clone().cross(axle))<1e-10,
+        "the shaded part of the tyre steers with the deflector and stays independent of spin");
     });
   }
 }
