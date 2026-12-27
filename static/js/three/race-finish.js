@@ -407,9 +407,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.094+0.223*satinWeight+0.055*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
+      material.clearcoatRoughness = clamp(0.094+0.223*satinWeight+0.024*carbon+0.026*streaks+0.24*dirt+0.039*layup+variance
         -0.185*paintWet-0.058*film*bead,0.12,0.65);
-      material.clearcoat = (0.84-0.52*satinWeight-0.28*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
+      material.clearcoat = (0.84-0.505*satinWeight-0.094*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       // Clear resin and the paint binder share a refractive interface.
       // A second full-strength air/paint reflection below the clear coat
       // makes the middle of the panel look milky even away from the sun.
@@ -453,12 +453,12 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // The rough film screens both the reflected sun and the surrounding
       // sky. Preserve the narrow reflection on a rolled shoulder.
       float screen=matte*smoothstep(.04,.245,abs(dot(normal,viewRay)));
-      float dryGloss=1.-0.780*screen;
-      float binder=1.-0.610*screen;
+      float dryGloss=1.-0.61*screen;
+      float binder=1.-0.39*screen;
       clearcoatSpecularIndirect*=dryGloss*dryGloss;
       reflectedLight.indirectSpecular*=binder*binder;
       reflectedLight.directSpecular*=binder;
-      float satin=1.-.96*matte;
+      float satin=1.-.91*matte;
       reflectedLight.directSpecular*=satin*satin;
       clearcoatSpecularDirect*=satin*satin*satin;
       // The physical shader accounts for the clearcoat Fresnel term

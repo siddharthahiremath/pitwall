@@ -1637,12 +1637,13 @@ assert.equal(bodyDesign({owner:"Team",num:1}),bodyDesign({name:"team#2",num:2}))
 // hot tyre or the steering rim. Check both windings using the normals.
 for(const side of [-1,1]) {
   const {position:p,normal:n,uv}=wheelBrow(side).attributes;
-  let covered=0, underside=0;
+  let covered=0, underside=0, lip=0;
   for(let i=0;i<p.count;i++) {
     const z=side*p.getZ(i),radius=Math.hypot(p.getX(i),p.getY(i)-0.17);
     if(z>=0.125-0.153)assert.ok(radius>0.371);
     assert.ok(uv.getX(i)>0 && uv.getX(i)<1 && uv.getY(i)>0 && uv.getY(i)<1);
     if(z>0.04 && n.getY(i)>0.9 && p.getY(i)>0.554)covered++;
+    if(p.getX(i)>.035 && n.getY(i)>.7 && uv.getY(i)*256>19 && uv.getY(i)*256<29)lip++;
     if(n.getY(i)<-.7 && z>-.02 && radius>.38) {
       assert.ok(uv.getY(i)*256<30,"the printed badge stays on the top skin");
       underside++;
@@ -1650,6 +1651,7 @@ for(const side of [-1,1]) {
   }
   assert.ok(covered>4,"the upper fairing covers the inboard shoulder");
   assert.ok(underside>4);
+  assert.ok(lip>4,"the pinstripe wraps over the advancing lip");
   for(const part of [cowling,mirrorVane,cockpitPad]) {
     const {position,normal,uv}=part(side).attributes;
     let upper=0,inner=0;
@@ -1741,9 +1743,14 @@ function aeroRig(design) {
     const {position,surface}=g.attributes;
     assert.ok(p.castShadow && p.receiveShadow);
     assert.equal(surface.count,position.count);
-    let alloy=0,matte=0,feet=0;
+    assert.equal(surface.itemSize,3);
+    let alloy=0,matte=0,feet=0,brow=0;
     for(let i=0;i<position.count;i++) {
       if(surface.getY(i)>.75) alloy++;
+      if(surface.getZ(i)>.5) {
+        assert.ok(surface.getX(i)>.50 && surface.getY(i)<.05);
+        brow++;
+      }
       if(surface.getY(i)<.05 && surface.getX(i)>.55) matte++;
       const span=Math.abs(position.getZ(i));
       // Outside this section the endplate's sacrificial strip curls
@@ -1754,6 +1761,7 @@ function aeroRig(design) {
       }
     }
     assert.ok(alloy && matte);
+    assert.equal(brow,p===parts[0] ? 0 : wheelBrow(1).attributes.position.count);
     if(p===parts[0]) {
       assert.ok(feet>=32);
       // Probe just inside each side of the two outer slots. These are

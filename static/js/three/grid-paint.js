@@ -3,20 +3,20 @@
 // independently of the timing feed, driver selection and team colours.
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 
-const black="#242730", milk="#ebebea", red="#dd1126";
+const black="#2b2c30", milk="#dededf", red="#dd1126";
 const grid=[
   // Body, contrast panel, accent, sidepod ink, engine cover, sidepod,
   // halo, rear plane, nose, car numbers and satin fraction.
-  ["Ferrari",   "#c80c11",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
-  ["Mercedes",  "#171d20","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
-  ["Red Bull",  "#122041","#ee0930","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
-  ["McLaren",   "#ff7906",black,    "#ec6414",black,"Chrome",    "OKX",       "android",      "OKX",        "DP WORLD", [4,81],0.63],
+  ["Ferrari",   "#df0a1d",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
+  ["Mercedes",  "#1e242b","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
+  ["Red Bull",  "#182852","#ee0930","#ffbf07",milk, "Red Bull",  "ORACLE",    "BYBIT",        "ORACLE",     "Mobil 1",  [1,11],0.94],
+  ["McLaren",   "#ff8809",black,    "#ec6414",black,"Chrome",    "OKX",       "android",      "OKX",        "DP WORLD", [4,81],0.63],
   ["Alpine",    "#12151d","#ee85b1","#0644ac","#084778","E-TECH", "BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
-  ["Aston",     "#007467","#b2dc08","#023e3c",milk, "ASTON MARTIN","aramco",  "BOSS",         "Valvoline",     "JCB",      [14,18],0.05],
-  ["Haas",      "#121318",milk,     "#da1127",milk,"MoneyGram","HAAS",    "Haas",         "HAAS",       "MG",       [20,27],0.29],
-  ["Williams",  "#142f81","#069dea","#e4262b",milk, "DURACELL",  "KOMATSU",   "KRAKEN",       "WILLIAMS",   "Gulf",   [23,2],0.52],
-  ["AlphaTauri","#ebebe7","#142238","#de2136",milk, "ALPHATAURI","ALPHATAURI","ORLEN",        "ORLEN", "HONDA",    [22,3],0.45],
-  ["Alfa",      "#b30c25","#18191c","#db1a2c",milk, "Alfa Romeo","Stake",     "WEB",          "Alfa Romeo", "ORLEN",    [77,24],0.19],
+  ["Aston",     "#007e6c","#b2dc08","#023e3c",milk, "ASTON MARTIN","aramco",  "BOSS",         "Valvoline",     "JCB",      [14,18],0.05],
+  ["Haas",      "#1d1e25",milk,     "#da1127",milk,"MoneyGram","HAAS",    "Haas",         "HAAS",       "MG",       [20,27],0.29],
+  ["Williams",  "#153da1","#069dea","#e4262b",milk, "DURACELL",  "KOMATSU",   "KRAKEN",       "WILLIAMS",   "Gulf",   [23,2],0.52],
+  ["AlphaTauri","#dededb","#142238","#de2136",milk, "ALPHATAURI","ALPHATAURI","ORLEN",        "ORLEN", "HONDA",    [22,3],0.45],
+  ["Alfa",      "#c60b24","#18191c","#db1a2c",milk, "Alfa Romeo","Stake",     "WEB",          "Alfa Romeo", "ORLEN",    [77,24],0.19],
   ["Racing Point","#eda5c7","#102267","#f3e9f2","#0b4286","SportPesa","BWT", "BWT",          "SportPesa",  "Claro",    [11,18],0.35]
 ].map(([name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin])=>
   ({name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin,
@@ -334,23 +334,35 @@ function maranelloNose(ctx,number,body,accent) {
     ctx.scale(sign,1);
     shape("#f3e7cf",[[38,163],[40,171],[30,265],[25,304],[18,366],[20,304]]);
     shape(accent,[[35,167],[38,168],[30,238],[27,262]]);
-    shape(milk,[[43,339],[129,339],[118,364],[108,387],[36,387]]);
+    shape(milk,[[46,340],[121,340],[111,364],[106,387],[46,387]]);
     shape(body,[[30,414],[126,414],[170,430],[181,441],[20,439]]);
     ctx.restore();
-    hpRoundel(ctx,sign*78,364,16,20);
+    hpRoundel(ctx,sign*79,364,14,22);
     text("V-Power",sign*87,426,60,13);
-    shell(sign*87-40,426,8);
+    shell(sign*87-38,426,8);
   }
-  text("VGW",0,201,57,18);
+  // The two coach lines turn towards the centre below the tub.
+  for(const [offset,colour] of [[0,"#f4f0d7"],[3.2,accent]]) {
+    ctx.lineWidth=1.8;
+    ctx.strokeStyle=colour;
+    ctx.beginPath();
+    ctx.moveTo(-35,206+offset);ctx.quadraticCurveTo(-34,198+offset,-28,198+offset);
+    ctx.lineTo(28,198+offset);ctx.quadraticCurveTo(34,198+offset,35,206+offset);ctx.stroke();
+  }
+  text("VGW",0,181,47,14);
   ctx.save();
-  ctx.translate(0,240);
-  ctx.scale(1.02,1.15);
+  ctx.translate(0,229);
+  ctx.transform(1,0,-.20,.92,0,0);
   ctx.font="italic 900 40px Arial, sans-serif";
-  ctx.lineWidth=2.8;
+  ctx.lineJoin="round";
+  ctx.lineWidth=5.8;
+  ctx.strokeStyle="#6f1419";
+  ctx.strokeText(number,0,0,48);
+  ctx.lineWidth=3.3;
   ctx.strokeStyle=accent;
-  ctx.strokeText(number,0,0,51);
-  ctx.fillStyle=number===55 ? "#631126" : "#f4efe7";
-  ctx.fillText(number,0,0,51);
+  ctx.strokeText(number,0,0,48);
+  ctx.fillStyle="#f4efe7";
+  ctx.fillText(number,0,0,48);
   ctx.restore();
   shell(0,282,21);
   text("aws",0,312,31,16);
@@ -665,9 +677,9 @@ export function drawExhibition(ctx,layout,team,number) {
     } else if(!papaya)text(number,(name==="Ferrari" ? -89 : -96)*x,-128,43,29,milk,-.11*x,2.1);
     if(papaya) {
       ctx.save();
-      ctx.translate(-137*x,-128);
+      ctx.translate(-136*x,-132);
       ctx.rotate(-.13*x);
-      text(engine,3,0,121,27);
+      text(engine,3,0,116,25);
       for(const [i,colour] of ["#4387e8","#ed391f","#fac55a","#4ac45e"].entries()) {
         ctx.beginPath();
         ctx.strokeStyle=colour;
@@ -676,19 +688,29 @@ export function drawExhibition(ctx,layout,team,number) {
         ctx.stroke();
       }
       ctx.restore();
-      text("PIRELLI",-96*x,-165,37,11,black,-.07*x);
+      text("7-ELEVEN",-112*x,-164,56,12,black,-.08*x);
+      // The small bridge on the shoulder stays above the pod opening.
+      ctx.save();
+      ctx.translate(-137*x,-109);
+      ctx.rotate(-.13*x);
+      for(const [i,h] of [3,6,10,6,3,6,10,6,3].entries()) {
+        rect(milk,(i-4)*3.15-.9,-h*.5,1.8,h);
+      }
+      text("CISCO",0,8.75,27,8.3);
+      ctx.restore();
       text(number,-241*x,-87,27,21,milk,-.12*x,1.4);
-      text("DELL Technologies",-253*x,-68,56,9,black);
+      text("DELL",-243*x,-64,28,10,black);
+      text("Technologies",-273*x,-64,29,5,black);
     } else if(!haas && !merc && name!=="Red Bull")text(engine,-171*x,-114,name==="Ferrari" ? 90 : 100,18,milk,-.19*x,.7);
     ctx.save();
     ctx.translate(inset.dx*x,inset.dy);
     if(papaya) {
       ctx.save(); ctx.scale(x,1);
-      shape(body,[[-57,-106],[45,-109],[32,-88],[-23,-73],[-48,-82]]);
-      shape(body,[[-110,-77],[-195,-96],[-239,-60],[-177,-51]]);
+      shape(body,[[-49,-106],[43,-108],[32,-89],[-15,-75],[-43,-83]]);
+      shape(body,[[-116,-70],[-171,-96],[-222,-63],[-165,-51]]);
       ctx.restore();
-      text("7-ELEVEN",-12*x,-94,53,12,black,-.07*x);
-      tileWord(ctx,-84*x,-74,8,milk,-.073*x);
+      text("7-ELEVEN",-7*x,-94,60,12,black,-.07*x);
+      tileWord(ctx,-88*x,-75,8.4,milk,-.073*x);
     } else if(haas) {
       haasWord(ctx,-67*x,-76,172,38,-.103*x);
     } else if(merc) {
@@ -702,8 +724,8 @@ export function drawExhibition(ctx,layout,team,number) {
     }
     if(papaya) {
       text("cadence",-181*x,-75,41,9,black,-.15*x);
-      rect("#f9bf15",-159*x-20,-51,40,10);
-      text(sill,-159*x,-46,38,9.5,black);
+      rect("#f9bf15",-158*x-21,-55,42,10);
+      text(sill,-158*x,-50,40,10,black);
     } else if(!haas && !merc) {
       text(nose,-180*x,-62,50,11,milk,-0.16*x,0.98);
       text(sill,-164*x,-46,41,10,milk);
@@ -738,7 +760,15 @@ export function drawExhibition(ctx,layout,team,number) {
       text(mirror,103*x,-92,56,8);
       text(nose,102*x,-82,47,8);
       text("Jack Daniel's",237*x,-90,51,9,black,.15*x);
-      text(number,375*x,-51,30,24,black,-.08*x);
+      ctx.save();
+      ctx.translate(369*x,-48);
+      ctx.rotate(-.14*x);
+      ctx.strokeStyle=black;ctx.lineWidth=1.2;
+      ctx.strokeRect(-14,-12,28,24);
+      ctx.font="italic 900 24px Arial,sans-serif";
+      ctx.fillStyle=black;
+      ctx.fillText(number,0,1,22);
+      ctx.restore();
       text("McLaren",396*x,-29,45,8,milk,-.08*x);
     } else {
       text(scoop,33*x,-105,41,9,noseInk,-.01*x,.55);

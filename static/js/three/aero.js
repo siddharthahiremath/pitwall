@@ -141,13 +141,13 @@ function assembly() {
     const n=g.attributes.position.count;
     const rgb=new THREE.BufferAttribute(new Float32Array(n*3),3);
     // Carbon skins and machined pins share a draw, but each has its
-    // own specular lobe. Keep these two scalars constant per piece.
-    const surface=new THREE.Uint8BufferAttribute(new Uint8Array(n*2),2,true);
+    // own specular lobe. Keep the finish constant per piece.
+    const surface=new THREE.Uint8BufferAttribute(new Uint8Array(n*3),3,true);
     const metal=tint===alloy || tint===reflector || tint===caliper;
-    const roughness=metal ? .365 : tint===edge ? .49 : printed ? (tint===brow ? .37 : .325) : .565;
+    const roughness=metal ? .365 : tint===edge ? .49 : printed ? (tint===brow ? .52 : .325) : .565;
     for(let i=0;i<n;i++) {
       rgb.setXYZ(i,colour.r,colour.g,colour.b);
-      surface.setXY(i,roughness,metal ? .82 : .035);
+      surface.setXYZ(i,roughness,metal ? .82 : .035,tint===brow ? 1 : 0);
     }
     g.setAttribute("surface",surface);
     g.setAttribute("color",rgb);

@@ -2,7 +2,7 @@
 // reference paint schemes on the shared NOVA chassis. Use the same
 // left, right and top sheets as the stock paint. The cover and
 // outboard pod have separate projections even where one occludes the other.
-const carbon="#10121a", white="#f6f6f5", blue="#223f94", navy="#0b1641";
+const carbon="#1e2027", white="#e4e4e2", blue="#224ba2", navy="#12234d";
 const cyan="#00a6f1", pink="#ed82ad", sea="#6fd4fb", marine="#172d73";
 
 function gulf(p,x,y,r) {

@@ -94,7 +94,9 @@ export function wheelBrow(side) {
     const u=80+side*THREE.MathUtils.clamp((z-0.013)*965,-59,59);
     // Fold the UV back into bare carbon at the very tip. A radial
     // threshold also picks up the underside of a cambered vane.
-    const v=under ? 17 : Math.min(236,Math.max(18,139+(angle-1.951)*359));
+    const lead=angle-1.29;
+    const top=angle<1.951 ? 18+lead*(40+216*lead) : 139+(angle-1.951)*359;
+    const v=under ? 17 : Math.min(236,top);
     return [Math.cos(angle)*radius,0.17+Math.sin(angle)*radius,width*side,u,v];
   },side<0);
 }
@@ -371,17 +373,36 @@ export function fairingMaterial(team,scale=1) {
     text(team.name==="Ferrari" ? "VGW PLAY" : team.halo,0,0,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
     ctx.restore();
   }
+  if(team?.name==="Ferrari" || team?.name==="McLaren") {
+    // Follow the leading turn over the tyre. Limit paint to the upper
+    // skin so a stripe can't bleed onto the underside of the vane.
+    const ferrari=team.name==="Ferrari";
+    ctx.fillStyle=ferrari ? team.accent : team.body;
+    ctx.fillRect(19,20,122,3);
+    if(ferrari) {
+      ctx.fillStyle=team.body;
+      ctx.fillRect(19,23,122,4);
+      ctx.fillStyle="#f0ece6";
+      ctx.fillRect(19,27,122,1.5);
+    }
+  }
   const map=new THREE.CanvasTexture(sheet);
   map.colorSpace=THREE.SRGBColorSpace;
   map.flipY=false;
   map.anisotropy=8;
   const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:0.435,metalness:0.16});
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader="attribute vec2 surface; varying vec2 fittingSurface;\n"+shader.vertexShader
+    shader.vertexShader="attribute vec3 surface; varying vec3 fittingSurface;\n"+shader.vertexShader
       .replace("#include <color_vertex>","#include <color_vertex>\n fittingSurface=surface;");
-    shader.fragmentShader="varying vec2 fittingSurface;\n"+shader.fragmentShader
+    shader.fragmentShader="varying vec3 fittingSurface;\n"+shader.fragmentShader
       .replace("#include <roughnessmap_fragment>","float roughnessFactor=fittingSurface.x;")
-      .replace("#include <metalnessmap_fragment>","float metalnessFactor=fittingSurface.y;");
+      .replace("#include <metalnessmap_fragment>","float metalnessFactor=fittingSurface.y;")
+      .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+        // The exposed, unpolished carbon over the tyre has a rough
+        // resin surface. Mask steep grazing reflections on the turned lip.
+        material.specularF90*=1.-.82*fittingSurface.z;
+        material.specularColor*=1.-.66*fittingSurface.z;
+      `);
   };
   finishes.set(key,mat);
   return mat;
