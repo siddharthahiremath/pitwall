@@ -63,6 +63,27 @@ export function exhibitionTrim(team,number) {
 }
 
 
+// The two mirror stays and the helmet use the same short, connected
+// script, with different sizes and ink. Keep the loop open at small sizes.
+export function rivaScript(ctx,width) {
+  ctx.save();
+  ctx.scale(width/100,width/100);
+  ctx.translate(-50,-12);
+  ctx.lineJoin=ctx.lineCap="round";
+  ctx.strokeStyle=ctx.fillStyle;
+  ctx.lineWidth=3.6;
+  ctx.stroke(new Path2D(
+    "M2 23 17 5 M4 12 C7 3 37 -1 37 6 C37 11 22 15 10 15 " +
+    "C21 14 27 25 42 16 M43 12 Q32 28 50 16 L55 12 " +
+    "C48 27 60 22 68 12 M89 12 C80 8 67 17 71 20 C76 24 84 17 89 12 " +
+    "Q80 25 98 18"
+  ));
+  ctx.beginPath();
+  ctx.ellipse(47,6,3.1,2.4,-.52,0,2*Math.PI);
+  ctx.fill();
+  ctx.restore();
+}
+
 // Helmet crown on the lower left of the shared print sheet. The bands
 // around it are painted in shell coordinates and run past the shoulders.
 export function helmetDecal(ctx,team,number) {
@@ -104,7 +125,7 @@ export function helmetDecal(ctx,team,number) {
       ctx.fillStyle="#f51218";ctx.fill(five);
       ctx.restore();
     }
-  } else {
+  } else if(!ferrari) {
     ctx.font="1000 51px Arial, sans-serif";
     ctx.strokeStyle=luminance(base)>126 ? black : milk;
     ctx.lineWidth=6;ctx.strokeText(number,0,1,78);
@@ -114,15 +135,16 @@ export function helmetDecal(ctx,team,number) {
   ctx.restore();
   ctx.save();
   ctx.translate(112,230);
-  const label=ferrari ? "Riva" : team.engine;
-  ctx.font=ferrari ? "italic bold 27px Georgia, serif" : "italic 900 16px Arial";
   if(!ferrari) {
+    ctx.font="italic 900 16px Arial";
     ctx.lineWidth=2;
-    ctx.strokeStyle=black;ctx.strokeText(label,0,0,90);
+    ctx.strokeStyle=black;ctx.strokeText(team.engine,0,0,90);
+    ctx.fillStyle=milk;ctx.fillText(team.engine,0,0,90);
+  } else {
+    ctx.fillStyle=front ? "#ffe75b" : "#edc869";
+    rivaScript(ctx,front ? 112 : 89);
   }
-  ctx.fillStyle=ferrari && !front ? "#e9bc62" : milk;
-  ctx.fillText(label,0,0,90);
-  if(ferrari) {
+  if(ferrari && !front) {
     for(const [i,colour] of ["#077643",milk,red].entries()) {
       ctx.fillStyle=colour;ctx.fillRect(-33+i*22,13,22,3);
     }

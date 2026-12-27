@@ -157,7 +157,7 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
             float upper=smoothstep(-w,w,top);
             vec3 racing=vec3(.87,.005,.013);
             vec3 deep=vec3(.173,.002,.012);
-            vec3 crown=flag ? vec3(.015,.019,.027) : racing;
+            vec3 crown=flag ? vec3(.015,.019,.027) : dark;
             vec3 base=mix(racing,crown,upper);
             float equator=abs(shell.y-.733-.081*t+zig);
             float pin=abs(equator-.016);
@@ -168,12 +168,25 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
             base=mix(base,flag ? vec3(.014,.011,.014) : deep,
                      .78*(1.-smoothstep(.002-w,.002+w,lip)));
             float width=abs(shell.z)-(.022+.018*smoothstep(-.026,.074,t));
-            vec3 crest=flag ? racing : deep;
-            float front=smoothstep(.051,.074,t);
-            float flash=flag ? front : 1.-front;
-            base=mix(base,crest,flash*(1.-smoothstep(-w,w,width)));
-            base=mix(base,flag ? dark : vec3(.88),
-                     flash*(1.-smoothstep(.001-w,.001+w,abs(width))));
+            if(flag) {
+              float flash=smoothstep(.051,.074,t);
+              base=mix(base,racing,flash*(1.-smoothstep(-w,w,width)));
+              base=mix(base,dark,flash*(1.-smoothstep(.001-w,.001+w,abs(width))));
+            } else {
+              // A single rounded pinstripe follows the crown around
+              // both intakes. End the centre ribbon against the pin,
+              // leaving the rear script on exposed black lacquer.
+              vec2 inset=vec2(abs(shell.z)-.058,-.019-t+4.1*shell.z*shell.z);
+              float frame=min(max(inset.x,inset.y),0.)+length(max(inset,0.))-.008;
+              float stripeEdge=abs(shell.z)-.023+.004*smoothstep(-.026,.086,t);
+              vec3 ribbon=mix(racing,vec3(.007,.37,.166),step(0.,shell.z));
+              float piping=min(abs(stripeEdge+.00068)-.00068,abs(shell.z)-.0069);
+              float white=1.-smoothstep(-w,w,piping);
+              ribbon=mix(ribbon,vec3(.96,.96,.89),white);
+              base=mix(base,ribbon,upper*(1.-smoothstep(-w,w,max(frame,stripeEdge))));
+              float line=(1.-smoothstep(.0007-w,.0007+w,abs(frame)))*min(1.,.0014/w);
+              base=mix(base,vec3(1.,.78,.048),upper*line);
+            }
             diffuseColor.rgb=base;
           } else if(shellDesign>2.5) {
             float flank=abs(shell.z);
@@ -239,8 +252,10 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
             vec4 close=cockpit(localPoint,ray*mat3(bodyFrame),spread);
             clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.-close.a)+close.rgb*fresnel;
           }` : ""}
+        // The shell and its lacquer share one air interface.
+        reflectedLight.directSpecular*=.08;
         reflectedLight.indirectDiffuse*=.76;
-        reflectedLight.indirectSpecular*=.52;`);
+        reflectedLight.indirectSpecular*=.085;`);
     if (!time) return;
     Object.assign(shader.uniforms,{shellWater:wet,shellSpeed:speed,shellTime:time});
     // Map beads in the helmet frame so the edge of the crown stays wet

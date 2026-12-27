@@ -1,7 +1,7 @@
 // Non-spinning wheel brows and the returned front edge of the cockpit.
 // These share the fitting batches, including their steering and heave.
 import * as THREE from "three";
-import { hpRoundel } from "./grid-paint.js";
+import { hpRoundel, rivaScript } from "./grid-paint.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // The carbon shroud fits inside the existing 218 mm rim bore. The
@@ -340,8 +340,7 @@ export function fairingMaterial(team,scale=1) {
     ctx.fillStyle="#fffaf8";
     ctx.translate(640,209);
     ctx.scale(1,1.42);
-    ctx.font="italic 900 19px Georgia";
-    ctx.fillText("Riva",0,0,58);
+    rivaScript(ctx,58);
     ctx.restore();
     ctx.fillStyle="#fafaff";
     ctx.beginPath();ctx.ellipse(80,138,55,49,0,0,Math.PI*2);ctx.fill();
