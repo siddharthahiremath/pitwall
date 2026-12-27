@@ -7,6 +7,7 @@ import argparse
 from collections import Counter
 from dataclasses import asdict, dataclass
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 
@@ -235,6 +236,19 @@ def restore_model(checkpoint, scale=1, *, residual=False):
     return net.eval()
 
 
+def read_fit(directory, run, seed):
+    """Read one fit and verify its identity before using it on new frames."""
+    path = directory / f"seed-{seed}.npz"
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    saved = next(item for item in run["seeds"] if item["seed"] == seed)
+    # Allow older published models to be scored with predict.py.
+    if saved.get("weights_sha256", digest) != digest:
+        raise ValueError(f"Checkpoint checksum mismatch {path}")
+    model = restore_model(BytesIO(data), run["scale"], residual=run.get("residual", False))
+    return model, digest
+
+
 def metrics(y, scores):
     y = np.asarray(y)
     scores = np.asarray(scores)
@@ -340,6 +354,7 @@ def run(args):
         # A second test is a second evaluation of exactly the same models.
         # No adaptation, new seed, stopping criterion or retraining allowed.
         if (prior.get("fixed") or prior.get("external_sha256") or prior.get("grid", "stock") != grid
+                or any(not s.get("weights_sha256") for s in prior["seeds"])
                 or prior["training_sha256"] != input_digest(train)
                 or any(prior.get(k) != settings[k] for k in settings if k not in ("director_sha256", "counts"))
                 or [s["seed"] for s in prior["seeds"]] != list(seeds)):
@@ -359,18 +374,21 @@ def run(args):
     predictions = []
     for seed in seeds:
         if source:
-            net = restore_model(source / f"seed-{seed}.npz", args.scale, residual=args.residual).to(args.device)
+            net, digest = read_fit(source, prior, seed)
+            net = net.to(args.device)
         else:
             net = fit(x, y, seed, args.epochs, args.scale, residual=args.residual)
+            path = args.out / f"seed-{seed}.npz"
+            np.savez(path, **{k: t.cpu().numpy() for k, t in net.state_dict().items()})
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
         train_scores = predict(net, x)
         scores = predict(net, v)
-        run_stats = dict(seed=seed, train=metrics(y, train_scores), evaluation=metrics(truth, scores))
+        run_stats = dict(seed=seed, weights_sha256=digest, train=metrics(y, train_scores),
+                         evaluation=metrics(truth, scores))
         details.append(run_stats)
         predictions.append(scores)
         print(seed, "train", round(run_stats["train"]["balanced_accuracy"], 3),
               *[f"{k} {s:.4f}" for k, s in run_stats["evaluation"].items()], flush=True)
-        if not source:
-            np.savez(args.out / f"seed-{seed}.npz", **{k: t.cpu().numpy() for k, t in net.state_dict().items()})
     summary = {k: float(np.mean([s["evaluation"][k] for s in details])) for k in details[0]["evaluation"]}
     nparams = sum(p.numel() for p in net.parameters())
     out = dict(parameters=nparams, **settings, grid=grid, fixed=bool(args.fixed), seeds=details, mean=summary,

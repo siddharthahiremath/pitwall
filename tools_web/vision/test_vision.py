@@ -56,6 +56,15 @@ class Verification(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "960x540"):
                 list(predict.classify(folder, [frame]))
             self.assertEqual(len(list(predict.classify(folder, [frame], photos=True))), 1)
+            for record in config["seeds"]:
+                path = folder / f"seed-{record['seed']}.npz"
+                record["weights_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            (folder / "results.json").write_text(json.dumps(config))
+            self.assertEqual(next(predict.classify(folder, [frame], True))["sim_votes"], 1)
+            # A valid model of exactly the same size, from the wrong fit.
+            (folder / "seed-9.npz").write_bytes((folder / "seed-7.npz").read_bytes())
+            with self.assertRaisesRegex(ValueError, "Checkpoint checksum"):
+                list(predict.classify(folder, [frame], photos=True))
 
     def test_manifest(self):
         train.check_manifest(self.index)

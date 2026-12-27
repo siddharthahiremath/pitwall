@@ -296,6 +296,11 @@ logit counts as one vote for Pitwall. Votes are useful for diagnosis and
 are not calibrated probabilities. Keep the full 960×540 canvas for a
 simulated frame. The optional `--photos` flag is for camera photographs.
 
+Each new fit records the SHA-256 of its weights alongside its seed in
+`results.json`. The independent test requires these values and checks the
+files before scoring. Use the original training directory for `predict.py`.
+It also supports older runs that predate these per-model checksums.
+
 ## Interpretation
 
 The 6,793-parameter network sees RGB only, downsampled to 192×108 with
