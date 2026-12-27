@@ -321,13 +321,16 @@ function bodyFittings(design) {
     part(cockpitPad(side),0x202024);
     part(cowling(side),0xe2e1e1,0,0,0,true);
     part(mirrorVane(side),0xdddcdb,0,0,0,true);
-    part(mirrorCap(side,design.rake),0xe7e6e5,0,0,0,true);
+    part(mirrorCap(side,design.rake,design.shortMirrors),0xe7e6e5,0,0,0,true);
     // Keep the fins at the sides of the glass. Both attach to the lower
     // lip, wrapping onto the nose of the housing below the top skin.
     plate([[.427,.79],[.428,.72],[.472,.714],[.496,.733],
       [.492,.768],[.473,.793]],.467*side,.004,carbon);
-    plate([[.37,.79],[.382,.753],[.407,.723],[.428,.714],
-      [.474,.714],[.496,.733],[.492,.768],[.473,.793],[.401,.797]],.633*side,.004,carbon);
+    const end=design.shortMirrors
+      ? [[.435,.787],[.431,.749],[.433,.727],[.441,.714]]
+      : [[.37,.79],[.382,.753],[.407,.723],[.428,.714]];
+    plate([...end,[.474,.714],[.496,.733],[.492,.768],[.473,.793],
+      design.shortMirrors ? [.447,.793] : [.401,.797]],.633*side,.004,carbon);
     // The shell of each mirror is 170 mm across. The small inboard
     // adjuster, bright outer tab and lower return sit on its front
     // face. The same deformation carries the glass and these fittings.

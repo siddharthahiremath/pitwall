@@ -266,7 +266,7 @@ function chassisPrint(car,scale) {
     ctx.save();
     ctx.translate(256,y);
     if(car.exhibition && y===32) {
-      hoopDecals(ctx,car.exhibition);
+      hoopDecals(ctx,car.exhibition,car.num);
       ctx.restore();
       continue;
     }
@@ -418,8 +418,11 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       material.clearcoat = (0.84-0.415*satinWeight-0.094*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
       // Satin finish keeps the reflected sun from erasing the print
       // along the curved top face of the driver's halo.
-      material.clearcoatRoughness=mix(material.clearcoatRoughness,0.33,haloFinish*(1.0-paintWet));
-      material.clearcoat*=1.0-0.31*haloFinish;
+      // The printed wrap on the halo has a softer, satin finish.
+      // Water restores a narrower reflection across the exposed tube.
+      float wrap=haloFinish*(1.-paintWet);
+      material.clearcoatRoughness=mix(material.clearcoatRoughness,.45+.025*carbon,wrap);
+      material.clearcoat*=1.-.31*haloFinish-.18*wrap;
       material.clearcoat*=1.0-.46*satinWeight;
       // With a refractive index near 1.5, the ray transmitted into
       // the paint cannot exceed 42 degrees from the surface
@@ -432,6 +435,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // On a dry matte surface the microfacets in the path to the eye
       // mask some of the reflection at grazing angles.
       float scatter=(1.0-paintWet)*max(satinWeight,0.26*carbon);
+      scatter=max(scatter,.37*wrap);
       material.specularF90*=1.0-.67*scatter;
       material.specularColor*=1.0-.54*scatter;
       #include <lights_fragment_begin>

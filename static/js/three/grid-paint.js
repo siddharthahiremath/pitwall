@@ -497,9 +497,9 @@ function maranelloNose(ctx,number,body,accent) {
 
 // Use a continuous strip over the two shoulders of the halo. The second
 // row of the atlas remains exclusively on the two faces of the DRS flap.
-export function hoopDecals(ctx,team) {
+export function hoopDecals(ctx,team,number) {
   const {name,halo,body}=team;
-  const {text,shell,dot,rect}=printTools(ctx,name);
+  const {shape,text,shell,dot,rect}=printTools(ctx,name);
   if(name==="Ferrari") {
     rect(milk,-36,-32,72,64);
     hpRoundel(ctx,0,0,13.35,17.25);
@@ -568,9 +568,15 @@ export function hoopDecals(ctx,team) {
     return;
   }
   if(name==="AlphaTauri") {
-    rect(red,-103,-32,206,64);
-    text("ORLEN",0,1,49,15);
-    for(const x of [-167,167])text("ALPHATAURI",x,0,85,12);
+    rect("#1c2639",-255,-32,510,64);
+    rect("#ca1e0b",-162,-32,324,36);
+    ctx.save();ctx.translate(0,5.75);
+    shape("#f7f4f0",[[-38,-13],[-31,-19],[-22,-19],[-16,-13],[-19,-11],[-24,-15],[-32,-15]]);
+    shape("#f7f4f0",[[-35,-11],[-29,-12],[-24,-7],[-24,-3],[-28,-4]]);
+    text("ORLEN",9,-11,48,14,"#faf7f2");
+    ctx.restore();
+    text(String(number),0,15,10,8);
+    for(const x of [-83,83])text("ALPHATAURI.FASHION",x,15,107,9.0);
     return;
   }
   if(name==="Aston") {

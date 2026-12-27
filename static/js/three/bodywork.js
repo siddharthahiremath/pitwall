@@ -20,18 +20,24 @@ export function rearBend(span) {
 // Pod shoulder lift, lower flank inset, engine width change, nose camber,
 // nose width change, fin trailing height / sweep, mirror flick angle,
 // outer intake pinch, inlet extension and rear wing tip drop. Lengths are in metres.
-export const bodyProfiles = [
+const garageProfiles = [
   { lift: 0.048, inset: 0.067, waist: -0.024, rise: -0.035, width: -0.14, tip: 0.76, sweep: 0.18, rake: 0.07, pinch:0.046, brow:0.036, rearDrop:0.032 },
   { lift:-0.029, inset: 0.016, waist:  0.019, rise:  0.019, width:  0.12, tip: 0.61, sweep: 0.05, rake: 0.19, pinch:0.004, brow:0.009, rearDrop:0.018 },
   { lift: 0.016, inset: 0.089, waist:  0.012, rise: -0.013, width:  0.04, tip: 0.82, sweep: 0.29, rake: 0.13, pinch:0.024, brow:0.073, rearDrop:0.041 },
   { lift:-0.048, inset: 0.052, waist: -0.016, rise:  0.008, width: -0.09, tip: 0.69, sweep:-0.07, rake: 0.24, pinch:0.032, brow:0.015, rearDrop:0.050 },
 ];
 
+// The exhibition AT04 needs a separate mirror shell and visibility
+// bake. Keep all four garage shape assignments stable.
+const at04={...garageProfiles[2],shortMirrors:true};
+export const bodyProfiles=[...garageProfiles,at04];
+
 export function bodyDesign(car) {
+  if(car.exhibition?.name==="AlphaTauri")return at04;
   const name = String(car.exhibition?.name || car.owner || car.name || car.slot || "").split("#")[0].toLowerCase();
   let hash = 2166136261;
   for (let i=0;i<name.length;i++) hash = Math.imul(hash ^ name.charCodeAt(i),16777619);
-  return bodyProfiles[(hash >>> 12) % bodyProfiles.length];
+  return garageProfiles[(hash >>> 12) % garageProfiles.length];
 }
 
 function ramp(a,b,x) {

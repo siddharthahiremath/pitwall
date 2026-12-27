@@ -103,7 +103,7 @@ export function wheelBrow(side) {
 
 // The overhanging top skin shades the glass from the camera above the
 // driver. Keep the return above the driver's sightline through the mirror.
-export function mirrorCap(side,rake) {
+export function mirrorCap(side,rake,short=false) {
   const section=[
     [0.367,0.782,252],[0.358,0.778,252],[0.352,0.768,252],
     [0.347,0.760,252],[0.340,0.759,252],[0.335,0.762,251],
@@ -122,6 +122,12 @@ export function mirrorCap(side,rake) {
     const outer=(1+side*span)*.5;
     const sweep=aft*(-.042+.044*outer+.031*edge*(.34+.66*outer)+.016*outer**4);
     const hem=(.007+.010*(1-outer))*(1-THREE.MathUtils.smoothstep(y,.759,.79));
+    // A short shell turns down at the same glass, visible from
+    // the roll hoop as well as the seat.
+    if(short) {
+      return [.501+.367*(x-.501)+.076*sweep,
+        .78+.535*(y-.78)+aft*.33*hem-.003*edge,0.55*side+0.085*span,336+151*span,v];
+    }
     return [x+sweep,y+aft*hem-.004*edge+(.428-x)*.25*(rake-.14),
       0.55*side+0.085*span,336+151*span,v];
   });
@@ -325,7 +331,8 @@ function fittingPrint(team,scale) {
     ctx.fillStyle=ink;
     ctx.fillText(label,x,y,width);
   };
-  ctx.fillStyle=team?.name==="McLaren" ? team.band : team?.body ?? "#212329";
+  const faenza=team?.name==="AlphaTauri";
+  ctx.fillStyle=team?.name==="McLaren" || faenza ? team.band : team?.body ?? "#212329";
   ctx.fillRect(512,0,256,256);
   // Removable head surround. One texel is about 2.2 mm across and
   // 5.7 mm along the shoulder. Draw the bevel at actual panel width.
@@ -394,6 +401,27 @@ function fittingPrint(team,scale) {
     text("PERONI",336,126,47,222,"#f0ebe4");
     text("NASTRO AZZURRO",336,152,15,199,"#f0ebe4");
     text("0.0%",336,182,34,109,"#f0ebe4");
+  } else if(faenza) {
+    ctx.save();
+    ctx.translate(336,121);
+    ctx.scale(.98,1.05);
+    ctx.fillStyle=team.band;
+    for(const x of [-29,29]) {
+      ctx.beginPath();
+      ctx.arc(x,0,33,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.fillStyle=team.body;
+    ctx.beginPath();ctx.arc(-29,0,13,0,2*Math.PI);ctx.fill();
+    ctx.fillRect(15,-15,57,10);ctx.fillRect(18,-12,13,48);ctx.fillRect(-5,-34,9,68);
+    ctx.restore();
+    text("ALPHATAURI",336,172,26,127,team.band);
+    for(const sign of [-1,1]) {
+      ctx.save();ctx.translate(640+sign*25,31);
+      ctx.scale(.74,.87);ctx.rotate(-Math.PI/2);
+      text("Rapid",0,0,16,42,team.ink);
+      ctx.restore();
+    }
   } else if(team) {
     ctx.fillStyle=team.band;
     ctx.fillRect(22,110,116,8);
@@ -410,9 +438,9 @@ function fittingPrint(team,scale) {
       ctx.fillStyle="#c2c2bb"; ctx.fillRect(x-2,y-1,4,1);
     }
   }
-  ctx.fillStyle=team?.body ?? "#24252a";
+  ctx.fillStyle=faenza ? team.band : team?.body ?? "#24252a";
   ctx.fillRect(168,221,336,34);
-  if(team) {
+  if(team && !faenza) {
     ctx.save();
     if(team.name==="Ferrari") {
       ctx.translate(336,234);
@@ -422,7 +450,7 @@ function fittingPrint(team,scale) {
     } else {
       ctx.translate(336,236);
       ctx.scale(3.5,.94);
-      text(team.halo,0,0,9,65,team.name==="AlphaTauri" ? team.band : team.ink);
+      text(team.halo,0,0,9,65,team.ink);
     }
     ctx.restore();
   }
@@ -451,7 +479,8 @@ export function fairingMaterial(team,scale=1) {
   const key=(team?.name ?? "stock")+":"+scale;
   if(finishes.has(key))return finishes.get(key);
   const map=fittingPrint(team,scale);
-  const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:0.435,metalness:0.16});
+  const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,
+    roughness:team?.name==="AlphaTauri" ? .398 : .239,metalness:.16});
   // A team can share one material through a live cut between drivers.
   // Drop the large atlas only once the last close rig has released it.
   const close=new Set();
@@ -480,7 +509,7 @@ export function fairingMaterial(team,scale=1) {
       .replace("#include <roughnessmap_fragment>",`
         // Carbon occupies the first 160 pixels of the print.
         bool lacquer=vMapUv.x>160./768.;
-        float roughnessFactor=lacquer ? .239 : fittingSurface.x;
+        float roughnessFactor=lacquer ? roughness : fittingSurface.x;
       `)
       .replace("#include <metalnessmap_fragment>","float metalnessFactor=fittingSurface.y;")
       .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>

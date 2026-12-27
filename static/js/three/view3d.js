@@ -3081,7 +3081,7 @@ function place(c, dt, cars) {
     case "rear": case "tcam": {
       const reverse = shot === "rear";
       if (body) {
-        ({want,target,fov}=finish.onCar(body,mount.g.quaternion,reverse,mount.g.position,camera.up,camera.aspect));
+        ({want,target,fov}=finish.onCar(body,mount.g.quaternion,reverse,mount.g.position,camera.up,camera.aspect,mount.exhibition));
         break;
       }
       want = pos.clone().addScaledVector(fwd, -1.05).setY(pos.y+1.32);

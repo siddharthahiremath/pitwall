@@ -15,7 +15,7 @@ import { setTrackField, rng } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks, roadDebris } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
-import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
+import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings, hoopDecals } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
@@ -65,6 +65,12 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
       fillText:s=>calls.push([s])};
     const p={text:(...args)=>calls.push(args),dot(){},rect(){},shape(){}};
     const num=team.numbers[car.num-1];
+    if(team.name==="AlphaTauri") {
+      const tools=new Proxy(ctx,{get:(obj,key)=>obj[key] ?? (()=>{})});
+      hoopDecals(tools,team,num);
+      assert.deepEqual(calls.flat(),["ORLEN",String(num),"ALPHATAURI.FASHION","ALPHATAURI.FASHION"]);
+      calls.length=0;
+    }
     const trim=exhibitionTrim(team,num);
     assert.equal(trim.intake,team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null);
     const wrap=seasonPrint(ctx,p,team,num);
@@ -1645,6 +1651,16 @@ forwardLens.updateMatrixWorld();
 assert.ok(front.want.z<=-0.06 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
 assert.ok(Math.abs(front.want.clone().lerp(front.target,1.60/20).z)<1e-6);
+const highSight=onCar(chassis,0,false,new Vector3(),up,16/9,"AlphaTauri");
+assert.deepEqual(onCar(chassis,0,true,new Vector3(),up,16/9,"AlphaTauri"),back);
+assert.deepEqual(onCar(chassis,0,false,new Vector3(),up,16/9,"Ferrari"),front);
+assert.ok(highSight.want.equals(front.want) && highSight.fov>front.fov);
+const highLens=new PerspectiveCamera(highSight.fov,16/9,.1,200);
+highLens.position.copy(highSight.want);
+highLens.lookAt(highSight.target);
+highLens.updateMatrixWorld();
+const bridge=new Vector3(.449,.938,0).project(highLens);
+assert.ok(bridge.x>.04 && bridge.x<.17 && Math.abs(bridge.y)<.05);
 const narrow=onCar(chassis,0,false,new Vector3(),up,0.54);
 assert.ok(narrow.fov>front.fov && narrow.fov<=84 && narrow.want.equals(front.want));
 chassis.position.y=0.04;
@@ -2168,7 +2184,10 @@ arch.setAttribute("normal",new Float32BufferAttribute(rails.map((_,i)=>Number(i%
   applyFittingLight(bytes.buffer);
   for(const part of ready)assert.ok(part.geometry.attributes.surface.version>0);
 }
-for (const design of designs) {
+const openShell=bodyDesign({exhibition:{name:"AlphaTauri"}});
+assert.equal(openShell.shortMirrors,true);
+assert.ok(!designs.has(openShell) && designs.has(bodyDesign({owner:"AlphaTauri"})));
+for (const design of [...designs,openShell]) {
   const fitted=bodyGeometry(arch,design).attributes.position;
   let span=0;
   for(let i=0;i<fitted.count;i+=2) {
@@ -2212,11 +2231,12 @@ for (const design of designs) {
         assert.ok(n.dot(face)>.5,"cowling normals follow the fitted skin");
       }
     }
-    const cap=bodyGeometry(mirrorCap(side,design.rake),design).attributes;
+    const cap=bodyGeometry(mirrorCap(side,design.rake,design.shortMirrors),design).attributes;
+    const camera=design.shortMirrors ? highLens : forwardLens;
     let top=0;
     for(let i=0;i<cap.position.count;i++) {
       const sample=new Vector3().fromBufferAttribute(cap.position,i);
-      const screen=sample.project(forwardLens);
+      const screen=sample.project(camera);
       assert.ok(Math.abs(screen.x)<1 && screen.y<0 && screen.y>-1,"both caps fit in the 16:9 image");
       if(cap.normal.getY(i)>0.85)top++;
     }
@@ -2231,13 +2251,14 @@ for (const design of designs) {
       const dest=new Vector3(.436,.754+mirrorLift+dy,side*(.55+mirrorOut+dz));
       const ray=new Raycaster(eye,dest.clone().sub(eye).normalize(),0.1,dest.distanceTo(eye)-.001);
       if(!ray.intersectObject(fittings).length)visible++;
-      const pod=forwardLens.position;
+      const pod=camera.position;
       const above=new Raycaster(pod,dest.clone().sub(pod).normalize(),.1,dest.distanceTo(pod)-.001);
       if(above.intersectObject(fittings).length)shaded++;
     }
     fittings.material.dispose();
     assert.equal(visible,15,"driver sees the full mirror on side "+side);
-    assert.ok(shaded>=12,"the top skin shades the glass from the higher camera");
+    if(design.shortMirrors)assert.ok(shaded<=3,"short shell exposes the reflection to the high camera");
+    else assert.ok(shaded>=12,"the top skin shades the glass from the higher camera");
   }
   const flex=body.geometry.morphAttributes.position[0];
   for(let i=0;i<flex.count;i++) {

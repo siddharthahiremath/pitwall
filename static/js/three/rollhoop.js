@@ -9,14 +9,16 @@ import { bodyDesign, mirrorLift, mirrorOut } from "./bodywork.js";
 // use the same datum, including over suspension travel.
 const pod = new THREE.Vector3(-0.532,1.10,0);
 const lensOffset = 0.111;
-// The forward barrel occupies the left half of the transverse pod. Aim
-// it back towards the centreline 1.60 m ahead of the camera.
-// The slight inward cant keeps both mirrors inside the broadcast frame.
+// The forward barrel occupies the left half of the transverse pod.
 const lensZ = reverse => reverse ? 0 : -0.07;
 const lensY = pod.y+0.011;
 const yAxis = new THREE.Vector3(0,1,0);
 
-export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
+export function onCar(body,heading,reverse,origin,up,aspect=16/9,team) {
+  // Normally the forward sightline meets the centreline 1.60 m ahead.
+  // The AT04 has a wider, shallower forward view over its short mirror
+  // shells, with the lens aimed almost parallel to the chassis.
+  const wide=!reverse && team==="AlphaTauri";
   const direction=reverse ? -1 : 1;
   const eye=pod.clone();
   eye.x+=direction*lensOffset;
@@ -24,11 +26,12 @@ export function onCar(body,heading,reverse,origin,up,aspect=16/9) {
   eye.z=lensZ(reverse);
   // Frame the helmet crown and both mirrors at 16:9. Preserve most of
   // the horizontal field on a narrower screen, limiting edge stretch.
-  const halfAngle = (reverse ? 56 : 48.1) * Math.PI/360;
+  const halfAngle = (reverse ? 56 : wide ? 52.1 : 48.1) * Math.PI/360;
   const expand = Math.max(1,(reverse ? 1.62 : 1.77)/Math.max(0.6,aspect));
   const fov = Math.min(84,Math.atan(Math.tan(halfAngle)*expand)*360/Math.PI);
-  return mountedView(body, heading, origin, up, eye,
-    new THREE.Vector3(20*direction,reverse ? -1.32 : -6.19,-12.5*eye.z), fov);
+  const sight=wide ? new THREE.Vector3(20,-3.71,.11)
+    : new THREE.Vector3(20*direction,reverse ? -1.32 : -6.19,-12.5*eye.z);
+  return mountedView(body,heading,origin,up,eye,sight,fov);
 }
 
 // The eye, sightline and up vector must share the same local frame. Filtering
