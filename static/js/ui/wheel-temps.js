@@ -9,6 +9,24 @@ const wheels = ["Front left", "Front right", "Rear left", "Rear right"];
 // from car_nova_l1.glb so the detailed diagram also works without WebGL.
 const wheelCenters = [[154.02, 5.82], [154.02, 38.18], [81.21, 6.23], [81.21, 37.77]];
 
+// The card and its SVG are rebuilt several times a second, including in
+// embedded web views. Give every redraw the same document-local image URL.
+// Keep the outline optional while loading or if the request fails.
+let outline = "";
+let requested = false;
+function carOutline() {
+  if (!requested) {
+    requested = true;
+    fetch("/assets/car_nova_top.png")
+      .then(response => response.ok ? response.blob() : null)
+      .then(blob => {
+        if (blob) outline = `<image href="${URL.createObjectURL(blob)}" width="240" height="44" opacity=".55"/>`;
+      })
+      .catch(() => {}); // Keep the tyres and readings without retrying on every tick.
+  }
+  return outline;
+}
+
 // Degrees from the compound's optimum. Interpolate between stops so even
 // small changes within the same temperature band are visible.
 const ramp = [
@@ -53,7 +71,7 @@ export function wheelTemperatures(car, host) {
     <div class="cc__wheel-heading"><span class="label">Tyre temperatures</span><span>${range || tempUnit()}</span></div>
     <svg class="cc__wheel-map" viewBox="0 0 44 120" aria-hidden="true">
       <g transform="translate(0 180) rotate(-90)">
-        <image href="/assets/car_nova_top.png" width="240" height="44" opacity=".55"/>
+        ${carOutline()}
         ${tyres}
       </g>
     </svg>${readings}
