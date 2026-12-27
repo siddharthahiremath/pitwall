@@ -17,7 +17,7 @@ import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks } from "./r
 import { bodyDesign, bodyGeometry, fitBody, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
 import { exhibitionTeam, exhibitionBands, exhibitionWings } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
-import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
+import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
@@ -1072,6 +1072,25 @@ const track = {s:[0,200],curvature:[0,0],centerline:[[0,0],[50,0]],wall:20};
   sensor.dispose();
 }
 const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
+{
+  const head={station:new Vector3(6,20,12),directed:true};
+  const rig={};
+  setTVShutter(rig,{...head,across:.1,cut:true},64);
+  const {stop,shutterRatio}=rig;
+  setTVShutter(rig,{...head,across:.66},64);
+  const middle=rig.shutterRatio;
+  setTVShutter(rig,{...head,across:.98},64);
+  assert.ok(shutterRatio<middle && middle<rig.shutterRatio && rig.shutterRatio<.48);
+  assert.equal(rig.stop,stop,"the follow pan keeps the aperture set at the cut");
+  setTVShutter(rig,{...head,across:.2},64);
+  assert.equal(rig.shutterRatio,shutterRatio,"the next approach freezes the tread again");
+  setTVShutter(rig,{...head,cut:true,pan:true,across:.95},57);
+  assert.equal(rig.shutterRatio,rig.headTime,"an existing tracking shutter is preserved");
+  setTVShutter(rig,null,57);
+  assert.equal(rig.shutterRatio,undefined);
+  setTVShutter(rig,{...head,directed:false,across:1},30);
+  assert.equal(rig.shutterRatio,rig.headTime,"the manual shutter stays fixed");
+}
 const pos = new Vector3(10,0,0);
 const frame = shot({id:1,x:10,y:0},[],pos,1.7,0.033);
 assert.equal(frame.station.x,50, "reject nearer camera behind a wall");

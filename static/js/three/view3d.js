@@ -1170,9 +1170,7 @@ function exposureSeconds() {
   const base=v3.mb?.shutter ?? 0.004;
   if (!broadcast || PQ.has("mblur")) return base;
   const shot=curShot();
-  // Fixed shutter presets on daylight long lenses. Freeze a car
-  // approaching the camera, but leave tyre rotation and a directional
-  // track streak on a pan. Preserve the operator's choice over the cut.
+  // Use the same shutter time on the wheels and the rest of the frame.
   const cloud=v3.sun?.cover ?? WX.cover.value;
   const time=(v3.shutterRatio ?? 0.16)*(1+0.41*cloud);
   // A short daytime onboard exposure leaves movement in the near
@@ -3016,17 +3014,8 @@ function place(c, dt, cars) {
     if (!frame) shot = "tcam";
   }
   v3.tvSite=frame?.base ?? frame?.station;
-  if (frame?.cut) {
-    const p=frame.station;
-    const preset=0.5+0.5*Math.sin(0.19*p.x-0.13*p.z);
-    const pan=frame.pan || p.y-altitude(p.x,p.z)<2.04;
-    // Use the direction of the pass at the cut. A short exposure stops
-    // an approaching car. On a tracking head, cap the exposure at speed
-    // so the operator can keep a second car in the pack legible.
-    const fast=THREE.MathUtils.smoothstep(c.v || 0,43,88);
-    const time=pan ? 0.58+0.57*preset : 0.044+0.043*preset;
-    v3.shutterRatio=time*(1-0.28*fast);
-    v3.stop=pan ? 5+5*preset : 1+3*preset;
+  broadcast?.setTVShutter(v3,frame,c?.v ?? 0);
+  if (frame) {
     const seconds=exposureSeconds();
     if(finish && seconds!==v3.exposure) {
       v3.exposure=seconds;
@@ -3035,7 +3024,7 @@ function place(c, dt, cars) {
         if(m?.tyreMotion)finish.exposeWheels(m,car.v || 0,seconds);
       }
     }
-  } else if (!frame) v3.shutterRatio=v3.stop=undefined;
+  }
   // The temporary loading box is centred above the ground and has no sprung frame.
   const mount = broadcast && c && v3.cars.get(c.id);
   const body = mount?.lodMeshes && mount.body;

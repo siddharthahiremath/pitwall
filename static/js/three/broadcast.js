@@ -1104,8 +1104,31 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const margin=directed ? 1.24+1.87*across : 4.23;
     const minimum=2*Math.atan2((margin+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
     zoom=Math.max(zoom,Math.min(85,minimum));
-    return {station,base,target:aim,fov:zoom,cut,directed,pan:directed && across>0.71};
+    return {station,base,target:aim,fov:zoom,cut,directed,across,pan:directed && across>0.71};
   };
+}
+
+// A long approach can end in a broadside pass on the same head.
+// Keep the aperture fixed through the take. As the car crosses the
+// optical axis, let the road and rolling tyres travel during exposure.
+export function setTVShutter(rig,frame,speed) {
+  if(!frame) {
+    rig.headTime=rig.passTime=rig.shutterRatio=rig.stop=undefined;
+    return;
+  }
+  const fast=smooth(speed,43,88);
+  if(frame.cut || rig.headTime===undefined) {
+    const p=frame.station;
+    const preset=.5+.5*Math.sin(.19*p.x-.13*p.z);
+    const pan=frame.pan || p.y-altitude(p.x,p.z)<2.04;
+    const time=pan ? .58+.57*preset : .044+.043*preset;
+    rig.headTime=time*(1-.28*fast);
+    rig.passTime=.345+.13*preset;
+    rig.stop=pan ? 5+5*preset : 1+3*preset;
+  }
+  const across=frame.directed ? smooth(frame.across ?? 0,.45,.88) : 0;
+  const minimum=rig.passTime*(1-.28*fast);
+  rig.shutterRatio=THREE.MathUtils.lerp(rig.headTime,Math.max(rig.headTime,minimum),across);
 }
 
 // Render a second, fine layer of rain in the illuminated part of the frustum.
