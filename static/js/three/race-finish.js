@@ -522,7 +522,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // The upward-facing printed strip is above the coaming, with
       // open sky even when the roll structure blocks direct sunlight.
       float rimSky=haloFinish*smoothstep(-.68,.32,pn.y)*(.21+.79*photoWeight);
-      reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.42,.48,.60)*rimSky;
+      reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.242,.279,.328)*rimSky;
       #ifdef PW_GP_PRINT
         // Fluorescent dye converts a portion of the absorbed short-wave
         // light. Leave carbon, logos, unlit panels and other dyes alone.
@@ -932,7 +932,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     weatherPaint(shader,noise,lights || unlitPanels,m.stint,print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
-  if((trim?.papaya || car.exhibition?.name==="Aston") && mats.liv) {
+  if((trim?.papaya || trim?.bull || car.exhibition?.name==="Aston") && mats.liv) {
     layer(mats.paint,"mirrorPrint",shader=>{
       shader.uniforms.mirrorPrint=mats.liv;
       shader.uniforms.capCentre={value:new THREE.Vector2(.55+mirrorOut,mirrorHeight(design,.743))};

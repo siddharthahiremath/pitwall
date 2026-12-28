@@ -153,6 +153,22 @@ const haloTrim=`
     // printed strip. The stencil is antialiased independently of the ink.
     vec2 local=vec2(u,v);
     vec2 dx=dFdx(local),dy=dFdy(local);
+    #ifdef PW_GP_PRINT
+      if(splitLabel>.5) {
+        // Opposite faces read in opposite directions. Evaluate each
+        // footprint before switching charts, or the full row of decals
+        // bleeds through the seam at the top of the facing.
+        vec2 sponsor=vec2((sign(p.z)*.108-p.z)*532.,-22.+(.911-p.y)*542.);
+        vec2 sx=dFdx(sponsor),sy=dFdy(sponsor);
+        float roll=p.x-.509+side*(1.+2.75*side);
+        if(roll>.004 && side<.183) {
+          local=sponsor;
+          dx=sx;
+          dy=sy;
+          if(local.y> -14. || abs(local.x)>14.)local.y=40.;
+        } else if(local.y< -12.)local.y=40.;
+      }
+    #endif
     vec2 width=clamp(.5*(abs(dx)+abs(dy)),.15,2.);
     vec2 mask=1.-smoothstep(vec2(254.,30.)-width,vec2(254.,30.)+width,abs(local));
     float coverage=mask.x*mask.y;
@@ -258,6 +274,7 @@ export function bodySurface(shader, wear, print, trim) {
     rim.set(colour.r,colour.g,colour.b,trim.split ? .205 : -2);
   }
   shader.uniforms.rimCoat={value:rim};
+  shader.uniforms.splitLabel={value:trim?.bull ? 1 : 0};
   const lip=new THREE.Vector4(.012,.014,.018,.95);
   if(trim?.intake) {
     const colour=new THREE.Color(trim.intake);
@@ -275,6 +292,7 @@ export function bodySurface(shader, wear, print, trim) {
     uniform vec4 stint;
     uniform sampler2D chassisPrint;
     uniform vec4 rimCoat, intakeCoat;
+    uniform float splitLabel;
     uniform float spoonNose;
     ${panelAtlas ? "uniform sampler2D panelAtlas;" : ""}
     varying vec3 bodyPoint;
@@ -369,6 +387,13 @@ export function bodySurface(shader, wear, print, trim) {
     vec3 deposit = mix(vec3(0.028,0.023,0.021),vec3(0.011,0.012,0.014),splats);
     diffuseColor.rgb = mix(diffuseColor.rgb,deposit,dirt);
     diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.27,0.245,0.20),min(0.84,scrape*patina));
+    #ifdef PW_GP_PRINT
+      float opaqueInk=min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+      // The pigment on the upper faces is under a satin film.
+      // Retain the thinner vinyl on the side elevation.
+      float wrapFace=max(haloFinish,smoothstep(.04,.54,pn.y));
+      diffuseColor.rgb*=1.-(.097+.251*wrapFace)*smoothstep(.11,.69,opaqueInk);
+    #endif
     // Wet paint has a discontinuous skin of water over the satin substrate.
     // Hide individual beads as their footprint falls below a pixel.
     vec2 grid = loc*vec2(76.0,118.0);
@@ -451,6 +476,10 @@ export function detailPanel(mat, wear, wet, wing, print, carbonFlap=false, rearD
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.009,.01,.014),tape*.93);
           diffuseColor.rgb*=.68+.32*smoothstep(0.,5.6,edge);
         }
+        #endif
+        #ifdef PW_GP_PRINT
+          float opaqueInk=min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+          diffuseColor.rgb*=1.-.32*smoothstep(.11,.69,opaqueInk);
         #endif
         vec2 along = vec2(surfaceP.x+0.23*surfaceP.z,surfaceP.y+0.78*surfaceP.z)+stint.w;
         vec3 marks = texture2D(transfer,along*1.13).rgb;
@@ -842,6 +871,7 @@ export function tyreMaterial(m, wet) {
       float rubbed=loaded*(.44+.36*treadProfile.y+.20*stint.z);
       // Rounded shoulders see much less pavement than the hot,
       // compressed centre of the belt. Vary the contact band with load.
+      float drive=smoothstep(.164,.196,treadProfile.x);
       float lane=(1.-smoothstep(.29,.86,crossBelt))*rubbed;
       float slick=clamp(lane+.76*loaded*(polish-.49),0.,1.);
       // A wide, broken patch of scuff remains visible between the
@@ -941,11 +971,10 @@ export function tyreMaterial(m, wet) {
         // under the deflector and the shadow of a neighbouring car.
         float sun=reflectedLight.directDiffuse.g/max(.012,material.diffuseColor.g);
         float sky=reflectedLight.indirectDiffuse.g/max(.012,material.diffuseColor.g);
-        float lit=clamp(sqrt(max(.01,sky)*1.19)+.061*sun,.19,1.35);
+        float lit=clamp(sqrt(max(.01,sky)*1.19)+sun*(.061-.044*drive),.19,1.35);
         float struck=loaded*openSky*(.12+.88*openSky)*(.80+.2*slick);
         // Traction polishes the middle of a driven slick. Let its
         // scuffed shoulders catch more sky than the smooth belt.
-        float drive=smoothstep(.164,.196,treadProfile.x);
         float scrubbed=drive*lane*(.73+.27*stint.z);
         float dust=clamp(.089+.049*scuff+.111*pores+.032*ridges+.016*textureSlope,.022,.16);
         dust*=1.-drive*(.28+.18*slick);
@@ -979,9 +1008,23 @@ export function tyreMaterial(m, wet) {
         field+=groundRadiance*(1.-dome)*smoothstep(.07,.315,treadProfile.z)*1.4;
         // Dust warms the broad lobe while the direct highlight still
         // takes its colour from the sun.
-        field=(field*vec3(1.105,1.,.872)+beam*(.43-.132*scrubbed)*(1.-.68*top))*opening;
+        // The rear belt is already lit by the direct diffuse lobe.
+        // Reduce the directional return of the polished contact strip
+        // and let it pick up the wider opening to the sky behind it.
+        float direct=mix(.43,.064-.04*scrubbed,drive);
+        vec3 reflectedSky=field*vec3(1.105,1.,.872);
+        reflectedSky+=drive*(.168+slick*.21)*skyReturn*smoothstep(.03,.58,top);
+        field=(reflectedSky+beam*direct*(1.-.68*top))*opening;
+        float buff=drive*loaded*(.48+.52*slick);
+        reflectedLight.directSpecular*=1.-.24*buff;
+        reflectedLight.directDiffuse*=1.-.16*buff;
         reflectedLight.indirectSpecular+=struck*field*dust;
-        float mottled=loaded*clamp(.82*ridges-.48*bite,-.48,.62);
+        // The driven belt rubs off as patches on either side of the
+        // polished centre. Let the exposure average the broken grains
+        // along the wheel, but leave a few scuffs across its width.
+        float wearBand=drive*grain*(.65+.35*shoulder+.41*stint.z);
+        float wearMarks=.11*(ripple-.5)+.65*pores-.15*(rasp.b-.073)*(1.-.78*smear);
+        float mottled=loaded*clamp(.82*ridges-.48*bite+wearBand*wearMarks,-.48,.62);
         reflectedLight.directDiffuse*=1.+mottled;
         reflectedLight.indirectDiffuse*=1.+mottled;
         reflectedLight.indirectSpecular*=1.+mottled;

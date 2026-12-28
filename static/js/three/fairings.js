@@ -1,7 +1,7 @@
 // Non-spinning wheel brows and the returned front edge of the cockpit.
 // These share the fitting batches, including their steering and heave.
 import * as THREE from "three";
-import { hpRoundel, rivaScript } from "./grid-paint.js";
+import { hpRoundel, rivaScript, chargingBull } from "./grid-paint.js";
 import { bodyDesign, mirrorHeight } from "./bodywork.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -462,6 +462,27 @@ function fittingPrint(team,scale) {
     text("PERONI",336,126,47,222,"#f0ebe4");
     text("NASTRO AZZURRO",336,152,15,199,"#f0ebe4");
     text("0.0%",336,182,34,109,"#f0ebe4");
+  } else if(team?.name==="Red Bull") {
+    ctx.save();ctx.translate(336,105);
+    ctx.fillStyle=team.accent;
+    ctx.beginPath();ctx.ellipse(0,0,32,36,0,0,2*Math.PI);ctx.fill();
+    for(const s of [-1,1]) {
+      ctx.save();ctx.scale(s*.70,1.);
+      ctx.translate(91,128);
+      chargingBull(ctx,team);
+      ctx.restore();
+    }
+    ctx.restore();
+    text("Red Bull",336,164,52,185,team.band);
+    ctx.strokeStyle=team.ink;ctx.lineWidth=3;
+    ctx.beginPath();ctx.ellipse(80,138,37,34,-.43,.31,Math.PI*1.77);ctx.stroke();
+    ctx.save();ctx.translate(80,139);ctx.rotate(-.28);
+    text("Hard Rock",0,0,22,106,team.ink);
+    ctx.restore();
+    ctx.save();ctx.translate(640,215);
+    ctx.scale(.87,.63);
+    text("ARMOR ALL",0,0,18,77,team.ink);
+    ctx.restore();
   } else if(faenza) {
     ctx.save();
     ctx.translate(336,121);
@@ -512,7 +533,7 @@ function fittingPrint(team,scale) {
       ctx.scale(6.3,.51);
       text("VGW",-9.8,0,10.8,25,team.ink);
       text("PLAY",13,0,9,19,team.accent);
-    } else if(team.name!=="Aston" && team.name!=="McLaren") {
+    } else if(team.name!=="Aston" && team.name!=="McLaren" && team.name!=="Red Bull") {
       ctx.translate(336,236);
       ctx.scale(3.5,.94);
       text(team.halo,0,0,9,65,team.ink);
@@ -577,6 +598,10 @@ export function fairingMaterial(team,scale=1) {
       .replace("#include <roughnessmap_fragment>",`
         // Carbon occupies the first 160 pixels of the print.
         bool lacquer=vMapUv.x>160./768.;
+        if(vMapUv.x>8./768.) {
+          float opaqueInk=min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+          diffuseColor.rgb*=1.-.23*smoothstep(.11,.68,opaqueInk);
+        }
         float roughnessFactor=lacquer ? roughness : fittingSurface.x;
       `)
       .replace("#include <metalnessmap_fragment>","float metalnessFactor=fittingSurface.y;")

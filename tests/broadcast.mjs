@@ -74,6 +74,13 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
     }
     const trim=exhibitionTrim(team,num);
     assert.equal(trim.papaya,team.name==="McLaren");
+    assert.equal(trim.bull,team.name==="Red Bull");
+    if(trim.bull) {
+      const mate=exhibitionTrim(team,team.numbers[2-car.num]);
+      assert.notEqual(trim.visor,undefined);
+      assert.notEqual(trim.visor,mate.visor);
+      assert.notEqual(trim.shell,mate.shell);
+    }
     if(trim.papaya) {
       assert.ok(trim.style===3 || trim.style===5);
       assert.notEqual(trim.visor,undefined);
@@ -1785,8 +1792,8 @@ assert.deepEqual(rig.pedals.value.toArray(),[0,1]);
   },{get:(obj,k)=>obj[k]??(()=>{})});
   globalThis.document={createElement:()=>({getContext:()=>ctx})};
   try {
-    const wheel=wheelBadge=>{
-      const m={mats:{},lod:0,lodMeshes:[[]],wheelBadge,sw:new Object3D(),
+    const wheel=(wheelBadge,exhibition)=>{
+      const m={mats:{},lod:0,lodMeshes:[[]],wheelBadge,exhibition,sw:new Object3D(),
         gauges:{value:new Vector4()},pedals:{value:new Vector2()}};
       updateDashboard(m,{v:60});
       assert.equal(m.fascia.parent,m.sw);
@@ -1798,6 +1805,12 @@ assert.deepEqual(rig.pedals.value.toArray(),[0,1]);
     assert.ok(!marks.includes("Santander"));
     const printed=wheel(true);
     assert.equal(marks.filter(t=>t==="Santander").length,1);
+    assert.ok(!marks.includes("ORACLE"));
+    const other=wheel(false,"Red Bull");
+    assert.equal(marks.filter(t=>t==="ORACLE").length,1);
+    assert.notEqual(other.material.map,plain.material.map);
+    assert.notEqual(other.material.map,printed.material.map);
+    assert.equal(wheel(false).material.map,plain.material.map);
     assert.equal(wheel(true).geometry,printed.geometry);
     assert.notEqual(plain.material.map,printed.material.map);
     const {uv,normal}=printed.geometry.attributes;
@@ -1862,6 +1875,31 @@ mount.geometry.computeBoundingBox();
 const up=new Vector3();
 const front=onCar(chassis,0,false,new Vector3(),up);
 const back=onCar(chassis,0,true,new Vector3(),up);
+{
+  // The two cars share an inlet shape and have different camera caps.
+  // Its yellow upper return must clear the actual onboard image.
+  const camera=new PerspectiveCamera(front.fov,16/9,.1,430);
+  camera.position.copy(front.want);
+  camera.lookAt(front.target);
+  camera.updateMatrixWorld();
+  const point=new Vector3();
+  for(const num of [1,11]) {
+    const pod=instrumentPod({num,exhibition:{name:"Red Bull"}});
+    assert.notEqual(pod.geometry,instrumentPod({num,owner:"Red Bull"}).geometry);
+    const {position:p,color:c}=pod.geometry.attributes;
+    let lid=false,rim=0;
+    for(let i=0;i<p.count;i++) {
+      if(c.getX(i)<.6 || c.getZ(i)>.05)continue;
+      if(p.getY(i)>1.05 && c.getY(i)>.6)lid=true;
+      if(p.getY(i)<.94 || p.getY(i)>1.03 || p.getX(i)<-.4)continue;
+      rim++;
+      point.fromBufferAttribute(p,i).project(camera);
+      assert.ok(point.y< -1 || point.z< -1,"airbox enters the camera's field of view");
+    }
+    assert.equal(lid,num===11);
+    assert.ok(rim>18);
+  }
+}
 assert.ok(mount.geometry.boundingBox.containsPoint(front.want));
 assert.ok(mount.geometry.boundingBox.containsPoint(back.want));
 assert.ok(front.want.y>1.1 && front.want.y<1.125,"short T-cam above the airbox");

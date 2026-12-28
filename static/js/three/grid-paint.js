@@ -28,7 +28,7 @@ const grid=[
 const helmets={
   Ferrari:      [[0xcd1321,0xf0eee7,0xcc7164],[0xdc1623,0xffc71c,0xc693c3]],
   Mercedes:     [[0xe4f130,0x681a94],[0x29adfc,0x111528]],
-  "Red Bull":   [[0xedece8,0x142459],[0xd8fb28,0x2953af]],
+  "Red Bull":   [[0xf4f1e9,0x142459,0xc891ac],[0xd8fa2f,0x2341ac,0xf4af6f]],
   McLaren:      [[0xe4ff06,0x161943,0xc2bde1],[0x1063d3,0xeb3822,0x9caed6]],
   Alpine:       [[0x3845ce,0xf2a2cd],[0xda1628,0x243d92]],
   Aston:        [[0x1164c5,0xf5eb0d,0x4982ff],[0x05392b,0xafef40,0xc19438]],
@@ -57,11 +57,13 @@ export const exhibitionBands={
 export function exhibitionTrim(team,number) {
   const [shell,flash,visor]=helmets[team.name][team.numbers.indexOf(number)];
   // On the other cars the outer fairing is unpainted carbon.
-  const hoop=["Ferrari","McLaren","Alfa","Racing Point"].includes(team.name);
+  const hoop=["Ferrari","McLaren","Alfa","Racing Point","Red Bull"].includes(team.name);
   const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
     : team.name==="McLaren" ? (+number===4 ? 3 : 5)
+    : team.name==="Red Bull" ? 6
     : team.name==="Aston" && +number===14 ? 4 : 0;
-  return {shell,flash,visor,metallic:team.metallic,silver:team.name==="Mercedes",papaya:team.name==="McLaren",split:team.name==="Ferrari",
+  return {shell,flash,visor,metallic:team.metallic,silver:team.name==="Mercedes",
+    bull:team.name==="Red Bull",papaya:team.name==="McLaren",split:team.name==="Ferrari",
     hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
     intake:team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body
       : team.name==="Mercedes" ? "#be0e23" : null,style};
@@ -146,6 +148,7 @@ export function helmetDecal(ctx,team,number) {
   const bright=luminance(accent)>126;
   const key=bright ? black : milk;
   const ferrari=team.name==="Ferrari";
+  const bull=team.name==="Red Bull";
   const papaya=team.name==="McLaren";
   const tools=printTools(ctx,team.name);
   const {rect,text,dot}=tools;
@@ -154,7 +157,7 @@ export function helmetDecal(ctx,team,number) {
   ctx.translate(112,183);
   // Speed stripes run under the numerals, clear of the visor vents.
   ctx.transform(1,0,-0.24,1,0,0);
-  if(!ferrari && !papaya)for(const sign of [-1,1]) {
+  if(!ferrari && !papaya && !bull)for(const sign of [-1,1]) {
     ctx.save();
     ctx.scale(sign,1);
     for(let i=0;i<3;i++) {
@@ -211,7 +214,49 @@ export function helmetDecal(ctx,team,number) {
   ctx.restore();
   // The body and helmet share paint colours, but the closer partner
   // marks on the side of the helmet have their own aspect ratio.
-  if(ferrari) {
+  if(bull) {
+    // The horizontal tape above the visor fits vertically between
+    // the driver's number and the extinguisher label on the sheet.
+    ctx.save();ctx.translate(242,173);ctx.rotate(Math.PI/2);
+    rect("#151424",-38,-10,76,20);
+    rect("#171528",-37,-8.5,74,17);
+    for(const s of [-1,1]) {
+      rect(milk,s*31-6,-6,12,12);
+      text("Mobil",s*31,0,11,4.8,"#10174a");
+    }
+    text("ORACLE",0,.45,48,14,"#e7e2de");
+    ctx.restore();
+    // Red and gold rim above the visor. Unroll both crests
+    // around the temple vents and follow the shell up to the crown.
+    ctx.save();ctx.translate(471,170);
+    ctx.beginPath();ctx.rect(-37,-40,74,80);ctx.clip();
+    const field=paint(base), rim=paint(accent);
+    rect(field,-37,-40,74,80);
+    for(const sign of [-1,1]) {
+      ctx.save();ctx.scale(sign,1);
+      tools.shape(rim,[[6,-30],[10,-40],[37,-40],[37,6],[29,-1],[11,-13]]);
+      tools.shape(team.band,[[7,-23],[10,-36],[20,-30],[35,-32],[16,-23],[9,-12]]);
+      tools.shape(milk,[[9,-24],[11,-32],[20,-28],[13,-26],[9,-16]]);
+      tools.shape(rim,[[13,27],[37,12],[37,40],[0,40],[0,35]]);
+      tools.shape(team.band,[[15,26],[37,15],[37,23],[9,33]]);
+      ctx.restore();
+    }
+    ctx.save();ctx.scale(.761,.88);ctx.translate(0,-.8);
+    dot(team.accent,0,2,11);
+    for(const s of [-1,1]) {
+      ctx.save();ctx.scale(s*.187,.335);ctx.translate(89,127);
+      chargingBull(ctx,team);ctx.restore();
+    }
+    text("Red Bull",0,19,43,14,"#dc1124",0,1.4,milk);
+    ctx.restore();ctx.restore();
+    rect("#101b39",257,218,218,34);
+    dot(team.accent,368,235,16);
+    for(const s of [-1,1]) {
+      ctx.save();ctx.translate(366,235);
+      ctx.scale(s*.59,.52);ctx.translate(89,127);
+      chargingBull(ctx,team);ctx.restore();
+    }
+  } else if(ferrari) {
     text("Santander",366,226,177,22);
     text("Bitdefender",366,245,112,14);
   } else if(papaya) {
@@ -661,16 +706,29 @@ export function hoopDecals(ctx,team,number) {
     return;
   }
   if(name==="Red Bull") {
-    for(const s of [-1,1]) {
-      // The word on the front face reads from the track. The others
-      // are on the upper shoulders and read from the onboard camera.
-      ctx.save();
-      ctx.scale(-1,1);
-      text("Sui",s*47,-9,28,17);
-      ctx.restore();
-      text("ROKT",s*124,1,46,13);
-      text("ORACLE",s*198,0,56,11);
-    }
+    // One small transfer for the two outward-facing shoulders.
+    ctx.save();
+    ctx.translate(0,-22);ctx.scale(.69,.73);
+    ctx.strokeStyle=milk;
+    ctx.lineWidth=1.18;
+    ctx.stroke(new Path2D("M-9 -7 Q-17 2 -12 5 Q-8 8 -6 3 Q-6 0 -9 -7 Z M-11 0 Q-8 0 -7 4"));
+    text("Sui",4,0,18,16);
+    ctx.restore();
+    // The top shield sits above the centre post, between the two
+    // outward turns. Keep the narrow gap around the white outline.
+    ctx.save();ctx.translate(0,.8);ctx.scale(.94,.87);
+    shape(milk,[[-16,-12],[16,-12],[16,5],[0,16],[-16,5]]);
+    rect("#00634c",-15,-11,30,9);
+    shape("#bf1222",[[-15,-1],[15,-1],[15,4],[0,14.5],[-15,4]]);
+    text("TAG",0,-6,25,9.8);
+    text("HEUER",0,3,26,8.3);
+    ctx.restore();
+    text("ORACLE",-52,-.5,45,16);
+    text("telcel",55,1,42,17);
+    bybit(ctx,-116,1,44,14);
+    text("zoom",114,1,43,18);
+    text("ARMOR ALL",-192,1,56,12);
+    text("@REDBULLRACING",194,1,89,12);
     return;
   }
   if(name==="Haas") {
@@ -715,7 +773,7 @@ export function hoopDecals(ctx,team,number) {
 // Draw the muscular outline and negative space between the legs on
 // the side sheet. The cover narrows as it meets the fin. The shoulder
 // has more usable height than the legs at the tail of the car.
-function chargingBull(ctx,team) {
+export function chargingBull(ctx,team) {
   ctx.save();
   ctx.translate(-242,-123);
   ctx.scale(1,.93);
@@ -909,7 +967,15 @@ export function drawExhibition(ctx,layout,team,number) {
   }
   const merc=name==="Mercedes", alloy="#ccd0d8";
   const haas=name==="Haas";
-  if(papaya || name==="Aston") {
+  if(name==="Red Bull") {
+    rect(body,652,0,256,40);
+    ctx.save();
+    ctx.translate(780,18);
+    ctx.fillStyle=accent;
+    ctx.beginPath();ctx.ellipse(0,0,34,9.4,0,0,Math.PI*2);ctx.fill();
+    text("RAUCH",0,0,57,13.2,"#a80e17");
+    ctx.restore();
+  } else if(papaya || name==="Aston") {
     // The mirror housings use the spare strip above the right elevation.
     rect("#1d1e25",652,0,256,40);
     if(!papaya)text("BOSS",780,20,104,30,milk);
@@ -1271,8 +1337,18 @@ export function drawExhibition(ctx,layout,team,number) {
     text("Red Bull",0,186,33,8,band);
     if(+number===1)shape(band,[[-17,218],[10,218],[10,248],[-7,248],[-7,227],[-17,227]]);
     else text(number,0,233,47,38,band,0,1.7);
-    for(const [str,y,w,h] of [["VISA",261,42,14],["ORACLE",273,48,10],
-        ["zoom",284,41,12],["AT&T",294,39,8],["Pirelli",303,36,8],["Mobil 1",314,41,11]])text(str,0,y,w,h);
+    text("VISA",0,258,42,13);
+    text("CDW",-1,268,30,10);
+    ctx.strokeStyle=milk;
+    ctx.lineWidth=1;
+    ctx.beginPath();ctx.ellipse(0,268,18,4.5,0,-1.24,2.94);ctx.stroke();
+    text("zoom",0,278,37,12);
+    shape(milk,[[-17,291],[-10,283],[-4,291],[-10,287]]);
+    text("ARCTIC",7,286,22,5.8);
+    text("WOLF",7,290,19,5.5);
+    text("Pirelli",0,296,35,8);
+    text("Infinitum",0,304,36,7);
+    text("Mobil 1",0,314,40,11);
     text("HRC",0,391,16,7,black);
     ctx.fillStyle=black;
     ctx.beginPath();ctx.ellipse(0,410,5,2.2,0,0,Math.PI*2);ctx.fill();

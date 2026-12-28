@@ -122,7 +122,7 @@ function shiftLights(gauges) {
 // stand proud of the carbon face by 5.5 and 10.5 mm. Batch their printed
 // caps with the faceplate so the whole assembly costs one extra draw.
 const fascia=[];
-function wheelPrint(marked) {
+function wheelPrint(slot) {
   const c=document.createElement("canvas");
   c.width=1024;
   c.height=512;
@@ -219,7 +219,12 @@ function wheelPrint(marked) {
   ctx.scale(.57,.42);
   ctx.fillStyle="#17191f";
   ctx.fillRect(-109,-27,218,54);
-  if(marked) {
+  if(slot===2) {
+    ctx.fillStyle="#dbdada";
+    ctx.font="21px Arial";
+    ctx.scale(1.36,1);
+    ctx.fillText("ORACLE",0,0,110);
+  } else if(slot===1) {
     ctx.fillStyle="#ddddda";
     ctx.font="bold 22px Arial";
     ctx.fillText("Santander",11,0,107);
@@ -484,8 +489,8 @@ export function updateDashboard(m,car) {
     for(const mesh of m.lodMeshes[0]) {
       if(mesh.material===m.mats.gloves) mesh.geometry=drivingGloves(m.sw.position);
     }
-    const slot=m.wheelBadge ? 1 : 0;
-    fascia[slot]??=wheelPrint(m.wheelBadge);
+    const slot=m.exhibition==="Red Bull" ? 2 : m.wheelBadge ? 1 : 0;
+    fascia[slot]??=wheelPrint(slot);
     m.fascia=fascia[slot].clone();
     m.sw.add(m.fascia);
   }
