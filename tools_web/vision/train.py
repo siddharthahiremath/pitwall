@@ -17,6 +17,8 @@ import torch
 from torch import nn
 from sklearn.metrics import roc_auc_score
 
+import photo_index
+
 HERE = Path(__file__).parent
 WIDTH = 192
 SEEDS = (13, 43, 71)
@@ -67,6 +69,9 @@ def check_manifest(index):
             split = row["split"]
             if split not in ("train", "dev", "test"):
                 raise ValueError(f"Unknown split {split}")
+            if key == "photos" and (source := photo_index.source_id(row)):
+                if groups.setdefault(("flickr", source), split) != split:
+                    raise ValueError(f"Overlap across splits for source photograph {source}")
             for field in fields:
                 group = (key, field, row[field])
                 if groups.setdefault(group, split) != split:
@@ -305,6 +310,8 @@ def load(rows, width, device):
 
 
 def check_references(prior, settings):
+    if prior.get("photo_review") != settings.get("photo_review"):
+        raise ValueError("Mismatched photo selections for saved weights")
     if prior.get("residual", False) != settings.get("residual", False):
         raise ValueError("Mismatched network architectures for saved weights")
     # Older runs all used the web thumbnails. Keep the distinction
@@ -327,6 +334,10 @@ def run(args):
             raise ValueError("The independent test set is only available with --final")
         extra = (HERE / "external.json").read_bytes()
         index = external_index(index, json.loads(extra))
+    if not args.legacy_photos:
+        # Validate the full input before a crop can conceal a split violation.
+        check_manifest(index)
+        index = photo_index.review(index)
     originals = json.loads((HERE / "originals.json").read_text()) if args.originals else None
     rows = dataset(index, args.photos, args.captures, split, args.shots, grid=args.grid,
                    originals=originals)
@@ -343,6 +354,8 @@ def run(args):
         settings["residual"] = True
     if args.originals:
         settings["references"] = "originals"
+    if not args.legacy_photos:
+        settings["photo_review"] = photo_index.REVIEW
     first = next(r for r in train if r.sim)
     grid = paint_grid(json.loads((first.path.parent / "frames.json").read_text()).get("grid"))
     source = args.external or args.fixed
@@ -405,6 +418,7 @@ def run(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--index", type=Path, default=HERE / "manifest.json")
+    photo_index.add_option(p)
     p.add_argument("--photos", type=Path, required=True)
     p.add_argument("--originals", action="store_true",
                    help="Use the camera-source control with --photos pointing to masters/")

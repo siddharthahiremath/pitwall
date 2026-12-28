@@ -11,6 +11,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+import photo_index
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from bake_pit_replay import STATIC, extract
@@ -41,11 +43,13 @@ def original_url(path):
     return "https://upload.wikimedia.org" + path.replace("/thumb/", "/", 1).rsplit("/", 1)[0]
 
 
-def main(directory, test, external=False, originals=False):
+def main(directory, test, external=False, originals=False, legacy_photos=False):
     directory = directory.resolve()
     if directory.is_relative_to(STATIC):
         raise ValueError("Keep training data outside static/")
     index = json.loads((HERE / ("external.json" if external else "manifest.json")).read_text())
+    if not legacy_photos:
+        index = photo_index.review(index)
     api = re.search(r'window.PITWALL_API\s*=\s*"([^"]+)"', (STATIC / "config.js").read_text())[1]
     session = requests.Session()
     session.headers["User-Agent"] = "PitwallGraphicsBench/1.0 (https://github.com/siddharthahiremath/pitwall)"
@@ -84,10 +88,11 @@ def main(directory, test, external=False, originals=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    photo_index.add_option(parser)
     parser.add_argument("--originals", action="store_true",
                         help="Restore full-size uploads instead of web thumbnails")
     reserved = parser.add_mutually_exclusive_group()
     reserved.add_argument("--test", action="store_true", help="Restore only the original reserved inputs")
     reserved.add_argument("--external", action="store_true", help="Restore only the independent second holdout")
     args = parser.parse_args()
-    main(args.directory, args.test, args.external, args.originals)
+    main(**vars(args))

@@ -11,11 +11,14 @@ import cv2
 import numpy as np
 import torch
 
+import photo_index
 from train import HERE, SEEDS, dataset, fit, input_digest, load, metrics, predict
 
 
-def inputs(directory):
+def inputs(directory, legacy_photos=False):
     index = json.loads((HERE / "manifest.json").read_text())
+    if not legacy_photos:
+        index = photo_index.review(index)
     index["clips"] = []
     hashes = json.loads((HERE / "originals.json").read_text())
     uploads = dataset(index, directory / "masters", None, "dev", "tv", originals=hashes)
@@ -33,14 +36,16 @@ def pairs(rows, split, width, device):
     return x, np.array([int(r.shot == "photo") for r in batch])
 
 
-def experiment(directory, out, device, scales, residual=False):
+def experiment(directory, out, device, scales, residual=False, legacy_photos=False):
     torch.set_num_threads(4)
     cv2.setNumThreads(1)
-    originals, thumbs = inputs(directory)
+    originals, thumbs = inputs(directory, legacy_photos)
     rows = originals + thumbs
     report = dict(uploads_sha256=input_digest(originals), thumbnails_sha256=input_digest(thumbs),
                   train_pairs=sum(r.split == "train" for r in originals),
                   dev_pairs=sum(r.split == "dev" for r in originals), epochs=28, runs=[])
+    if not legacy_photos:
+        report["photo_review"] = photo_index.REVIEW
     if residual:
         report["residual"] = True
     for width in (192, 384):
@@ -66,6 +71,7 @@ def experiment(directory, out, device, scales, residual=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    photo_index.add_option(parser)
     parser.add_argument("out", type=Path)
     parser.add_argument("--scales", type=int, nargs="+", default=[1])
     parser.add_argument("--residual", action="store_true")

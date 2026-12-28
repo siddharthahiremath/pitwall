@@ -43,6 +43,8 @@ def interval(values):
 
 
 def compare(before, after, samples=4000):
+    if before.get("photo_review") != after.get("photo_review"):
+        raise ValueError("Incompatible photo selections")
     if before.get("residual", False) != after.get("residual", False):
         raise ValueError("Incompatible network architectures")
     for key in ("manifest_sha256", "director_sha256", "split", "parameters", "width", "scale",

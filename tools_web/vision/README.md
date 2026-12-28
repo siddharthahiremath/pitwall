@@ -13,7 +13,7 @@ sample holds the light at 14 UTC. Its exact cuts may differ from a
 benchmark capture. To restore the checked-in fixture, copy the verified
 `clips/2026-12-25-1630.json` to `static/fixtures/director-replay.json`.
 
-## Held-out results
+## Historical held-out results
 
 The previous build was `3a3b576` and the final graphics were frozen at
 `069a7f4`. The primary comparison uses all 108 trackside shots from six
@@ -62,16 +62,32 @@ the viewer.
 
 | Partition | Photos | Real circuits | Photographers | Pitwall races | Director frames |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Train | 214 | 9 | 16 | 18 | 990 |
-| Development | 72 | 4 | 8 | 6 | 330 |
+| Train | 201 | 9 | 16 | 18 | 990 |
+| Development | 70 | 4 | 8 | 6 | 330 |
 | Test | 85 | 4 | 9 | 6 | 330 |
+| Independent test | 91 | 9 | 25 | 10 | 550 |
+
+The default photo review keeps the first Commons page for each identified
+Flickr exposure. Different crops of one exposure have different filenames
+and file hashes. Matching the source ID removes 12 extra training crops,
+two development crops and one independent test crop. The training set
+also excludes [a parade of miniature cars](https://commons.wikimedia.org/?curid=198665136).
+This check uses only source metadata. It preserves the split assignments,
+all Director frames and the original 85 test photos. A shared exposure
+across splits fails validation.
+
+The manifests retain all credits and hashes. To reproduce the historical
+tables and JSON files, pass `--legacy-photos` to the fetch, train, diagnose
+and reference control scripts. New runs record `photo_review` in their
+results. Transfer, comparison and independent evaluation require a matching
+selection.
 
 * [manifest.json](manifest.json) credits every image with its author,
   title, licence, Commons page ID, thumbnail path and SHA-256. Open
   `https://commons.wikimedia.org/?curid=ID` with the numeric ID for the
   file page. Sources include the [2024 Dutch GP](https://commons.wikimedia.org/wiki/Category:2024_Dutch_Grand_Prix)
   and [2022 British GP](https://commons.wikimedia.org/wiki/Category:2022_British_Grand_Prix).
-  The selection covers 38 Grands Prix. Race dates were checked against
+  The main set covers 38 Grands Prix. Race dates were checked against
   [Jolpica's F1 calendar](https://api.jolpi.ca/ergast/f1/2024/races.json).
   Race-day photos were screened for on-track action and near duplicates.
   A date alone cannot prove the precise session of every photograph.
@@ -215,8 +231,8 @@ architecture from the weights directory's `results.json`.
 ### Check how the photo source affects the classifier
 
 The Commons thumbnails and the full uploads have different fine detail.
-We measured this with a separate control using only photographs. Each
-of 214 training and 72 development photos supplies two examples. Both
+We repeated the control on the reviewed list. Each of 201 training
+and 70 development photos supplies two examples. Both
 versions stay on the same side of the split. One is the usual thumbnail.
 The other is the full upload, centre-cropped to 16∶9 and reduced by pixel
 area to the 960×540 canvas size. Both then pass through the usual input
@@ -224,14 +240,14 @@ resize. The task here is to tell the two sources apart.
 
 | Input | Parameters | Balanced accuracy | AUC | Correctly ordered pairs |
 | --- | ---: | ---: | ---: | ---: |
-| 192×108 | 6,793 | 51.62% | 0.5593 | 89.81% |
-| 192×108 | 56,665 | 51.39% | 0.5264 | 97.69% |
-| 192×108 | 222,193 | 50.69% | 0.5383 | 93.98% |
-| 192×108 | 1,367,521 | 50.46% | 0.5095 | 75.46% |
-| 384×216 | 6,793 | 67.59% | 0.7766 | 100.00% |
-| 384×216 | 56,665 | 66.20% | 0.7469 | 100.00% |
-| 384×216 | 222,193 | 64.81% | 0.7355 | 100.00% |
-| 384×216 | 1,367,521 | 51.85% | 0.5490 | 95.83% |
+| 192×108 | 6,793 | 52.14% | 0.5463 | 94.29% |
+| 192×108 | 56,665 | 50.24% | 0.5217 | 88.57% |
+| 192×108 | 222,193 | 51.43% | 0.5263 | 97.62% |
+| 192×108 | 1,367,521 | 50.24% | 0.5063 | 69.52% |
+| 384×216 | 6,793 | 69.52% | 0.8042 | 100.00% |
+| 384×216 | 56,665 | 61.90% | 0.7239 | 100.00% |
+| 384×216 | 222,193 | 68.81% | 0.7801 | 100.00% |
+| 384×216 | 1,367,521 | 72.86% | 0.8014 | 100.00% |
 
 The last column counts pairs where the thumbnail scores higher than
 its own source. Comparing a picture to itself removes scene variation,
@@ -240,7 +256,10 @@ poorly across different races. Both the [four-layer classifiers](reference_resul
 and the [residual classifier](reference_residual.json) used 28 epochs
 and seeds 13, 43 and 71. These scores measure sensitivity
 to the photo pipeline. They cannot be subtracted from the real versus
-simulated scores.
+simulated scores. The [earlier controls](https://github.com/siddharthahiremath/pitwall/tree/6f63d03e019d67d3cfed6b4eb18aedca606354c3/tools_web/vision)
+used 214 training and 72 development photos. In particular, the
+384-pixel residual control changed from 51.85% to 72.86%. This sensitivity
+to the training selection calls for caution with any single run.
 
 To repeat this check after fetching the standard development inputs,
 allow about 3 GB for the [original uploads](originals.json). The following
@@ -292,6 +311,41 @@ train on an available accelerator. Use the same device and graphics
 settings for both revisions. Expect some variation across GPUs. Run
 `python "$V/test_vision.py"` and `node --test "$V/capture.test.cjs"`
 for the data and framing checks.
+
+### Repeat with the GP grid and independent circuits
+
+Use this workflow in a separate working directory after freezing the
+renderer. It uses original uploads, the reviewed selection and all
+scheduled trackside shots. The second evaluation holds back nine more
+real circuits and ten more replay circuits. Both evaluations use the
+same five sets of weights for each architecture and input width.
+
+```sh
+python "$V/fetch.py" . --originals > development.txt
+python "$V/fetch.py" . --originals --test > test.txt
+python "$V/fetch.py" . --originals --external > independent.txt
+node "$V/capture.cjs" --gp --check-detail --out=gp $(cat development.txt test.txt independent.txt)
+for width in 192 384; do
+  for model in 1 3 6 residual; do
+    if [ "$model" = residual ]; then
+      set -- --residual
+    else
+      set -- --scale "$model"
+    fi
+    out="gp-$width-$model"
+    python "$V/train.py" --photos masters --originals --captures gp --grid gp \
+      --width "$width" "$@" --final --out "$out"
+    python "$V/train.py" --photos masters --originals --captures gp --grid gp \
+      --width "$width" "$@" --final --external "$out" --out "$out-independent"
+  done
+done
+```
+
+Use the same options for both evaluations. The second run verifies the
+training inputs, seed list, architecture, selection and checkpoint hashes.
+It reads the saved models without fitting them again. It writes predictions
+into its own directory. For an all-camera check, add `--shots all` to both
+commands and choose a new output directory.
 
 ### Use saved weights
 

@@ -1,8 +1,8 @@
 {
-  "uploads_sha256": "36640418ae88f469f0909c6022110bfceb8473a06fcf48470b85dd5b19a7f77c",
-  "thumbnails_sha256": "4244154d73dbd1c80f711f86265d4e23afb62475f0ea51d28880a1c8aa60f490",
-  "train_pairs": 214,
-  "dev_pairs": 72,
+  "uploads_sha256": "cfa5108821dc9560008f59d32c5855c718f4f589958329f4edfcf35e362abe6b",
+  "thumbnails_sha256": "e27842c7e875ab2bf5ad105dafd298253d454c6c06833353e6f939f886bea767",
+  "train_pairs": 201,
+  "dev_pairs": 70,
   "epochs": 28,
   "runs": [
     {
@@ -14,39 +14,39 @@
           "seed": 13,
           "evaluation": {
             "balanced_accuracy": 0.5,
-            "auc": 0.5054012345679012,
-            "upload_recall": 0.5277777777777778,
-            "thumbnail_recall": 0.4722222222222222,
-            "pair_order": 0.5416666666666666
+            "auc": 0.5024489795918368,
+            "upload_recall": 0.05714285714285714,
+            "thumbnail_recall": 0.9428571428571428,
+            "pair_order": 0.6285714285714286
           }
         },
         {
           "seed": 43,
           "evaluation": {
-            "balanced_accuracy": 0.5069444444444444,
-            "auc": 0.5127314814814814,
-            "upload_recall": 0.4305555555555556,
-            "thumbnail_recall": 0.5833333333333334,
-            "pair_order": 0.875
+            "balanced_accuracy": 0.5,
+            "auc": 0.506938775510204,
+            "upload_recall": 0.6285714285714286,
+            "thumbnail_recall": 0.37142857142857144,
+            "pair_order": 0.7
           }
         },
         {
           "seed": 71,
           "evaluation": {
-            "balanced_accuracy": 0.5069444444444444,
-            "auc": 0.5104166666666667,
-            "upload_recall": 0.4305555555555556,
-            "thumbnail_recall": 0.5833333333333334,
-            "pair_order": 0.8472222222222222
+            "balanced_accuracy": 0.5071428571428571,
+            "auc": 0.5093877551020408,
+            "upload_recall": 0.17142857142857143,
+            "thumbnail_recall": 0.8428571428571429,
+            "pair_order": 0.7571428571428571
           }
         }
       ],
       "mean": {
-        "balanced_accuracy": 0.5046296296296297,
-        "auc": 0.5095164609053497,
-        "upload_recall": 0.46296296296296297,
-        "thumbnail_recall": 0.5462962962962963,
-        "pair_order": 0.7546296296296297
+        "balanced_accuracy": 0.5023809523809524,
+        "auc": 0.5062585034013605,
+        "upload_recall": 0.28571428571428575,
+        "thumbnail_recall": 0.719047619047619,
+        "pair_order": 0.6952380952380951
       }
     },
     {
@@ -57,42 +57,43 @@
         {
           "seed": 13,
           "evaluation": {
-            "balanced_accuracy": 0.5069444444444444,
-            "auc": 0.519483024691358,
-            "upload_recall": 0.5694444444444444,
-            "thumbnail_recall": 0.4444444444444444,
-            "pair_order": 0.9027777777777778
+            "balanced_accuracy": 0.6857142857142857,
+            "auc": 0.759795918367347,
+            "upload_recall": 0.6857142857142857,
+            "thumbnail_recall": 0.6857142857142857,
+            "pair_order": 1.0
           }
         },
         {
           "seed": 43,
           "evaluation": {
-            "balanced_accuracy": 0.5486111111111112,
-            "auc": 0.611304012345679,
-            "upload_recall": 0.4861111111111111,
-            "thumbnail_recall": 0.6111111111111112,
+            "balanced_accuracy": 0.7785714285714286,
+            "auc": 0.8373469387755103,
+            "upload_recall": 0.6857142857142857,
+            "thumbnail_recall": 0.8714285714285714,
             "pair_order": 1.0
           }
         },
         {
           "seed": 71,
           "evaluation": {
-            "balanced_accuracy": 0.5,
-            "auc": 0.5162037037037036,
-            "upload_recall": 0.1388888888888889,
-            "thumbnail_recall": 0.8611111111111112,
-            "pair_order": 0.9722222222222222
+            "balanced_accuracy": 0.7214285714285714,
+            "auc": 0.8069387755102041,
+            "upload_recall": 0.7142857142857143,
+            "thumbnail_recall": 0.7285714285714285,
+            "pair_order": 1.0
           }
         }
       ],
       "mean": {
-        "balanced_accuracy": 0.5185185185185185,
-        "auc": 0.5489969135802468,
-        "upload_recall": 0.39814814814814814,
-        "thumbnail_recall": 0.638888888888889,
-        "pair_order": 0.9583333333333334
+        "balanced_accuracy": 0.7285714285714286,
+        "auc": 0.8013605442176871,
+        "upload_recall": 0.6952380952380953,
+        "thumbnail_recall": 0.7619047619047619,
+        "pair_order": 1.0
       }
     }
   ],
+  "photo_review": "race-day-v2",
   "residual": true
 }

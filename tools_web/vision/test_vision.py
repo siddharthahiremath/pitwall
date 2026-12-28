@@ -12,6 +12,7 @@ import numpy as np
 import compare
 import diagnose
 import fetch
+import photo_index
 import predict
 import reference_control
 import train
@@ -77,6 +78,41 @@ class Verification(unittest.TestCase):
                 other[field] = first[field]
                 with self.assertRaises(ValueError):
                     train.check_manifest(changed)
+
+    def test_source_exposure_review(self):
+        extra = json.loads((train.HERE / "external.json").read_text())
+        for index, evaluation in [(self.index, 85), (train.external_index(self.index, extra), 91)]:
+            original = copy.deepcopy(index)
+            clean = photo_index.review(index)
+            self.assertEqual(original, index)
+            self.assertEqual(clean, photo_index.review(clean))
+            self.assertEqual(clean["clips"], index["clips"])
+            rows = clean["photos"]
+            self.assertEqual([sum(r["split"] == s for r in rows) for s in ("train", "dev", "test")],
+                             [201, 70, evaluation])
+            sources = [photo_index.source_id(r) for r in rows if photo_index.source_id(r)]
+            self.assertEqual(len(sources), len(set(sources)))
+            ids = {r["id"] for r in rows}
+            self.assertTrue({125594086, 120717888, 79899058} <= ids)
+            self.assertFalse({198665136, 128994423, 121141840, 128994376, 202303918} & ids)
+            index["photos"].reverse()
+            self.assertEqual({r["id"] for r in photo_index.review(index)["photos"]}, ids)
+
+    def test_crop_cannot_cross_splits(self):
+        # Treat source identity independently of Commons ID and file hashes.
+        original = next(p for p in self.index["photos"] if p["id"] == 125594086)
+        other = next(p for p in self.index["photos"] if p["split"] == "dev")
+        other["title"] = original["title"].removesuffix(".jpg") + " (cropped).jpg"
+        with self.assertRaisesRegex(ValueError, "source photograph"):
+            train.check_manifest(self.index)
+        with self.assertRaisesRegex(ValueError, "source photograph"):
+            photo_index.review(self.index)
+        reviewed = {"photo_review": photo_index.REVIEW}
+        for a, b in [(reviewed, {}), ({}, reviewed)]:
+            with self.assertRaisesRegex(ValueError, "photo selections"):
+                train.check_references(a, b)
+            with self.assertRaisesRegex(ValueError, "photo selections"):
+                compare.compare(a, b)
 
     def test_original_sources(self):
         extra = json.loads((train.HERE / "external.json").read_text())
@@ -255,7 +291,7 @@ class Verification(unittest.TestCase):
     def test_published_photo_controls(self):
         # Verify membership from the ledgers, without downloading any images.
         ledger = json.loads((train.HERE / "originals.json").read_text())
-        rows = [p for p in self.index["photos"] if p["split"] in ("train", "dev")]
+        rows = [p for p in photo_index.review(self.index)["photos"] if p["split"] in ("train", "dev")]
 
         def digest(master):
             return train.input_digest([
@@ -266,6 +302,7 @@ class Verification(unittest.TestCase):
         for file, residual in (("reference_results.json", False), ("reference_residual.json", True)):
             report = json.loads((train.HERE / file).read_text())
             self.assertEqual(report.get("residual", False), residual)
+            self.assertEqual(report["photo_review"], photo_index.REVIEW)
             self.assertEqual(report["uploads_sha256"], digest(True))
             self.assertEqual(report["thumbnails_sha256"], digest(False))
             for split in ("train", "dev"):

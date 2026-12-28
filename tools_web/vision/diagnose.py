@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import photo_index
 from train import HERE, dataset, director_digest, pixels
 
 
@@ -33,9 +34,11 @@ def summary(rows):
     })
 
 
-def main(photos, before, after):
+def main(photos, before, after, legacy_photos=False):
     cv2.setNumThreads(1)
     index = json.loads((HERE / "manifest.json").read_text())
+    if not legacy_photos:
+        index = photo_index.review(index)
     a, b = [dataset(index, photos, p, "dev", "tv") for p in (before, after)]
     if director_digest(a) != director_digest(b):
         raise ValueError("Director selection changed")
@@ -48,6 +51,7 @@ def main(photos, before, after):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    photo_index.add_option(parser)
     for name in ("photos", "before", "after"):
         parser.add_argument(name, type=Path)
     main(**vars(parser.parse_args()))
