@@ -8,7 +8,7 @@ export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, bybit, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, glovePatches, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";
-import { bodyDesign, fitBody, noseCrown, rearBend, rearPin } from "./bodywork.js";
+import { bodyDesign, fitBody, mirrorHeight, mirrorOut, noseCrown, rearBend, rearPin } from "./bodywork.js";
 import { articulateFront, fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
 import { fairingMaterial, wheelFairing } from "./fairings.js";
 import { instrumentPod } from "./rollhoop.js";
@@ -357,8 +357,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
   bodySurface(shader,wear,print,trim);
   Object.assign(shader.uniforms,lights,probe,skyField);
   shader.uniforms.satinFinish={value:satin};
+  shader.uniforms.flakeCover={value:trim?.metallic ?? 0};
   shader.fragmentShader = noise + cloudPhotoGLSL + `
-    uniform float satinFinish;
+    uniform float satinFinish,flakeCover;
     ${probe ? nearbyGLSL : ""}
     uniform vec4 bankCenter[8];
     uniform vec2 bankAxis[8];
@@ -390,18 +391,25 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
       metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
+      float metalFilm=0.;
       #ifdef PW_GP_PRINT
         // The dark fields on the exhibition sheet continue the exposed
         // resin across the sidepods. They take less of the satin wrap.
         // Keep the pigment's metalness and the actual dirt/gap masks.
         float resin=1.-smoothstep(.028,.129,max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b));
         carbon=mix(carbon,1.,.84*resin);
+        // Only exposed teal paint carries aluminium flakes. The white
+        // lettering, lime stripe, fittings and carbon use the usual film.
+        float pigment=min(diffuseColor.g,diffuseColor.b)-diffuseColor.r;
+        metalFilm=flakeCover*smoothstep(.018,.118,pigment)
+          *(1.-carbon)*(1.-fitting)*(1.-dirt)*(1.-gap);
       #endif
       float satinWeight=satinFinish*(1.0-paintWet)*(1.0-carbon)*(1.0-fitting);
       // A matte film broadens the specular lobe. Keep the diffuse
       // reflectance of the paint itself independent of finish.
       roughnessFactor = clamp(roughnessFactor+0.078+0.15*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
+      roughnessFactor=mix(roughnessFactor,.53-.12*paintWet,metalFilm);
       #include <lights_physical_fragment>
     `)
     .replace("#include <lights_fragment_begin>", `
@@ -438,6 +446,18 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       scatter=max(scatter,.37*wrap);
       material.specularF90*=1.0-.67*scatter;
       material.specularColor*=1.0-.54*scatter;
+      #ifdef PW_GP_PRINT
+        // Flakes reflect part of the beam before it reaches the base.
+        // At half coating depth their path through the tinted binder
+        // is half as long. The clear surface still reflects white light.
+        vec3 binderF0=.76*sqrt(max(vec3(0.),diffuseColor.rgb));
+        material.specularColor=mix(material.specularColor,binderF0,metalFilm);
+        material.diffuseColor*=1.-metalFilm;
+        // A protective film runs over the metallic base and the
+        // sponsor transfers. Keep direct sunlight narrow on fittings.
+        float laminate=flakeCover*(1.-paintWet)*(1.-fitting)*(1.-carbon);
+        material.clearcoatRoughness+=.108*laminate;
+      #endif
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
@@ -847,6 +867,21 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     weatherPaint(shader,noise,lights || unlitPanels,m.stint,print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
+  if(car.exhibition?.name==="Aston" && mats.liv) {
+    layer(mats.paint,"mirrorPrint",shader=>{
+      shader.uniforms.mirrorPrint=mats.liv;
+      shader.uniforms.capCentre={value:new THREE.Vector2(.55+mirrorOut,mirrorHeight(design,.743))};
+      shader.fragmentShader="uniform sampler2D mirrorPrint; uniform vec2 capCentre;\n"+shader.fragmentShader
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          // Inboard bracket and stalk retain their factory paint.
+          vec2 cap=vec2(sign(panelPos.z)*capCentre.x-panelPos.z,capCentre.y-panelPos.y);
+          vec2 logo=vec2(780.,20.)+cap*vec2(884.,694.);
+          vec3 film=texture2D(mirrorPrint,clamp(logo,vec2(680.,4.),vec2(880.,36.))/1024.).rgb;
+          if(abs(cap.x)<.093 && abs(cap.y)<.042 && panelPos.x>.436 && panelPos.x<.515)
+            diffuseColor.rgb=mix(vec3(.014,.015,.021),film,smoothstep(.458,.485,panelPos.x));
+        `);
+    });
+  }
   mats.detailWing = (mat,part,source)=>{
     if(car.exhibition)mat.defines.PW_GP_PRINT=1;
     if(car.exhibition && lights && part==="body") {

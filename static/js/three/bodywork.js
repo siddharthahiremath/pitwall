@@ -173,7 +173,16 @@ function section(d,x,y,z,out) {
     const rise=ramp(.41,.97,s);
     const fence=rise*rise*wing;
     const lip=.45*fence*(y+up-.151)*curl-.005*flap*roll;
-    return out.set(y+d.rise*nose+up+lip+.074*bridge,z*(1-narrow-tipInset+reach)+cheek);
+    // The upper skin has a transverse crown. Leave the centreline
+    // at the antenna pickups, then roll the decal surface down towards
+    // the cheeks. Measure across the finished width so a wider nose
+    // gets the same curvature around the centreline.
+    const side=z*(1-narrow-tipInset+reach)+cheek;
+    const distance=Math.abs(side);
+    const hood=ramp(.888,1.423,x)*ramp(2.664,2.462,x)
+      *ramp(.236,.147,distance)*ramp(.147,.28,y);
+    const camberDrop=.0095*hood*(1-Math.exp(-side*side/.011));
+    return out.set(y+d.rise*nose+up+lip+.074*bridge-camberDrop,side);
   }
 
   // Roll the edge down to a thin floor between the tunnels. Keep the

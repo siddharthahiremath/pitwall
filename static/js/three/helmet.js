@@ -232,6 +232,17 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
               base=mix(base,vec3(1.,.78,.048),upper*line);
             }
             diffuseColor.rgb=base;
+          } else if(shellDesign>3.5) {
+            // The crown is blue, with yellow sides and a narrow band
+            // folded around the edge of the visor. The stepped border
+            // tracks the vent on either temple.
+            float rim=shell.y-.777+.019*smoothstep(.068,.131,t);
+            float stripe=abs(shell.z)-.074+.010*smoothstep(.062,.125,t);
+            float frame=max(stripe,.009-rim);
+            float pip=1.-smoothstep(.0015-w,.0015+w,abs(frame));
+            vec3 field=mix(diffuseColor.rgb,trim,smoothstep(-w,w,frame));
+            field=mix(field,dark,pip*min(1.,.004/w));
+            diffuseColor.rgb=mix(diffuseColor.rgb,field,smoothstep(-w,w,rim));
           } else if(shellDesign>2.5) {
             float flank=abs(shell.z);
             float line=flank-.036-.017*sin(48.*t+1.2)-.022*sin(84.*t+32.*flank);

@@ -29,10 +29,34 @@ async function bake({lod,profile}) {
   if(profile!==undefined) {
     const {bodyGeometry,bodyProfiles,noseCrown}=await import("/js/three/bodywork.js");
     const {fitAero}=await import("/js/three/aero.js");
+    const {cowling}=await import("/js/three/fairings.js");
     const design=bodyProfiles[profile];
     for(const {name,g} of parts) {
       occluders.push(bodyGeometry(name==="F1_Livery" ? noseCrown(g) : g,design));
     }
+    // Check the three buried edges against the decoded shell while the
+    // high-detail model is available. The fourth edge faces the driver.
+    const shell=occluders[parts.findIndex(p=>p.name==="F1_Livery")];
+    const skin=new T.Mesh(shell,new T.MeshBasicMaterial({side:T.DoubleSide}));
+    const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+    for(const side of [-1,1]) {
+      const rim=bodyGeometry(cowling(side),design);
+      const {position,uv}=rim.attributes;
+      // The UV across each loft station starts at the padded return.
+      let stride=1;
+      while(stride<uv.count && uv.getX(stride)!==uv.getX(0))stride++;
+      if(stride===uv.count || uv.count%stride)throw Error("Missing cockpit cross section");
+      for(let i=0;i<position.count;i++) {
+        if(i>=stride && i<position.count-stride && (i+1)%stride)continue;
+        ray.ray.origin.set(position.getX(i),.785,position.getZ(i));
+        const hit=ray.intersectObject(skin,false)[0];
+        if(!hit || hit.point.y<position.getY(i)+.0005) {
+          throw Error("Open cockpit seam at profile "+profile+", side "+side+", vertex "+i);
+        }
+      }
+      rim.dispose();
+    }
+    skin.material.dispose();
     const wheels=["FL","FR"].map(k=>({k,front:true,steer:new T.Object3D()}));
     const objects=fitAero({body:new T.Object3D(),wheels},design,()=>{});
     parts=objects.map(({geometry},i)=>{

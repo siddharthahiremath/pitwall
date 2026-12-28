@@ -265,19 +265,31 @@ export function cowling(side) {
     [.123,.625,.659],[.138,.61,.741],[.155,.594,.819],
     [.181,.582,.906],[.203,.567,.96],[.218,.535,1],
   ];
-  return loft(section,27,(t,[lateral,h,k])=>{
+  // Carry the rear cut under the engine cover. The apron overlaps the
+  // sidepod at the bottom of the step even on the narrowest profile.
+  const overlap=.124;
+  return loft(section,39,(u,[lateral,h,k])=>{
+    const t=(u*(.747+overlap)-overlap)/.747;
     const rear=1-THREE.MathUtils.smoothstep(t,0,.37);
     const front=THREE.MathUtils.smoothstep(t,.63,1);
     const root=.274-.024*rear-.048*front;
-    // The outer skin widens and rises under the mirror vane. Leave
-    // the pad and the inner edge in their original positions.
-    const x=-.195+.747*t-.139*k*front;
+    // Wrap the outer leading edge behind the mouth of the sidepod.
+    // The rolled rim keeps its original position under the mirror.
+    const turn=THREE.MathUtils.smoothstep(t,.39,1);
+    const x=-.195+.747*t-.224*k*turn;
     const crown=.0035*Math.sin(t*4.6)*THREE.MathUtils.smoothstep(k,.08,.32);
-    const y=h+.018*front-.018*k*rear+.016*rear*(1-k)+.039*k+crown;
+    const aft=1-THREE.MathUtils.smoothstep(t,-.148,.137);
+    const bow=THREE.MathUtils.smoothstep(t,.733,1);
+    const tuck=THREE.MathUtils.smoothstep(k,.04,.51);
+    const lower=THREE.MathUtils.smoothstep(k,.68,1);
+    const aftStep=.013+.094*tuck*(1-.63*lower);
+    const foreStep=.033+.057*tuck*(1-.15*lower);
+    const y=h+.018*front-.018*k*rear+.016*rear*(1-k)+.039*k+crown
+      -aft*aftStep-bow*foreStep-.009*lower;
     const z=root+lateral*(1-.18*front)+.042*k;
     // Distinct strips for the left and right shells. Keep the latches
     // and the join inboard of the paint on both sides of the driver.
-    return [x,y,z*side,640+side*(3+122*k),12+132*(1-t)];
+    return [x,y,z*side,640+side*(3+122*k),12+132*(1-Math.max(0,t))];
   },side>0);
 }
 
@@ -379,6 +391,25 @@ function fittingPrint(team,scale) {
       ctx.restore();
     }
     ctx.restore();
+    if(team?.name==="Aston") {
+      // Both removable pads read from the approaching camera.
+      ctx.save();
+      ctx.translate(640+sign*37,55);
+      ctx.rotate(Math.PI);
+      ctx.fillStyle="#f0f1ed";
+      ctx.beginPath();
+      ctx.moveTo(-18,-8);ctx.lineTo(-8,-8);ctx.lineTo(0,-2);
+      ctx.lineTo(8,-8);ctx.lineTo(18,-8);ctx.lineTo(4,3);
+      ctx.lineTo(-4,3);ctx.fill();
+      for(const [ink,s] of [["#d81428",1],["#008cd9",-1]]) {
+        ctx.fillStyle=ink;
+        ctx.beginPath();
+        ctx.moveTo(-15*s,-7);ctx.lineTo(-8*s,-7);
+        ctx.lineTo(3*s,2);ctx.lineTo(-3*s,2);ctx.fill();
+      }
+      text("Valvoline",0,6,6.4,36,"#fff");
+      ctx.restore();
+    }
     if(team?.name==="Ferrari") {
       ctx.save();
       ctx.translate(640+sign*27,54);
@@ -423,6 +454,10 @@ function fittingPrint(team,scale) {
       text("Rapid",0,0,16,42,team.ink);
       ctx.restore();
     }
+  } else if(team?.name==="Aston") {
+    text("PERONI",336,126,47,222,"#f0ebe4");
+    text("NASTRO AZZURRO",336,152,15,199,"#f0ebe4");
+    text("0.0%",336,182,34,109,"#f0ebe4");
   } else if(team) {
     ctx.fillStyle=team.band;
     ctx.fillRect(22,110,116,8);
@@ -439,7 +474,7 @@ function fittingPrint(team,scale) {
       ctx.fillStyle="#c2c2bb"; ctx.fillRect(x-2,y-1,4,1);
     }
   }
-  ctx.fillStyle=faenza ? team.band : team?.body ?? "#24252a";
+  ctx.fillStyle=team?.name==="Aston" ? "#1d1e25" : faenza ? team.band : team?.body ?? "#24252a";
   ctx.fillRect(168,221,336,34);
   if(team && !faenza) {
     ctx.save();
@@ -448,18 +483,18 @@ function fittingPrint(team,scale) {
       ctx.scale(5.4,.56);
       text("VGW",-9.8,0,10.8,25,team.ink);
       text("PLAY",13,0,9,19,team.accent);
-    } else {
+    } else if(team.name!=="Aston") {
       ctx.translate(336,236);
       ctx.scale(3.5,.94);
       text(team.halo,0,0,9,65,team.ink);
     }
     ctx.restore();
   }
-  if(team?.name==="Ferrari" || team?.name==="McLaren") {
+  if(team?.name==="Ferrari" || team?.name==="McLaren" || team?.name==="Aston") {
     // Follow the leading turn over the tyre. Limit paint to the upper
     // skin so a stripe can't bleed onto the underside of the vane.
     const ferrari=team.name==="Ferrari";
-    ctx.fillStyle=ferrari ? team.accent : team.body;
+    ctx.fillStyle=ferrari ? team.accent : team.name==="Aston" ? team.band : team.body;
     ctx.fillRect(19,20,122,3);
     if(ferrari) {
       ctx.fillStyle=team.body;
@@ -481,7 +516,7 @@ export function fairingMaterial(team,scale=1) {
   if(finishes.has(key))return finishes.get(key);
   const map=fittingPrint(team,scale);
   const mat=new THREE.MeshStandardMaterial({map,vertexColors:true,
-    roughness:team?.name==="AlphaTauri" ? .398 : .239,metalness:.16});
+    roughness:team?.name==="AlphaTauri" ? .398 : team?.name==="Aston" ? 0.37 : .239,metalness:.16});
   // A team can share one material through a live cut between drivers.
   // Drop the large atlas only once the last close rig has released it.
   const close=new Set();
@@ -508,7 +543,8 @@ export function fairingMaterial(team,scale=1) {
         vec3 eye=(cameraPosition-modelMatrix[3].xyz)*mat3(modelMatrix)-transformed;
         coatingRay=reflect(-eye,objectNormal);
       `);
-    shader.fragmentShader="uniform float capHeight;\n"+varyings+shader.fragmentShader
+    shader.uniforms.fittingFlake={value:team?.metallic ?? 0};
+    shader.fragmentShader="uniform float fittingFlake, capHeight;\n"+varyings+shader.fragmentShader
       .replace("#include <roughnessmap_fragment>",`
         // Carbon occupies the first 160 pixels of the print.
         bool lacquer=vMapUv.x>160./768.;
@@ -520,6 +556,14 @@ export function fairingMaterial(team,scale=1) {
         // resin surface. Mask steep grazing reflections on the turned lip.
         material.specularF90*=1.-.82*fittingSurface.z;
         material.specularColor*=1.-.66*fittingSurface.z;
+        if(lacquer && fittingFlake>0.) {
+          // Match the material on the removable shoulder to the main
+          // body. The exposed carbon lip has no metallic coating.
+          float coverage=fittingFlake*smoothstep(.025,.103,min(diffuseColor.g,diffuseColor.b)-diffuseColor.r);
+          material.specularColor=mix(material.specularColor,.76*sqrt(max(vec3(0.),diffuseColor.rgb)),coverage);
+          material.diffuseColor*=1.-coverage;
+          material.specularF90*=1.-.65*coverage;
+        }
       `)
       .replace("#include <aomap_fragment>", `#include <aomap_fragment>
         // Recesses between the mirror arm and the cockpit, and the

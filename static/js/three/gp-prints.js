@@ -5,6 +5,57 @@
 const carbon="#1e2027", white="#e4e4e2", blue="#224ba2", navy="#12234d";
 const cyan="#00a6f1", pink="#ed82ad", sea="#6fd4fb", marine="#172d73";
 
+// The wall and the car share this print. Use strokes with the same
+// counters and cut terminals on the narrow elements of the front wing.
+export function aramco(ctx,x,y,width,height,ink=white) {
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(width/472,height/84);
+  ctx.translate(-236,0);
+  ctx.lineWidth=16;
+  ctx.lineCap="butt";
+  ctx.lineJoin="round";
+  ctx.strokeStyle=ink;
+  ctx.beginPath();
+  for(const start of [0,131]) {
+    ctx.moveTo(start+64,34);
+    ctx.lineTo(start+34,34);
+    ctx.bezierCurveTo(start-1,34,start+2,-34,start+37,-34);
+    ctx.bezierCurveTo(start+55,-34,start+64,-21,start+64,-4);
+    ctx.lineTo(start+64,42);
+  }
+  ctx.moveTo(94,42);ctx.lineTo(94,-6);
+  ctx.bezierCurveTo(94,-23,104,-34,126,-34);
+  ctx.moveTo(225,42);ctx.lineTo(225,-11);
+  ctx.bezierCurveTo(225,-42,271,-42,271,-11);
+  ctx.lineTo(271,42);ctx.moveTo(271,-11);
+  ctx.bezierCurveTo(271,-42,317,-42,317,-11);
+  ctx.lineTo(317,42);
+  ctx.moveTo(383,-32);
+  ctx.bezierCurveTo(328,-49,328,49,383,32);
+  ctx.moveTo(466,0);
+  ctx.ellipse(436,0,30,34,0,0,Math.PI*2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// The same wings appear on the blunt nose cap and the outer halo.
+// Keep the fine ribs separate from the central field.
+export function astonWings(p,x,y,w,h) {
+  p.shape(white,[[0,.54],[-.22,.38],[-.48,-.08],[-.5,-.44],[-.16,-.46],[0,-.33],
+    [.16,-.46],[.5,-.44],[.48,-.08],[.22,.38]].map(([a,b])=>[x+w*a,y+h*b]));
+  const line="#364341";
+  for(const s of [-1,1]) {
+    for(let i=0;i<6;i++) {
+      const start=.176+.05*i, tip=.026+.037*i;
+      p.shape(line,[[start,-.38],[start+.019,-.38],[tip+.014,.41-.018*i],[tip,.41-.018*i]]
+        .map(([a,b])=>[x+s*w*a,y+h*b]));
+    }
+  }
+  p.rect(line,x-w*.17,y-h*.29,w*.34,h*.48);
+  p.text("ASTON MARTIN",x,y-h*.054,w*.305,h*.31);
+}
+
 function gulf(p,x,y,r) {
   p.dot(white,x,y,r);
   p.dot("#0d305d",x,y,r*.94);
@@ -207,14 +258,14 @@ export function seasonPrint(ctx,p,team,number) {
       rect(carbon,-504,-225,982,234);
       shape(team.body,[[-321,-96],[-167,-172],[-68,-198],[67,-129],[125,-128],
         [335,-60],[132,-104],[17,-110],[-108,-88],[-251,-76]]);
-      shape("#068172",[[-311,-108],[-189,-157],[-99,-179],[-143,-152],[-236,-123]]);
+      shape("#079090",[[-311,-108],[-189,-157],[-99,-179],[-143,-152],[-236,-123]]);
       shape(team.band,[[-325,-115],[-101,-191],[-208,-157]]);
       shape(team.band,[[95,-109],[240,-86],[323,-70],[229,-86]]);
     },
     labels(s) {
       text("ASTON MARTIN",-149*s,-138,99,12,white,-.139*s);
       text("BOMBARDIER",-91*s,-168,41,8);
-      text(number,-245*s,-82,32,21,white,-.1*s);
+      text(number,-229*s,-84,32,21,white,-.1*s);
       valvoline(ctx,p,-119*s,-102,49,10);
       text("EPOS",147*s,-88,39,9);
       text("AVA",383*s,-48,30,11);
@@ -228,8 +279,10 @@ export function seasonPrint(ctx,p,team,number) {
         [-22,-68],[-51,-59],[-89,-56],[-165,-58]]);
       shape(team.band,[[-257,-65],[-173,-53],[61,-52],[1,-51],[-145,-51],[-195,-56]]);
       ctx.restore();
-      text("aramco",-82*s,-76,111,26,white,-.074*s);
-      text("BOSS",3*s,-92,46,12);
+      ctx.save();ctx.translate(-82*s,-73.5);ctx.rotate(-.074*s);
+      aramco(ctx,0,0,118,17.3);
+      ctx.restore();
+      text("BOSS",4*s,-91,46,12);
       text("EPOS",-173*s,-76,33,8,white,-.1*s);
       text("Cognizant",0,-44,71,11);
     },
@@ -244,17 +297,27 @@ export function seasonPrint(ctx,p,team,number) {
       ctx.restore();
     },
     nose() {
-      text("BOSS",0,174,57,16);
-      text(number,0,227,45,39);
-      text("Cognizant",0,266,51,11);
-      text("aramco",0,291,43,13);
-      text("JCB",0,313,27,10);
-      text("PIRELLI",0,337,34,9);
-      valvoline(ctx,p,0,364,35,8);
-      for(const s of [-1,1]) {
-        text("aramco",s*107,361,98,21);
-        text("Cognizant",s*112,424,74,11);
-      }
+      text("Cognizant",0,173,66,13);
+      text("Bombardier",0,189,50,8);
+      text(number,0,228,52,42,white,0,1.4,carbon);
+      text("NexGen",0,268,48,12);
+      text("VELOCITY",0,281,43,8);
+      text("BLACK",0,289,31,7);
+      text("servicenow",0,303,43,8);
+      text("NetApp",0,316,41,11);
+      text("Regent",0,328,35,9);
+      text("SEVEN SEAS CRUISES",0,336,31,4);
+      rect(white,-17,342,34,2.8);
+      text("PIRELLI",0,349,33,9);
+      shape(white,[[-16,356],[-8,356],[0,364],[8,356],[16,356],[4,370],[-4,370]]);
+      shape("#dd1735",[[-14,357],[-8,357],[2,369],[-4,369]]);
+      shape("#00a3d9",[[8,357],[14,357],[4,369],[-2,369]]);
+      text("Valvoline",0,375,29,8);
+      astonWings(p,0,396,27,8);
+      rect(white,-5,405,10,6);
+      rect("#cb132d",-.85,405,1.7,6);
+      rect("#cb132d",-5,407.3,10,1.4);
+      for(const s of [-1,1])aramco(ctx,s*106,363,143,38);
     }
   };
   // RP19
@@ -458,7 +521,9 @@ export function seasonFlap(ctx,p,name) {
     shape("#da1430",[[146,-32],[256,-32],[256,32],[127,32]]);
     text("Alfa Romeo",0,2,245,47,carbon);
   } else if(name==="Aston") {
-    valvoline(ctx,p,0,0,336,48);
+    rect("#009ed5",-251,-32,502,64);
+    shape("#009878",[[-4,32],[12,-32],[251,-32],[251,32]]);
+    aramco(ctx,0,0,313,47);
   } else if(name==="AlphaTauri") {
     rect("#dd142e",-178,-32,356,64);
     shape(white,[[-157,-4],[-121,-18],[-93,-16],[-86,-1],[-115,-5],[-115,17],[-126,17]]);

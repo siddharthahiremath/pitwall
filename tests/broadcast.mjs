@@ -62,7 +62,8 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
     // number on a mirrored cover must not be printed backwards.
     const calls=[];
     const ctx={save(){},restore(){},translate(){},scale(){},measureText:()=>({width:100}),
-      fillText:s=>calls.push([s])};
+      beginPath(){},moveTo(){},lineTo(){},bezierCurveTo(){},ellipse(){},
+      stroke:()=>calls.push(["stroke"]),fillText:s=>calls.push([s])};
     const p={text:(...args)=>calls.push(args),dot(){},rect(){},shape(){}};
     const num=team.numbers[car.num-1];
     if(team.name==="AlphaTauri") {
@@ -72,6 +73,10 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
       calls.length=0;
     }
     const trim=exhibitionTrim(team,num);
+    if(team.name==="Aston") {
+      assert.ok(trim.metallic>0 && trim.metallic<1);
+      assert.notEqual(trim.visor,undefined);
+    } else assert.equal(trim.metallic,0);
     assert.equal(trim.intake,team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null);
     const wrap=seasonPrint(ctx,p,team,num);
     if(wrap) {
@@ -90,8 +95,18 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
       calls.length=0;
       wrap.nose();
       assert.ok(calls.some(([label,x])=>label===num && x===0));
+      if(team.name==="Aston") {
+        const strokes=calls.filter(([label])=>label==="stroke");
+        assert.equal(strokes.length,2,"one print on each front flap");
+        const [[,,y,,h]]=calls.filter(([label])=>label===num);
+        for(const [label,cx,cy,,height] of calls) {
+          if(cx===0 && label!==num)assert.ok(2*Math.abs(cy-y)>height+h,
+            "number overlaps "+label);
+        }
+      }
       calls.length=0;
       assert.ok(seasonFlap(ctx,p,team.name) && calls.length);
+      if(team.name==="Aston")assert.deepEqual(calls,[["stroke"]],"one continuous rear print");
     }
     assert.equal(exhibitionTeam({...car,liv:"player"},grid,gp),null);
     for(const query of ["","grid=gp","broadcast=director","broadcast=day&grid=gp"])
@@ -2377,6 +2392,13 @@ for (const design of [...designs,openShell,blade]) {
   assert.ok(Math.abs(position(0).z+position(3).z)<1e-6);
   assert.equal(position(0).y,position(3).y);
   noses.add(position(6).z);
+  const ridge=fitPoint(design,1.98,.384,0);
+  const shoulder=fitPoint(design,1.98,.384,.077);
+  const opposite=fitPoint(design,1.98,.384,-.077);
+  assert.equal(shoulder.y,opposite.y);
+  assert.ok(Math.abs(shoulder.z+opposite.z)<1e-7);
+  assert.ok(ridge.y-shoulder.y>.002 && ridge.y-shoulder.y<.010,
+    "the upper print follows a shallow, symmetric crown");
   for (let i=0;i<samples.length;i++) {
     const anchor=position(i*3);
     const normal=new Vector3().fromBufferAttribute(mesh.attributes.normal,i*3);

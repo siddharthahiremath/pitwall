@@ -1,7 +1,7 @@
 // Optional exhibition liveries for archived race replays. The grid spans
 // multiple seasons. Paint is laid out on the native three-view NOVA sheet,
 // independently of the timing feed, driver selection and team colours.
-import { seasonPrint, seasonFlap } from "./gp-prints.js";
+import { seasonPrint, seasonFlap, astonWings } from "./gp-prints.js";
 
 const black="#2b2c30", milk="#dededf", red="#dd1126";
 const grid=[
@@ -12,7 +12,7 @@ const grid=[
   ["Red Bull",  "#1b2946","#ed1729","#ffbf07",milk, "Red Bull",  "ORACLE",    "Sui",          "BYBIT",       "Mobil 1",  [1,11],0.94],
   ["McLaren",   "#ff8016",black,    "#ec6414",black,"Chrome",    "OKX",       "android",      "OKX",        "DP WORLD", [4,81],0.63],
   ["Alpine",    "#12151d","#ee85b1","#0644ac","#084778","E-TECH", "BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
-  ["Aston",     "#007e6c","#b2dc08","#023e3c",milk, "ASTON MARTIN","aramco",  "BOSS",         "Valvoline",     "JCB",      [14,18],0.05],
+  ["Aston",     "#007f85","#c8ec0d","#003e45",milk, "ASTON MARTIN","aramco",  "BOSS",         "aramco",        "JCB",      [14,18],0.81],
   ["Haas",      "#1d1e25",milk,     "#da1127",milk,"MoneyGram","HAAS",    "Haas",         "HAAS",       "MG",       [20,27],0.29],
   ["Williams",  "#153da1","#069dea","#e4262b",milk, "DURACELL",  "KOMATSU",   "KRAKEN",       "WILLIAMS",   "Gulf",   [23,2],0.52],
   ["AlphaTauri","#dededb","#142238","#de2136",milk, "ALPHATAURI","ALPHATAURI","ORLEN",        "ORLEN", "HONDA",    [22,3],0.45],
@@ -20,6 +20,7 @@ const grid=[
   ["Racing Point","#eda5c7","#102267","#f3e9f2","#0b4286","SportPesa","BWT", "BWT",          "SportPesa",  "Claro",    [11,18],0.35]
 ].map(([name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin])=>
   ({name,body,band,accent,ink,engine,pod,halo,wing,nose,numbers,satin,
+    metallic:name==="Aston" ? .55 : 0,
     garage:{owner:name,name,color:name==="Mercedes" ? band : body}}));
 
 // The two seats share a chassis design. Helmet shell, flash and helmet
@@ -30,7 +31,7 @@ const helmets={
   "Red Bull":   [[0xedece8,0x142459],[0xd8fb28,0x2953af]],
   McLaren:      [[0xe4ff06,0x161943],[0xf6c117,0xeb3822]],
   Alpine:       [[0x3845ce,0xf2a2cd],[0xda1628,0x243d92]],
-  Aston:        [[0x105cc8,0xffcf0e],[0x05392b,0xafef40]],
+  Aston:        [[0x1164c5,0xf5eb0d,0x4982ff],[0x05392b,0xafef40,0xc19438]],
   Haas:         [[0xf8f7f1,0xb6141b],[0xedfc1e,0x182535]],
   Williams:     [[0x158de9,0xef2618],[0xbde2f7,0x1e3f9d]],
   AlphaTauri:   [[0xf3f0ed,0xe8132f],[0x2c1650,0xff7288]],
@@ -58,8 +59,10 @@ export function exhibitionTrim(team,number) {
   // On the other cars the outer fairing is unpainted carbon.
   const hoop=["Ferrari","McLaren","Alfa","Racing Point"].includes(team.name);
   const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
-    : team.name==="McLaren" && +number===4 ? 3 : 0;
-  return {shell,flash,visor,split:team.name==="Ferrari",hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
+    : team.name==="McLaren" && +number===4 ? 3
+    : team.name==="Aston" && +number===14 ? 4 : 0;
+  return {shell,flash,visor,metallic:team.metallic,split:team.name==="Ferrari",
+    hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
     intake:team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null,style};
 }
 
@@ -507,7 +510,8 @@ function maranelloNose(ctx,number,body,accent) {
 // row of the atlas remains exclusively on the two faces of the DRS flap.
 export function hoopDecals(ctx,team,number) {
   const {name,halo,body}=team;
-  const {shape,text,shell,dot,rect}=printTools(ctx,name);
+  const tools=printTools(ctx,name);
+  const {shape,text,shell,dot,rect}=tools;
   if(name==="Ferrari") {
     rect(milk,-36,-32,72,64);
     hpRoundel(ctx,0,0,13.35,17.25);
@@ -588,8 +592,14 @@ export function hoopDecals(ctx,team,number) {
     return;
   }
   if(name==="Aston") {
-    text("BOSS",0,0,72,23);
-    for(const x of [-135,135])text("aramco",x,0,73,18);
+    astonWings(tools,0,-4,36,10);
+    for(const s of [-1,1]) {
+      ctx.save();ctx.scale(-1,1);
+      text("Juniper",s*71,-6,49,20);
+      text("NETWORKS",s*71,5,27,5);
+      ctx.restore();
+      text("BOSS",s*161,0,28,18);
+    }
     return;
   }
   const [tip,side,upper]=partners[name];
@@ -796,6 +806,11 @@ export function drawExhibition(ctx,layout,team,number) {
   const haas=name==="Haas";
   // There is space above the right-hand view for the inside of the
   // front wing. Leave carbon exposed around the small partner mark.
+  if(name==="Aston") {
+    // The mirror housings use the spare strip above the right elevation.
+    rect("#1d1e25",652,0,256,40);
+    text("BOSS",780,20,104,30,milk);
+  }
   rect(black,106,0,188,40);
   text(papaya ? "ARROW" : nose,200,19,50,7,milk,0,.3);
   const noseInk=milk;

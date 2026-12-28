@@ -6,6 +6,7 @@ import { markTrack } from "./broadcast.js";
 import { buildVenues } from "./concourses.js";
 import { weathering } from "./surfaces.js";
 import { boardPlan, boardGLSL, circuitPrints } from "./barriers.js";
+import { aramco } from "./gp-prints.js";
 export { terrain } from "./terrain.js";
 export { gravelBed, disturbGravel } from "./gravel.js";
 export { lightBoxes } from "./circuit-light.js";
@@ -646,36 +647,7 @@ function exhibitionBoards(ctx,seed) {
   field(1);
   ctx.fillStyle="#00a474";
   ctx.fillRect(512,0,512,128);
-  for(const x of [43,555]) {
-    ctx.save();
-    ctx.translate(x,64);
-    ctx.scale(.912,1.07);
-    ctx.lineWidth=16;
-    ctx.lineCap="butt";
-    ctx.lineJoin="round";
-    ctx.strokeStyle=paper;
-    ctx.beginPath();
-    for(const start of [0,131]) {
-      ctx.moveTo(start+64,34);
-      ctx.lineTo(start+34,34);
-      ctx.bezierCurveTo(start-1,34,start+2,-34,start+37,-34);
-      ctx.bezierCurveTo(start+55,-34,start+64,-21,start+64,-4);
-      ctx.lineTo(start+64,42);
-    }
-    ctx.moveTo(94,42);ctx.lineTo(94,-6);
-    ctx.bezierCurveTo(94,-23,104,-34,126,-34);
-    ctx.moveTo(225,42);ctx.lineTo(225,-11);
-    ctx.bezierCurveTo(225,-42,271,-42,271,-11);
-    ctx.lineTo(271,42);ctx.moveTo(271,-11);
-    ctx.bezierCurveTo(271,-42,317,-42,317,-11);
-    ctx.lineTo(317,42);
-    ctx.moveTo(383,-32);
-    ctx.bezierCurveTo(328,-49,328,49,383,32);
-    ctx.moveTo(466,0);
-    ctx.ellipse(436,0,30,34,0,0,Math.PI*2);
-    ctx.stroke();
-    ctx.restore();
-  }
+  for(const x of [258,770])aramco(ctx,x,64,431,90,paper);
   field(2);
   if(rolls[2][0]==="dhl") {
     ctx.fillStyle="#d70b28";
