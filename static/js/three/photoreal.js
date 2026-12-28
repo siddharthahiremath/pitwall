@@ -757,7 +757,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // gaps, so the long reflection survives down a wet racing line.
       float occlusion=(1.-smoothstep(.028,.47,elevation))*(1.-smoothstep(0.,.43,localWet));
       float facet=mix(1.,.275+.37*polish+.074*(1.-age),occlusion);
-      reflectedLight.directSpecular*=facet*crest;
+      reflectedLight.directSpecular*=facet*crest*(1.-.2*(1.-localWet)*(1.-.69*polish));
     ` : "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);") + (reflection?.post || ""),
     uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
     defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + (paving ? looseRubber : "") + puddleGLSL + wet.defs + (reflection?.defs || ""),
@@ -1065,7 +1065,7 @@ export function gravelMaterial(outer = 0, wet, seed=0, inner=0) {
         g=mix(earth*mix(1.,.43,gravelWet),g,cover);
         g*=.82+.18*smoothstep(.014,.32,fringe);
         g *= (.955+.038*ridge-.077*tracks-.24*disturbed)*(.66+.34*smoothstep(0.,1.4,verge));
-        g *= .68+.48*patches;
+        g *= (.68+.48*patches)*.78;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
       post: `

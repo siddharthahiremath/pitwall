@@ -448,7 +448,7 @@ export function circuitWear(track,low=false,line=racingLine(track)) {
 // The road remains visible through missing paint. Filter small chips into
 // the paint colour as the stripe recedes, keeping a continuous distant line.
 export function edgePaint(half,wear,noise,wet) {
-  const mat=new THREE.MeshStandardMaterial({color:0xc7c6be,roughness:0.78});
+  const mat=new THREE.MeshStandardMaterial({color:0xb0b0a7,roughness:0.78});
   mat.onBeforeCompile=shader=>{
     shader.uniforms.edgeWear={value:wear};
     shader.uniforms.paintBase=weathering();

@@ -24,6 +24,48 @@ export function shoulderMask(track,sign,nearPit,kerb) {
     !nearPit(edge[(i+1)%edge.length])));
 }
 
+// Kerb paint and the cut of each block depend on which side of a
+// turn it sits. Carry that through each subdivided strip in one byte
+// per vertex. The shoulder uses negative stations, the right edge
+// negative offsets. The same bend runs through the timing line.
+export function kerbBanks(geometry,{s,curvature,length}) {
+  const uv=geometry.attributes.uv, n=s.length;
+  const data=new Int8Array(uv.count);
+  // The masks extend past the end of a turn. Use adjacent samples
+  // there, without jumping to a different radius at a chicane.
+  const bank=new Float32Array(n);
+  for(let i=0;i<n;i++) {
+    let turn=0,strength=.001;
+    for(let j=-5;j<=5;j++) {
+      const w=6-Math.abs(j), k=curvature[(i+(j%n)+n)%n];
+      turn+=w*k;
+      strength+=w*Math.abs(k);
+    }
+    bank[i]=turn/strength;
+  }
+  for(let i=0;i<data.length;i++) {
+    const u=Math.min(length,Math.abs(uv.getX(i)));
+    let j=Math.min(n-1,Math.floor(n*u/length));
+    while(j>0 && u<s[j])j--;
+    while(j<n-1 && u>=s[j+1])j++;
+    const next=(j+1)%n, end=next===0 ? length : s[next];
+    const t=end>s[j] ? (u-s[j])/(end-s[j]) : 1;
+    const side=Math.sign(uv.getY(i));
+    data[i]=Math.round(127*side*(bank[j]+(bank[next]-bank[j])*t));
+  }
+  geometry.setAttribute("kerbBank",new THREE.Int8BufferAttribute(data,1,true));
+  return geometry;
+}
+
+// Fit whole concrete slabs around the lap so paint and relief meet at
+// the timing line. Two pairs of coloured blocks share each slab.
+export function kerbPitch(length,seed) {
+  const pitch=[.914,1.387,.966,1.086,1.704,1.322,1.19,.843][(seed>>>12)&7];
+  const pairs=2*Math.max(1,Math.round(length/(4*pitch)));
+  const ribs=Math.max(1,Math.round(pitch/.368));
+  return new THREE.Vector2(pairs/length,2*ribs);
+}
+
 export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
   const { centerline: cl, s, half_width: hw, kerb, length } = track;
   // Kerb paint and the colour of the synthetic turf immediately behind
@@ -57,11 +99,12 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
     if(straight.includes(1))pieces.push(strip(cl,s,length,sign*hw,sign*(hw+shoulder),0.014,0.006,
       {mask:straight,edge0:edge,su:-1,bend:true}));
   }
-  const mat = new THREE.MeshStandardMaterial({ roughness:0.72 });
+  const mat = new THREE.MeshStandardMaterial({ roughness:0.80 });
   mat.onBeforeCompile = shader => {
     shader.uniforms.kerbWet = wet;
     shader.uniforms.kerbWear={value:rubber};
     shader.uniforms.kerbLength={value:length};
+    shader.uniforms.kerbRate={value:kerbPitch(length,track.scenery_seed)};
     shader.uniforms.finishScan = weathering();
     shader.uniforms.stripeTint={value:new THREE.Color(stripe)};
     shader.uniforms.apronTint={value:new THREE.Color(verge)};
@@ -69,17 +112,25 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
     shader.uniforms.stripePlan={value:stripePlan};
     shader.uniforms.shoulder={value:new THREE.Vector3(hw,shoulder,drainage)};
     shader.uniforms.apronEdge={value:new THREE.Vector2(hw+kerb,apron)};
-    shader.vertexShader = "varying vec2 kerbUV;\n"+shader.vertexShader
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\n kerbUV=uv;");
-    shader.fragmentShader = noise+"varying vec2 kerbUV; uniform float kerbWet,kerbLength; uniform sampler2D finishScan,kerbWear; uniform vec3 stripeTint,apronTint,edgeBase,shoulder; uniform float stripePlan; uniform vec2 apronEdge;\n"+shader.fragmentShader
+    shader.vertexShader = "attribute float kerbBank; varying float bank; varying vec2 kerbUV;\n"+shader.vertexShader
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n kerbUV=uv; bank=kerbBank;");
+    shader.fragmentShader = noise+"varying vec2 kerbUV; varying float bank; uniform vec2 kerbRate; uniform float kerbWet,kerbLength; uniform sampler2D finishScan,kerbWear; uniform vec3 stripeTint,apronTint,edgeBase,shoulder; uniform float stripePlan; uniform vec2 apronEdge;\n"+shader.fragmentShader
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec2 q = abs(kerbUV);
-        float edge = abs(fract(q.x*0.33)-0.5);
         float w = clamp(fwidth(q.x)*0.22,0.001,0.22);
-        float red = smoothstep(0.25-w,0.25+w,edge+0.008*(vn(q*vec2(.67,22.))-.5));
-        float rib = abs(fract(q.x*2.64)-0.5);
-        float kerf=clamp(6.*w,.014,.46);
-        float seam=(1.-smoothstep(.027-kerf,.027+kerf,rib))*(.027/max(.027,kerf));
+        // Separate the paint cycle from the shorter serrations. A
+        // saw cut under the tape spans both colours of the block.
+        float lap=q.x*kerbRate.x+step(0.,kerbUV.y)*.67;
+        float stepWidth=fwidth(lap);
+        float shape=clamp(.61*stepWidth,.001,.25);
+        float edge=abs(fract(lap+.25)-.5);
+        float red=mix(smoothstep(.25-shape,.25+shape,edge+.014*(vn(q*vec2(.67,22.))-.5)),
+                      .5,smoothstep(.26,.82,stepWidth));
+        float rib=abs(fract(lap*kerbRate.y+.5)-.5);
+        float ribPx=stepWidth*kerbRate.y;
+        float kerf=clamp(.59*ribPx,.008,.5);
+        float seam=(1.-smoothstep(.032-kerf,.032+kerf,rib))*(.032/max(.032,kerf));
+        float corner=smoothstep(-.91,.93,bank);
         // The same rubber map continues over the track limit onto the
         // blocks at an apex. Sample the signed lateral coordinate before
         // folding the two sides into the common paint pattern.
@@ -98,18 +149,35 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
         // Worn shoulders on the raised blocks catch more rubber. Let
         // the exposed aggregate show through where paint has flaked off.
         float shoulderWear=smoothstep(.62,.93,.53*wear+.47*surface.b+.18*load+.19*seam);
-        float block=abs(fract(q.x/6.0+0.5)-0.5)*6.0;
+        float block=abs(fract(.5*lap+.5)-.5)*2./kerbRate.x;
         float joint=(1.0-smoothstep(0.012,0.032+w,block))*(1.0-smoothstep(0.04,0.16,w));
-        float age=h21(vec2(floor(q.x/6.0),floor(kerbUV.y*0.04)));
-        vec3 white=vec3(.438,.433,.411);
-        vec3 paint=mix(white,stripeTint*.86,red);
+        float slabIndex=mod(floor(.5*lap),floor(.5*kerbLength*kerbRate.x+.5));
+        float age=h21(vec2(slabIndex,sign(kerbUV.y)));
+        vec3 white=vec3(.291,.288,.270);
+        vec3 paint=mix(white,stripeTint*.817,red);
         // Black bituminous joint between the track stripe and precast
         // blocks. Patches feather into the first centimetres of paint.
         float across=q.y-shoulder.x;
         float da=clamp(fwidth(across),.003,.16);
         float sealant=1.-smoothstep(.046-da,.046+da,across+.034*(wear-.5));
         float residue=0.;
+        // The exit lip has a broader brushed concrete return than
+        // the apex. Scuff the paint more on the exposed shoulder.
         float turf=q.y-apronEdge.x;
+        float shoulderWidth=mix(.26+.24*mod(shoulder.z,2.),.065,corner);
+        float skirt=step(0.,kerbUV.x)*smoothstep(-shoulderWidth-da,-shoulderWidth+da,turf);
+        vec3 lip=mix(vec3(.091,.084,.074),vec3(.19,.176,.15),wear);
+        paint=mix(paint,lip,skirt*(.79+.18*chips));
+        float bandWidth=apronEdge.x-shoulder.x;
+        // The high edge catches more rubber. On a wet shoulder the
+        // colour of the exposed concrete darkens along each joint.
+        float crest=abs(across-.73*bandWidth);
+        float polish=(1.-smoothstep(.02,.45,crest))*(.26+.34*load);
+        float scrub=vn(vec2(.46*q.x,q.y*17.+.74*q.x+.32*chips));
+        float layup=mix(.61*wear+.39*chips,.56*scrub+.44*cuts,band);
+        float exposed=smoothstep(.47,.93,layup+.23*load+.20*polish+.12*seam);
+        paint=mix(paint,lip*(.58+.39*chips-.22*kerbWet),.73*exposed);
+        paint*=1.-.3*polish-.087*load;
         float softness=max(fwidth(turf)*.68,0.006);
         if(turf>0.0) {
           float border=abs(turf-apronEdge.y+0.11);
@@ -175,19 +243,41 @@ export function kerbs(scene, track, strip, merge, noise, wet, nearPit, rubber) {
         }
         float chalk=(0.004+0.024*age+0.023*wear)*(1.0-0.71*kerbWet);
         paint=mix(paint,vec3(0.19,0.184,0.174),chalk);
-        paint*=(0.781+0.271*age)*(1.255-0.51*chips);
+        paint*=(.69+.36*age)*(1.247-.51*chips);
         paint=mix(paint,vec3(0.106,0.095,0.084),
           max(shoulderWear,smoothstep(.56,.88,wear)));
         float grit=dot(grain,vec3(1.05,.84,-.98));
         paint*=clamp(1.+1.72*grit*(1.-.46*kerbWet)-.43*load,.16,1.83);
         paint=mix(paint,vec3(.022+.041*chips),max(.86*sealant,.69*residue));
         diffuseColor.rgb = mix(paint,vec3(0.043),fill)*(1.0-0.58*seam)*(1.0-0.69*joint);
+        // A bevel in the concrete reflects the sky along one edge,
+        // with a darker resin joint at its base. Fade the profile
+        // before a single pixel covers the whole groove.
+        float bed=smoothstep(.03,.29,across)*(1.-smoothstep(-.36,-.002,turf))*step(0.,kerbUV.x);
+        float bevel=(.003+.006*corner)*(1.-smoothstep(.04,.27,rib));
+        float cut=.0023*(1.-smoothstep(.012,.032,block))+.0013*(1.-smoothstep(.01,.068,rib));
+        float relief=.0018*grit-bed*(bevel+cut);
+      `)
+      .replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
+        vec3 du=dFdx(-vViewPosition),dv=dFdy(-vViewPosition);
+        vec3 su=cross(dv,normal),sv=cross(normal,du);
+        float area=dot(du,su);
+        vec3 slope=sign(area)*(dFdx(relief)*su+dFdy(relief)*sv)/max(1e-9,abs(area));
+        normal=normalize(normal-clamp(slope,vec3(-.35),vec3(.35))*(1.-smoothstep(.10,.58,ribPx)));
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor += 0.21*(wear-0.4)-0.49*kerbWet+0.20*seam-0.18*fill
-          +0.07*shoulderWear+0.10*step(0.0,turf);`);
+        roughnessFactor += 0.21*(wear-0.4)-0.54*kerbWet+0.20*seam-0.1*fill
+          +0.07*shoulderWear+0.10*step(0.0,turf);
+        roughnessFactor=clamp(roughnessFactor,.19,.985);
+      `)
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+        // A dry block is broken up by grit and rubber. Only a thin
+        // skin of standing water carries a full reflection of the sun.
+        float scatter=(1.-.9*kerbWet)*(1.-.38*fill);
+        reflectedLight.directSpecular*=1.-.66*scatter;
+        reflectedLight.indirectSpecular*=1.-.36*scatter;`);
   };
-  const mesh = new THREE.Mesh(merge(pieces),markTrack(mat));
+  const mesh = new THREE.Mesh(kerbBanks(merge(pieces),track),markTrack(mat));
   mesh.userData.cover = true;
   mesh.receiveShadow = true;
   scene.add(mesh);

@@ -21,7 +21,7 @@ export const circuitLight = {
 // Both the road material and the light that bounces off it use the
 // same mix of dark binder and pale aggregate.
 export function roadTint(seed) {
-  return .617+1.45*((seed>>>4)&255)/255;
+  return .49+1.30*((seed>>>4)&255)/255;
 }
 
 // The local stone can run from iron-rich quartzite to cool basalt.
@@ -29,8 +29,8 @@ export function roadTint(seed) {
 // constant. Use the same stone under the tyres and in the car's bounce.
 export function roadStone(seed,out=new THREE.Color()) {
   const hash=Math.imul(seed,0x9e3779b1)>>>0;
-  const iron=-.012+.097*(((hash>>>16)&255)/127.5-1);
-  const olive=.035*((hash&255)/127.5-1);
+  const iron=-.003+.074*(((hash>>>16)&255)/127.5-1);
+  const olive=.012+.027*((hash&255)/127.5-1);
   const level=1-(.2126-.0722)*iron-.7152*olive;
   return out.setRGB(level+iron,level+olive,level-iron);
 }

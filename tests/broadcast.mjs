@@ -18,7 +18,7 @@ import { bodyDesign, bodyGeometry, fitBody, fitPoint, mirrorHeight, mirrorLift, 
 import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings, hoopDecals } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, circuitSun, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
-import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
+import { kerbBanks, kerbPitch, shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
 import { wheelBrow, wheelFairing, cockpitRim, cowling, cockpitPad, mirrorVane, helmetVents, mirrorCap, fairingMaterial } from "./fairings.js";
@@ -1488,6 +1488,38 @@ assert.ok(bend.station.y>4.2);
   assert.deepEqual(shoot(fence(23)).station,tower.station);
   assert.deepEqual(shoot(fence(17)).station,reverse.station,
     "the helmet clears this fence but the front wing would disappear");
+}
+
+{
+  const s=Array.from({length:72},(_,i)=>4*i), length=s.length*4;
+  const curvature=s.map(x=>x<16 || x>length-16 ? .018 : Math.abs(x-140)<16 ? -.018 : 0);
+  const uv=new Float32BufferAttribute([
+    0,7, length,7, 0,-7, 139,7, 139,-7, -139,7, 72,7,
+  ],2);
+  const mesh=new BufferGeometry().setAttribute("uv",uv);
+  const original=uv.array.slice();
+  kerbBanks(mesh,{s,curvature,length});
+  assert.deepEqual(uv.array,original);
+  const side=mesh.attributes.kerbBank;
+  assert.ok(side.array instanceof Int8Array && side.normalized);
+  assert.equal(side.getX(0),side.getX(1),"same paint at the timing line");
+  assert.ok(side.getX(0)>.89 && side.getX(2)<-.89);
+  assert.ok(side.getX(3)<-.89 && side.getX(4)>.89,"reverse the apex in the next turn");
+  assert.equal(side.getX(3),side.getX(5),"the shoulder uses negative stations");
+  assert.equal(side.getX(6),0);
+  const widths=new Set();
+  for(let seed=0;seed<16;seed++) {
+    const lap=4157.583;
+    const {x:cycles,y:ribs}=kerbPitch(lap,seed<<12);
+    assert.ok(Math.abs(cycles*lap/2-Math.round(cycles*lap/2))<1e-9,"whole slabs per lap");
+    assert.ok(ribs>0 && ribs%2===0);
+    const width=.5/cycles;
+    assert.ok(width>.8 && width<1.75);
+    const tooth=2*width/ribs;
+    assert.ok(tooth>.3 && tooth<.46);
+    widths.add(width);
+  }
+  assert.ok(widths.size>=6,"vary block lengths between venues");
 }
 
 {
