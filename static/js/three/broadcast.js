@@ -375,6 +375,39 @@ export function circuit(scene, track, offset, clearOf, reflection, motion) {
   };
 }
 
+// Outside the last shadow frustum, follow a ray towards the sun through
+// the grove. Only the direct beam moves. Roots also occlude skylight.
+const shadeTurf=`
+  #ifdef PITWALL_WORK_LINE
+    vec2 shrubUv=(receiverPoint.xz-treeSpace.xy)*treeSpace.zw;
+    float litter=texture2D(treeCover,shrubUv).r;
+    reflectedLight.indirectDiffuse*=mix(vec3(1.),vec3(.38,.29,.28),litter);
+    reflectedLight.indirectSpecular*=1.-.71*litter;
+    #if NUM_DIR_LIGHTS > 0
+      float gap=1.;
+      #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 1
+        gap=edgeBlend(vDirectionalShadowCoord[1]);
+      #elif defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+        gap=edgeBlend(vDirectionalShadowCoord[0]);
+      #endif
+      vec3 lightDir=directionalLights[0].direction*mat3(viewMatrix);
+      gap*=smoothstep(.05,.29,lightDir.y);
+      vec2 beam=lightDir.xz*treeSpace.zw/max(.14,lightDir.y);
+      vec2 sx=dFdx(shrubUv),sy=dFdy(shrubUv);
+      float forest=0.;
+      if(gap>0.) {
+        float shortTree=textureGrad(treeCover,shrubUv+3.4*beam,sx,sy).g;
+        float midTree=textureGrad(treeCover,shrubUv+7.*beam,sx,sy).b;
+        float tallTree=textureGrad(treeCover,shrubUv+12.5*beam,sx,sy).a;
+        forest=gap*(1.-(1.-shortTree)*(1.-midTree)*(1.-tallTree));
+      }
+      float sunlit=(1.-.32*litter)*(1.-.89*forest);
+      reflectedLight.directDiffuse*=sunlit;
+      reflectedLight.directSpecular*=sunlit;
+    #endif
+  #endif
+`;
+
 // Road layers use polygon offset. At shallow angles the resulting depth
 // can put a visible strip of asphalt inside the car's motion envelope.
 // Use spare HDR alpha for how much of the sun reaches the asphalt (29–32).
@@ -388,6 +421,8 @@ export function markTrack(material, turf = false) {
   material.onBeforeCompile=function(shader,renderer) {
     compile.call(this,shader,renderer);
     if(!turf)shader.fragmentShader="#define PW_ASPHALT\nfloat sunOnRoad=1.;\n"+shader.fragmentShader;
+    else shader.fragmentShader="uniform vec4 treeSpace; uniform sampler2D treeCover;\n"+shader.fragmentShader
+      .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n"+shadeTurf);
     shader.fragmentShader=shader.fragmentShader.replace("#include <opaque_fragment>",
       `#include <opaque_fragment>\ngl_FragColor.a=${turf ? turfTag : "32.0-3.*(1.-sunOnRoad)"};`);
   };

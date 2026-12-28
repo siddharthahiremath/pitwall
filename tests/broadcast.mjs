@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { BoxGeometry, BufferGeometry, Color, MeshPhysicalMaterial, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint, roadStone } from "./circuit-light.js";
-import { bakeIrradiance } from "./irradiance.js";
+import { bakeIrradiance, bakeTreeCover } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
 import { crownGeometry, hillside } from "./canopy.js";
@@ -192,6 +192,25 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
     assert.ok(data[centre]<128,"the open hemisphere leans away from the tree");
     assert.ok(data[centre+2]<data[open+2],"the crown intercepts light above the track");
     map.dispose();
+    const cover=bakeTreeCover(bounds,[
+      47,-23,4.5,5, -62,21,6,19, -62,21,6,19, 510,0,6,18
+    ],low);
+    const {map:trees,transform:s}=cover;
+    const {width:w,height:h,data:texels}=trees.image;
+    const layer=(x,z)=>{
+      const offset=4*(Math.floor((x-s.x)*s.z*w)+w*Math.floor((z-s.y)*s.w*h));
+      return Array.from(texels.slice(offset,offset+4));
+    };
+    const shrub=layer(47,-23), fir=layer(-62,21);
+    assert.ok(shrub[0]>120 && shrub[1]>130 && !shrub[2] && !shrub[3],
+      "a low plant shades the ground and occupies the lowest slice");
+    assert.ok(fir[0]>160 && fir[3]>220 && fir[3]>fir[1],
+      "overlapping tall crowns intercept sun high above the grass");
+    assert.deepEqual(layer(47,23),[0,0,0,0],"use world Z and leave clearings open");
+    for(let row=0;row<h;row++) for(const x of [0,w-1])
+      assert.equal(texels[4*(row*w+x)],0,"the clamped edge cannot cast a long shadow");
+    assert.ok(Math.max(w,h)<=(low ? 768 : 1536));
+    trees.dispose();
   }
 }
 assert.equal(CYCLE_SECONDS,1200);
@@ -999,8 +1018,10 @@ assert.ok(poses.shutter.includes("#define PW_CAST_SHADOW"));
 assert.ok(!motion(true).shutter.includes("#define PW_CAST_SHADOW"),"Low has no sun maps");
 assert.notEqual(road.customProgramCacheKey(),"asphalt");
 const verge=markTrack({customProgramCacheKey:()=>"asphalt",onBeforeCompile(){}},true);
-const turfShader={fragmentShader:"#include <opaque_fragment>"};
+const turfShader={fragmentShader:"#include <lights_fragment_end>\n#include <opaque_fragment>"};
 verge.onBeforeCompile(turfShader);
+assert.ok(turfShader.fragmentShader.includes("textureGrad(treeCover"));
+assert.ok(!shader.fragmentShader.includes("treeCover"),"the road needs no extra tree sampler");
 assert.notEqual(road.customProgramCacheKey(),verge.customProgramCacheKey());
 const tag=Number(turfShader.fragmentShader.match(/gl_FragColor.a=([\d.]+)/)[1]);
 for(const roadTag of [29,30,31,32]) {

@@ -2,7 +2,7 @@
 // The hyper renderer is also used outside Broadcast, where these stay off.
 import * as THREE from "three";
 import { cloudGLSL } from "./cycle.js";
-import { bakeIrradiance, diffuseFieldGLSL } from "./irradiance.js";
+import { bakeIrradiance, bakeTreeCover, diffuseFieldGLSL } from "./irradiance.js";
 
 export const circuitLight = {
   probeLight:{value:new THREE.Vector3()},
@@ -14,6 +14,8 @@ export const circuitLight = {
   roadStone:{value:new THREE.Color()},
   fieldSpace:{value:new THREE.Vector4()},
   fieldMap:{value:null},
+  treeSpace:{value:new THREE.Vector4()},
+  treeCover:{value:null},
 };
 
 // Both the road material and the light that bounces off it use the
@@ -42,11 +44,15 @@ export function pavementLight(key,sun,seed,wet) {
   circuitLight.roadBeam.value.set(r*flux,g*flux,b*flux,roadTint(seed)*(1-.56*wet));
 }
 
-export function lightCircuit(track,bounds,sections,crowns,low) {
+export function lightCircuit(track,bounds,sections,crowns,low,trees=[]) {
   const {map,transform}=bakeIrradiance(track,bounds,sections,crowns,low);
   circuitLight.fieldMap.value?.dispose();
   circuitLight.fieldMap.value=map;
   circuitLight.fieldSpace.value.copy(transform);
+  const cover=bakeTreeCover(bounds,trees,low);
+  circuitLight.treeCover.value?.dispose();
+  circuitLight.treeCover.value=cover.map;
+  circuitLight.treeSpace.value.copy(cover.transform);
 }
 
 export function lightBoxes(boxes=[]) {

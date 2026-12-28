@@ -742,12 +742,12 @@ function buildCircuit() {
     const picture=broadcast && hyper?.treeModels ? PH.canopyMap() : null;
     const ridge = nightCircuit.terrain(scene,v3.center,T.scenery_seed,picture,MOBILE);
     const elevation = (x,y) => Math.max(banks.ground(x,y),ridge(x,y));
-    const crowns=broadcast ? [] : null;
-    v3.trees = PH.buildTrees({ crowns, picture, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
+    const crowns=broadcast ? [] : null, treeCover=broadcast ? [] : null;
+    v3.trees = PH.buildTrees({ treeCover, crowns, picture, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });
     if (broadcast) {
       v3.horizon=finish.bakeHorizon(T,v3.fenceRuns,v3.spectatorSections,crowns,exhibition);
-      broadcast.lightCircuit(T,v3.center,v3.spectatorSections,crowns,MOBILE);
+      broadcast.lightCircuit(T,v3.center,v3.spectatorSections,crowns,MOBILE,treeCover);
       for(let j=0;j<crowns.length;j+=4) {
         const x=crowns[j],y=crowns[j+1];
         obstacles.push(x,y,crowns[j+2],altitude(x,-y)+crowns[j+3]);

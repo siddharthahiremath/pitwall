@@ -238,7 +238,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ crowns, picture, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
+export function buildTrees({ treeCover, crowns, picture, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
   const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
@@ -292,7 +292,9 @@ export function buildTrees({ crowns, picture, groves = [], scene, elevation, spa
         if (model) {
           const height = sy * (kind ? 1 : 1.18), width = sxz * (0.76 + variant() * 0.49);
           m4.compose(ps.set(x, elevation?.(x,y) || 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
-          crowns?.push(x,y,Math.max(2.6,width*(kind ? 0.28 : 0.47)),height+ps.y);
+          const radius=Math.max(2.6,width*(kind ? 0.28 : 0.47));
+          crowns?.push(x,y,radius,height+ps.y);
+          treeCover?.push(x,-y,radius,height);
           // Lean the trunk and both crown levels together. Groups exposed
           // to the same wind lean in a similar direction, to varying degrees.
           const lean=kind ? 0.039 : 0.096;
@@ -322,8 +324,10 @@ export function buildTrees({ crowns, picture, groves = [], scene, elevation, spa
           const [x,y]=arr[Math.floor(i*arr.length/count)];
           const h=2.7+undergrowth()*4.4, spread=5.2+undergrowth()*6;
           q.setFromAxisAngle(up,undergrowth()*6.28);
-          const ground=elevation?.(x,y) || 0;
-          m4.compose(ps.set(x+undergrowth()*7-3.5,ground-h*0.24,-y+undergrowth()*7-3.5),q,sc.set(spread,h,spread*0.78));
+          const sx=x+undergrowth()*7-3.5, sz=-y+undergrowth()*7-3.5;
+          const ground=elevation?.(sx,-sz) || 0;
+          m4.compose(ps.set(sx,ground-h*0.24,sz),q,sc.set(spread,h,spread*0.78));
+          treeCover?.push(sx,sz,spread*.39,h*.76);
           shrubs.setMatrixAt(i,m4);
           shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
         }
@@ -490,21 +494,21 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // Connected patches of damp and sun-bleached grass continue under
     // the blades, across the mowing passes and into the distant field.
     float roots=vn(wp*0.23);
-    float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
+    float sod=vn(wp*0.058+0.48*roots)+0.22*(vn(wp*0.49)-0.5);
     // The mown strip contains both living blades and last season's
     // thatch. Straw and exposed soil reflect a broader spectrum than
     // tips with live chlorophyll. Keep the boundary in world space,
     // shared by the cut blades and the field under them.
-    float dry=smoothstep(.36,.79,sod+.15*(1.-tk.z)+.48*(drySeason-.49));
+    float dry=smoothstep(.24,.91,.48+.67*(sod-.5)+.095*(1.-tk.z)+.64*(drySeason-.5));
     float stems=smoothstep(.07,.95,.64*drySeason+.36*dry);
-    g*=mix(vec3(1.62,1.54,.57),vec3(3.18,1.38,.29),dry);
+    g*=mix(vec3(1.62,1.52,.47),vec3(2.99,1.30,.30),dry);
     g.r*=1.+.17*stems;
     g*=.809+.131*roots+.039*tk.x;
     // Different soils drain at different rates. Keep green islands
     // even in the drier months, especially beside the white line.
     float exposed=smoothstep(.27,.84,roots+.12*dry+.23*(thatch-.5));
-    float straw=.09*thatch+.11*stems+.10*dry+.39*exposed;
-    vec3 hay=mix(vec3(1.14,1.05,.35),vec3(1.36,.99,.43),dry);
+    float straw=.11*thatch+.11*stems+.085*dry+.076+.23*exposed;
+    vec3 hay=mix(vec3(1.125,1.07,.33),vec3(1.27,.97,.393),dry);
     g=mix(g,hay*dot(g,vec3(.21,.72,.07)),straw*(.84+.16*tk.z));
     return mix(g,vec3(1.14,.69,.87)*g,tk.y);
   #else
@@ -527,7 +531,7 @@ vec3 grassMacro(vec3 g, vec2 wp, float dcam, float foot) {
   // tufts and clumps at 4 / 12 / 35 cm: what the eye reads as "grass" between 5 and 60 m, where the blade texture itself has mipped away
   g *= tussocks(wp,dcam,foot);
   #ifdef GRASS_CLUMPS
-    g *= mix(vec3(1.04,1.0,.91),vec3(1.38,1.11,.76),smoothstep(.28,.71,fbm(wp*.007+3.)+.32*(m2-.5)));
+    g *= mix(vec3(1.095,1.016,.883),vec3(1.28,1.086,.79),smoothstep(.28,.71,fbm(wp*.007+3.)+.32*(m2-.5)));
   #else
     g *= mix(vec3(1.0),vec3(1.64,1.12,0.64),smoothstep(0.28,0.71,fbm(wp*0.007+3.0)+0.32*(m2-0.5)));
   #endif
@@ -617,6 +621,9 @@ export function grassMaterial(night = false, seed = 0) {
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
       #ifdef GRASS_CLUMPS
+        // The green parts of a clump retain more chlorophyll. Let that
+        // contrast travel with the blade tips rather than the soil.
+        g.g*=1.+.147*(tufts-.5)+.107*detail*(wisps-.5);
         g *= 0.91 + (tufts-0.5)*0.134 + detail*(wisps-0.5)*0.14;
         // Clover and cut stems in patches of longer growth. Integrate
         // the seed heads across the pixel footprint and let the blades

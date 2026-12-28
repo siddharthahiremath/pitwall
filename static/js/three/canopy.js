@@ -17,7 +17,8 @@ export function crownGeometry(pine,compact=false,middle=false) {
     // They do not need the extra vertices for normal interpolation.
     const n=compact ? 1 : 2;
     for(let j=0;j<=n;j++)for(let i=0;i<=n;i++) {
-      const t=radius*(2*i/n-1),y=j*1.056/n-0.02;
+      // Bury the flared foot of the scanned trunk just below the sod.
+      const t=radius*(2*i/n-1),y=j*1.079/n-0.043;
       const x=side?depth:t, z=side?-t:depth;
       points.push(x,y,z);
       uv.push(u0+du*i/n,1-(layer+1-j/n)/6);
@@ -38,19 +39,32 @@ export function crownGeometry(pine,compact=false,middle=false) {
 
 function tint(shader,pine,time) {
   shader.uniforms.groveTime=time;
-  shader.vertexShader="uniform float groveTime;\n"+shader.vertexShader
+  shader.vertexShader="varying vec4 vStem; uniform float groveTime;\n"+shader.vertexShader
     .replace("#include <uv_vertex>",`#include <uv_vertex>
       vec2 site=instanceMatrix[3].xz;
+      vec3 axis=mat3(instanceMatrix)*vec3(position.x,0.,position.z);
+      vStem=vec4(mat3(viewMatrix)*axis/length(instanceMatrix[0].xyz), position.y);
       float specimen=step(0.46,fract(dot(site,vec2(0.097,0.1657))));
       vMapUv.x+=specimen*${pine?"0.1875":"0.3125"};`)
     .replace("#include <begin_vertex>",`#include <begin_vertex>
       float phase=dot(site,vec2(0.097,0.082))+position.y*1.3;
       float drift=sin(phase+groveTime*1.46)+0.3*sin(2.8*phase+groveTime*3.7);
       transformed.xz+=vec2(0.007,0.006)*drift*position.y*position.y;`);
-  shader.fragmentShader=shader.fragmentShader
+  shader.fragmentShader="varying vec4 vStem;\n"+shader.fragmentShader
     .replace("#include <normal_fragment_begin>",`
       float faceDirection=1.0;
       vec3 normal=normalize(vNormal);
+      // The foliage normals follow the outside of the crown. Bark below
+      // the first fork instead wraps around a nearly vertical cylinder.
+      // Its photographed colour already contains understorey shadow.
+      float wood=1.-smoothstep(.11,.32,vStem.w);
+      if(wood>0.) {
+        vec3 right=normalize(cross(viewMatrix[1].xyz,vViewPosition));
+        vec3 front=cross(right,viewMatrix[1].xyz);
+        float s=clamp(dot(vStem.xyz,right)*${pine?"43.":"36."},-.98,.98);
+        normal=normalize(mix(normal,s*right+sqrt(1.-s*s)*front,wood));
+        diffuseColor.rgb=mix(diffuseColor.rgb,sqrt(diffuseColor.rgb)*vec3(.58,.54,.50),wood);
+      }
       vec3 nonPerturbedNormal=normal;`)
     .replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
       #if NUM_DIR_LIGHTS>0
