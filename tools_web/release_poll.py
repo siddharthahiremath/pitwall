@@ -1,4 +1,7 @@
-"""Prepare a Discord schedule and poll from verified YouTube Studio releases.
+"""Prepare a Discord poll, optionally with confirmed YouTube Studio releases.
+
+For a standalone vote, omit "releases" and include the context in "intro".
+An explicit schedule must have at least one confirmed release.
 
 Read a private JSON file via stdin. Review stdout before submitting it to the
 bot's channel. This formatter does not contact Discord or YouTube.
@@ -9,7 +12,7 @@ import re
 import sys
 
 
-def payload(releases, question, choices, intro, duration=120):
+def payload(question, choices, intro, duration=120, *, releases=None):
     """Format dates in the viewer's timezone and suppress mentions and previews."""
     if not 2 <= len(choices) <= 10 or len(set(choices)) != len(choices):
         raise ValueError("Use 2–10 distinct poll choices")
@@ -17,6 +20,25 @@ def payload(releases, question, choices, intro, duration=120):
         raise ValueError("Check poll question and duration in hours")
     if any(not 1 <= len(choice.strip()) <= 55 for choice in choices):
         raise ValueError("Check poll choice lengths")
+    content = intro.strip()
+    if releases is not None:
+        content += "\n\n" + schedule(releases)
+    if not content.strip() or len(content) > 2000:
+        raise ValueError("Provide poll context within Discord's message limit")
+    return {
+        "content": content,
+        "allowed_mentions": {"parse": []},
+        "flags": 4,
+        "poll": {
+            "question": {"text": question},
+            "answers": [{"poll_media": {"text": choice}} for choice in choices],
+            "duration": duration,
+            "allow_multiselect": False,
+        },
+    }
+
+
+def schedule(releases):
     items = []
     seen = set()
     for release in releases:
@@ -34,20 +56,9 @@ def payload(releases, question, choices, intro, duration=120):
             raise ValueError("Use a single line of plain text for each link")
         timestamp = int(when.timestamp())
         items.append((timestamp, f"<t:{timestamp}:f> · [{title}](https://youtu.be/{video})"))
-    content = intro.strip() + "\n\n" + "\n".join(line for _, line in sorted(items))
-    if not items or len(content) > 2000:
-        raise ValueError("Expected a nonempty schedule within Discord's message limit")
-    return {
-        "content": content,
-        "allowed_mentions": {"parse": []},
-        "flags": 4,
-        "poll": {
-            "question": {"text": question},
-            "answers": [{"poll_media": {"text": choice}} for choice in choices],
-            "duration": duration,
-            "allow_multiselect": False,
-        },
-    }
+    if not items:
+        raise ValueError("Expected a nonempty schedule")
+    return "\n".join(line for _, line in sorted(items))
 
 
 if __name__ == "__main__":
