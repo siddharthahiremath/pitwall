@@ -72,6 +72,8 @@ export function moveClouds(sun,angle,cover) {
   const light=day*(1-0.48*cover), warm=sun.dusk*(1-0.62*cover);
   circuitLight.probeLight.value.set(0.18+1.18*light+0.32*warm,0.20+1.16*light,0.26+1.06*light);
   circuitLight.groundFlux.value.set(0.08+1.02*light+0.24*warm,0.1+0.94*light,0.15+0.9*light);
+  // The reflected pavement sees the same reduction in diffuse sky.
+  circuitLight.groundFlux.value.multiplyScalar(1-.27*(sun.open ?? 0));
   const altitude=Math.max(0,y)+0.105;
   circuitLight.cloudPlane.value.set(
     x*1.2/altitude+Math.sin(angle)*1.27,
@@ -100,7 +102,9 @@ export const circuitGLSL=`
     thick+=0.26*skyNoise(uv);
     uv=drift*uv+vec2(13.51,7.76);
     thick+=0.13*skyNoise(uv)+0.065*skyNoise(drift*uv+vec2(13.51,7.76));
-    float shadow=smoothstep(0.465,0.617,thick+0.17*cloudPlane.w);
+    // Thin high cloud already attenuates the beam. Only dense patches
+    // cast the second, local shadow across the course.
+    float shadow=smoothstep(.60,.757,thick+.34*cloudPlane.w);
     return 1.0-cloudPlane.z*0.73*shadow;
   }
 

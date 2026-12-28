@@ -135,7 +135,7 @@ export const diffuseFieldGLSL=reliefGLSL+`
   vec3 groundAlbedo(float grass) {
     return mix(vec3(.095,.092,.090)*roadStone*roadBeam.w,vec3(.121,.145,.032),grass);
   }
-  void diffuseField(vec3 p, vec3 n, vec3 albedo, float sunshine, inout vec3 diffuse, inout vec3 specular) {
+  vec3 diffuseField(vec3 p, vec3 n, vec3 albedo, float sunshine, inout vec3 diffuse, inout vec3 specular) {
     vec2 uv=(p.xz-fieldSpace.xy)*fieldSpace.zw;
     vec4 field=texture2D(fieldMap,uv);
     float weight=1.0-smoothstep(1.4,12.0,p.y-altitude(p.xz));
@@ -154,4 +154,6 @@ export const diffuseFieldGLSL=reliefGLSL+`
     float horizon=smoothstep(.018,.48,p.y-altitude(p.xz));
     vec3 returned=.8*reflector*roadBeam.rgb*sunshine*horizon;
     diffuse+=albedo*(terrain*groundFlux+returned)*projected*weight*(1.0-0.62*mask);
+    // Reuse this sample for the broad reflection on the tyre face.
+    return reflector*(groundFlux+roadBeam.rgb*sunshine)*field.b;
   }`;

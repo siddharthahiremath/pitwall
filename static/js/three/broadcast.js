@@ -38,14 +38,14 @@ function stadiumReflections(renderer, source) {
   quad.frustumCulled=false;
   let last;
   const update=(sun,cover)=>{
-    const {day,dusk,lamps:power}=sun;
+    const {day,dusk,lamps:power,open}=sun;
     if(last && Math.max(Math.abs(power-last.power),Math.abs(day-last.day),
-        Math.abs(dusk-last.dusk),Math.abs(cover-last.cover))<0.006) return;
-    last={power,day,dusk,cover};
+        Math.abs(dusk-last.dusk),Math.abs(cover-last.cover),Math.abs(open-last.open))<0.006) return;
+    last={power,day,dusk,cover,open};
     lamps.setRGB(1,0.97,0.92).multiplyScalar(power);
-    sky.setRGB(0.11+0.25*day,0.14+0.36*day,0.19+0.54*day);
+    sky.setRGB(0.11+0.25*day-.089*open,0.14+0.36*day-.027*open,0.19+0.54*day+.083*open);
     sky.lerp(overcast,day*cover*0.85);
-    horizon.setRGB(0.32+0.83*day,0.37+0.85*day,0.45+0.91*day);
+    horizon.setRGB(0.32+0.83*day-.12*open,0.37+0.85*day-.04*open,0.45+0.91*day+.14*open);
     horizon.lerp(overcast,day*cover*0.68).lerp(sunset,dusk*(0.85-0.55*cover));
     const prior=renderer.getRenderTarget();
     renderer.setRenderTarget(atlas);
@@ -76,6 +76,24 @@ export function venueSun(seconds,seed) {
   state.x=x*c-z*s;
   state.z=x*s+z*c;
   return state;
+}
+
+// Split sunlight from the sky and horizon before shading any receivers.
+// The beam is normal irradiance, so the road only sees its vertical
+// component. The probe and the hemisphere both supply diffuse sky.
+// Preserve the full overcast fill at sunset and under the rain deck.
+export function circuitSun(seconds,seed,rainCloud) {
+  const state=venueSun(seconds,seed);
+  const {day,direct,y}=state;
+  const high=smooth(y,.05,.54)*dryClouds(seconds,seed)*(1-rainCloud);
+  const cover=state.cover=rainCloud+high;
+  const clear=direct*(1-cover)*smooth(y,.08,.54);
+  const open=state.open=direct*smooth(y,.10,.54)*(1-smooth(cover,.21,.76))*(1-rainCloud);
+  const beam=(1-day)*1.24+direct*4.85*(1-.97*cover)+3.60*clear*(1-.42*cover)
+    +open*(1.35+3.15*cover);
+  const fill=(.44+day*(.72+.5*cover)+1.56*high)*(1-.58*open);
+  const environment=(1-day*.03-.135*clear)*(1-.33*open);
+  return {state,clear,beam,fill,environment};
 }
 
 export function lighting(renderer, scene) {
@@ -138,10 +156,8 @@ export function lighting(renderer, scene) {
   const blue=new THREE.Color(0.78,0.86,1);
   const fogDay=new THREE.Color(), fogRose=new THREE.Color(0.68,0.27,0.18);
   function update(seconds,rainCloud,wet,world,baseFog,seed=0) {
-    const state=venueSun(seconds,seed);
-    const {x,y,z,day,dusk,direct}=state;
-    const highCloud=smooth(y,0.05,0.54)*dryClouds(seconds,seed);
-    const cover=state.cover=rainCloud+(1-rainCloud)*highCloud;
+    const {state,clear,beam,fill,environment}=circuitSun(seconds,seed,rainCloud);
+    const {x,y,z,day,dusk,cover,open}=state;
     u.solar.value.set(x,y,z);
     u.skyDay.value=day;
     u.twilight.value=dusk;
@@ -156,21 +172,19 @@ export function lighting(renderer, scene) {
     sun.y=Math.max(0.035,sun.y);
     sun.normalize();
     key.color.copy(warmth).lerp(daylight,smooth(y,0.015,0.5)).lerp(blue,1-smooth(y,-0.18,-0.025));
-    // Shift some clear-day energy from the hard beam to light from
-    // the sky and pavement. Vertical surfaces see both hemispheres.
-    const clear=direct*(1-cover)*smooth(y,0.08,0.54);
-    key.intensity=(1-day)*1.24+direct*4.85*(1-0.97*cover)+3.60*clear*(1-0.42*cover);
+    key.intensity=beam;
     pavementLight(key,state,seed,wet);
-    hemi.color.setRGB(0.62+0.164*day,0.762+0.089*day,1.0-0.044*day).lerp(warmth,dusk*(0.38-0.17*cover));
+    hemi.color.setRGB(0.62+0.164*day-.31*open,0.762+0.089*day-.14*open,1.0-0.044*day+.27*open)
+      .lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214+0.026*day,0.23-0.022*day);
-    hemi.intensity=0.44+day*(0.72+0.5*cover)+1.56*highCloud*(1-rainCloud);
+    hemi.intensity=fill;
     fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
     world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
     const haze=Math.hypot(baseFog*(0.54+1.40*rainCloud),0.0037*rainCloud);
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
     renderer.toneMappingExposure=0.94+day*(0.211-0.12*rainCloud)-0.185*clear;
     reflections.update(state,cover);
-    world.environmentIntensity=1-day*0.03-0.135*clear;
+    world.environmentIntensity=environment;
     return state;
   }
   return { sky, hemi, key, update };

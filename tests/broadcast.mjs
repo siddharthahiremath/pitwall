@@ -17,7 +17,7 @@ import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks, roadDebris
 import { bodyDesign, bodyGeometry, fitBody, fitPoint, mirrorHeight, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
 import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings, hoopDecals } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
-import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
+import { adapt, circuitSun, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
 import { shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
@@ -1529,7 +1529,38 @@ assert.ok(bend.station.y>4.2);
     assert.equal(here.lamps,there.lamps);
     assert.ok(Math.abs(Math.hypot(here.x,here.y,here.z)-1)<1e-10);
     assert.ok(Math.hypot(here.x-there.x,here.z-there.z)>.01);
+    for(const seed of [0,143123,3184621]) {
+      let last=Infinity;
+      for(const rain of [0,.1,.25,.5,.8,1]) {
+        const light=circuitSun(t,seed,rain);
+        const {state,beam,fill,environment}=light;
+        assert.deepEqual(light,circuitSun(t+CYCLE_SECONDS,seed,rain));
+        assert.equal(state.y,sun.y);
+        assert.ok(beam>=0 && beam<=last+1e-7 && fill>0 && environment>0);
+        assert.ok(state.open>=0 && state.open<=1-rain);
+        if(sun.y<=.10 || rain===1)assert.equal(state.open,0);
+        last=beam;
+      }
+    }
   }
+}
+
+// A clear zenith puts more energy in the directional light and less
+// in the fill. The wet sky takes over from the disc in heavy rain.
+// No daylight weighting should dim the night lighting or the pit lane.
+{
+  const noon=circuitSun(600,0,0), grey=circuitSun(600,0,1);
+  assert.equal(noon.state.open,1);
+  assert.ok(noon.beam*noon.state.y>7 && grey.beam<.2);
+  assert.ok(noon.fill<grey.fill*.40 && noon.environment<grey.environment*.7);
+  moveClouds(noon.state,Math.PI,noon.state.cover);
+  const ambient=circuitLight.groundFlux.value.y;
+  moveClouds({...noon.state,open:0},Math.PI,noon.state.cover);
+  assert.ok(ambient>0 && ambient<.8*circuitLight.groundFlux.value.y);
+  const night=circuitSun(0,0,0);
+  assert.equal(night.environment,1);
+  assert.equal(night.fill,.44);
+  assert.equal(night.beam,1.24);
 }
 
 const pan = trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
