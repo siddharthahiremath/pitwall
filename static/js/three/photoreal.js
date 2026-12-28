@@ -830,11 +830,16 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       // integrate a footprint along the road, including at grazing angles.
       // Broader veins are already present in the base colour layer.
       vec2 gritUv=wp/2.15+warp*.128;
-      float chip=texture2D(map,gritUv).g-texture2D(map,gritUv,1.54).g;
-      float fragments=clamp(66.*chip,-.66,.98)*grit;
+      // Keep the colour of each exposed stone in the paving scan.
+      // Its luminance determines whether the face catches light. The
+      // colour falls away into the surrounding tar on polished lines.
+      vec3 chip=texture2D(map,gritUv).rgb-texture2D(map,gritUv,1.54).rgb;
+      float face=dot(chip,vec3(.2126,.7152,.0722));
+      float fragments=clamp(66.*face,-.66,.98)*grit;
+      g=max(vec3(.002),g+(chip-face)*1.08*grit*(1.-uWetA));
       speckle=(speckle+clast*(.83-.32*polish+.25*age))*(.62*grit);
-      speckle+=fragments*(1.18-.49*polish+.18*age)*(1.-.58*uWetA);
-      speckle*=.82;
+      speckle+=fragments*(1.33-.49*polish+.18*age)*(1.-.58*uWetA);
+      speckle*=.73;
       ` : ""}
       float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
       g *= max(0.16, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
@@ -848,7 +853,7 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
       float iron=veins+0.71*(patina-other)+0.56*(local.r-0.5)+0.68*shale;
       vec3 mineralColour=vec3(0.077,-0.007,-0.089)*wornStone
         +vec3(0.054,-0.025,0.044)*iron+vec3(0.015,0.007,-0.012)*ridge.b;
-      g *= 1.0+mineralColour*(1.0-0.58*uWetA)*${paving ? "0.56" : "0.28"};
+      g *= 1.0+mineralColour*(1.0-0.58*uWetA)*${paving ? "0.38" : "0.28"};
       g *= 1.0 + 0.27*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
