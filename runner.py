@@ -75,17 +75,17 @@ def main():
                                      mem=init.get("mem"), team=init.get("team"))
     except BaseException:
         sys.stdout = sys.stderr
-        out({"type": "fatal", "error": traceback.format_exc(limit=6)})
+        out({"type": "fatal", "error": traceback.format_exc(limit=6)[-4000:]})
         # keep draining so the server doesn't block; report the error each tick
-        err = "script failed to load:\n" + traceback.format_exc(limit=0)
+        err = "script failed to load:\n" + traceback.format_exc(limit=0)[-4000:]
         for line in sys.stdin:
             out({"r": {str(c["car_id"]): {"error": err} for c in cars}})
         return
     sys.stdout = sys.stderr
-    out({"type": "ready", "api": bots.api, "log": buf.getvalue()})
+    out({"type": "ready", "api": bots.api, "log": buf.getvalue()[-4000:]})
     if init.get("setup_ctx") and bots.api >= 2:      # the break before a race: choose a setup for this track
         try:
-            out({"type": "setup", "cars": bots.run_setup(init["setup_ctx"])})
+            out({"type": "setup", "cars": runner_core.bounded(bots.run_setup(init["setup_ctx"]), "setup()")})
         except (TypeError, ValueError):
             out({"type": "setup", "cars": {}})
 
@@ -98,7 +98,7 @@ def main():
         active = world.get("active")
         res_all = bots.tick(world, set(active) if isinstance(active, list) else None)
         try:
-            out({"tick": world.get("tick"), "r": res_all})
+            out({"tick": world.get("tick"), "r": runner_core.bounded(res_all, "drive()")})
         except (TypeError, ValueError):   # a drive() returned something JSON can't carry
             out({"tick": world.get("tick"), "r": {k: ({"error": "drive() returned a value that isn't JSON-serialisable"} if "controls" in v else v)
                                                   for k, v in res_all.items()}})
