@@ -452,6 +452,8 @@ export function motion(mobile = false) {
   uniforms.activeCars={value:0};
   uniforms.groundFrame={value:current.slice(0,4).map(()=>new THREE.Matrix4())};
   const centre=new THREE.Vector3(),axle=new THREE.Vector3();
+  const sunLocal=new THREE.Vector3();
+  if(!mobile)uniforms.castRay={value:current.slice(0,4).map(()=>new THREE.Vector4())};
   uniforms.tyrePose={value:Array.from({length:16},()=>new THREE.Vector4(0,0,0,-1))};
   uniforms.footprintMap={value:null};
   uniforms.footprintOpacity={value:new THREE.Vector4(0,0,0,0)};
@@ -578,14 +580,23 @@ export function motion(mobile = false) {
     // Project the same patch for the four closest subjects. A flat mesh
     // can disappear inside a raised kerb or move away from a rival
     // during a fast pan. All rigs share one contact texture.
-    projectFootprints(models) {
+    projectFootprints(models,sun) {
       const alpha=uniforms.footprintOpacity.value;
       alpha.set(0,0,0,0);
       for(let i=0;i<Math.min(4,uniforms.activeCars.value);i++) {
         const m=models.get(ids[i]);
         if(!m?.shadow?.visible || !m.g.visible || !(m.lod<2))continue;
         m.g.updateWorldMatrix(true,false);
-        uniforms.groundFrame.value[i].copy(m.g.matrixWorld).invert();
+        const local=uniforms.groundFrame.value[i].copy(m.g.matrixWorld).invert();
+        if(!mobile) {
+          // Sweep the chassis bounds up toward the light. On a bank
+          // use the wheel plane, not the circuit's horizontal datum.
+          if(sun)sunLocal.copy(sun).transformDirection(local);
+          else sunLocal.set(0,1,0);
+          const scale=1.16/Math.max(.22,sunLocal.y);
+          const dx=scale*sunLocal.x, dz=scale*sunLocal.z, length=Math.hypot(dx,dz);
+          uniforms.castRay.value[i].set(dx,dz,1/Math.max(.001,length),(4+length)**2);
+        }
         for(let j=0;j<4;j++) {
           const point=uniforms.tyrePose.value[4*i+j], w=m.wheels?.[j];
           if(!w?.spin || !w.steer) { point.set(0,0,0,-1); continue; }
@@ -660,14 +671,30 @@ const shutter = `
   uniform vec3 groundEye;
   float movingShadow=-1.;
   float shadowWeight=0.;
-  // Reject distant fragments before transforming. A contact print
-  // never extends more than four metres from the chassis origin.
+  #ifdef PW_CAST_SHADOW
+    uniform vec4 castRay[4];
+    // A cast shadow can travel well beyond the small contact print.
+    // Clip to the three pairs of opposing edges of the chassis box
+    // projected along the sun. The map still supplies the silhouette.
+    float projectedExtent(vec2 p,vec4 ray) {
+      vec2 halfSpan=vec2(3.08,1.04);
+      vec2 offset=p+.5*ray.xy;
+      vec2 edge=abs(offset)-.5*abs(ray.xy)-halfSpan;
+      vec2 n=ray.yx*vec2(-1.,1.)*ray.z;
+      float side=abs(dot(offset,n))-dot(halfSpan,abs(n));
+      return 1.-smoothstep(.14,.56,max(max(edge.x,edge.y),side));
+    }
+  #endif
   float groundTransmission(vec3 world, bool car) {
     if(car)return 1.0;
     float alpha=0.0;
     for(int i=0;i<4;i++) {
       vec2 delta=world.xz-carNow[i].xy;
-      if(footprintOpacity[i]<=0.0 || dot(delta,delta)>16.0)continue;
+      float radius2=16.;
+      #ifdef PW_CAST_SHADOW
+        if(tripod)radius2=castRay[i].w;
+      #endif
+      if(footprintOpacity[i]<=0.0 || dot(delta,delta)>radius2)continue;
       vec3 p=(groundFrame[i]*vec4(world,1.0)).xyz;
       if(abs(p.y)>.37)continue;
       // The grass ranges from roots below the tyre to blades above it.
@@ -677,22 +704,30 @@ const shutter = `
       ivec2 pixel=clamp(ivec2((vUv-offsets.xy)*vec2(size)),ivec2(0),size-1);
       float tag=texelFetch(groundScene,pixel,0).a;
       #ifdef PW_CAST_SHADOW
-      if(tripod && tag>=28.9 && movingShadow<0.) {
-        // A stationary car, e.g. one pulled off with damage, casts a
-        // stationary shadow. Compare the screen motion of its footprint
-        // with the motion of the road, fading out towards the perimeter.
-        vec4 now=carNow[i], then=carThen[i];
-        vec2 at=vec2(dot(delta,now.zw),dot(delta,vec2(-now.w,now.z)));
-        vec2 prev=then.xy+at.x*then.zw+at.y*vec2(-then.w,then.z);
-        vec4 lane=prevVP*vec4(world,1.);
-        vec4 body=lane+prevVP*vec4(prev.x-world.x,0.,prev.y-world.z,0.);
-        vec2 screen=vUv-offsets.zw-.5;
-        float roadSpeed=length((screen-.5*lane.xy/lane.w)*vec2(size));
-        float pace=length((screen-.5*body.xy/body.w)*vec2(size));
-        shadowWeight=(1.-smoothstep(.12,.73,pace/max(.01,roadSpeed)))
-                    *(1.-smoothstep(10.,16.,dot(delta,delta)));
-        float sun=texture2D(groundScene,vUv-offsets.xy).a;
-        movingShadow=clamp((sun-29.)/3.,0.,1.);
+      if(tripod && tag>=28.9 && shadowWeight<.999) {
+        vec4 beam=castRay[i];
+        float support=projectedExtent(p.xz,beam);
+        if(support>shadowWeight) {
+          // A stationary car, e.g. one pulled off with damage, casts a
+          // stationary shadow. Compare the screen motion of its footprint
+          // with the motion of the road, fading out towards the perimeter.
+          vec4 now=carNow[i], then=carThen[i];
+          vec2 at=vec2(dot(delta,now.zw),dot(delta,vec2(-now.w,now.z)));
+          // Rotate the point on the car, keeping the sun in world space.
+          vec2 offset=beam.xy*clamp(-dot(at,beam.xy)*beam.z*beam.z,0.,1.);
+          vec2 prev=then.xy+at.x*then.zw+at.y*vec2(-then.w,then.z);
+          vec2 turn=then.zw-now.zw;
+          prev+=offset.x*turn+offset.y*vec2(-turn.y,turn.x);
+          vec4 lane=prevVP*vec4(world,1.);
+          vec4 body=lane+prevVP*vec4(prev.x-world.x,0.,prev.y-world.z,0.);
+          vec2 screen=vUv-offsets.zw-.5;
+          float roadSpeed=length((screen-.5*lane.xy/lane.w)*vec2(size));
+          float pace=length((screen-.5*body.xy/body.w)*vec2(size));
+          shadowWeight=max(shadowWeight,support*(1.-smoothstep(.12,.73,pace/max(.01,roadSpeed))));
+          // Reading between a post and the road interpolates unrelated
+          // material identifiers into the range reserved for penumbrae.
+          movingShadow=clamp((tag-29.)/3.,0.,1.);
+        }
       }
       #endif
       if(abs(tag-${turfTag})<1.25 || (tag>1.01 && tag<24.9)) {
@@ -790,7 +825,9 @@ const shutter = `
       // A panning head follows the car's cast shadow while the aggregate
       // passes through it. Accumulate the sunlit part of this exposure.
       if(pan && shadowWeight>.0) {
-        float tag=texture2D(groundScene,q-offsets.xy).a;
+        ivec2 grid=textureSize(groundScene,0);
+        ivec2 pixel=clamp(ivec2((q-offsets.xy)*vec2(grid)),ivec2(0),grid-1);
+        float tag=texelFetch(groundScene,pixel,0).a;
         float sun=clamp((tag-29.)/3.,0.,1.);
         if(tag<28.8)sun=movingShadow;
         inSun+=tap.rgb*(sun*coverage);

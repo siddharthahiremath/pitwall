@@ -3405,7 +3405,7 @@ function loop(now) {
   // Reflections, mirrors and distant cars keep their original quads.
   const project=v3.motion && v3.temporal?.enabled && v3.mb.enabled;
   try {
-    if(project)v3.motion.projectFootprints(v3.cars);
+    if(project)v3.motion.projectFootprints(v3.cars,sunLight.userData.dir);
     composer.render();
   } finally {
     if(project)v3.motion.restoreFootprints();

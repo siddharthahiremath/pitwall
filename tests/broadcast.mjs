@@ -1080,6 +1080,26 @@ assert.equal(pack[0].c.id,0);
   poses.restoreFootprints();
   assert.deepEqual([...cars.values()].map(m=>m.shadow.visible),[true,true,true,false,true,true]);
   assert.equal(poses.uniforms.footprintOpacity.value.lengthSq(),0);
+  // Only the motion of a sun shadow should extend beyond the four
+  // metre contact lookup. A banking change rotates the local beam.
+  assert.equal(motion(true).uniforms.castRay,undefined);
+  const sun=new Vector3(3,4,0).normalize();
+  const front=cars.get(car.id).g;
+  const rays=poses.uniforms.castRay.value;
+  assert.ok(rays[0].w===16 && rays[0].x===0 && rays[0].y===0);
+  front.rotation.y=Math.PI/2;
+  poses.projectFootprints(cars,sun);
+  assert.ok(Math.abs(rays[0].x)<1e-6 && Math.abs(rays[0].y-.87)<1e-6);
+  assert.ok(Math.abs(rays[1].x-.87)<1e-6 && Math.abs(rays[1].y)<1e-6);
+  assert.ok(Math.abs(rays[1].z*.87-1)<1e-6 && Math.abs(Math.sqrt(rays[1].w)-4.87)<1e-6);
+  poses.restoreFootprints();
+  front.rotation.set(0,0,.15);
+  poses.projectFootprints(cars,sun);
+  assert.ok(rays[0].x>rays[1].x && rays[0].w>rays[1].w);
+  poses.restoreFootprints();
+  poses.projectFootprints(cars,new Vector3(0,0,1));
+  assert.ok(rays[0].w<87 && rays[0].y>5,"limit the sweep at grazing elevation");
+  poses.restoreFootprints();
 }
 car.x=91;
 poses.update([pack[2],{c:car},pack[0],pack[1]],car);
