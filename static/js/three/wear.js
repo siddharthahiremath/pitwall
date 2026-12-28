@@ -1,7 +1,7 @@
 // Surface detail shared by the NOVA race cars. All masks are evaluated in
 // car space. Neither a camera cut nor a LOD transition moves a paint chip.
 import * as THREE from "three";
-import { rearSlope, rearNeutral } from "./bodywork.js";
+import { bridgeDrop, rearSlope, rearNeutral } from "./bodywork.js";
 
 let rubber;
 const prints=new Map();
@@ -126,15 +126,19 @@ const haloTrim=`
       // unloaded tube, the top of each section rolls towards the
       // driver at the ends of the stays. Use the same chart on both
       // sides of a split normal and on both levels of the mesh.
+      // Lay out the split crown print on the unbent surface.
+      float bridgeY=p.y;
+      if(abs(rimCoat.w)<1.)bridgeY+=${bridgeDrop}*smoothstep(.04,.328,p.x)
+        *smoothstep(.764,${(.848-bridgeDrop).toFixed(4)},p.y);
       vec2 oval=vec2((p.x+.020)/.456,abs(p.z)/.236);
       float a=atan(oval.y,oval.x);
       float rim=length(oval);
       float sweep=oval.y/max(.1,rim);
-      float transverse=.84*(p.y-.90)+(.25-.082*sweep*sweep)*(rim-1.);
+      float transverse=.84*(bridgeY-.90)+(.25-.082*sweep*sweep)*(rim-1.);
       float path=.0337+a*(-.09136+a*(-.04027+a*(.17377-.07662*a)));
       // Across the centre post the cap is straight, with a small
       // ridge at the joint. Use one plane across the entire insert.
-      float front=(.916-p.y-.24*(p.x-.46))-.027*smoothstep(.048,.134,abs(p.z));
+      float front=(.916-bridgeY-.24*(p.x-.46))-.027*smoothstep(.048,.134,abs(p.z));
       float u=sign(p.z)*mix(467.*abs(p.z),a*(82.+16.77*a*a),smoothstep(.064,.157,abs(p.z)));
       float v=mix(887.*front,924.*(path-transverse),smoothstep(.36,.93,a));
       if(p.x>.548)v=40.;
@@ -154,7 +158,7 @@ const haloTrim=`
       // The separate forward badge sits high on the rolled lip. The
       // print faces the other way here. Only its white border carries
       // around the disc, leaving the rest of the fairing uncovered.
-      vec2 badge=vec2(-304.*p.z,1420.*(.925-p.y+.134*(p.x-.521)));
+      vec2 badge=vec2(-304.*p.z,1420.*(.925-bridgeY+.134*(p.x-.521)));
       vec2 bx=dFdx(badge),by=dFdy(badge);
       float radius=length(badge/vec2(13.35,17.25));
       float aa=clamp(.57*fwidth(radius),.016,.57);

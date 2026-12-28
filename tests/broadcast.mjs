@@ -2284,6 +2284,13 @@ assert.equal(openShell.shortMirrors,true);
 assert.ok(!designs.has(openShell) && designs.has(bodyDesign({owner:"AlphaTauri"})));
 const blade=bodyDesign({exhibition:{name:"Ferrari"}});
 assert.ok(!designs.has(blade) && designs.has(bodyDesign({owner:"Ferrari"})));
+// The low crown belongs only to the SF-24. Leave the pads and the
+// narrow foot of the centre post where they meet the existing tub.
+const fullCrown={...blade,narrowIntake:false};
+const height=(d,p)=>fitPoint(d,...p).y;
+assert.ok(Math.abs(height(fullCrown,stations[0])-height(blade,stations[0])-.026)<.0001);
+for(const p of [stations[3],[.49,.717,0]])
+  assert.equal(height(blade,p),height(fullCrown,p));
 assert.ok(mirrorHeight(blade,.786)-mirrorHeight(blade,.723)<.046);
 assert.ok(mirrorHeight(blade,.786)-mirrorHeight(blade,.723)>.039);
 assert.equal(mirrorHeight(openShell,.754),.754+mirrorLift);

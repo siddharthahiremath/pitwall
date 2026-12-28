@@ -734,7 +734,13 @@ function maranelloWrap(ctx,{shape,rect,dot,text,shell},{body,accent},number) {
       ctx.fillStyle="#141415";
       ctx.fill(new Path2D("M-6 -4 L-2 -8 L-1 -6 Q3 -5 0 -2 L5 3 L7 -3 L7 1 L5 5 L2 5 L0 9 L-1 9 L1 4 L-3 0 L-6 3 L-7 1 L-3 -2 L-2 -5 L-5 -3Z"));
       ctx.restore();
-      text("Santander",390*s,-40,46,10,milk,0,.4);
+      // The white flame is centred behind the outboard turning vane.
+      ctx.save();
+      ctx.translate(370*s,-54);
+      ctx.scale(.94,.94);
+      ctx.fillStyle=milk;
+      ctx.fill(new Path2D("M1 -23 C-1 -16 15 -8 8 3 C9 -2 -7 -10 -4 -17 C-9 -10 4 -4 2 7 C2 3 -6 -1 -8 -6 C-11 2 -3 6 -4 12 C-5 9 -14 3 -13 -3 C-31 5 -23 20 0 20 C24 20 32 3 12 -3 C13 -10 3 -17 1 -23Z"));
+      ctx.restore();
       text("V-Power",-434*s,-144,48,11);
       shell(-434*s-32,-144,6.8);
       text("ZCG",-437*s,-113,38,12);
@@ -812,7 +818,13 @@ export function drawExhibition(ctx,layout,team,number) {
     text("BOSS",780,20,104,30,milk);
   }
   rect(black,106,0,188,40);
-  text(papaya ? "ARROW" : nose,200,19,50,7,milk,0,.3);
+  if(name==="Ferrari") {
+    text("aws",191,14.5,47,8.8);
+    ctx.strokeStyle=milk;
+    ctx.lineWidth=.75;
+    ctx.beginPath();ctx.moveTo(170,18);ctx.quadraticCurveTo(186,23.3,211,18.2);ctx.stroke();
+    shape(milk,[[207,17.7],[214,17.3],[211,19.9],[211,18.2]]);
+  } else text(papaya ? "ARROW" : nose,200,19,54,11,milk,0,.3);
   const noseInk=milk;
   for(const side of [1,-1]) {
     ctx.save();
@@ -870,13 +882,13 @@ export function drawExhibition(ctx,layout,team,number) {
     rect(black,-500,-206,101,134);
     if(papaya) {
       rect(black,329,-89,140,84);
-      shape(body,[[330,-84],[387,-72],[405,-43],[392,-34],[369,-28],[348,-19]]);
+      shape(body,[[330,-94],[390,-82],[416,-51],[399,-38],[368,-30],[342,-20]]);
       rect(accent,342,-19,74,3);
     }
     if(name==="Ferrari") {
-      rect(black,354,-96,118,92);
-      rect(body,354,-70,113,4);
-      shape(body,[[364,-26],[399,-24],[459,-38],[459,-33],[417,-19],[364,-21]]);
+      rect(black,332,-99,141,95);
+      ctx.fillStyle=body;
+      ctx.fill(new Path2D("M336 -80 L365 -80 C399 -78 401 -63 418 -46 Q428 -36 429 -32 L336 -32Z"));
     }
     if(!haas && !merc && !print && !papaya)shape(name==="Red Bull" ? body : band,[[345,-32],[433,-44],[461,-20],[455,-6],[351,-12]]);
     // Two removable body panels with flush hex fasteners.
@@ -1021,7 +1033,7 @@ export function drawExhibition(ctx,layout,team,number) {
       text(mirror,103*x,-92,56,8);
       text(nose,102*x,-82,47,8);
       text("Jack Daniel's",237*x,-90,51,9,black,.15*x);
-      papayaBadge(ctx,367*x,-47,41,-.14*x);
+      papayaBadge(ctx,369*x,-55,50,-.14*x);
       text("McLaren",408*x,-29,35,7,milk,-.08*x);
     } else if(name==="Red Bull") {
       text("ROKT",23*x,-128,32,9);

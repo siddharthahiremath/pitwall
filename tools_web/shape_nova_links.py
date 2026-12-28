@@ -1,6 +1,6 @@
 """Fit NOVA's front wishbones, spring links, steering arms and rack boots.
 
-Run after shape_nova_foils.py. Then regenerate the vertex visibility and
+Run after shape_nova_endplates.py. Then regenerate the vertex visibility and
 road mask with bake_nova_visibility.cjs. Dimensions are in local metres.
 """
 import argparse

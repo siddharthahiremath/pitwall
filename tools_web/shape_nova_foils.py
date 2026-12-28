@@ -1,6 +1,6 @@
 """Loft the four front wing elements from NOVA's inboard sections.
 
-Run after shape_nova_outlets.py and before shape_nova_links.py.
+Run after shape_nova_outlets.py and before shape_nova_endplates.py.
 Retain the endplates, nose, attachment span and the existing materials.
 """
 import argparse
@@ -143,11 +143,8 @@ def elements(level, mesh, source):
     return loft.arrays(mesh, keep)
 
 
-def validate(mesh):
+def validate_closed(mesh, faces):
     """Weld split normals for the topology check, leaving the render mesh alone."""
-    x, _, z = mesh.points.T
-    select = (x > 2.1) & (abs(z) > .255) & (abs(z) < .978)
-    faces = mesh.faces[select[mesh.faces].all(1)]
     a, b, c = mesh.points[faces].transpose(1, 0, 2)
     facing = np.cross(b - a, c - a) * mesh.normals[faces].mean(1)
     if not len(faces) or not (facing.sum(1) > 1.e-9).all():
@@ -158,6 +155,12 @@ def validate(mesh):
     winding = np.bincount(group, weights=np.sign(edges[:, 1] - edges[:, 0]))
     if (count != 2).any() or winding.any():
         raise ValueError("Open front wing element")
+
+
+def validate(mesh):
+    x, _, z = mesh.points.T
+    select = (x > 2.1) & (abs(z) > .255) & (abs(z) < .978)
+    validate_closed(mesh, mesh.faces[select[mesh.faces].all(1)])
 
 
 def main(src, dest):

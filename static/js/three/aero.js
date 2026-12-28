@@ -257,7 +257,7 @@ function assembly() {
   // Sweep a closed section along the span, keeping an actual rolled edge
   // and a dark underside visible through the inlet. Each station supplies
   // the centre line, chord and incidence of the lip at that span.
-  function lip(stations,tint) {
+  function lip(stations,tint,bow=0) {
     const vertices=[],indices=[];
     const outline=[[1,0],[0.964,0.48],[0.86,0.9],[0.51,1],[0.09,0.49],
       [0,0],[0.15,-0.23],[0.77,-0.63],[0.94,-0.49]];
@@ -267,7 +267,7 @@ function assembly() {
       const base=vertices.length/3;
       for(let i=0;i<count;i++) {
         const [u,v]=outline[i];
-        vertices.push(x+chord*u,y+rise*u+v*0.006,z);
+        vertices.push(x+chord*u,y+rise*u+v*0.006-4*bow*u*(1-u),z);
         if(base) {
           const a=base+i,b=base+(i+1)%count;
           indices.push(a-count,b-count,a,b-count,b,a);
@@ -401,10 +401,12 @@ function bodyFittings(design) {
       side*0.981,0.009,carbon);
     plate([[2.123,0.039],[2.806,0.034],[2.786,0.042],[2.29,0.052],[2.124,0.073]],
       side*0.983,0.032,edge);
-    plate([[2.122,0.145],[2.175,0.153],[2.385,0.094],[2.498,0.063],[2.271,0.101],[2.124,0.115]],
-      side*0.987,0.015,carbon);
-    for (const [x,y] of [[2.16,0.126],[2.273,0.113],[2.38,0.082],[2.23,0.046],[2.674,0.041]])
-      part(new THREE.CylinderGeometry(0.005,0.006,0.01,6).rotateX(Math.PI/2),alloy,x,y,0.995*side);
+    // The dive plane wraps across the endplate. Embed the root
+    // in the skin, then roll the loaded edge down away from it.
+    lip([[2.122,.252,side*.978,.429,-.079],[2.126,.251,side*.987,.417,-.078],
+      [2.155,.247,side*.997,.355,-.073],[2.193,0.240,side*1.003,.257,-.054]],carbon,.022);
+    for(const x of [2.23,2.674])
+      part(new THREE.CylinderGeometry(.005,.006,.01,6).rotateX(Math.PI/2),alloy,x,.044,.995*side);
     // Small floor fences turn the incoming air around the front
     // contact patch. Close the inboard foot with a short rolled lip.
     plate([[2.33,.091],[2.524,.054],[2.699,.062],[2.734,.084],

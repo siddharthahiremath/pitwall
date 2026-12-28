@@ -145,6 +145,20 @@ def test_car_visibility_matches_render_meshes():
     assert max(ground[:width] + ground[-width:]) < 5
 
 
+def test_front_endplate_profile_survives_each_export():
+    assets = Path(__file__).resolve().parents[2] / "static/assets"
+    for level in range(3):
+        glb = (assets / f"car_nova_l{level}.glb").read_bytes()
+        size, = struct.unpack_from("<I", glb, 12)
+        model = json.loads(glb[20:20 + size])
+        body, = [m for m in model["meshes"] if m["name"] == f"L{level}_body"]
+        plate, = [p for p in body["primitives"] if model["materials"][p["material"]]["name"] == "LIVW_F1_Paint"]
+        bounds = model["accessors"][plate["attributes"]["POSITION"]]
+        # Both wing tips have to meet the foot and wrap over the upper flap.
+        assert bounds["min"] == pytest.approx((2.120, .035, -.981), abs=.0001)
+        assert bounds["max"] == pytest.approx((2.837, .381, .981), abs=.0011)
+
+
 def test_movable_flap_ends_before_the_fixed_returns():
     assets = Path(__file__).resolve().parents[2] / "static/assets"
     for level in range(3):

@@ -13,6 +13,9 @@ export function mirrorHeight(design,y) {
   return y+mirrorLift+((design?.mirrorScale ?? 1)-1)*(y-.736);
 }
 
+// Ferrari bridge displacement shared by the mould and the print shader.
+export const bridgeDrop=.026;
+
 // Transverse strain per metre of height on the rear wing. The print
 // shader unwinds the same taper before looking up the flap artwork.
 export const rearSlope=.433, rearNeutral=.903;
@@ -116,7 +119,10 @@ function section(d,x,y,z,out) {
     const height=arcY+(.027-.17*(arcY-.889))*bridge-(.032+.14*(arcY-.86))*stay;
     const side=arcZ-stay*(.039+.105*(arcZ-.26));
     const post=d.narrowIntake ? .37*ramp(.456,.545,x)*ramp(.094,.038,s)*ramp(.675,.73,y) : 0;
-    return out.set(height,Math.sign(z)*side*(1-post));
+    // The low Ferrari cowl carries a shallower crown. The bridge
+    // blends into the post and the stays above the sight line.
+    const drop=d.narrowIntake ? bridgeDrop*ramp(.04,.328,x)*ramp(.764,.848,height) : 0;
+    return out.set(height-drop,Math.sign(z)*side*(1-post));
   }
   // Fade the mirror displacement into the side of the tub behind
   // the trailing lip. Keep both faces of the lip on the same contour.

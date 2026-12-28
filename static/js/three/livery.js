@@ -54,8 +54,9 @@ vec4 livSample(vec3 p, vec3 nn) {
     : vec2(${n(LIV.ox)} + (${n(LIV.x1)} - p.x) * ${n(LIV.sc)}, ${n(LIV.left)} + (${n(LIV.y1)} - p.y) * ${n(LIV.sc)});
   vec2 top = vec2(${n(LIV.ox)} + (p.x - ${n(LIV.x0)}) * ${n(LIV.sc)}, ${n(LIV.top)} + (p.z - ${n(LIV.z0)}) * ${n(LIV.sc)});
   #ifdef PW_ENDPLATE
+    // Fit the taller shell inside the spare 40 rows above the right side.
     if(p.x>1.83 && p.z*q.z<0.)
-      side=vec2(200.+sign(q.z)*(p.x-2.2)*180.,20.-(p.y-.24)*86.);
+      side=vec2(200.+sign(q.z)*(p.x-2.2)*180.,20.-(p.y-.268)*74.);
   #endif
   vec2 uv=side / ${n(LIV.size)};
   #ifdef PW_GP_PRINT

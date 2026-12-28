@@ -129,7 +129,10 @@ export function mirrorCap(side,rake,short=false) {
       return [.501+.367*(x-.501)+.076*sweep,
         .78+.535*(y-.78)+aft*.33*hem-.003*edge,0.55*side+0.085*span,336+151*span,v];
     }
-    return [x+sweep,y+aft*hem-.004*edge+(.428-x)*.25*(rake-.14),
+    // A pressed curve catches a narrow strip of sky over the
+    // lacquer. Blend out above the hem to leave the glass clear.
+    const camber=.008*(1-span*span)*THREE.MathUtils.smoothstep(y,.761,.794);
+    return [x+sweep,y+aft*hem+camber-.004*edge+(.428-x)*.25*(rake-.14),
       0.55*side+0.085*span,336+151*span,v];
   });
 }
