@@ -25,7 +25,7 @@ const grid=[
 // The two seats share a chassis design. Helmet shell, flash and helmet
 // number stay distinct even on teams that share a number across eras.
 const helmets={
-  Ferrari:      [[0xcd1321,0xf0eee7],[0xdc1623,0xffc71c]],
+  Ferrari:      [[0xcd1321,0xf0eee7,0xcc7164],[0xdc1623,0xffc71c,0xc693c3]],
   Mercedes:     [[0xe4f130,0x681a94],[0x29adfc,0x111528]],
   "Red Bull":   [[0xedece8,0x142459],[0xd8fb28,0x2953af]],
   McLaren:      [[0xe4ff06,0x161943],[0xf6c117,0xeb3822]],
@@ -54,12 +54,12 @@ export const exhibitionBands={
 };
 
 export function exhibitionTrim(team,number) {
-  const [shell,flash]=helmets[team.name][team.numbers.indexOf(number)];
+  const [shell,flash,visor]=helmets[team.name][team.numbers.indexOf(number)];
   // On the other cars the outer fairing is unpainted carbon.
   const hoop=["Ferrari","McLaren","Alfa","Racing Point"].includes(team.name);
   const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
     : team.name==="McLaren" && +number===4 ? 3 : 0;
-  return {shell,flash,split:team.name==="Ferrari",hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
+  return {shell,flash,visor,split:team.name==="Ferrari",hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
     intake:team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null,style};
 }
 

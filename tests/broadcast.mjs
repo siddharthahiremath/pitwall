@@ -1,6 +1,6 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
-import { BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
+import { BoxGeometry, BufferGeometry, Color, MeshPhysicalMaterial, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint, roadStone } from "./circuit-light.js";
 import { bakeIrradiance } from "./irradiance.js";
 import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
@@ -32,7 +32,7 @@ import { alignAxle, applyRide, carDatum, supportBody } from "./ride.js";
 import { articulateFront, fitSurface, fitAero, wingRoots, applyFittingLight } from "./aero.js";
 import { instrumentPod, mountedView, onCar } from "./rollhoop.js";
 import { updateDashboard } from "./cockpit.js";
-import { driverPose } from "./helmet.js";
+import { driverPose, seatDriver } from "./helmet.js";
 import { SurfaceResolve, TemporalPass, samples as jitterPattern } from "./temporal.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 
@@ -1962,6 +1962,35 @@ for(const side of [-1,1]) {
   assert.ok(position.getY(8)>.880 && position.getY(8)<.881);
   assert.ok(normal.getZ(0)<0 && normal.getZ(1)>0);
   assert.equal(source.attributes.position.count,7);
+}
+// The visor, shell and printed strip share the head pivot. Moving the
+// car must also move the cockpit reflected in both curved surfaces.
+for(const local of [false,true]) {
+  const probe=local ? {trackStation:{value:new Vector4()}} : null;
+  const primary=new Color(0x173196), print={value:null};
+  const trim=local ? {shell:0xac131b,split:true,visor:0xa186ba} : null;
+  const m={body:new Object3D(),parts:{},probe,stint:{value:new Vector4()},
+    mats:{helmet:new MeshPhysicalMaterial(),pal:{primary}}};
+  seatDriver(m,trim,print,0);
+  assert.equal(m.parts.head.parent,m.head);
+  assert.equal(m.head.parent,m.body);
+  assert.equal(m.mats.shield.color.getHex(),trim?.visor ?? 0xff983e);
+  for(const name of ["helmet","shield","brow"]) {
+    const shader={uniforms:{},vertexShader:"#include <begin_vertex>",
+      fragmentShader:"#include <color_fragment>\n#include <lights_fragment_end>"};
+    m.mats[name].onBeforeCompile(shader);
+    if(name==="brow") {
+      assert.equal(shader.uniforms.browLogo,print);
+      assert.equal(m.mats.brow.color.getHex(),trim ? 0xdc1421 : 0x11151c);
+    } else {
+      assert.equal(shader.uniforms.bodyFrame?.value,local ? m.body.matrixWorld : undefined);
+      assert.equal(shader.uniforms.trackStation,probe?.trackStation);
+      assert.equal(shader.uniforms.tubPaint?.value,local ? primary : undefined);
+      assert.equal(shader.fragmentShader.includes("localRadiance("),local);
+      assert.match(shader.fragmentShader,/headReflection\(vViewPosition,/);
+    }
+    m.mats[name].dispose();
+  }
 }
 {
   const state=Object.freeze({str:.23,brk:.85});

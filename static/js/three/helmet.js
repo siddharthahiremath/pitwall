@@ -16,7 +16,7 @@ export function seatDriver(m,trim,print,seed,wet,time) {
   m.head.scale.set(1.045,1.015,1.095);
   m.body.add(m.head);
   m.head.add(m.parts.head);
-  faceShield(m.mats,print,seed);
+  faceShield(m.mats,print,seed,trim,m.probe,m.body);
   helmet(m.mats,wet,m.airSpeed,time,print,m.stint,trim,m.probe,m.body);
 }
 
@@ -40,26 +40,35 @@ export function driverPose(m,car,dt) {
 
 // Keep the helmet shell, visor and brow strip in the same head rig.
 // Mirror coatings reflect a different band of sky at oblique angles.
-function faceShield(mats,print,seed) {
+function faceShield(mats,print,seed,trim,probe,body) {
   const films=[0xff983e,0x70addb,0xef692d,0x78cebf,0xc3a4db,0xacb4b9];
   mats.shield=new THREE.MeshStandardMaterial({
-    color:films[seed%films.length],roughness:.12,metalness:.94,envMapIntensity:1.32,
+    color:trim?.visor ?? films[seed%films.length],roughness:.087,metalness:.985,envMapIntensity:1.05,
   });
   mats.shield.onBeforeCompile=shader=>{
+    headReflection(shader,trim,probe,body,mats.pal);
     shader.fragmentShader=shader.fragmentShader.replace("#include <color_fragment>",`#include <color_fragment>
       float angle=1.-clamp(dot(normalize(vNormal),normalize(vViewPosition)),0.,1.);
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.brg,.78*smoothstep(.12,.82,angle));
-      diffuseColor.rgb*=.68+.32*angle;
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.brg,.5*smoothstep(.16,.84,angle));
+      diffuseColor.rgb*=.82+.18*angle;
+    `).replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
+      reflectedLight.indirectSpecular=headReflection(vViewPosition,normal,
+        material.roughness,material.specularColor,reflectedLight.indirectSpecular);
     `);
   };
-  mats.brow=new THREE.MeshStandardMaterial({color:0x11151c,roughness:.29});
+  mats.brow=new THREE.MeshStandardMaterial({color:trim?.split ? 0xdc1421 : 0x11151c,roughness:.29});
   mats.brow.onBeforeCompile=shader=>{
     shader.uniforms.browLogo=print;
+    shader.uniforms.browExtent={value:trim?.split ? .198 : .4};
     shader.vertexShader="varying vec3 capPos;\n"+shader.vertexShader.replace(
       "#include <begin_vertex>","#include <begin_vertex>\n capPos=position;");
-    shader.fragmentShader="varying vec3 capPos; uniform sampler2D browLogo;\n"+shader.fragmentShader
+    shader.fragmentShader="varying vec3 capPos; uniform sampler2D browLogo; uniform float browExtent;\n"+shader.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
-        vec2 uv=vec2(.5-atan(capPos.z,capPos.x+.045)*.52,.125+(.752-capPos.y)*10.);
+        // Follow the curved upper seal. The front badge spans about
+        // 3 cm between the two temples on the red strip.
+        float azimuth=atan(capPos.z,capPos.x+.045);
+        float arch=.7485+.007*smoothstep(.03,.112,abs(capPos.z));
+        vec2 uv=vec2(.5-azimuth*browExtent,.125+(arch-capPos.y)*13.);
         vec4 ink=texture2D(browLogo,clamp(uv,vec2(.003,.003),vec2(.997,.247)));
         diffuseColor.rgb=diffuseColor.rgb*(1.-ink.a)+ink.rgb;
       `);
@@ -103,6 +112,41 @@ const cockpitReflection=`
     return mix(result,vec4(probeLight*coating,1.0),rail);
   }
 `;
+
+// The curved shield and the lacquered shell see the same sky, cockpit
+// and passing cars. Only the coating and its Fresnel response differ.
+function headReflection(shader,trim,probe,body,pal) {
+  Object.assign(shader.uniforms,skyField,probe);
+  if(probe)Object.assign(shader.uniforms,{
+    bodyFrame:{value:body.matrixWorld},
+    railPaint:{value:new THREE.Color(trim?.hoop || 0x21232a)},
+    tubPaint:{value:pal.primary}
+  });
+  shader.fragmentShader=cloudPhotoGLSL+(probe ? nearbyGLSL+cockpitReflection : "")+`
+    vec3 headReflection(vec3 eye,vec3 n,float roughness,vec3 f0,vec3 fallback) {
+      vec3 v=normalize(eye);
+      vec3 ray=reflect(-v,n)*mat3(viewMatrix);
+      float spread=max(.6*roughness*roughness,min(.13,.36*length(fwidth(ray))));
+      vec3 fresnel=mix(f0,vec3(1.),pow(1.-clamp(dot(v,n),0.,1.),5.));
+      vec3 result=fallback;
+      if(photoWeight>.0 && ray.y>.02) {
+        vec3 dome=daylightField(ray,clamp(log2(340.0*spread),1.,7.));
+        result=mix(result,dome*fresnel,photoWeight*smoothstep(.02,.23,ray.y));
+      }
+      ${probe ? `
+        if(trackStation.w>1.5) {
+          vec3 bounced;
+          vec3 worldPoint=cameraPosition-eye*mat3(viewMatrix);
+          vec4 light=localRadiance(worldPoint,ray,spread,n*mat3(viewMatrix),bounced);
+          result=result*(1.-light.a)+light.rgb*fresnel;
+          vec3 localPoint=(worldPoint-bodyFrame[3].xyz)*mat3(bodyFrame);
+          vec4 nearHit=cockpit(localPoint,ray*mat3(bodyFrame),spread);
+          result=result*(1.-nearHit.a)+nearHit.rgb*fresnel;
+        }` : ""}
+      return result;
+    }
+  `+shader.fragmentShader;
+}
 
 function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, body) {
   // A second colour on the shell reads through the halo even when
@@ -222,36 +266,11 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
           diffuseColor.rgb=mix(diffuseColor.rgb,dark,1.0-smoothstep(0.011,0.014,vent));
           diffuseColor.rgb+=vec3(0.21)*details*(1.0-smoothstep(0.0,0.0016,abs(vent-0.014)));
         }`);
-    Object.assign(shader.uniforms,skyField,probe);
-    if(probe)Object.assign(shader.uniforms,{
-      bodyFrame:{value:body.matrixWorld},
-      railPaint:{value:new THREE.Color(trim?.hoop || 0x21232a)},
-      tubPaint:{value:pal.primary}
-    });
-    shader.fragmentShader=cloudPhotoGLSL+(probe ? nearbyGLSL+cockpitReflection : "")+shader.fragmentShader
+    headReflection(shader,trim,probe,body,pal);
+    shader.fragmentShader=shader.fragmentShader
       .replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
-        // A clear visor coating and the lacquered shell both see the
-        // dome and the moving line of barriers, even on dark paint.
-        vec3 viewRay=-normalize(vViewPosition);
-        vec3 ray=reflect(viewRay,clearcoatNormal)*mat3(viewMatrix);
-        float spread=max(.6*material.clearcoatRoughness*material.clearcoatRoughness,
-          min(.13,.36*length(fwidth(ray))));
-        float fresnel=.04+.96*pow(1.0-clamp(dot(-viewRay,clearcoatNormal),0.,1.),5.);
-        if(photoWeight>.0 && ray.y>.02) {
-          vec3 dome=daylightField(ray,clamp(log2(340.0*spread),1.,7.));
-          clearcoatSpecularIndirect=mix(clearcoatSpecularIndirect,dome*fresnel,
-            photoWeight*smoothstep(.02,.23,ray.y));
-        }
-        ${probe ? `
-          if(trackStation.w>1.5) {
-            vec3 bounced;
-            vec3 worldPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
-            vec4 localLight=localRadiance(worldPoint,ray,spread,normal*mat3(viewMatrix),bounced);
-            clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.0-localLight.a)+localLight.rgb*fresnel;
-            vec3 localPoint=(worldPoint-bodyFrame[3].xyz)*mat3(bodyFrame);
-            vec4 close=cockpit(localPoint,ray*mat3(bodyFrame),spread);
-            clearcoatSpecularIndirect=clearcoatSpecularIndirect*(1.-close.a)+close.rgb*fresnel;
-          }` : ""}
+        clearcoatSpecularIndirect=headReflection(vViewPosition,clearcoatNormal,
+          material.clearcoatRoughness,vec3(.04),clearcoatSpecularIndirect);
         // The shell and its lacquer share one air interface.
         reflectedLight.directSpecular*=.08;
         reflectedLight.indirectDiffuse*=.76;
