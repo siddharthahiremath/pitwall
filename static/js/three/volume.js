@@ -1,6 +1,7 @@
 // Each tyre deposits overlapping lobes along its actual path. March only
 // the interval inside each lobe and in front of opaque depth. Integrate
 // extinction per sample, compositing the lobes from back to front.
+import { altitude, reliefGLSL } from "./relief.js";
 import * as THREE from "three";
 
 // Periodic trilinear vector field, shared by every wake. Two channels bend
@@ -20,13 +21,13 @@ function turbulence() {
   return tex;
 }
 
-const vertex = `
+const vertex = reliefGLSL+`
   uniform vec4 flood[4];
   uniform float daylight;
-  attribute vec3 plume;
+  attribute vec4 plume;
   attribute vec4 wake;
   varying vec3 exitPoint, eye, lamp, illumination, segment;
-  varying float density, exitDepth;
+  varying float density, exitDepth, sourceLight;
   varying vec4 current;
   void main() {
     mat3 axes = mat3(instanceMatrix);
@@ -35,8 +36,9 @@ const vertex = `
     eye = (-ray * axes) / vec3(dot(axes[0],axes[0]), dot(axes[1],axes[1]), dot(axes[2],axes[2]));
     exitPoint = position;
     segment = ray + axes*position;
-    lamp = vec3(plume.x,0.38,plume.y);
+    lamp = vec3(plume.x,0.345+altitude(plume.xy),plume.y);
     density = plume.z;
+    sourceLight=plume.w;
     current = wake;
     vec3 direction = ray / max(length(ray),0.001);
     float backlight = 0.0;
@@ -55,6 +57,7 @@ const vertex = `
     // Fill the cloud from the overcast sky when the mast lamps are off.
     vec3 skylight = vec3(0.54,0.63,0.74)*(1.25+0.3*max(0.0,direction.y));
     illumination = mix(illumination,skylight,daylight);
+    if (plume.w<0.)illumination*=vec3(.96,.66,.39);
     vec4 view = viewMatrix * vec4(axes*position+center,1.0);
     exitDepth = -view.z;
     gl_Position = projectionMatrix * view;
@@ -66,7 +69,7 @@ const fragment = `
   uniform vec2 planes, pixel;
   uniform float time;
   varying vec3 exitPoint, eye, lamp, illumination, segment;
-  varying float density, exitDepth;
+  varying float density, exitDepth, sourceLight;
   varying vec4 current;
   void main() {
     float z = texture2D(depthMap,gl_FragCoord.xy*pixel).x;
@@ -84,6 +87,7 @@ const fragment = `
     if (a >= b) discard;
 
     vec3 axis = segment / len;
+    vec3 toLens=-segment/max(.0001,length(segment));
     // A faint, old lobe spans several neighbours. It needs fewer
     // samples than the dense core directly behind the contact patch.
     int samples = density < 0.048 ? 3 : 7;
@@ -119,14 +123,28 @@ const fragment = `
       float shell = max(0.0,radius2-t*t);
       // Retain a low, fast sheet of larger droplets underneath the
       // suspended aerosol. The coarse fraction settles first.
-      float low = (1.0-smoothstep(0.035,0.43,age))*exp(-abs(p.y-0.14)*4.0);
+      float low = (1.0-smoothstep(0.035,0.43,age))*exp(-abs(p.y-lamp.y+0.24)*4.0);
       float tau = shell*shell*(mass+low*1.25);
       // In-scattering is strongest at the thin, illuminated top edge.
       float top = smoothstep(-0.22,0.84,local.y+0.34*curl.y);
       float shade = (0.60+0.57*top)/(1.0+0.31*tau+0.33*shell*(1.0-top));
       vec3 d = p-lamp;
       float r2 = dot(d,d);
-      vec3 scatter = illumination*shade + vec3(1.64,0.012,0.003)/(0.40+r2*(1.0+0.18*r2));
+      if (sourceLight<0.) {
+        float foldsDust=clamp(.82+1.68*curl.x+1.22*fine.y+.21*grit,.04,2.);
+        tau=shell*shell*foldsDust*(.26+1.32*wisps);
+        shade=.62+.55*top-.19*curl.z;
+      }
+      vec3 scatter=illumination*shade;
+      if(sourceLight>0.) {
+        // A narrow rearward beam lights the droplets between the lamp
+        // and the following car. Water predominantly scatters forwards.
+        vec3 beam=d*inversesqrt(.001+r2);
+        float cone=smoothstep(.28,.94,-dot(beam.xz,current.yz));
+        float mu=clamp(dot(beam,toLens),0.,1.);
+        float phase=.08+4.8*pow(mu,8.);
+        scatter+=vec3(1.,.011,.003)*cone*phase/(.36+r2*(1.+.46*r2));
+      }
       sum = mix(sum,vec4(scatter,1.0),1.0-exp(-tau*pathLength));
     }
     gl_FragColor = sum;
@@ -142,7 +160,7 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
   // Circumscribe the analytic sphere with a tight hull. The coarsest
   // triangles of this subdivided icosahedron have an inradius of 0.934.
   const geometry = new THREE.IcosahedronGeometry(1.075,1);
-  const plume = new THREE.InstancedBufferAttribute(new Float32Array(cap*3), 3).setUsage(THREE.DynamicDrawUsage);
+  const plume = new THREE.InstancedBufferAttribute(new Float32Array(cap*4), 4).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("plume", plume);
   const wake = new THREE.InstancedBufferAttribute(new Float32Array(cap*4),4).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("wake",wake);
@@ -164,23 +182,44 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
   // A rear lamp in a distant wake must not tint the water in front of
   // another car. Sort by lobe centre, reusing the staging buffers.
   const transforms = mesh.instanceMatrix.array.slice();
-  const sources = new Float32Array(cap*3), distances = new Float32Array(cap);
+  const sources = new Float32Array(cap*4), distances = new Float32Array(cap);
   const order = [];
   const paths = new Map(), oldColor = new THREE.Color();
   return {
     mesh, texture: buffer.texture,
     reset() { paths.clear(); },
-    update(cars, camera, wet, lights, selected, chase, water) {
+    update(cars, camera, wet, lights, selected, chase, water, particles) {
       if (camera.isCamera) {
         camera.updateMatrixWorld();
         frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
       }
       lights.forEach((l,i) => flood[i].set(l.position.x,l.position.y,l.position.z,l.intensity*0.089));
       let count = 0;
+      // Both spray and grit use the depth of the first opaque surface.
+      // Stage in world space, then composite the two media in one order.
+      function stage(x,y,z,tx,tz,length,height,lateral,age,spin,originX,originZ,opacity,light) {
+        if (camera.isCamera) {
+          bounds.center.set(x,y,z);
+          bounds.radius=1.075*Math.max(length,height,lateral);
+          if (!frustum.intersectsSphere(bounds))return;
+        }
+        const a=transforms, j=count*16, k=count*4;
+        a[j]=tx*length; a[j+2]=tz*length; a[j+5]=height;
+        a[j+8]=-tz*lateral; a[j+10]=tx*lateral;
+        a[j+12]=x; a[j+13]=y; a[j+14]=z;
+        distances[count]=(x-camera.position.x)**2+(y-camera.position.y)**2+(z-camera.position.z)**2;
+        flowData[k]=age; flowData[k+1]=tx; flowData[k+2]=tz; flowData[k+3]=spin;
+        sources[k]=originX; sources[k+1]=originZ;
+        sources[k+2]=opacity; sources[k+3]=light;
+        order[count]=count;
+        count++;
+      }
       const seen = new Set(), now = time.value;
       for (const c of cars) {
         if (wet < 0.06 || (c.x-camera.position.x)**2+(c.y+camera.position.z)**2 > 210**2) continue;
-        const x = c.x - 2.26*Math.cos(c.h), z = -c.y + 2.26*Math.sin(c.h);
+        const fx=Math.cos(c.h), fz=-Math.sin(c.h);
+        const x=c.x-2.26*fx, z=-c.y-2.26*fz;
+        const lampX=c.x-2.96*fx, lampZ=-c.y-2.96*fz;
         const speed = c.v || 0;
         // The tyre samples the same basin mask as the reflective road.
         // Record the water carried away at emission, even on a dry exit.
@@ -228,39 +267,38 @@ export function sprayVolume(depth, time, daylight = { value: 0 }) {
             const floor = !tail && side===0;
             const width = side*(0.82+(0.78*rise+0.38*age)*(1-mix));
             const lateral = floor ? 0.94+3.1*age : radius;
-            const a = transforms, j = count*16;
             const length = tail ? 8.8 : i ? 4.7 : 2.1 + 0.5*d;
-            a[j] = tx*length; a[j+2] = tz*length; a[j+5] = floor ? height*0.7 : height;
-            a[j+8] = -tz*lateral; a[j+10] = tx*lateral;
-            a[j+12] = (at.x+to.x)*0.5 - tz*width + 1.6*age;
-            a[j+13] = floor ? 0.15+0.6*rise : 0.14+1.2*rise+0.87*mix;
-            a[j+14] = (at.z+to.z)*0.5 + tx*width + 0.9*age;
-            if (camera.isCamera) {
-              bounds.center.set(a[j+12],a[j+13],a[j+14]);
-              bounds.radius = 1.075*Math.max(length,height,lateral);
-              if (!frustum.intersectsSphere(bounds)) continue;
-            }
-            distances[count] = (a[j+12]-camera.position.x)**2 + (a[j+13]-camera.position.y)**2 +
-              (a[j+14]-camera.position.z)**2;
-            flowData[count*4] = age;
-            flowData[count*4+1] = tx;
-            flowData[count*4+2] = tz;
-            flowData[count*4+3] = side;
-            sources[count*3] = x;
-            sources[count*3+1] = z;
-            sources[count*3+2] = floor ? opacity*0.61*(1-i/diffuser) : opacity;
-            order[count] = count;
-            count++;
+            const px=(at.x+to.x)*0.5 - tz*width + 1.6*age;
+            const pz=(at.z+to.z)*0.5 + tx*width + 0.9*age;
+            const py=(floor ? 0.15+0.6*rise : 0.14+1.2*rise+0.87*mix)+altitude(px,pz);
+            stage(px,py,pz,tx,tz,length,floor ? height*.7 : height,lateral,age,side,
+              lampX,lampZ,floor ? opacity*.61*(1-i/diffuser) : opacity,c.warning ? 1 : 0);
           }
         }
       }
       for (const id of paths.keys()) if (!seen.has(id)) paths.delete(id);
+      // The stones still travel individually. Suspended dust expands
+      // with the wake and drifts with the wind. Density falls with
+      // volume so a cloud cannot gain mass as it leaves the tyre.
+      if (particles) for(const p of particles) {
+        if (count>=cap)break;
+        if (p.kind!==1)continue;
+        const speed=Math.hypot(p.vx,p.vz);
+        const tx=speed>.01 ? p.vx/speed : 1, tz=speed>.01 ? p.vz/speed : 0;
+        const age=p.max-p.life, width=.64*p.s, height=.54*p.s;
+        const length=.75*p.s+Math.min(.76,.09*speed);
+        const fade=Math.min(1,age*12,p.life*2.5);
+        const density=.162*p.intensity*fade*p.initialArea/(width*length*height);
+        if (density<.001)continue;
+        stage(p.x,p.y+altitude(p.x,p.z),p.z,tx,tz,length,height,width,age,2*p.seed-1,
+          p.x,p.z,density,-1);
+      }
       order.length = count;
       order.sort((a,b) => distances[b]-distances[a]);
       for (let i=0; i<count; i++) {
-        const k = order[i], j = k*3;
+        const k = order[i], j = k*4;
         for (let l=0; l<16; l++) mesh.instanceMatrix.array[i*16+l] = transforms[k*16+l];
-        plume.setXYZ(i,sources[j],sources[j+1],sources[j+2]);
+        plume.setXYZW(i,sources[j],sources[j+1],sources[j+2],sources[j+3]);
         wake.setXYZW(i,flowData[k*4],flowData[k*4+1],flowData[k*4+2],flowData[k*4+3]);
       }
       mesh.count = count;
@@ -314,7 +352,7 @@ export function tyreJets(scene, time, mobile, wheels) {
   const trail = new THREE.DataTexture(data,samples,capacity*2,THREE.RGBAFormat,THREE.FloatType);
   const mat = new THREE.ShaderMaterial({
     uniforms: { time, trail:{ value:trail }, axles: { value:new THREE.Vector4(wheels.F[0],wheels.R[0],wheels.F[2],wheels.R[2]) } },
-    vertexShader: `
+    vertexShader: reliefGLSL+`
       uniform float time;
       uniform vec4 axles;
       attribute float seed;
@@ -349,7 +387,7 @@ export function tyreJets(scene, time, mobile, wheels) {
         float decay = 1.0-drag*travel;
         vec2 velocity = source.zw*(forward*decay-v)+right*side*outward*decay;
         float t = position.z*(0.00055+0.0007*rand.y);
-        vec4 eye = viewMatrix*vec4(p.x+t*velocity.x,y+t*(rise*decay-9.81*travel),p.y+t*velocity.y,1.0);
+        vec4 eye = viewMatrix*vec4(p.x+t*velocity.x,altitude(p)+y+t*(rise*decay-9.81*travel),p.y+t*velocity.y,1.0);
         float highlight = pow(fract(seed*1231.7),9.0);
         float alpha = power*(0.09+0.36*highlight)*(1.0-smoothstep(0.045,0.18,age))
           *smoothstep(0.0,0.09,y)*(1.0-smoothstep(32.0,108.0,length(eye.xyz)));

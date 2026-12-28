@@ -1,8 +1,12 @@
 // Shared circuit materials, foliage, grass and depth-aware shutter.
-import { surfaceMaps, weathering } from "./surfaces.js";
+import { trapGLSL, trapPrints } from "./trap-prints.js";
+import { altitude, reliefGLSL } from "./relief.js";
+import { wetRoadSurface } from "./wet-road.js";
+import { surfaceMaps, weathering, materialNoise as GLSL_NOISE } from "./surfaces.js";
 import { POOL } from "./waves.js";
 import { drainage, puddleField, puddleGLSL } from "./puddles.js";
 import { layeredTrees } from "./canopy.js";
+export { canopyMap } from "./canopy.js";
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
@@ -234,7 +238,7 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
 
 // Builds every tree on the track's surroundings. Returns { update(camPos) }: near chunks use the dense crowns, far
 // chunks the sparse ones (a handful of big cards that look the same at that distance).
-export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
+export function buildTrees({ treeCover, crowns, picture, groves = [], scene, elevation, span, cx, cy, W, clearOf, rnd, count, time, mobile, density = 1, treeModels }) {
   const R = rng(99), leaf = leafCardTexture(R, treeModels && !mobile ? 2 : 1), frond = frondTexture(R, !!treeModels);
   const models = treeModels?.(mobile);
   const geos = !models && {
@@ -268,7 +272,7 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
   for (const p of pts) { const k = Math.floor(p[0] / CH) + "," + Math.floor(p[1] / CH); (chunks.get(k) || chunks.set(k, []).get(k)).push(p); }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
   const near = [], variant = rng(567), undergrowth = rng(781);
-  const specimens=crowns && models ? layeredTrees(time) : null, species=rng(211);
+  const specimens=picture && models ? layeredTrees(time,picture) : null, species=rng(211);
   for (const list of chunks.values()) {
     const kinds = [[], []];
     for (const p of list) kinds[R() < 0.3 ? 1 : 0].push(p);
@@ -288,7 +292,9 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         if (model) {
           const height = sy * (kind ? 1 : 1.18), width = sxz * (0.76 + variant() * 0.49);
           m4.compose(ps.set(x, elevation?.(x,y) || 0, -y), q, sc.set(width, height, width * (0.78 + variant() * 0.42)));
-          crowns?.push(x,y,Math.max(2.6,width*(kind ? 0.28 : 0.47)),height+ps.y);
+          const radius=Math.max(2.6,width*(kind ? 0.28 : 0.47));
+          crowns?.push(x,y,radius,height+ps.y);
+          treeCover?.push(x,-y,radius,height);
           // Lean the trunk and both crown levels together. Groups exposed
           // to the same wind lean in a similar direction, to varying degrees.
           const lean=kind ? 0.039 : 0.096;
@@ -299,10 +305,10 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
         if (!model) m4.compose(ps.set(x, 0, -y), q, sc.set(s * (kind ? 0.026 : 0.03), trunkH + s * (kind ? 0.5 : 0.3), s * (kind ? 0.026 : 0.03)));
         tr.setMatrixAt(i, m4);
         // colour: the texture carries the real green; this only shifts hue/brightness tree to tree (and tints a few autumn-dry)
-        const dry = R() < 0.07;
-        if (kind) col.setRGB(0.8 + R() * 0.3, 0.9 + R() * 0.25, 0.85 + R() * 0.25);
-        else if (dry) col.setRGB(1.5 + R() * 0.3, 1.1 + R() * 0.2, 0.55);
-        else col.setRGB(0.85 + R() * 0.45, 0.95 + R() * 0.3, 0.7 + R() * 0.3);
+        const dry = R() < 0.14+0.085*Math.cos(x*0.022-y*0.043);
+        if (kind) col.setRGB(0.79 + R() * 0.3, 0.75 + R() * 0.25, 0.85 + R() * 0.25);
+        else if (dry) col.setRGB(1.63 + R() * 0.3, 0.95 + R() * 0.2, 0.59);
+        else col.setRGB(0.91 + R() * 0.45, 0.79 + R() * 0.3, 0.75 + R() * 0.3);
         hi.setColorAt(i, col); lo.setColorAt(i, col);
       });
       for (const im of [hi, lo, tr]) im.computeBoundingSphere();
@@ -318,8 +324,10 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
           const [x,y]=arr[Math.floor(i*arr.length/count)];
           const h=2.7+undergrowth()*4.4, spread=5.2+undergrowth()*6;
           q.setFromAxisAngle(up,undergrowth()*6.28);
-          const ground=elevation?.(x,y) || 0;
-          m4.compose(ps.set(x+undergrowth()*7-3.5,ground-h*0.24,-y+undergrowth()*7-3.5),q,sc.set(spread,h,spread*0.78));
+          const sx=x+undergrowth()*7-3.5, sz=-y+undergrowth()*7-3.5;
+          const ground=elevation?.(sx,-sz) || 0;
+          m4.compose(ps.set(sx,ground-h*0.24,sz),q,sc.set(spread,h,spread*0.78));
+          treeCover?.push(sx,sz,spread*.39,h*.76);
           shrubs.setMatrixAt(i,m4);
           shrubs.setColorAt(i,col.setRGB(0.49+undergrowth()*0.63,0.54+undergrowth()*0.47,0.37+undergrowth()*0.38));
         }
@@ -380,29 +388,26 @@ export function buildTrees({ crowns, groves = [], scene, elevation, span, cx, cy
 }
 
 // ---------------------------------------------------------- ground materials (world-space sampled: no visible tiling)
-const GLSL_NOISE = `
-float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }`;
 const f1 = (v) => v.toFixed(3);
 function hashStr(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
-function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubber = null, rough = "", uniforms = null, defs = "", bumpScale = "1.0", post = "", tile2 = 3.7 }) {
+function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, bed=false, rubber = null, rough = "", uniforms = null, defs = "", bumpScale = "1.0", post = "", tile2 = 3.7 }) {
   // The generated normal is a shader uniform, so the circuit's material
   // texture sweep cannot see it. Each ground surface owns its own normal.
   mat.addEventListener("dispose",()=>normal.dispose());
   // three reuses one compiled program for every material whose onBeforeCompile *text* is the same, and the text of this
   // arrow function never changes (only the values it interpolates do). Without a key of its own, grass, asphalt and gravel
   // all ran whichever of them was compiled first. Materials with identical code still share, because the key is the code.
-  const key = "ground:" + hashStr([tile, tile2, bumpNear, bumpFar, bumpScale, !!rubber, albedo, rough, post, defs].join("\u0001"));
+  const key = "ground:" + hashStr([tile, tile2, bumpNear, bumpFar, bumpScale, bed, !!rubber, albedo, rough, post, defs].join("\u0001"));
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.nrmTex = { value: normal };
     if (uniforms) Object.assign(sh.uniforms, uniforms);
     if (rubber) sh.uniforms.rubber = { value: rubber };
     sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWP;" + (rubber ? "\nattribute vec2 uvR; varying vec2 vUvR;" : ""))
-      .replace("#include <fog_vertex>", "#include <fog_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;" + (rubber ? "\nvUvR = uvR;" : ""));
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWP;" + (rubber ? "\nattribute vec2 uvR; varying vec2 vUvR;" : "")
+        + (rubber?.isDataTexture ? "\nattribute vec4 banks; varying vec4 vBanks;" : ""))
+      .replace("#include <fog_vertex>", "#include <fog_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;" + (rubber ? "\nvUvR = uvR;" : "")
+        + (rubber?.isDataTexture ? "\nvBanks=banks;" : ""));
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWP; uniform sampler2D nrmTex;" + (rubber ? "\nuniform sampler2D rubber; varying vec2 vUvR;" : "") + GLSL_NOISE + defs)
       .replace("#include <map_fragment>", `
@@ -417,6 +422,13 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
         vec3 ga = texture2D(map, fineUv).rgb, gb = texture2D(map, coarseUv).rgb;
         float blendStone = 0.3 + 0.4 * vn(wp * 0.06);
         vec3 g = mix(ga, gb, blendStone);
+        ${bed ? `
+        // At a shallow angle a pixel covers a long, narrow patch of soil.
+        // The texture sampler integrates along it. Fade the procedural
+        // clumps as they get smaller than the projected sampling area.
+        vec2 dxSoil=dFdx(wp),dySoil=dFdy(wp);
+        float footprintArea=abs(dxSoil.x*dySoil.y-dxSoil.y*dySoil.x);
+        float soilFoot=sqrt(max(footprintArea,.077*max(dot(dxSoil,dxSoil),dot(dySoil,dySoil))));` : ""}
         vec3 measured=texture2D(nrmTex,fineUv).rgb;
         float microRoughness=(measured.b-0.50196)*0.24;
         vec4 rb = ${rubber ? "texture2D(rubber, vUvR)" : "vec4(0.0)"};
@@ -429,12 +441,16 @@ function groundShader(mat, { tex, normal, tile, bumpNear, bumpFar, albedo, rubbe
           // The scan uses OpenGL tangent space. Rotate the second gradient
           // back into world XZ before blending the two sets of slopes.
           vec2 nm = (measured.rg*2.0-1.0);
-          ${rubber?.isDataTexture ? `
+          ${bed || rubber?.isDataTexture ? `
           vec2 grainB = (texture2D(nrmTex,coarseUv).xy*2.0-1.0);
           nm=mix(nm,grainB*grainRotation,blendStone);` : ""}
-          float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, smoothstep(5.0, 40.0, dcam)) * ${bumpScale};
-          vec3 nW = normalize(vec3(nm.x * kb, 1.0, nm.y * kb));
-          normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz); }`);
+          // Long lenses resolve individual stones even a hundred metres
+          // away. Filter the road normal with its actual pixel footprint.
+          float kb = mix(${f1(bumpNear)}, ${f1(bumpFar)}, ${rubber?.isDataTexture ? "smoothstep(0.014,0.116,foot)" : bed ? "smoothstep(0.023,0.19,soilFoot)" : "smoothstep(5.0,40.0,dcam)"}) * ${bumpScale};
+          vec2 slopeXZ=nm*kb;
+          ${uniforms?.furrows ? "slopeXZ+=rutSlope;" : ""}
+          vec3 grainSlope = mat3(viewMatrix)*vec3(slopeXZ.x, 0.0, slopeXZ.y);
+          normal = normalize(normal+grainSlope); }`);
   };
   return mat;
 }
@@ -450,6 +466,7 @@ float vergeHeight(float cover) { return 1.0 - smoothstep(0.34, 0.53, cover); }
 // and back on the next. Each stripe's grass is bent along the pass, so it shows its sheen looking one way along the
 // track and its shaded side looking the other: a stripe swaps between light and dark as the camera turns around.
 // uTF (trackField) holds the distance to the centre line and the track's direction, both in world xz.
+uniform float drySeason,thatch;
 vec3 grassTrack(vec2 wp) {
   vec2 tuv = (wp - uTFbox.xy) / uTFbox.zw;
   vec4 tf = (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0) ? vec4(999.0, 1.0, 0.0, 0.0) : textureLod(uTF, tuv, 0.0);
@@ -477,40 +494,59 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // Connected patches of damp and sun-bleached grass continue under
     // the blades, across the mowing passes and into the distant field.
     float roots=vn(wp*0.23);
-    float sod=vn(wp*0.058+0.48*roots)+0.28*(vn(wp*0.49)-0.5);
-    float dry=smoothstep(0.38,0.87,sod);
-    g*=mix(vec3(0.673,0.824,0.97),vec3(1.24,0.978,0.71),dry);
-    g*=0.91+0.157*roots+0.064*tk.x;
-    return mix(g,vec3(1.19,0.68,0.76)*g,tk.y);
+    float sod=vn(wp*0.058+0.48*roots)+0.22*(vn(wp*0.49)-0.5);
+    // The mown strip contains both living blades and last season's
+    // thatch. Straw and exposed soil reflect a broader spectrum than
+    // tips with live chlorophyll. Keep the boundary in world space,
+    // shared by the cut blades and the field under them.
+    // Mown grass exposes short, dry stalks along the mowing pass.
+    // Keep the uncut leaves darker and greener in the hollows.
+    float swath=vn(wp*.74+vec2(roots,sod));
+    float dry=smoothstep(.18,.86,.48+.76*(sod-.5)+.095*(1.-tk.z)+.64*(drySeason-.5)
+      +.32*(swath-.5)+.085*tk.y);
+    float stems=smoothstep(.07,.95,.64*drySeason+.36*dry);
+    g*=mix(vec3(1.62,1.52,.47),vec3(2.99,1.30,.30),dry);
+    g.r*=1.+.17*stems;
+    g*=.683+.154*roots+.056*tk.x+.117*(swath-.5);
+    // Different soils drain at different rates. Keep green islands
+    // even in the drier months, especially beside the white line.
+    float exposed=smoothstep(.27,.84,roots+.12*dry+.23*(thatch-.5));
+    float straw=.11*thatch+.11*stems+.085*dry+.076+.23*exposed;
+    vec3 hay=mix(vec3(1.14,1.10,.37),vec3(1.37,1.08,.46),dry);
+    g=mix(g,hay*dot(g,vec3(.21,.72,.07)),straw*(.84+.16*tk.z));
+    return mix(g,vec3(1.14,.69,.87)*g,tk.y);
   #else
     return grassWorn(g, tk.y, wp);
   #endif
 }
-float tussocks(vec2 wp, float dcam) {
+float tussocks(vec2 wp, float dcam, float foot) {
   #ifdef GRASS_CLUMPS
-    float nd=1.0-smoothstep(11.0,86.0,dcam);
-    return 1.0+nd*((vn(wp*8.0+3.0)-0.5)*0.231+(vn(wp*2.6+7.0)-0.5)*0.25);
+    float tips=1.0-smoothstep(.034,.136,foot);
+    float clods=1.0-smoothstep(.108,.412,foot);
+    return 1.0+tips*(vn(wp*8.0+3.0)-.5)*.17+clods*(vn(wp*2.6+7.0)-.5)*.125;
   #else
     float nd=1.0-smoothstep(25.0,140.0,dcam);
     return 1.0+nd*((vn(wp*26.0)-0.5)*0.46+(vn(wp*8.0+3.0)-0.5)*0.5+(vn(wp*2.6+7.0)-0.5)*0.4);
   #endif
 }
-vec3 grassMacro(vec2 wp, float dcam) {
-  vec3 g = vec3(1.0);
+vec3 grassMacro(vec3 g, vec2 wp, float dcam, float foot) {
   float m1 = fbm(wp * 0.006), m2 = fbm(wp * 0.04 + 5.0), m3 = fbm(wp * 0.45 + 9.0);
   g *= mix(0.78, 1.2, m1) * mix(0.88, 1.12, m2) * mix(0.93, 1.07, m3);
   // tufts and clumps at 4 / 12 / 35 cm: what the eye reads as "grass" between 5 and 60 m, where the blade texture itself has mipped away
-  g *= tussocks(wp,dcam);
-  g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm(wp * 0.0027 + 3.0)));          // sun-dried patches
+  g *= tussocks(wp,dcam,foot);
+  #ifdef GRASS_CLUMPS
+    g *= mix(vec3(1.095,1.016,.883),vec3(1.28,1.086,.79),smoothstep(.28,.71,fbm(wp*.007+3.)+.32*(m2-.5)));
+  #else
+    g *= mix(vec3(1.0),vec3(1.64,1.12,0.64),smoothstep(0.28,0.71,fbm(wp*0.007+3.0)+0.32*(m2-0.5)));
+  #endif
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x * (1.0 - smoothstep(350.0, 900.0, dcam));   // mowing stripes
   return grassField(g, tk, wp);
 }
 float fbm2(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 2; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= 0.5; } return s * 1.25; }
-vec3 grassMacroLite(vec2 wp, float dcam) {
-  vec3 g = vec3(1.0);
+vec3 grassMacroLite(vec3 g, vec2 wp, float dcam) {
   g *= mix(0.78, 1.2, fbm2(wp * 0.006)) * mix(0.88, 1.12, fbm2(wp * 0.04 + 5.0));
-  g *= tussocks(wp,dcam);
+  g *= tussocks(wp,dcam,0.0);
   g = mix(g, g * vec3(1.25, 1.1, 0.6), 0.5 * smoothstep(0.5, 0.78, fbm2(wp * 0.0027 + 3.0)));
   vec3 tk = grassTrack(wp);
   g *= 1.0 + 0.045 * tk.x;
@@ -565,14 +601,23 @@ export function setTrackField(grassMat, cl, heading, edge, { R = 70, N = 1024, l
 function trackUniforms() {
   return { uTF: { value: NO_FIELD }, uTFbox: { value: new THREE.Vector4(0, 0, 1, 1) }, uTFedge: { value: 12 } };
 }
-export function grassMaterial(night = false) {
+export function grassMaterial(night = false, seed = 0) {
   const { map, normal, mean } = surfaceMaps("sod");
   const tfU = trackUniforms();
+  tfU.drySeason={value:((seed>>>20)&255)/255};
+  tfU.thatch={value:((seed>>>4)&255)/255};
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.94, metalness: 0, envMapIntensity: 0.9 }), {
-    normal, tile: GRASS_TILE, tile2: night ? 1.78 : 3.7, bumpNear: night ? 0.77 : 1.1, bumpFar: 0.0,
+    normal, bed:night, tile: GRASS_TILE, tile2: night ? 2.36 : 3.7, bumpNear: night ? 0.63 : 1.1, bumpFar: 0.0,
     uniforms: tfU, defs: GRASS_MACRO,
+    // Continue the response of the individual blades beyond the
+    // distance at which they merge into the sod. A smooth dielectric
+    // sheet otherwise produces a white band across the whole infield.
+    post: night ? `
+      reflectedLight.directSpecular*=.20;
+      reflectedLight.indirectSpecular*=.60;
+    ` : "",
     albedo: `
-      g *= grassMacro(wp, dcam);
+      g = grassMacro(g, wp, dcam, ${night ? 'soilFoot' : '0.0'});
       // Self-shadowing belongs to the turf, never a dark disc moving
       // with the subject. Track the same clumps as the blade shader.
       vec2 viewDir = (wp-cameraPosition.xz) / max(0.01,dcam);
@@ -580,7 +625,24 @@ export function grassMaterial(night = false) {
       float wisps = vn((wp+viewDir*(tufts-0.5)*0.22)*9.6);
       float detail = 1.0-smoothstep(0.045,0.34,length(fwidth(wp)));
       #ifdef GRASS_CLUMPS
-        g *= 0.96 + (tufts-0.5)*0.21 + detail*(wisps-0.5)*0.213;
+        // The green parts of a clump retain more chlorophyll. Let that
+        // contrast travel with the blade tips rather than the soil.
+        g.g*=1.+.147*(tufts-.5)+.107*detail*(wisps-.5);
+        g *= 0.91 + (tufts-0.5)*0.134 + detail*(wisps-0.5)*0.14;
+        // Clover and cut stems in patches of longer growth. Integrate
+        // the seed heads across the pixel footprint and let the blades
+        // in front occlude them at grazing angles.
+        vec2 cell=wp*3.8;
+        vec3 h=fract(floor(cell).xyx*vec3(.123,.157,.097));
+        h+=dot(h,h.yzx+19.19);
+        h=fract((h.xxy+h.yzz)*h.zyx);
+        float clusterRate=smoothstep(.45,.73,tufts)*(.32-.24*drySeason);
+        vec2 offset=(fract(cell)-.5-.72*(h.xy-.5))/3.8;
+        float r=mix(.009,.018,h.x);
+        float footprint=r*r+.20*soilFoot*soilFoot;
+        float seed=max(0.,1.-.58*dot(offset,offset)/footprint)*r*r/footprint;
+        seed*=step(h.z,clusterRate)*(1.-smoothstep(.019,.064,soilFoot));
+        g=mix(g,vec3(.53,.44,.26),seed);
       #else
         g *= 0.91 + (tufts-0.5)*0.35 + detail*(wisps-0.5)*0.37;
       #endif`,
@@ -606,146 +668,426 @@ float crackAt(vec2 p, float cs, float freq) {
   float w = max(0.006, fwidth(across) * 0.9);
   return step(freq, h) * env * (1.0 - smoothstep(0.0, w, abs(across))) * (0.006 / w);
 }`;
-export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, reflection, field = trackUniforms() } = {}) {
+// A stationary, irregular flake in each occupied patch of road. Enlarge
+// each principal axis by the pixel footprint and preserve projected area.
+// A long-lens pan can then resolve chips without flickering on a distant
+// straight. This runs only on the track proper.
+const looseRubber = `
+varying vec4 vBanks;
+float flake(vec2 r) {
+  return 1.0-smoothstep(.51,1.51,dot(r,r));
+}
+vec3 looseChips(vec3 bed, vec2 p, float offLine, float patchiness, vec3 light, out float marb) {
+  marb=0.;
+  vec2 dx=dFdx(p),dy=dFdy(p);
+  float footprint=dot(dx,dx)+dot(dy,dy);
+  // The tyre-swept corridor stays bare. Along the outside of a turn,
+  // narrow loose rows break up into groups, then thin out on the exit.
+  float drift=vn(p*.73);
+  float across=abs(vBanks.x)+.43*(drift-.5);
+  float loading=vBanks.x<0.0 ? vBanks.y : vBanks.z;
+  float bank=smoothstep(1.15,2.62,across)*(1.-.68*smoothstep(3.6,7.4,across));
+  float density=bank*(.13+1.32*loading)*sqrt(offLine)*
+    smoothstep(.30,.89,.67*drift+.33*patchiness);
+  if(footprint>.021)return bed;
+  // A wheel returning through the loose edge scatters a handful of
+  // pale stones among the dark rubber flakes. Both sit on the pavement
+  // and share the same projected footprint and sun direction.
+  float gravel=vBanks.w*offLine*smoothstep(.28,1.05,across);
+  if(gravel>0.) {
+    float group=vn(.21*p+drift*.32);
+    gravel*=.68*smoothstep(.42,.85,.58*group+.42*patchiness);
+  }
+  if(density+gravel<.004)return bed;
+  vec2 tile=p*8.0;
+  vec2 cell=floor(tile);
+  float chance=h21(cell);
+  float amount=smoothstep(chance-.017,chance+.017,density+gravel)*(1.-smoothstep(.004,.021,footprint));
+  if(amount<.001)return bed;
+  vec2 centre=.235+.53*vec2(h21(cell+.25),h21(cell+.5));
+  float r=h21(cell+.75);
+  float angle=6.2831853*h21(cell+vec2(.25,.5));
+  vec2 axis=vec2(cos(angle),sin(angle));
+  mat2 turn=mat2(axis.x,-axis.y,axis.y,axis.x);
+  float mineral=step(chance,gravel)*step(.001,gravel);
+  float split=h21(cell+vec2(.5,.25));
+  vec2 size=mix(vec2(.007+.024*r,.004+.010*split),vec2(.006+.009*r,.004+.008*split),mineral);
+  vec2 a=turn*dx,b=turn*dy;
+  vec2 radius=sqrt(size*size+.31*(a*a+b*b));
+  amount*=size.x*size.y/(radius.x*radius.y);
+  vec2 q=turn*((fract(tile)-centre)*.125);
+  vec2 norm=q/radius;
+  // A raised lip catches the sky. The short shadow travels with the sun.
+  vec2 sun=turn*light.xz;
+  float cover=flake(norm);
+  vec2 lean=sun*min(.015,size.y*.61/max(.20,light.y));
+  float shade=flake((q+lean)/(radius*1.13));
+  float edge=clamp(.48*dot(norm,sun)+.18*norm.x,0.,.48);
+  vec3 chip=vec3(.014,.013,.015)+vec3(.067)*edge;
+  vec3 grit=mix(vec3(.144,.105,.079),vec3(.63,.57,.473),split);
+  chip=mix(chip,grit*(.82+.94*edge+.26*clamp(dot(norm,sun),-1.,1.)),mineral);
+  marb=amount*cover;
+  return mix(bed*(1.-.43*amount*shade),chip,marb);
+}
+`;
+
+export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength = 0, reflection, field = trackUniforms() } = {}) {
   const { map, normal } = surfaceMaps(trackLen ? "circuit" : "lane");
   const wetU = { value: 0 }, lanes = !!rubberTex && trackLen > 0;   // the track proper knows where it is along and across itself; the runoff strips do not
   const paving=lanes && rubberTex.isDataTexture;
+  const wet=wetRoadSurface({paving,normalGain:paving ? 1.24 : 1.08});
   const m = groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.9, metalness: 0, envMapIntensity: 0.75, color: new THREE.Color(tint, tint, tint) }), {
-    normal, tile: ASPHALT_TILE, bumpNear: 0.9, bumpFar: 0.0, rubber: rubberTex,
-    bumpScale: paving ? "(1.0-0.74*puddle)*aggregate" : "(1.0-0.7*puddle)", tile2: 1.37,
+    normal, tile: ASPHALT_TILE, bumpNear: paving ? 0.81 : 0.49, bumpFar: 0.16, rubber: rubberTex,
+    bumpScale: wet.bumpScale, tile2: paving ? 1.72 : 1.37,
    
-    post: "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);" + (reflection?.post || ""),
-    uniforms: { uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen }, ...reflection?.uniforms },
-    defs: ASPHALT_DEFS + puddleGLSL + (reflection?.defs || ""),
+    post: (paving ? `
+      // A dry, burnished line picks up the sky at low viewing angles.
+      // Use the unperturbed road plane for the grazing term. Individual
+      // chips still affect the rough reflection, without sparkling.
+      vec3 eyeDir=normalize(cameraPosition-vWP);
+      vec3 roadNormal=normalize(cross(dFdx(vWP),dFdy(vWP)));
+      float elevation=clamp(abs(dot(eyeDir,roadNormal)),0.,1.);
+      float grazing=pow(1.-elevation,3.5);
+      float glaze=grazing*(1.0-smoothstep(0.0,0.54,localWet))*
+        clamp(0.26+0.83*polish+0.28*(lay-.5)-0.11*age,0.10,1.0);
+      // At a low viewing angle more of the light arrives through
+      // reflection. Pits and fractured faces interrupt that same sky
+      // highlight until they fill with water.
+      float scatterStone=(1.-smoothstep(0.,.51,localWet))*min(1.,.13+grazing*1.32);
+      float crest=clamp(1.+scatterStone*(0.65*fragments+0.409*speckle),.18,2.26);
+      reflectedLight.indirectSpecular*=(mix(.45,1.,puddle)+glaze*0.7)*crest;
+      // At road level a ray to an exposed chip crosses the aggregate
+      // in front of it. Smooth rubber and a film of water close the
+      // gaps, so the long reflection survives down a wet racing line.
+      float occlusion=(1.-smoothstep(.028,.47,elevation))*(1.-smoothstep(0.,.43,localWet));
+      float facet=mix(1.,.275+.37*polish+.074*(1.-age),occlusion);
+      reflectedLight.directSpecular*=facet*crest*(1.-.2*(1.-localWet)*(1.-.69*polish));
+    ` : "reflectedLight.indirectSpecular *= mix(0.45, 1.0, puddle);") + (reflection?.post || ""),
+    uniforms: { traffic:field.traffic, uTF: field.uTF, uTFbox: field.uTFbox, surfaceAge:weathering(), uWetA: wetU, uTrackLen: { value: trackLen || pitLength }, ...reflection?.uniforms },
+    defs: (lanes && field.traffic ? "uniform sampler2D traffic;\n" : "") + ASPHALT_DEFS + (paving ? looseRubber : "") + puddleGLSL + wet.defs + (reflection?.defs || ""),
     albedo: `
-      // Mottling between the size of individual stones and whole paving
-      // passes remains readable under a short shutter at racing speed.
+      // Mottling between individual crushed stones and whole paving passes
+      // remains legible under a short shutter at racing speed.
+      float foot = length(fwidth(wp));
       float mixGrade = vn(wp*2.75+vn(wp*0.81));
-      // Register larger stains and polished areas to world coordinates,
+      // Register larger stains and weathered areas to world coordinates,
       // independent of camera, stream time, and longitudinal track UVs.
       float patina=texture2D(surfaceAge,wp/30.0+warp).r;
       float other=texture2D(surfaceAge,q/47.3+warp*0.73).r;
       float binder=mix(patina,other,smoothstep(0.29,0.76,vn(wp*0.058)))-0.5;
-      g*=1.0+0.48*binder;
+      // Dry mineral aggregate reflects considerably more sky than fresh
+      // binder. The wash darkens as the pores take on water.
+      g*=mix(vec3(1.0),vec3(2.055,1.923,1.79),1.0-smoothstep(0.0,0.72,uWetA));
+      g*=1.0+0.196*binder;
+      // Subtle anti-aliased crushed-stone aggregate grain (mineral chips
+      // catching light vs dark bitumen pores) that stays crisp up close
+      // and fades smoothly before Nyquist to avoid shimmer in motion.
+      float stoneVis = 1.0 - smoothstep(0.014, 0.068, foot);
+      float coarseChip = vn(wp * 24.0 + 0.35 * warp);
+      float fineChip = vn(q * 62.0 + vec2(3.1, 7.4));
+      float stoneGlint = smoothstep(0.66, 0.94, fineChip * 0.65 + coarseChip * 0.35) * stoneVis;
+      float aggregateBump = 1.0;
       ${paving ? `
-      // Fresh binder hides the chips. Traffic polishes the wheel tracks
-      // while the edges retain more pale aggregate and an open texture.
+      // Rubber and binder fill the smallest pores first. Compress the
+      // normal relief with the stone contrast, leaving the coarser
+      // paving variation and rubber streaks intact.
       float age=rb.a;
-      float polish=clamp(1.18*rb.r+0.81*rb.g,0.0,1.0);
-      float aggregate=clamp(0.71+0.47*age-0.46*polish+0.21*(mixGrade-0.5),0.25,1.13);
-      g=mix(textureLod(map,vec2(0.5),11.0).rgb,g,aggregate);
+      float polish=clamp(1.05*rb.r+0.72*rb.g,0.0,1.0);
+      // Smooth, tar-rich asphalt has fewer open pores. Keep the grain
+      // of the base scan in weathered sections and on the outer line.
+      float exposed=smoothstep(.06,.93,age-.43*polish+.15*(patina-other));
+      float grit=mix(.42,.96,exposed);
+      float aggregate=clamp(.558+.305*exposed-.147*polish+.078*(mixGrade-.5),.37,.89);
+      aggregateBump=clamp(.433+.292*exposed-.18*polish+.089*(mixGrade-.5),.28,.8);
+      vec3 asphaltMean=textureLod(map,vec2(0.5),11.0).rgb;
+      g=mix(asphaltMean*mix(1.31,1.0,uWetA),g,aggregate);
+      // Exposed chip faces range from dark basalt to pale quartz. Use
+      // the scanned aggregate itself so highlights follow the stones.
+      vec3 chipsRGB=0.52*ga+0.48*gb-asphaltMean;
+      float stone=dot(chipsRGB,vec3(0.21,0.72,0.07));
+      // The scan carries the warm and cool faces of individual chips.
+      // Lift their colour from the binder without raising the mean.
+      g=max(vec3(.002),g+(chipsRGB-stone)*.75*(1.-uWetA));
+      g*=clamp(1.0+8.68*stone*aggregate*(1.0-polish*0.38),0.34,1.92);
       ` : ""}
-      g *= mix(0.84, 1.12, fbm(wp * 0.02)) * mix(0.92, 1.08, fbm(wp * 0.3));
-      g *= 1.0+(mixGrade-0.5)*0.26*(1.0-smoothstep(0.08,0.48,length(fwidth(wp))));
+      g *= mix(0.77, 1.21, fbm(wp * 0.02)) * mix(0.84, 1.16, fbm(wp * 0.3));
+      g *= 1.0+(mixGrade-0.5)*0.064*(1.0-smoothstep(0.07,0.46,foot));
+      // Gravel flecks and tar pores have opposite tails. Keep the fine
+      // layer below Nyquist while the coarser grit survives a pan.
+      float pore=1.0-smoothstep(0.14,0.39,coarseChip);
+      float gritFade=1.0-smoothstep(0.027,0.115,foot);
+      // Stone colour is independent of the angle of the sun. Sample
+      // the finer mineral inclusions with the anisotropic footprint
+      // of the pixel so that grazing views can still resolve the grit.
+      // Aggregate fragments are visible along the narrow axis of a
+      // grazing pixel when its footprint already spans several stones
+      // in depth. Split light mineral edges from their lower-frequency
+      // binder to avoid doubling the blotches in the albedo map.
+      vec2 chips=wp/7.21+warp*0.08;
+      vec3 broken=texture2D(surfaceAge,chips).rgb;
+      vec3 local=texture2D(surfaceAge,chips,1.63).rgb;
+      vec3 ridge=broken-local;
+      // Dark pits and the broken faces of paler stones form a second,
+      // coarser band of aggregate. Both follow the paving in perspective.
+      // Use the filtered scan for the local mean so the surface does
+      // not pick up a repeating pattern at the scale of the whole tile.
+      float speckle=(broken.g-0.5)*0.051+ridge.g*2.11+ridge.r*1.36;
+      ${paving ? `
+      vec2 mineralUv=q/9.72+warp*.112;
+      vec3 fracture=texture2D(surfaceAge,mineralUv).rgb
+        -texture2D(surfaceAge,mineralUv,1.82).rgb;
+      float clast=dot(fracture,vec3(1.06,-.69,1.49));
+      // Light and dark inclusions in the aggregate. Let the sampler
+      // integrate a footprint along the road, including at grazing angles.
+      // Broader veins are already present in the base colour layer.
+      vec2 gritUv=wp/2.15+warp*.128;
+      // Keep the colour of each exposed stone in the paving scan.
+      // Its luminance determines whether the face catches light. The
+      // colour falls away into the surrounding tar on polished lines.
+      vec3 chip=texture2D(map,gritUv).rgb-texture2D(map,gritUv,1.54).rgb;
+      float face=dot(chip,vec3(.2126,.7152,.0722));
+      float fragments=clamp(66.*face,-.66,.98)*grit;
+      g=max(vec3(.002),g+(chip-face)*1.08*grit*(1.-uWetA));
+      speckle=(speckle+clast*(.83-.32*polish+.25*age))*(.62*grit);
+      speckle+=fragments*(1.33-.49*polish+.18*age)*(1.-.58*uWetA);
+      speckle*=.73;
+      ` : ""}
+      float mineral=clamp(0.91+0.74*(mixGrade-0.5)+0.60*binder,0.62,1.24);
+      g *= max(0.16, 1.0 + gritFade*((coarseChip-0.5)*0.152-0.110*pore+0.016)
+               + mineral*(stoneVis*(fineChip-0.5)*0.49+speckle));
+      // Warm stone chips sit in cooler binder. Keep the two colours
+      // registered with the grain and larger changes in local paving.
+      // The weak iron and olive tints vary independently of lightness.
+      float veins=vn(q*5.81+warp)-0.5;
+      float shale=vn(wp*1.61+warp)-0.5;
+      float wornStone=(mixGrade-0.5)+0.73*binder+0.58*(broken.b-0.5);
+      float iron=veins+0.71*(patina-other)+0.56*(local.r-0.5)+0.68*shale;
+      vec3 mineralColour=vec3(0.077,-0.007,-0.089)*wornStone
+        +vec3(0.054,-0.025,0.044)*iron+vec3(0.015,0.007,-0.012)*ridge.b;
+      g *= 1.0+mineralColour*(1.0-0.58*uWetA)*${paving ? "0.38" : "0.28"};
+      g *= 1.0 + 0.27*stoneGlint;
       float lat = 0.0, sTr = 0.0, rpatch = 0.0, seam = 0.0, edgeZ = 0.0;
       ${lanes ? `
       lat = vUvR.y * 20.0 - 10.0; sTr = vUvR.x * uTrackLen;
       float wander=vn(vec2(sTr*0.14,2.5))-0.5;
-      float lf = (lat + 7.5 + 0.055*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
-      g *= 1.0 + (lh - 0.5) * 0.07;
+      float lf = (lat + 7.5 + 0.075*wander) / 3.75, ln = floor(lf), lh = h21(vec2(ln, 5.3));
+      g *= 1.0 + (lh - 0.5) * 0.19;
       float jd = min(fract(lf), 1.0 - fract(lf)) * 3.75;                                          // metres to the nearest lengthways joint
-      seam = 1.0 - smoothstep(0.0, max(0.02, fwidth(lat) * 1.2), jd);
+      float seamWear = mix(0.32, 1.0, vn(vec2(sTr * 0.16, ln * 4.3)));
+      float jointWidth=max(0.050,1.18*fwidth(lat));
+      seam = (1.0-smoothstep(0.0,jointWidth,jd))*seamWear*(0.050/jointWidth);
       ${paving ? `
+      seam *= 1.0 - 0.45 * polish;
       float lay=vn(vec2(sTr*0.012,lat*1.64+0.19*wander));
       float streak=vn(vec2(sTr*0.075,lat*6.41+0.32*wander));
-      g*=1.0+0.105*(lay-0.5)+0.071*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
+      // Warm stone in a worn pass and cool polished binder in a wheel
+      // path reflect different parts of the sky. Keep these patches
+      // aligned with the paver, even around a hairpin.
+      float fines=clamp(0.5+1.3*binder+0.66*(lay-0.5)+0.31*(age-polish),0.0,1.0);
+      g*=mix(vec3(0.957,0.979,1.032),vec3(1.042,1.017,0.971),fines);
+      g*=1.0+0.131*(lay-0.5)+0.082*(streak-0.5)*(1.0-smoothstep(0.04,0.26,fwidth(lat)));
       ` : `
       float sl = sTr / 43.0 + lh * 5.0, sn = floor(sl), sdj = min(fract(sl), 1.0 - fract(sl)) * 43.0;
-      g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.08;
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.7);`}
+      g *= 1.0 + (h21(vec2(sn, ln + 1.7)) - 0.5) * 0.05;
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.02, fwidth(sTr) * 1.2), sdj)) * 0.55);`}
       float sec = floor(sTr / 70.0);                                                              // a repair patch in about one 70 m section in five
       if (h21(vec2(sec, 9.1)) > 0.8) {
         float pc = mix(-5.5, 5.5, h21(vec2(sec, 2.2))), pa = mix(0.7, 2.2, h21(vec2(sec, 4.4)));
         float ps = (sec + mix(0.25, 0.75, h21(vec2(sec, 6.6)))) * 70.0, pb = mix(2.0, 8.0, h21(vec2(sec, 8.8)));
         float pd = max(abs(lat - pc) - pa, abs(sTr - ps) - pb) + (vn(wp * 0.9) - 0.5) * 0.25;
         rpatch = 1.0 - smoothstep(-0.05, 0.05, pd);
-        seam = max(seam, (1.0 - smoothstep(0.0, 0.07, abs(pd))) * 0.85);                           // sealed edge
+        seam = max(seam, (1.0 - smoothstep(0.0, 0.07, abs(pd))) * 0.65);                           // sealed edge
       }
-      g *= 1.0 - (0.31-0.12*binder)*rpatch;
-      edgeZ = smoothstep(5.2, 7.2, abs(lat));                                                     // dust blown to the edges
+      g *= 1.0 - (0.27-0.11*binder)*rpatch;
+      edgeZ = smoothstep(4.8, 7.2, abs(lat));                                                     // dust blown to the edges
       ${paving ? `
-      float renewed=clamp(1.0-age+0.18*binder,0.0,1.0);
-      g*=mix(0.72,1.23,age)*mix(vec3(0.928,0.961,1.06),vec3(1.078,1.009,0.937),age);
-      g*=1.0-0.093*renewed*polish;
+      float renewed=clamp(1.0-age+0.15*binder,0.0,1.0);
+      g*=mix(0.56,1.52,age)*mix(vec3(.955,.987,1.025),vec3(1.045,1.016,.971),age);
+      g*=1.0-0.042*renewed*polish;
       ` : `
       float rsl = (sTr + 6.0 * (vn(vec2(lat * 0.35, 3.0)) - 0.5)) / 160.0 + 0.37, rsn = floor(rsl), age = h21(vec2(rsn, 12.7));
-      g *= mix(0.86, 1.13, age) * mix(vec3(0.96, 0.98, 1.04), vec3(1.04, 1.0, 0.94), age);
-      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.9);`}
+      g *= mix(0.91, 1.09, age) * mix(vec3(0.97, 0.985, 1.02), vec3(1.03, 1.005, 0.97), age);
+      seam = max(seam, (1.0 - smoothstep(0.0, max(0.03, fwidth(sTr) * 1.2), min(fract(rsl), 1.0 - fract(rsl)) * 160.0)) * 0.65);`}
       ` : `
-      g *= mix(0.84, 1.1, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
-      g = mix(g, g * vec3(1.1, 1.04, 0.92), 0.5 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
-      g *= 1.0 - 0.31 * seam * (1.0 - smoothstep(0.032,0.21,length(fwidth(wp))));
-      float rr = rb.r * mix(0.82, 1.12, vn(wp * 2.6));                                            // the telemetry racing line, never a clean stripe
-      ${lanes ? "rr *= mix(0.62, 1.3, vn(vec2(sTr * 0.06, lat * 3.2))) * mix(0.85, 1.15, vn(vec2(sTr * 0.5, lat * 9.0)));   // laid down by tyres: streaks along the direction of travel" : ""}
+      g *= mix(0.86, 1.09, fbm(wp * 0.07 + 21.0));                                                  // run-off: blotchy, rarely driven, never relaid
+      g = mix(g, g * vec3(1.09, 1.04, 0.94), 0.45 * smoothstep(0.55, 0.75, fbm(wp * 0.18 + 5.0)));  // dried mud and dust from the verge`}
+      g *= 1.0 - 0.41 * seam * (1.0 - smoothstep(0.062,0.36,foot));
+      // Natural rubbered groove: multi-scale longitudinal tyre filaments
+      // and soft feathering so the racing line never reads as a painted strip.
+      float rr = rb.r * mix(0.84, 1.14, vn(wp * 2.4));
+      ${lanes ? "rr *= mix(0.74, 1.20, vn(vec2(sTr * 0.045, lat * 2.4))) * mix(0.87, 1.13, vn(vec2(sTr * 0.38, lat * 7.5)));" : ""}
       // Resolve individual streaks only while a pixel is narrower than
       // a tyre. Use the recorded brake marks as the centre of each wash.
       float treadFade=1.0-smoothstep(0.027,0.24,fwidth(lat));
       float drag=vn(vec2(lat*17.0+mixGrade,sTr*0.74));
-      float scuff=rb.g*(0.62+0.55*treadFade*(drag-0.5));
-      float stain=rb.b*smoothstep(0.08,0.63,mixGrade+0.3*drag);
-      g *= mix(vec3(1.0),vec3(0.37,0.34,0.32),stain);
+      float scuff=rb.g*(0.976+0.72*treadFade*(drag-0.5));
+      float stain=rb.b*smoothstep(0.10,0.68,mixGrade+0.28*drag);
+      g *= mix(vec3(1.0),vec3(0.62,0.59,0.56),stain*0.72);
       float bleed=1.0-smoothstep(0.0,0.21,abs(seam-0.52));
-      g *= 1.0+0.06*bleed-0.081*scuff;
-      g *= max(0.16,1.0-0.62*rr-scuff);
-      float offLine = 1.0 - clamp(rb.r * 2.0 + rb.g, 0.0, 1.0);
-      g = mix(g, g * vec3(1.2, 1.14, 1.05), edgeZ * offLine * mix(0.5, 1.0, fbm(wp * 0.4 + 7.0)));   // dust and grit, warmer than the stone
-      float marb = smoothstep(0.80, 0.93, vn(wp * 38.0)) * smoothstep(0.4, 0.8, fbm(wp * 0.8)) * offLine * (0.25 + 0.75 * edgeZ);   // rubber crumbs
-      g *= 1.0 - 0.67 * marb * (1.0 - smoothstep(8.0, 23.0, dcam));
-      float ck = clamp(crackAt(wp, 7.0, 0.78) + 0.6 * crackAt(wp * 1.37 + 40.0, 3.1, 0.86), 0.0, 1.0) * (1.0 - smoothstep(10.0, 30.0, dcam));
-      g *= 1.0 - 0.6 * ck;
+      g *= 1.0+0.032*bleed;
+      // Distinguish the broad rubber wash from sharp lockups. Denser
+      // deposits leave less aggregate visible at the centre of a track.
+      ${paving ? `
+      // Thin ropes of rubber run along a laid pass, especially on the
+      // loaded line. Integrate the edges over the visible road footprint.
+      float drift=vn(vec2(sTr*.053,lat*.27));
+      vec2 laneUv=vec2(sTr*.135,lat*5.3+1.34*drift+.22*wander);
+      float dragBand=vn(laneUv);
+      float stripLight=vn(laneUv*vec2(.44,.52)+8.3);
+      float patches=vn(vec2(sTr*.84,lat*2.64)+vec2(.36,.59)*mixGrade);
+      float transfer=smoothstep(.49,.91,dragBand*.74+stripLight*.26);
+      float streakEdge=smoothstep(.24,.97,rr+scuff+.21*transfer);
+      float streakVis=.84*(1.-smoothstep(.045,.285,fwidth(lat)));
+      rr*=1.+(.22+.16*streakEdge)*streakVis*(dragBand-.5);
+      g*=1.+streakVis*((patches-.5)*.132+(stripLight-.5)*.126
+        -(.073+.25*streakEdge)*transfer*(.91+.37*patches));
+      g*=mix(vec3(1.),vec3(.969,.964,.992),smoothstep(.08,.9,rr+.41*streakEdge));
+      ` : ""}
+      float rubberDark = clamp(0.61*rr + (1.29-.55*rr)*scuff, 0.0, 0.84);
+      g *= (1.0 - rubberDark) * mix(vec3(1.0), vec3(0.991, 0.980, 0.993), clamp(rubberDark * 2.1, 0.0, 1.0));
+      float offLine = 1.0 - clamp(rb.r * 1.9 + rb.g * 1.1, 0.0, 1.0);
+      float dustNoise = mix(0.45, 1.0, fbm(wp * 0.38 + 7.0));
+      g = mix(g, g * vec3(1.12, 1.085, 1.03), (edgeZ * 0.85 + 0.11) * offLine * dustNoise);        // subtle off-line dust and grit
+      ${paving ? `
+      vec3 incidentSun=vec3(0.);
+      #if NUM_DIR_LIGHTS > 0
+        incidentSun=directionalLights[0].direction*mat3(viewMatrix);
+      #endif
+      float marb;
+      g=looseChips(g,wp,offLine,dustNoise,incidentSun,marb);` : `
+      float marb = smoothstep(0.82, 0.94, vn(wp * 36.0)) * smoothstep(0.42, 0.82, fbm(wp * 0.8)) * offLine * (0.22 + 0.78 * edgeZ);   // rubber crumbs
+      g *= 1.0 - 0.76 * marb * (1.0 - smoothstep(0.018,0.072,foot));`}
+      float ck = clamp(crackAt(wp, 7.0, 0.80) + 0.55 * crackAt(wp * 1.37 + 40.0, 3.1, 0.88), 0.0, 1.0) * (1.0 - smoothstep(0.014,0.06,foot));
+      g *= 1.0 - 0.46 * ck;
+      ${pitLength ? `
+      // The pit path runs down the fast lane. Leave the garage side
+      // clear for the box markings. Paint below the water and lighting
+      // passes so the merge stays legible in wet reflections.
+      float along=vMapUv.x, across=vMapUv.y;
+      float endDist=min(along,uTrackLen-along);
+      float lineFoot=clamp(0.5*fwidth(across),0.003,0.18);
+      float hatch=abs(fract((endDist-across*1.25)/4.6)-0.5);
+      float slopeAA=clamp(fwidth(hatch),0.006,0.1);
+      float shoulder=smoothstep(2.48-lineFoot,2.48+lineFoot,across)
+        *(1.0-smoothstep(5.66-lineFoot,5.66+lineFoot,across));
+      float stripe=(1.0-smoothstep(0.058-slopeAA,0.058+slopeAA,hatch))*shoulder;
+      float divider=abs(abs(across)-2.48);
+      float paint=1.0-smoothstep(0.079-lineFoot,0.079+lineFoot,min(divider,abs(across-5.66)));
+      float merge=smoothstep(12.0,25.0,endDist);
+      float strip=1.0-smoothstep(0.13-lineFoot,0.13+lineFoot,abs(across+2.82));
+      float chip=vn(vMapUv*vec2(9.0,23.0));
+      float scoured=abs(abs(across+0.14*sin(0.081*along))-0.79);
+      float pathWear=1.0-smoothstep(0.09,0.44,scoured);
+      g*=1.0-0.26*pathWear*(0.48+0.88*chip)-0.13*shoulder;
+      float ink=merge*(0.67+0.29*chip);
+      g=mix(g,vec3(0.018,0.235,0.41),strip*ink);
+      g=mix(g,vec3(0.7,0.69,0.64),ink*max(stripe,paint));
+      ` : ""}
       // The physical waterline stays fixed in world space. Only the pixel
       // coverage broadens as the camera recedes or looks along the surface.
-      float basin = uWetA > ${POOL.start} ? roadBasin(wp) : 0.0;
-      float head = basin - (${POOL.sill} - ${POOL.rise} * uWetA);
-      float aa = min(0.16, max(0.65 * fwidth(head), 0.08 * length(fwidth(wp))));
-      float fill = smoothstep(${POOL.start}, ${POOL.full}, uWetA);
+      ${lanes && field.traffic ? `
+      float cells=ceil(uTrackLen/40.0), lastStart=(cells-1.0)*40.0;
+      float cell=sTr<lastStart ? sTr/40.0 : cells-1.0+(sTr-lastStart)/(uTrackLen-lastStart);
+      vec2 passage=texture2D(traffic,vec2(cell/cells,0.5+lat/15.0)).rg;
+      g *= 1.0-0.20*passage.g;
+      float localWet=uWetA*(1.0-passage.r);` : "float localWet=uWetA;"}
+      float basin = localWet > ${POOL.start} ? roadBasin(wp) : 0.0;
+      float head = basin - (${POOL.sill} - ${POOL.rise} * localWet);
+      float aa = min(0.16, max(0.65 * fwidth(head), 0.08 * foot));
+      float fill = smoothstep(${POOL.start}, ${POOL.full}, localWet);
       float puddle = fill * smoothstep(-aa, ${POOL.shore} + aa, head);
       float damp = fill * smoothstep(-0.095 - aa, 0.05 + aa, head);
       // Refraction takes derivatives of depth. Keep it independent of
       // screen-space filtering so the bed slope has no nested derivatives.
       float poolDepth = 0.035 * fill * smoothstep(0.0, ${POOL.deep}, head)
         * smoothstep(0.0, ${POOL.shore}, head);
-      g *= 1.0 - 0.20 * damp + 0.055 * puddle;`,
-    rough: `roughnessFactor+=0.21*binder;
-      roughnessFactor *= (1.0 - 0.29 * rb.r - 0.16 * scuff - 0.31 * stain) * mix(0.9, 1.08, fbm(wp * 0.6));
-      roughnessFactor *= (1.0 - 0.16 * rpatch + 0.1 * marb) * mix(1.0, 0.78, damp) * mix(1.0, 0.36, puddle);
-      ${paving ? "roughnessFactor*=mix(0.742,1.075,age)*(1.0-0.152*polish-0.159*seam+0.11*(lay-0.5));" : ""}`,
+      ${wet.albedo}`,
+    rough: wet.rough+(paving ? `
+      roughnessFactor-=.092*polish*(1.-poreWet)*(1.-localWet);
+      roughnessFactor=clamp(roughnessFactor,.065,.98);
+    ` : ""),
   });
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
 }
-export function gravelMaterial(outer = 0, wet) {
+export function gravelMaterial(outer = 0, wet, seed=0, inner=0) {
   const { map, normal } = surfaceMaps("trap");
-  return groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
-    normal, tile: GRAVEL_TILE*1.26, tile2: 1.63, bumpNear: 1.34, bumpFar: 0.0,
+  const prints=outer ? trapPrints() : null;
+  const material=groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
+    normal, bed:!!outer, tile: outer ? 4.07 : GRAVEL_TILE*1.26, tile2: outer ? 1.225 : 1.63, bumpNear: outer ? 1.54 : 1.34, bumpFar: 0.0,
     ...(outer ? {
-      defs: "uniform float gravelWet;", uniforms: { gravelWet: wet },
+      defs: "uniform float gravelWet, quartz;"+trapGLSL,
+      uniforms: { furrows:{value:prints.map}, gravelWet: wet, quartz:{value:rng(seed)()} },
       // The UVs are in six metre units along and across the run-off.
       // Drag marks follow the bend. Fade fine ridges before they alias.
       albedo: `
         float width = abs(vMapUv.y)*6.0;
         float verge = ${f1(outer)}-width;
-        float rake = verge+0.21*vn(wp*0.17)+0.025*vn(wp*1.5);
-        float ridge = cos(rake*47.0)*(1.0-smoothstep(0.018,0.1,fwidth(rake)));
+        float rake = verge+.28*vn(wp*.15)+.048*vn(wp*1.24);
+        float ridge = cos(rake*65.)*(1.-smoothstep(.017,.063,fwidth(rake)));
         float rut = abs(abs(fract(rake/3.3)-0.5)-0.27);
         float tracks = 1.0-smoothstep(0.023,0.065,rut);
-        float patches = vn(wp*0.21)+0.19*vn(wp*1.23)+0.21*vn(wp*6.0);
+        float patches = .24+.60*vn(wp*.21)+.22*vn(wp*1.23)+.1*vn(wp*5.1);
         float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
-        g *= mix(vec3(0.87,0.84,0.83),vec3(0.39,0.34,0.32),soaked);
+        // Quartz, sandstone and basalt have different reflected
+        // colours. Keep the rock blend consistent across the circuit.
+        // The underlying scan is already sand coloured. Neutralise its
+        // red cast on siliceous, light grey beds without losing flecks.
+        float silica=smoothstep(.035,.66,quartz);
+        vec3 dryStone=mix(vec3(1.027,.667,.398),vec3(1.098,1.13,1.244),silica);
+        dryStone*=mix(1.,.638,smoothstep(.61,1.,quartz));
+        // Recover variance lost by combining two decorrelated sets of
+        // stones. Centre on the mean albedo of the linearised scan.
+        vec3 mineral=vec3(.299,.255,.189);
+        float area=smoothstep(.002,.015,soilFoot);
+        float hue=clamp((ga.g-gb.g)*1.8,-.52,.52);
+        vec3 variation=(g-mineral)*mix(1.59,3.09,area);
+        g=max(vec3(.006),mineral+variation/(1.+max(-variation-.106,vec3(0.))*3.8));
+        g*=1.+hue*vec3(.47,.04,-.403);
+        g*=dryStone*mix(1.,.47,soaked);
         float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
         float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
         float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
-        float stones=vn(wp*19.0+vec2(rake,0.0))-0.5;
-        g *= (0.91+0.071*ridge-0.15*tracks-0.28*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
-        g *= 1.0+stones*0.47*(1.0-smoothstep(0.026,0.16,length(fwidth(wp))));
-        g *= 0.78+0.29*patches;
+        // A displaced stone exposes a different face. The shoulder
+        // casts a short shadow into the tyre groove, with breaks where
+        // stones have rolled back in.
+        float stones=hue+clamp((ga.g+gb.g-.51)*1.04,-.37,.37);
+        vec2 rutSlope;
+        float furrow=compaction(wp,soilFoot,rutSlope);
+        float mound=smoothstep(.0,.13,furrow)*(1.-smoothstep(.17,.5,furrow));
+        float loosened=vn(wp*3.42+2.16);
+        rutSlope*=1.92+stones;
+        g*=1.-(.55-.36*stones-.25*loosened)*furrow+(.45+.56*stones)*mound;
+        // Narrow worn strip of soil and aggregate at the mown edge.
+        // Use the actual scanned stones to break the line at close range.
+        float boundary=width-${f1(inner)};
+        float fringe=boundary+.093*(vn(wp*1.84)-.64)+.071*stones+.044*(loosened-.5);
+        float grit=(1.-smoothstep(.013,.080,soilFoot))*clamp((ga.g-gb.g)*.16,-.049,.048);
+        float feather=min(.13,.6*fwidth(boundary))+.011;
+        float cover=smoothstep(.058-feather,.107+feather,fringe);
+        vec3 earth=vec3(.155,.113,.057)*(.91+.54*stones+.3*loosened);
+        g=mix(earth*mix(1.,.43,gravelWet),g,cover);
+        g*=.82+.18*smoothstep(.014,.32,fringe);
+        g *= (.955+.038*ridge-.077*tracks-.24*disturbed)*(.66+.34*smoothstep(0.,1.4,verge));
+        g *= (.68+.48*patches)*.78;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
+      post: `
+        // All texture gradients must be evaluated before clipping
+        // individual stones against the grass beneath them.
+        if(fringe+grit<.043)discard;
+        reflectedLight.directSpecular*=mix(.34,1.,soaked);
+      `,
       bumpFar: 0.55,
     } : {
       albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",
     }),
   });
+  if(prints) {
+    material.userData.prints=prints;
+    material.addEventListener("dispose",()=>prints.map.dispose());
+  }
+  return material;
 }
 
 // ---------------------------------------------------------- blade grass
@@ -793,7 +1135,10 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
   vec2 bxz = uCenter.xz + rel;
   // When the lens is far away, the ring centre and camera are different.
   // Cull in camera space, with room for the tips to bend into the frame.
-  vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, 0.2, bxz.y, 1.0);
+  // Test the same slope used by the tile bounds and the roots. A
+  // telephoto shot up a bank may never include the zero-height plane.
+  float grade = altitude(bxz);
+  vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, grade+0.2, bxz.y, 1.0);
   bool vis = keep > 0.001 && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
   if (vis) {
     vec2 muv = vec2((bxz.x - uMaskC.x) / uMaskC.z + 0.5, 0.5 - (bxz.y - uMaskC.y) / uMaskC.z);
@@ -810,6 +1155,11 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         float mown=smoothstep(0.29,0.73,patchHeight+0.23*(hC-0.5));
         bh *= (0.49+0.67*mown+0.39*uncut)*(1.0-0.37*smoothstep(0.045,0.36,cov));
         bw *= 0.61+0.47*hD;
+        #ifndef GRASS_TUFTS
+          // A single ryegrass blade is considerably narrower than
+          // the mixed clump used beyond the close ring.
+          bw*=.74;
+        #endif
       #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       #ifdef GRASS_CLUMPS
@@ -823,8 +1173,10 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         // the ground colour to merge into the mown surface at speed.
         vec2 cell=vec2(floor(4.0*hE),step(0.57,hB+0.32*(patchHeight-0.5)));
         vTuft=(cell+mix(vec2(0.025),vec2(0.975),position.xy+vec2(0.5,0.0)))*vec2(0.25,0.5);
-        bw*=3.72+0.75*cell.y;
-        bh*=0.78+0.19*cell.y;
+        // The last ring has fewer instances. Limit each clump to
+        // about 12 cm so it never reads as a single broad leaf.
+        bw*=(2.02+.68*cell.y)*min(1.,.72/max(.001,uSize.x));
+        bh*=.79+.173*cell.y;
       #endif
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
       float ca = cos(ang), sa = sin(ang);
@@ -842,11 +1194,11 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         float outside = max(abs(local.x + 0.25) - 1.48, abs(local.y) - 0.95);
         off.y = mix(min(off.y, 0.06), off.y, smoothstep(0.0, 0.1, outside));
       }
-      transformed = vec3(bxz.x, -0.03, bxz.y) + off;   // roots at the ground plane, visible from wheel height
-      bladeMid = vec3(bxz.x, 0.5 * bh, bxz.y);
+      transformed = vec3(bxz.x, grade-0.03, bxz.y) + off;   // roots at the ground plane, visible from wheel height
+      bladeMid = vec3(bxz.x, grade-0.03+0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
       vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
-      vGcol = uMean * grassMacroLite(bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
+      vGcol = grassMacroLite(uMean, bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
     }
   }
 }
@@ -898,7 +1250,7 @@ const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/
   { S: 40, rho: 132, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [7, 19.5], seed: 101 },
   { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202, tuft: true },
   // Single-triangle tufts carry the silhouette beyond the detailed blades.
-  { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404 },
+  { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404, tuft: true },
 ];
 const MASK_N = 1024, MASK_SIZE = 176;
 // A cheap conservative test before submitting tens of thousands of blades.
@@ -918,11 +1270,11 @@ function pavedArea(roads) {
   const ctx=canvas.getContext("2d");
   ctx.setTransform(scale,0,0,scale,-min.x*scale,-min.z*scale);
   for(const road of roads) {
-    // strip() and the pit road both store consecutive left/right pairs.
-    const p=road.geometry.attributes.position;
+    // Walk the outside edges, skipping the intermediate camber samples.
+    const p=road.geometry.attributes.position, step=road.geometry.userData.stripWidth || 2;
     ctx.beginPath();
-    for(let i=0;i<p.count;i+=2) ctx.lineTo(p.getX(i),p.getZ(i));
-    for(let i=p.count-1;i>=0;i-=2) ctx.lineTo(p.getX(i),p.getZ(i));
+    for(let i=0;i<p.count;i+=step) ctx.lineTo(p.getX(i),p.getZ(i));
+    for(let i=p.count-1;i>=0;i-=step) ctx.lineTo(p.getX(i),p.getZ(i));
     ctx.closePath();
     ctx.fill("evenodd");
   }
@@ -1003,7 +1355,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, U, { uRingS: { value: r.S }, uFadeIn: { value: new THREE.Vector2(...r.fadeIn) }, uFadeOut: { value: new THREE.Vector2(...r.fadeOut) }, uSize: { value: new THREE.Vector2(r.w * width, r.h * height) } });
       sh.vertexShader = sh.vertexShader
-        .replace("#include <common>", "#include <common>\n" + BLADE_VS_DEFS + GLSL_NOISE + GRASS_MACRO)
+        .replace("#include <common>", "#include <common>\n" + reliefGLSL + BLADE_VS_DEFS + GLSL_NOISE + GRASS_MACRO)
         .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0.0, 1.0, 0.0);")
         .replace("#include <begin_vertex>", BLADE_VERTEX)
         .replace("#include <worldpos_vertex>", `#include <worldpos_vertex>
@@ -1015,18 +1367,18 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
         .replace("#include <color_fragment>", `#include <color_fragment>
           { float tt = smoothstep(0.0, 1.0, vBH);
             #ifdef GRASS_CLUMPS
-              vec3 c=vGcol*mix(vec3(0.833,0.849,0.793),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
+              vec3 c=vGcol*mix(vec3(.918,.921,.844),vec3(1.123,1.116,1.02),tt)*(0.882+0.27*vRnd);
             #else
               vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
             #endif
             #ifdef GRASS_TUFTS
               vec4 leaf=texture2D(verge,vTuft);
-              if(leaf.a<0.19)discard;
+              if(leaf.a<0.34)discard;
               // Coverage mips carry dark, transparent neighbours. Let them
               // affect the silhouette without turning the whole clump black.
               float relief=smoothstep(0.24,0.73,leaf.a);
               vec3 tip=clamp(leaf.rgb*vec3(3.16,2.89,4.21),0.62,1.53);
-              c*=mix(vec3(1.055,1.054,0.925),tip,0.24*relief);
+              c*=mix(vec3(1.055,1.054,0.925),tip,0.18*relief);
             #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
@@ -1034,7 +1386,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
           vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + ${clumps?"0.26":"0.35"} * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.6;   // thin rough blades have no mirror sheen, which otherwise glares when looking into the sun
-          reflectedLight.indirectDiffuse *= mix(${clumps?"0.721":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
+          reflectedLight.indirectDiffuse *= mix(${clumps?"0.773":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
           #if NUM_DIR_LIGHTS > 0
           { vec3 Vv = normalize(vViewPosition); float tr = pow(clamp(-dot(Vv, directionalLights[0].direction), 0.0, 1.0), 3.0);
             float sh = 1.0;
@@ -1044,7 +1396,8 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
             reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);
     };
-    for (const t of bladeTiles(bladeShape(tuft ? 0 : r.seg), r.S, tuft ? 16 : r.rho, density, r.seed, TILES)) {
+    const rho=tuft ? Math.min(18,r.rho) : r.rho;
+    for (const t of bladeTiles(bladeShape(tuft ? 0 : r.seg), r.S, rho, density, r.seed, TILES)) {
       const mesh = new THREE.Mesh(t.g, mat);
       mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.noAO = true;
       mesh.userData.tile = { ring: r, cx: t.cx, cz: t.cz, half: r.S / TILES / 2 };
@@ -1073,7 +1426,13 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
       for (const x of xs) { for (const z of zs) {
         const dx = Math.max(Math.abs(x) - half, 0), dz = Math.max(Math.abs(z) - half, 0);
         if (Math.hypot(dx, dz) > r.fadeOut[1] || Math.hypot(Math.abs(x) + half, Math.abs(z) + half) < r.fadeIn[0]) continue;
-        _lo.set(cp.x + x - half - 0.5, -0.2, cp.z + z - half - 0.5); _hi.set(cp.x + x + half + 0.5, 0.8, cp.z + z + half + 0.5);
+        // Altitude varies by at most .030 along X and .063 along Z
+        // per metre. Bound the tile at its own grade in each wrap.
+        // Include uncut stalks reaching 1.55 times the base height.
+        const tx=cp.x+x, tz=cp.z+z, pad=half+.5;
+        const y=altitude(tx,tz), rise=.094*pad;
+        _lo.set(tx-pad,y-rise-.15,tz-pad);
+        _hi.set(tx+pad,y+rise+.34*r.h*height*1.56+.1,tz+pad);
         if (_fr.intersectsBox(_box.set(_lo, _hi)) && !paved?.(_lo,_hi)) { vis = true; break; }
       } if (vis) break; }
       m.visible = vis; if (vis) shown += m.geometry.instanceCount;
@@ -1098,6 +1457,7 @@ export function makeMotionBlur(lens = false, motion) {
     defines: motion ? { LENS: 1, MAX_EXPOSURE_TAPS: motion.maxTaps } : lens ? { LENS: 1 } : {},
     uniforms: {
       aperture: { value: new THREE.Vector2() },
+      offsets:{value:new THREE.Vector4()},
       tripod: { value: false },
       tDiffuse: { value: null }, tDepth: { value: null },
       invVP: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() },
@@ -1109,6 +1469,7 @@ export function makeMotionBlur(lens = false, motion) {
       ${motion?.glsl || ""}
       uniform sampler2D tDiffuse, tDepth; uniform mat4 invVP, prevVP; uniform float cameraNear, cameraFar, strength, maxLen, jitter, carDepth, hasCar;
       uniform vec2 carUv, carR, aperture; varying vec2 vUv;
+      uniform vec4 offsets;
       uniform bool tripod;
       ${motion?.shutter || ""}
       float unpackDepth(vec4 v){ const vec4 bitSh = vec4(1.0/16777216.0, 1.0/65536.0, 1.0/256.0, 1.0); return dot(v, bitSh); }
@@ -1118,17 +1479,21 @@ export function makeMotionBlur(lens = false, motion) {
         vec4 c = texture2D(tDiffuse, vUv);
         ${motion ? "bool car = c.a < 0.0; c.a = 1.0;" : ""}
         #ifdef LENS
-          float z = texture2D(tDepth, vUv).r;
+          float z = texture2D(tDepth, vUv-offsets.xy).r;
           float depth = linearDepth(z);
-          // Allow the whole 5.6 m car to stay sharp through a corner.
-          float error = max(0.0, abs(depth - carDepth) - 2.8) / max(depth, 0.1);
+          // Use the physical focus plane across the car, too. On a long
+          // lens the far end of a three-quarter view can drift out of focus.
+          float error = abs(depth - carDepth) / max(depth, 0.1);
           vec2 disk = aperture * min(error, 0.012 / max(0.00001, aperture.y));
         #else
           float z = min(unpackDepth(texture2D(tDepth, vUv)), 0.99999);
         #endif
-        vec4 world = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
+        vec4 world = invVP * vec4((vUv-offsets.xy) * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); world /= world.w;
         vec4 pc = prevVP * ${motion ? "priorSurface(world, car)" : "world"}; vec2 prevUv = (pc.xy / pc.w) * 0.5 + 0.5;
-        vec2 v = (vUv - prevUv) * strength;
+        vec2 v = (vUv - prevUv - offsets.zw) * strength;
+        #ifdef MAX_EXPOSURE_TAPS
+          if (!car) v += openingPan;
+        #endif
         ${motion ? "" : `if (hasCar > 0.5) {   // the followed car (and the wheels' arches around it) stays sharp
           float inside = 1.0 - smoothstep(0.85, 1.3, length((vUv - carUv) / carR));
           float zm = 1.0 - smoothstep(3.0, 9.0, abs(linearDepth(z) - carDepth));
@@ -1137,7 +1502,14 @@ export function makeMotionBlur(lens = false, motion) {
         float len = length(v);
         #ifdef MAX_EXPOSURE_TAPS
           vec2 origin = refractTrack(depth, world.xyz);
-          if (any(notEqual(origin, vUv))) c.rgb = texture2D(tDiffuse, origin).rgb;
+          if (any(notEqual(origin, vUv))) {
+            // Never refract unshadowed scenery over a floor or tyre.
+            float coverage;
+            vec4 ray=lensTap(origin,car,!car,depth,coverage);
+            if(coverage>=.02)c.rgb=ray.rgb;
+          }
+          float shade=groundTransmission(world.xyz,car);
+          if(len<0.0003 && disk.y<0.00045){gl_FragColor=vec4(shadowSurface(c.rgb,shade),1.0);return;}
         #endif
         #ifdef LENS
           if (len < 0.0003 && disk.y < 0.00045) { gl_FragColor = c; return; }
@@ -1146,7 +1518,7 @@ export function makeMotionBlur(lens = false, motion) {
         #endif
         if (len > maxLen) v *= maxLen / len;
         #ifdef MAX_EXPOSURE_TAPS
-        gl_FragColor = vec4(expose(origin, c.rgb, car, depth, v, disk), 1.0);
+        gl_FragColor = vec4(shadowSurface(expose(origin, c.rgb, car, depth, v, disk),shade),1.0);
         #else
         vec3 acc = c.rgb; float wsum = 1.0;
         float j = h(vUv * 1731.0) - 0.5;

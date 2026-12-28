@@ -1,9 +1,26 @@
 // Keep the final colour pass on a stable pixel grid as the scene adapts.
 // The scale slider can still supersample or request fewer output pixels.
-export function limits(width, height, dpr, scale, mobile) {
-  const pixels = mobile ? 1920*1080 : 2560*1440;
-  const max = scale*Math.min(dpr,Math.sqrt(pixels/Math.max(1,width*height)));
-  return { max, min: Math.min(max*0.76, Math.max(0.68, max*0.56)) };
+export function limits(width, height, dpr, scale, constrained, low=false, maxSide=Infinity) {
+  const area=Math.max(1,width*height);
+  const pixels = constrained ? 1920*1080 : 2560*1440;
+  const requested = scale*Math.min(dpr,Math.sqrt(pixels/area));
+  // Keep thin suspension and lettering on the display grid, including
+  // small displays with a device pixel ratio of one. Allow the same
+  // geometry floor as before under load. An explicit underscale wins.
+  const ceiling=low ? 960*540 : 2560*1440;
+  const native=low && scale>=0.8 ? Math.min(1,Math.sqrt(ceiling/area)) : 0;
+  const max=Math.max(native,requested);
+  // Preserve extra line resolution for the cockpit instruments and wings
+  // on desktop, even during sustained load. Keep Low's memory budget.
+  const min=constrained ? Math.min(requested*0.76,Math.max(0.68,requested*0.56))
+    : Math.min(max*0.83,Math.max(0.78,max*0.62));
+  // Cap fully shaded geometry at one UHD colour + depth allocation.
+  // Always measure against the output. Reducing scale under load must
+  // never move the scene to a more expensive sampling pattern.
+  const w=Math.max(1,Math.floor(width*max)), h=Math.max(1,Math.floor(height*max));
+  const fits=s=>Math.round(w*s)*Math.round(h*s)<=3840*2160 && Math.round(Math.max(w,h)*s)<=maxSide;
+  const shading=constrained ? 1 : fits(2) ? 2 : fits(1.5) ? 1.5 : 1;
+  return {max,min,reconstruct:area*max*max<=ceiling+1,shading};
 }
 
 // Prefer 60 Hz. Learn a platform's frame cap before treating repeated
@@ -27,6 +44,13 @@ export function adapt(gov, seconds, now, ratio) {
   if(gov.misses>=5 && gov.ema>Math.min(21,target*1.12)) {
     gov.at=now;
     gov.misses=0;
+    // Spend the extra shaded samples first. Decals and thin geometry
+    // stay on the native grid through both transitions, down to MSAA.
+    if(gov.shading>1 && ratio>=gov.max) {
+      gov.shading-=.5;
+      gov.headroom=now;
+      return ratio;
+    }
     return Math.max(gov.min,ratio*(gov.ema>=target*1.38 ? 0.79 : 0.9));
   }
   // Battery savers may only schedule one RAF every 33.3 ms. If startup
@@ -34,12 +58,24 @@ export function adapt(gov, seconds, now, ratio) {
   // cap. A sustained overload uses the same immediate drop path as before.
   const capped=!fast && Math.abs(ms-1000/30)<1.1 && Math.abs(gov.ema-1000/30)<0.6;
   gov.steady=capped ? (gov.steady || 0)+1 : 0;
-  if((fast || gov.steady>=180) && now-(gov.headroom || 0)>5000 && ratio<gov.max) {
+  if((fast || gov.steady>=180) && now-(gov.headroom || 0)>5000) {
+    if(ratio>=gov.max) {
+      // Give each lost level one retry after startup. If that level
+      // overloads the GPU again, avoid cycling framebuffer layouts.
+      if(gov.shading<gov.peak && gov.shading>=gov.tried) {
+        gov.shading+=.5;
+        gov.tried=gov.shading;
+        gov.at=gov.headroom=now;
+        gov.steady=0;
+      }
+      return ratio;
+    }
     gov.at=gov.headroom=now;
     gov.steady=0;
     // Three steps from the Low floor (76%) to native. Avoid a fourth
     // allocation just to regain the last few rows at 30 Hz.
-    return Math.min(gov.max,ratio*(fast ? 1.09 : 1.10));
+    const next=ratio*(fast ? 1.09 : 1.10);
+    return next>gov.max*0.995 ? gov.max : next;
   }
   return ratio;
 }

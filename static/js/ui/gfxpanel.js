@@ -1,4 +1,4 @@
-// Performance is local. Lighting and weather always follow the race.
+// Graphics preferences are local. The race supplies the weather.
 import { detected, prefs, setLevel, onGraphics, LEVELS } from "../graphics.js";
 import { icon } from "./components.js";
 import { act } from "../track.js";
@@ -34,7 +34,7 @@ export function toggleGfxPanel(anchor,host) {
     </div>
     <p class="snd__hint muted" data-description></p>
     <div data-fixed hidden><div class="gfx__row"><span>Fixed 4K</span><label class="sw"><input type="checkbox" data-uhd aria-label="Fixed 4K"><i></i></label></div></div>
-    <p class="snd__hint muted">Everyone shares the 20-minute day and night cycle and race weather.</p>`;
+    <p class="snd__hint muted">The server clock sets the light. Rain and track wetness follow the race.</p>`;
   host.append(el);
   anchor.setAttribute("aria-expanded","true");
   function repaint() {

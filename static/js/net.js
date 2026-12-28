@@ -338,11 +338,12 @@ export async function start() {
   if (S.demo) return setConn("fixtures");  // the broadcast plays a local recording, with no socket or polling
   const q = new URLSearchParams(location.search);
   if (q.get("broadcast") !== "live") {
-    if (q.get("broadcast") === "pit" || q.get("pitReplay") === "1") {
+    const director = q.get("broadcast") === "director";
+    if (director || q.get("broadcast") === "pit" || q.get("pitReplay") === "1") {
       S.sample = true;
       setConn("fixtures");
       const { playPitReplay } = await import("./pit-replay.js");
-      return playPitReplay();
+      return playPitReplay(director);
     }
     if (q.has("fixtures") || (q.get("decisions") !== "1" && local.get("pw_fixtures") === "1")) return startFixtures(q.get("phase") || "race");
   }

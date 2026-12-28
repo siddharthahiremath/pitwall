@@ -1,12 +1,27 @@
-// Extra rendering for the Hyper preset. The circuit is flat, so one reflected
-// camera covers all puddles, including objects outside the driver's view.
+// Reflect about the local tangent at the subject. Fade the planar image
+// where the road curves away, leaving the environment probe in the distance.
+import { altitude, slope } from "./relief.js";
 import { circuitGLSL, circuitLight } from "./circuit-light.js";
 import { Waves, TyreWake, RainField, Splash } from "./waves.js";
 import * as THREE from "three";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+import { skyField } from "./cycle.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
 export { flyDrop } from "./waves.js";
 export { treeModels } from "./woodland.js";
+
+// The analytic sun supplies direct light. Limit the recorded sun before
+// mip generation or a single 44000-unit texel lights the entire car.
+export function streamDaylight() {
+  new RGBELoader().setDataType(THREE.HalfFloatType).load("/assets/kloofendal_38d_partly_cloudy_puresky_2k.hdr",map=>{
+    const data=map.image.data, ceiling=THREE.DataUtils.toHalfFloat(2.2);
+    for(let i=0;i<data.length;i++) if(data[i]>ceiling)data[i]=ceiling;
+    map.wrapS=THREE.RepeatWrapping;
+    map.generateMipmaps=true;
+    map.minFilter=THREE.LinearMipmapLinearFilter;
+    skyField.cloudPhoto.value=map;
+  },undefined,()=>{}); // Procedural clouds remain active offline.
+}
 
 export function roadReflection(mobile, time, maxSize = 1536) {
   // Use the Three reflector for its mirrored frustum and oblique near plane.
@@ -19,6 +34,7 @@ export function roadReflection(mobile, time, maxSize = 1536) {
   target.texture.generateMipmaps = true;
   target.texture.minFilter = THREE.LinearMipmapLinearFilter;
   const vp = new THREE.Matrix4(), size = new THREE.Vector2();
+  const roadPlane=new THREE.Vector4(), up=new THREE.Vector3(), face=new THREE.Vector3(0,0,1);
   const waves = new Waves(mobile ? 128 : 192);
   const waveMap = new THREE.DataTexture(waves.slopes, waves.n, waves.n, THREE.RGFormat);
   waveMap.minFilter = waveMap.magFilter = THREE.LinearFilter;
@@ -43,21 +59,16 @@ export function roadReflection(mobile, time, maxSize = 1536) {
       waveMap.needsUpdate = true;
       waveGrid.set(waves.x, waves.z, 1 / waves.spacing, 1 / waves.n);
     },
-    uniforms: { trailMap: { value: trailMap }, trailFrame: { value: trailFrame },
+    uniforms: { roadPlane:{value:roadPlane}, trailMap: { value: trailMap }, trailFrame: { value: trailFrame },
       waveMap: { value: waveMap }, waveGrid: { value: waveGrid }, roadImage: { value: target.texture }, roadVP: { value: vp }, roadStrength: strength, roadTime: time, roadRain: rain },
     defs: `
       uniform sampler2D roadImage, waveMap, trailMap;
       uniform vec4 waveGrid, trailFrame;
-      uniform mat4 roadVP;
+      uniform mat4 roadVP; uniform vec4 roadPlane;
       uniform float roadStrength, roadTime, roadRain;
       // Unpolarised Fresnel reflectance at the air/water interface.
       // The two polarisations have different responses near grazing angles.
       const float waterIOR = 1.333;
-      float waterReflectance(float cosIn, float cosOut) {
-        float rs = (cosIn - waterIOR * cosOut) / (cosIn + waterIOR * cosOut);
-        float rp = (waterIOR * cosIn - cosOut) / (waterIOR * cosIn + cosOut);
-        return 0.5 * (rs * rs + rp * rp);
-      }
       // A ring can cross either tile boundary. Its support plus centre
       // jitter stays below one tile, so only four nearby seeds contribute.
       vec2 rainRing(vec2 p, vec2 cell) {
@@ -112,7 +123,7 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         // Trace the view through the water to the aggregate underneath.
         // Snell refraction limits how far the bottom shifts at grazing angles.
         vec3 incident = normalize(vWP - cameraPosition);
-        vec3 surface = normalize(vec3(-slope.x, 1.0, -slope.y));
+        vec3 surface = normalize(roadPlane.xyz-vec3(slope.x,0.0,slope.y));
         vec3 transmitted = refract(incident, surface, 1.0 / waterIOR);
         // Recover the local bed slope from screen derivatives, then intersect
         // the refracted ray with that slope instead of a flat bottom.
@@ -139,12 +150,13 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         vec3 viewSlope = mat3(viewMatrix) * vec3(slope.x, 0.0, slope.y);
         uv += mix(grain * 0.025, ripple * (0.0025 * roadRain) + viewSlope.xz / (1.0 + 44.0 * length(viewSlope)), puddle);
         vec2 edge = min(uv, 1.0 - uv);
-        float fade = smoothstep(0.0, 0.035, min(edge.x, edge.y));
+        float fade = smoothstep(0.0, 0.035, min(edge.x, edge.y))
+          * (1.0-smoothstep(0.07,0.74,abs(dot(roadPlane,vec4(vWP,1.0)))));
         float cosIn = clamp(dot(-incident, surface), 0.0, 1.0);
         float cosOut = clamp(dot(-transmitted, surface), 0.0, 1.0);
-        float fresnel = waterReflectance(cosIn, cosOut);
+        float fresnel = wetGrazingFresnel(cosIn, cosOut, material.roughness, puddle, roadRain);
         float depthMix = smoothstep(0.0, 0.014, poolDepth);
-        float wetFilm = uWetA * (0.38 + 0.26 * rr + 0.12 * (basin - 0.5));
+        float wetFilm = localWet * (0.15 + 0.32 * wetPatch + 0.18 * rr)*(1.0-0.27*stoneCrown);
         float film = roadStrength * fade * mix(wetFilm + 0.12 * damp, 1.0, puddle);
         // The swept centre exposes darker aggregate. Foam at the edges
         // scatters the reflected sky, fading as the tracks fill back in.
@@ -153,7 +165,13 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         float cleared = trail.x * mix(0.74 * uWetA, 1.0 - 0.62 * depthMix, puddle);
         film *= 1.0 - 0.78 * cleared;
         throughWater *= 1.0 - 0.65 * cleared;
-        vec3 image = textureLod(roadImage, uv, mix(3.8, 0.65 * (1.0 - depthMix) + 0.08 * roadRain + min(2.0, length(wake) * 6.0 + crest * 2.0), puddle)).rgb;
+        // Aggregate protruding above shallow water breaks up the reflected
+        // image. Deep standing water retains a smoother Fresnel reflection.
+        float aggregate=mix(0.22,0.85,clamp(0.58*rr+0.42*basin,0.0,1.0));
+        float disturbed=min(2.0,length(wake)*6.0+crest*2.0);
+        float blur=mix(4.2,0.36+1.45*(1.0-depthMix)+0.72*roadRain+disturbed,puddle);
+        vec3 image=textureLod(roadImage,uv,blur).rgb;
+        film*=mix(0.65+0.26*aggregate,0.96,depthMix);
         // Replace the sky probe inside a pool so it cannot wash out a
         // darker car or building captured by the mirrored camera.
         // Suppress the broad sky reflection on the cleared rubber path.
@@ -165,17 +183,26 @@ export function roadReflection(mobile, time, maxSize = 1536) {
         exposed *= 1.0 - 0.38 * shoulder * roadStrength;
         reflectedLight.directSpecular *= exposed;
         reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular * exposed, image * fresnel, film);
-        reflectedLight.indirectSpecular += vec3(0.12,0.14,0.16) * crest * roadStrength * uWetA;
+        vec3 scatterTint = vec3(0.04,0.046,0.055)+min(image,vec3(1.25))*0.42;
+        reflectedLight.indirectSpecular += scatterTint * 0.24 * crest * roadStrength * uWetA;
         // Broken crests scatter sky light, strongest in the fresh tyre wake.
-        reflectedLight.indirectSpecular += vec3(0.55,0.63,0.72) * film * puddle
+        reflectedLight.indirectSpecular += scatterTint * film * puddle
           * min(0.38, 1.3 * length(slope) + 0.52 * crest);
         reflectedLight.indirectDiffuse *= throughWater * (1.0 - film * fresnel);
         reflectedLight.directDiffuse *= throughWater * (1.0 - film * fresnel);
       }
     `,
-    render(renderer, scene, camera, wet, roads, grass, cars, drops) {
+    render(renderer, scene, camera, wet, roads, grass, cars, drops, subject) {
+      const x=subject?.x ?? camera.position.x, z=subject ? -subject.y : camera.position.z;
+      const {rise,bank}=slope(x,z,0);
+      up.set(-rise,1,-bank).normalize();
+      mirror.position.set(x,altitude(x,z)+0.02,z);
+      mirror.quaternion.setFromUnitVectors(face,up);
+      mirror.updateMatrixWorld();
+      roadPlane.set(up.x,up.y,up.z,-up.dot(mirror.position));
       strength.value = THREE.MathUtils.smoothstep(wet, 0.08, 0.32)
-        * (1 - THREE.MathUtils.smoothstep(camera.position.y, 30, 65));
+        * (1 - THREE.MathUtils.smoothstep(camera.position.y-mirror.position.y, 30, 65));
+      if (up.dot(camera.position)+roadPlane.w<0.03) strength.value=0;
       if (!strength.value) return;
       rain.value = drops?.visible ? drops.material.uniforms.inten.value : 0;
       renderer.getDrawingBufferSize(size);
@@ -205,13 +232,29 @@ export function tvFov(distance, aspect) {
   return THREE.MathUtils.clamp(2 * Math.atan2(halfHeight, distance) * 180 / Math.PI, 1.5, 85);
 }
 
-export function focusLens(u, camera, shot, hasCar) {
-  // Thin lens on a 24 mm high sensor at f/2.8. The shader scales this
-  // infinity blur radius by relative focus error for each sampled depth.
-  const focal = 0.012 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+export function focusLens(u, camera, shot, hasCar, daylight=0, stop=0, broadcast=false, tvGate=.0054) {
+  // Recover focal length from the Director's field of view. The manual
+  // broadcast zoom has a 5.4 mm high gate. Surveyed trackside heads
+  // carry larger sensors. Their gate stays fixed through the take.
+  const fieldCamera=broadcast && shot==="tv";
+  const gate=fieldCamera ? tvGate : 0.024;
+  const focal=0.5*gate/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
   const focus = u.carDepth.value;
   const tracking = hasCar && ["tv", "chase", "orbit", "parade"].includes(shot);
-  const radius = tracking ? focal * focal / (2 * 2.8 * Math.max(0.1, focus - focal) * 0.024) : 0;
+  // Panning heads stop down further for the longer exposure. The shutter
+  // integrates this infinity radius at each actual surface depth.
+  const fStop=2.8+daylight*(fieldCamera ? 3.43+0.41*stop : 0);
+  // Keep an approaching wing within the lens's depth of field. Stop
+  // down until the front of a 6 m subject falls inside the circle of
+  // confusion, or until the iris reaches f/16. This affects defocus
+  // with distance only, never the surface definition at focus.
+  let pupil=focal/fStop;
+  if(fieldCamera && tvGate>.0054) {
+    const clear=Math.max(.1,focus-focal);
+    const limit=2*gate*clear*(.00047/3)*Math.max(0,focus-3)/focal;
+    pupil=Math.min(pupil,.082,Math.max(focal/16,limit));
+  }
+  const radius=tracking ? focal*pupil/(2*Math.max(0.1,focus-focal)*gate) : 0;
   u.aperture.value.set(radius / camera.aspect, radius);
 }
 
@@ -290,8 +333,22 @@ export function contactPatch(ctx, w, h, wheels) {
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
   }
-  patch(0, 0, 3.1, 1.27);
-  for (const p of Object.values(wheels)) patch(p.x + 0.25, p.z, 0.54, 0.37);
+  // The tunnels narrow behind the sidepods. Leave daylight beneath
+  // the raised nose and separate the front wing from the floor.
+  ctx.globalAlpha=0.91;
+  patch(-0.42, 0, 2.41, 1.19);
+  patch(-1.92, 0, 1.04, 0.85);
+  ctx.globalAlpha=0.54;
+  patch(1.56, 0, 1.43, 0.4);
+  // A continuous span beneath the low front plane. Taper out at the
+  // endplates, leaving a gap behind it before the forward contact pair.
+  ctx.globalAlpha=0.72;
+  for(const side of [-1,1])patch(2.67,side*0.45,0.42,0.69);
+  ctx.globalAlpha=1;
+  for (const p of Object.values(wheels)) {
+    patch(p.x + 0.25, p.z, 0.49, 0.32);
+    patch(p.x + 0.25, p.z, 0.255, p.x>0 ? 0.196 : 0.248);
+  }
 }
 
 // Each batch is shared across every garage. Recessed bays, overhead lighting
@@ -328,6 +385,7 @@ export function canopy(stand, material, merge) {
 
 // Two concentric shadow maps. The second light only supplies depth, so adding
 // coverage can't change the amount of sunlight or the weather response.
+const broadcastRadius=7, defaultRadius=44;
 let stadium=false;
 export function shadowRanges(scene, light, mobile, broadcast = false) {
   stadium=broadcast;
@@ -344,8 +402,8 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
   far.shadow.normalBias = broadcast ? 0.06 : 0.075;
   if (wide) scene.add(far, far.target);
   if (broadcast) {
-    light.shadow.bias = mobile ? -0.000025 : -0.000009;
-    light.shadow.normalBias = mobile ? 0.022 : 0.006;
+    light.shadow.bias = mobile ? -0.000025 : -0.0000025;
+    light.shadow.normalBias = mobile ? 0.022 : 0.00135;
   }
   const sun=light.userData.dir;
   const right = new THREE.Vector3().crossVectors(light.up, sun).normalize();
@@ -356,11 +414,12 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
       Object.assign(camera, { left: -radius, right: radius, bottom: -radius, top: radius, near: 1, far: 900 });
       camera.updateProjectionMatrix();
     }
-    // Move by whole shadow texels in the sun's coordinate system. Small
-    // movements of the camera then leave the projected shadow grid still.
+    // Anchor the fine grid to the moving car. Snapping it to the circuit
+    // makes narrow wing shadows jump across the nose by a texel at a time.
+    // Keep the distant map and single-map presets fixed in world space.
     const step = 2 * radius / source.shadow.mapSize.x;
     const centre = source.target.position.copy(focus);
-    for (const axis of [right, up]) {
+    if (!(broadcast && wide && source===light)) for (const axis of [right, up]) {
       const offset = focus.dot(axis);
       centre.addScaledVector(axis, Math.round(offset / step) * step - offset);
     }
@@ -372,7 +431,7 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
     update(focus) {
       right.crossVectors(light.up,sun).normalize();
       up.crossVectors(sun,right);
-      place(light, broadcast && wide ? 19 : 44, focus);
+      place(light, broadcast && wide ? broadcastRadius : defaultRadius, focus);
       if (wide) place(far, broadcast ? 158 : 256, focus);
     },
     setEnabled(enabled) { light.castShadow = enabled; far.castShadow = wide && enabled; },
@@ -381,7 +440,7 @@ export function shadowRanges(scene, light, mobile, broadcast = false) {
 
 // Blend before either map's edge. In the overlap use a single visibility value
 // rather than multiplying shadows, which would leave a dark band.
-const shadowGLSL = `
+const shadowGLSL = span => `
 #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
   float edgeBlend(vec4 coord) {
     vec2 d = abs(coord.xy / coord.w * 2.0 - 1.0);
@@ -400,11 +459,35 @@ const shadowGLSL = `
     }
     return sum / 12.0;
   }
-  // The near cascade covers 38 metres and spans 899 metres in depth.
+  #if defined(PITWALL_WORK_LINE) || defined(PW_BOARD)
+  float filterPlane(sampler2D depths, DirectionalLightShadow s, vec3 p, vec2 slope) {
+    vec2 texel=1.0/s.shadowMapSize;
+    // A quadratic footprint rolls continuously between shadow texels
+    // during a pan. Evaluate the receiver plane at each sample
+    // so the thin surfaces don't need a large normal bias.
+    vec2 uv=p.xy*s.shadowMapSize;
+    vec2 f=fract(uv)-.5;
+    vec2 a=.5*(.5-f)*(.5-f), b=.5*(.5+f)*(.5+f);
+    vec3 wx=vec3(a.x,1.-a.x-b.x,b.x);
+    vec3 wy=vec3(a.y,1.-a.y-b.y,b.y);
+    float vis=0.;
+    for(int j=0;j<9;j++) {
+      vec2 offset=(vec2(float(j%3),float(j/3))-1.-f)*texel;
+      float receiver=p.z+dot(slope,offset);
+      vis+=wx[j%3]*wy[j/3]*texture2DCompare(depths,p.xy+offset,receiver);
+    }
+    return vis;
+  }
+  vec2 depthSlope(vec3 dx,vec3 dy,float limit) {
+    vec3 plane=cross(dx,dy);
+    return clamp(-plane.xy*sign(plane.z)/max(abs(plane.z),1.e-14),-limit,limit);
+  }
+  #endif
+  // Use the actual near cascade width. Both cameras span 899 metres in depth.
   // Estimate the caster-to-receiver distance with four taps, then open
   // the kernel with that distance. A tyre touching the road keeps its
   // edge while a fence or tree several metres above casts a soft shadow.
-  float contactShadow(sampler2D depths, DirectionalLightShadow s, vec4 coord, vec3 footprint, float metres) {
+  float contactShadow(sampler2D depths, DirectionalLightShadow s, vec4 coord, vec3 footprint, float metres, vec2 slope) {
     if (metres>=0.5) return sampleRange(depths,s,coord,footprint,metres);
     vec2 texel=1.0/s.shadowMapSize;
     vec3 p=coord.xyz/coord.w;
@@ -418,10 +501,14 @@ const shadowGLSL = `
       separation+=delta*hit;
       blocked+=hit;
     }
-    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/38.0,0.0,3.25);
-    // Sub-texel penumbrae retain Three's bilinear PCF. Larger ones use
-    // the same tap budget distributed over a disc in light space.
-    if (radius<0.78) return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
+    float radius=clamp(separation/max(1.0,blocked)*0.00465*s.shadowMapSize.x/${span}.0,0.0,3.25);
+    if (radius<0.78) {
+      #ifdef PITWALL_WORK_LINE
+        return filterPlane(depths,s,p,slope);
+      #else
+        return getShadow(depths,s.shadowMapSize,s.shadowBias,s.shadowRadius,coord);
+      #endif
+    }
     float total=texture2DCompare(depths,p.xy,p.z);
     vec2 v=vec2(0.9659,0.2588);
     for(int j=0;j<12;j++) {
@@ -431,8 +518,28 @@ const shadowGLSL = `
     }
     return total/13.0;
   }
-  float trackShadow() {
-    #if NUM_DIR_LIGHT_SHADOWS == 1
+  float sunVisibility() {
+    // The sun grazes the long flat sheets beside the track. Comparing
+    // every tap to the centre depth produces moving diagonal bands,
+    // particularly on the far map, whose texels span several decimetres.
+    #ifdef PW_BOARD
+      vec3 p=vDirectionalShadowCoord[0].xyz;
+      vec2 slope=depthSlope(dFdx(p),dFdy(p),4.);
+      p.z+=directionalLightShadows[0].shadowBias;
+      float amount=1.;
+      float blend=edgeBlend(vDirectionalShadowCoord[0]);
+      #if NUM_DIR_LIGHT_SHADOWS > 1
+        vec3 q=vDirectionalShadowCoord[1].xyz;
+        vec2 farSlope=depthSlope(dFdx(q),dFdy(q),4.);
+        q.z+=directionalLightShadows[1].shadowBias;
+        float fade=edgeBlend(vDirectionalShadowCoord[1]);
+        if(blend>0. && fade<1.)
+          amount=mix(filterPlane(directionalShadowMap[1],directionalLightShadows[1],q,farSlope),1.,fade);
+      #endif
+      if(blend<1.)
+        amount=mix(filterPlane(directionalShadowMap[0],directionalLightShadows[0],p,slope),amount,blend);
+      return amount;
+    #elif NUM_DIR_LIGHT_SHADOWS == 1
       DirectionalLightShadow s = directionalLightShadows[0];
       return getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
     #else
@@ -440,16 +547,28 @@ const shadowGLSL = `
     float fade = edgeBlend(vDirectionalShadowCoord[1]);
     vec3 nearStep = dFdy(vDirectionalShadowCoord[0].xyz);
     vec3 farStep = dFdy(vDirectionalShadowCoord[1].xyz);
+    vec2 slope=vec2(0.);
+    #ifdef PITWALL_WORK_LINE
+      // Derivatives must be taken before the per-fragment cascade branch.
+      slope=depthSlope(dFdx(vDirectionalShadowCoord[0].xyz),nearStep,.09);
+    #endif
     float metres = length(dFdy(vViewPosition));
     float closeVisibility = 1.0, distantVisibility = 1.0;
     if (blend < 1.0) {
-      closeVisibility = contactShadow(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres);
+      closeVisibility = contactShadow(directionalShadowMap[0], directionalLightShadows[0], vDirectionalShadowCoord[0], nearStep, metres, slope);
     }
     if (blend > 0.0 && fade < 1.0) {
       distantVisibility = sampleRange(directionalShadowMap[1], directionalLightShadows[1], vDirectionalShadowCoord[1], farStep, metres);
     }
     return mix(closeVisibility, mix(distantVisibility, 1.0, fade), blend);
     #endif
+  }
+  float trackShadow() {
+    float amount=sunVisibility();
+    #ifdef PW_ASPHALT
+      sunOnRoad=amount;
+    #endif
+    return amount;
   }
 #endif
 `;
@@ -483,13 +602,13 @@ export function receiveShadows(mesh) {
         shader.fragmentShader = circuitGLSL+"\n"+shader.fragmentShader
           .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
             vec3 receiverNormal=normal*mat3(viewMatrix);
-            diffuseField(receiverPoint,receiverNormal,material.diffuseColor,
+            vec3 groundRadiance=diffuseField(receiverPoint,receiverNormal,material.diffuseColor,sunTransmission(receiverPoint),
               reflectedLight.indirectDiffuse,reflectedLight.indirectSpecular);
             reflectedLight.indirectDiffuse += material.diffuseColor*workLight(receiverPoint,receiverNormal);
           `);
       }
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n" + shadowGLSL)
+        .replace("#include <shadowmap_pars_fragment>", "#include <shadowmap_pars_fragment>\n" + shadowGLSL(2*(stadium ? broadcastRadius : defaultRadius)))
         .replace("#include <lights_fragment_begin>", stadium ?
           "vec3 receiverPoint=cameraPosition-vViewPosition*mat3(viewMatrix);\n"+dayLighting : lighting)
         .replace(/getShadow\(directionalShadowMap\[0\], directionalLightShadows\[0\][^)]*\)/, "trackShadow()");
@@ -540,7 +659,7 @@ export function sprayMist(cap, noise) {
   return new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2), material, cap);
 }
 
-export { TemporalPass } from "./temporal.js";
+export { SurfaceResolve, TemporalPass } from "./temporal.js";
 export { volumeClouds } from "./atmosphere.js";
 
 // Adapt the static probe to cloud cover without regenerating a cube map.
@@ -607,7 +726,7 @@ export function preparePostEffects(bloom, smaa, webgl2) {
   };
 }
 
-// NOVA's rear lamp is centred at x=-2.72, 35 cm above the road. Draw the
+// NOVA's rear lamp is centred at x=-2.96, 35 cm above the road. Draw the
 // scattered light in the scene so it is occluded and reflected in puddles.
 let rainHalo;
 export function rearLamp(body, cover) {
@@ -634,12 +753,12 @@ export function rearLamp(body, cover) {
         varying float gain;
         void main() {
           float r2 = dot(offset,offset);
-          float glare = 3.5 * exp(-r2 * 109.0) + 0.29 * exp(-r2 * 7.0);
-          gl_FragColor = vec4(vec3(1.0,0.026,0.008) * glare * gain,1.0);
+          float glare = 14.53 * exp(-r2 * 97.0) + 1.68 * exp(-r2 * 14.0);
+          gl_FragColor = vec4(vec3(1.0,0.008,0.004) * glare * gain,1.0);
         }`,
     });
     rainHalo = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
-    rainHalo.position.set(-2.76, 0.35, 0);
+    rainHalo.position.set(-2.978, 0.345, 0);
     rainHalo.userData.noAO = true;
     rainHalo.renderOrder = 8;
   }
@@ -705,7 +824,13 @@ export function rainLines(count, intensity) {
   lines.userData.noAO = true;
   lines.renderOrder = 5;
   lines.updateRain = (camera, dt, windX, windZ, waves) => {
-    field.update(camera.position, lines.visible ? intensity.value : 0, dt, windX, windZ, waves);
+    const {x,y,z}=camera.position;
+    field.update({x,y:y-altitude(x,z),z},lines.visible ? intensity.value : 0,dt,windX,windZ,waves);
+    for(let i=0;i<field.active*6;i+=6) {
+      const h=altitude(field.positions[i],field.positions[i+2]);
+      field.positions[i+1]+=h;
+      field.positions[i+4]+=h;
+    }
     geometry.setDrawRange(0, field.active * 2);
     if (!field.active) return;
     positions.clearUpdateRanges();
@@ -757,6 +882,10 @@ export function splashMesh(cap, material, noise) {
   mesh.frustumCulled = mesh.visible = false;
   mesh.userData.noAO = true;
   mesh.renderOrder = 6;
+  mesh.reset = () => {
+    for (const sheet of pool) sheet.live=false;
+    mesh.visible=false;
+  };
   mesh.launch = (...args) => {
     const sheet = pool.find(s => !s.live);
     if (!sheet) return;
@@ -772,7 +901,7 @@ export function splashMesh(cap, material, noise) {
       count = sheet.advance(dt, windX, windZ, waves, triangles.array, count, base, spray);
       for (let j = 0; j < stride; j++) {
         const a = sheet.points[j];
-        pos.setXYZ(base+j, a.x, a.y, a.z);
+        pos.setXYZ(base+j, a.x, a.y+altitude(a.x,a.z), a.z);
         color.setXYZW(base+j, 1, 1, 1, sheet.depth * a.rim * .34);
       }
     }

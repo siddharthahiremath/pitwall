@@ -49,23 +49,41 @@ export class Waves {
   }
   // Sample only newly exposed terrain as the grid moves. The waterline
   // changes smoothly with weather without flushing waves already in flight.
-  setWater(sampleBasin, wet) {
+  setWater(sampleBasin, wet, traffic) {
     // During a stop the grid can sit over the same asphalt for hundreds
     // of frames. Only the impulses and the wave equation keep changing.
     if (this.sampler !== sampleBasin) this.reset();
-    if (this.sampler === sampleBasin && this.waterX === this.x && this.waterZ === this.z && this.level === wet) return;
+    const version=traffic?.texture.version;
+    if (this.sampler === sampleBasin && this.waterX === this.x && this.waterZ === this.z &&
+        this.level === wet && this.trafficVersion === version) return;
+    this.trafficVersion=version;
     this.sampler=sampleBasin;
     this.waterX=this.x;
     this.waterZ=this.z;
     this.level=wet;
     const { n, spacing, basin, depth, height, last } = this;
-    const level = waterline(wet), amount = fill(wet);
+    // Clearing varies over whole lanes. Sample it every 16 cells and
+    // interpolate, keeping the detailed basin cached at full resolution.
+    const stride=16, side=Math.ceil(n/stride)+1;
+    if(traffic) {
+      this.film??=new Float32Array(side*side);
+      for(let j=0;j<side;j++) for(let k=0;k<side;k++) {
+        const cleared=traffic.clearing((this.x+k*stride)*spacing,(this.z+j*stride)*spacing);
+        this.film[j*side+k]=wet*(1-cleared);
+      }
+    }
     for (let row = 0; row < n; row++) {
+      const j=Math.floor(row/stride)*side, fy=(row%stride)/stride;
       for (let col = 0; col < n; col++) {
         const i = row * n + col;
         if (basin[i] < 0) basin[i] = sampleBasin((this.x + col) * spacing, (this.z + row) * spacing);
-        const head = basin[i] - level;
-        depth[i] = amount * ramp(head / POOL.shore) * ramp(head / POOL.deep);
+        let local=wet;
+        if(traffic) {
+          const k=j+Math.floor(col/stride), fx=(col%stride)/stride, film=this.film;
+          local=(1-fy)*((1-fx)*film[k]+fx*film[k+1]) + fy*((1-fx)*film[k+side]+fx*film[k+side+1]);
+        }
+        const head = basin[i] - waterline(local);
+        depth[i] = fill(local) * ramp(head / POOL.shore) * ramp(head / POOL.deep);
         if (depth[i] <= 0.0001) height[i] = last[i] = 0;
       }
     }

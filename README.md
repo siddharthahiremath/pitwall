@@ -69,13 +69,19 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 
 Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
 
-The server clock synchronizes a full day and night every 20 minutes. The sun rises five minutes into the cycle and sets at minute 15. Clouds, shadows and floodlights follow the sun. The live feed supplies rain and surface wetness. Old weather and lighting links and saved display settings cannot change them.
+Open `/?fixtures&phase=race&camera=cockpit&light=day` to start a sample race onboard in daylight. Use `camera=tcam` or `camera=tv` for the same circuit from the other cameras. Low graphics streams the full steering wheel and cockpit on demand for onboard views. Medium and High also show live mirrors.
+
+Broadcast follows a 24-hour day synchronized to the server clock, with noon at 12 UTC. Clouds, shadows and floodlights follow the sun. Add `?cycle=fast` to preview a full day in 20 minutes. The live feed supplies rain and surface wetness in both modes.
+
+Grades, banking and wheel travel are visual effects. The viewer estimates tyre slip from the car’s motion and controls, and tracks rubber and displaced water from traffic seen since you joined. The dashboard, driver card and engine use the same estimated gear and RPM when the 3D car is in view. Race physics, timing and bot inputs stay on the server.
 
 **Graphics** defaults to **Auto**. It uses the browser's logical processor count, available device memory estimate and pointer type to choose **Low**, **Medium** or **High**. You can also select a level yourself. Older Low and Potato preferences carry over as Low. Changing levels reloads the scene. Resolution adapts to measured frame times unless you enable **Fixed 4K** on High. Performance depends on the GPU, browser and scene.
 
-Tap or press a key to start sound. **S** mutes the broadcast. The engine mix follows the active camera and the game's throttle, gear, surface and wetness. Music starts at 32% for new viewers and recedes onboard and in rain. Saved levels, including mute, take precedence. The sound panel controls the soundtrack and the leader’s anthem. Run `node tools_web/engine_render.mjs demo /tmp/pitwall.wav` to hear an offline engine test or `node tools_web/engine_render.mjs bench` to time the 22-car mix.
+Tap or press a key to start sound. **S** mutes the broadcast. The engine mix follows the active camera, throttle, gear, surface and wetness. Music starts at 32% for new viewers and recedes onboard and in rain. Saved levels, including mute, take precedence. The sound panel controls the soundtrack and the leader’s anthem. Run `node tools_web/engine_render.mjs demo /tmp/pitwall.wav` to hear an offline engine test or `node tools_web/engine_render.mjs bench` to time the 22-car mix.
 
 The animated spectators use two original, AI-generated texture sheets of fictional adult faces and neutral fabrics in `static/assets/crowd-*.webp`. Both are optional. The renderer uses procedural details while they load or if the files are unavailable.
+
+The [daylight Director replay](https://pitwalls.vercel.app/?broadcast=director&light=day&hud=0) loops a minute of 22 cars at San Varo. The normal Director chooses the drivers, cameras and framing. Cars keep their Pitwall teams and race numbers. Uploaded artwork takes priority over factory paint. Tap or press **H** to show the controls. The [offline graphics benchmark](tools_web/vision/README.md) compares these and other races with F1 photography.
 
 The [wet pit replay](https://pitwalls.vercel.app/?broadcast=pit&camera=cockpit) loops 26 seconds of Harrowfield from Pitwall's replay archive. The 22 cars, weather, tyres and service events come from race `2026-12-25-1030`, chunk 18. Camera cuts and pit crew movements are animated. Run `python3 tools_web/bake_pit_replay.py` to rebuild the clip while the archive is available.
 
@@ -86,10 +92,10 @@ node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/' --mode=auto --second
 node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?broadcast=pit' --mode=auto --level=low --seconds=27 --cpu=4 --uncapped
 ```
 
-After re-exporting the NOVA car meshes, rebuild the Broadcast lighting data with the static server running. The bake records how much light reaches each vertex at all three levels of detail. The graphics tests check that the resulting file still matches the meshes.
+After re-exporting the NOVA car meshes, rebuild the broadcast lighting data with Chrome and `playwright-core`. The offline bake records how much light reaches each vertex at all three levels of detail, on all seven chassis profiles and on both front uprights. If only the procedural fittings changed, pass `--fittings-only`. The graphics tests check the files against the meshes.
 
 ```sh
-node tools_web/bake_nova_visibility.cjs http://127.0.0.1:4174
+node tools_web/bake_nova_visibility.cjs
 python3 -m pytest tests/unit/test_graphics.py
 ```
 

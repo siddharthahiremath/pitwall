@@ -19,7 +19,8 @@ VALIDATION = {"ridgeway": "2026-12-25-1200", "kaimana": "2026-12-25-1500",
               "kessling": "2026-12-25-1330"}
 
 
-def extract(track, events, chunk, *, dry=False, race=DRY_RACE, grid=False):
+def extract(track, events, chunk, *, dry=False, race=DRY_RACE, grid=False,
+            number=DRY_CHUNK, duration=26):
     if chunk.startswith(b"\x1f\x8b"):
         chunk = gzip.decompress(chunk)
     header, *frames = map(json.loads, chunk.splitlines())
@@ -33,12 +34,13 @@ def extract(track, events, chunk, *, dry=False, race=DRY_RACE, grid=False):
         return dict(race=race, chunk=16, track=track, events=[], **header,
                     frames=[dict(t=f["t"], wx=f["wx"], c=f["c"]) for f in frames])
     if dry:
-        frames = [f for f in frames if f["t"] <= frames[0]["t"] + 26]
-        assert frames[-1]["t"] - frames[0]["t"] >= 25.5
+        if duration is not None:
+            frames = [f for f in frames if f["t"] <= frames[0]["t"] + duration]
+            assert frames[-1]["t"] - frames[0]["t"] >= duration - 0.5
         assert all(f["ph"] == "race" and f["wx"] == [0, 0] and len(f["c"]) == 22 for f in frames)
         incident = {"pit", "contact", "overtake", "start", "flag", "off", "penalty"}
         relevant = [e for e in events if e["kind"] in incident and frames[0]["t"] <= e["t"] <= frames[-1]["t"]]
-        return dict(race=race, chunk=DRY_CHUNK, track=track, events=relevant, **header,
+        return dict(race=race, chunk=number, track=track, events=relevant, **header,
                     frames=[dict(t=f["t"], wx=f["wx"], c=f["c"]) for f in frames])
     frames = [f for f in frames if 13290 <= f["t"] <= 13316]
     stops = [e for e in events if e["kind"] == "pit" and "pit stop:" in e["text"]
