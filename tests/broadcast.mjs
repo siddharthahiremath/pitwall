@@ -1774,6 +1774,59 @@ assert.deepEqual(rig.pedals.value.toArray(),[0,1]);
   assert.equal(waiting.loadingScreen.visible,false);
 }
 
+// The wheel cap shares a draw with the switches. Check it with a
+// driver looking down the inclined steering column and with the lens
+// above the cockpit. A second car must not inherit the GP markings.
+{
+  const marks=[];
+  const ctx=new Proxy({
+    createLinearGradient:()=>({addColorStop(){}}),
+    fillText:t=>marks.push(t),
+  },{get:(obj,k)=>obj[k]??(()=>{})});
+  globalThis.document={createElement:()=>({getContext:()=>ctx})};
+  try {
+    const wheel=wheelBadge=>{
+      const m={mats:{},lod:0,lodMeshes:[[]],wheelBadge,sw:new Object3D(),
+        gauges:{value:new Vector4()},pedals:{value:new Vector2()}};
+      updateDashboard(m,{v:60});
+      assert.equal(m.fascia.parent,m.sw);
+      assert.ok(m.fascia.receiveShadow);
+      assert.equal(m.gauges.value.x,216);
+      return m.fascia;
+    };
+    const plain=wheel(false);
+    assert.ok(!marks.includes("Santander"));
+    const printed=wheel(true);
+    assert.equal(marks.filter(t=>t==="Santander").length,1);
+    assert.equal(wheel(true).geometry,printed.geometry);
+    assert.notEqual(plain.material.map,printed.material.map);
+    const {uv,normal}=printed.geometry.attributes;
+    let upper=0;
+    for(let i=0;i<uv.count;i++) {
+      const u=uv.getX(i),v=uv.getY(i);
+      assert.ok(u>=0 && u<=1 && v>=0 && v<=1);
+      if(u<.098 && normal.getY(i)>.8)upper++;
+    }
+    assert.ok(upper>=60,"rolled brow faces upwards");
+    const eye=new Vector3(-.468,.173,-.03);
+    const face=printed.material.side;
+    printed.material.side=DoubleSide;
+    for(let i=-7;i<=7;i++) {
+      const point=new Vector3(.002,.0657,.009*i);
+      const ray=new Raycaster(eye,point.clone().sub(eye).normalize(),0,eye.distanceTo(point)-.001);
+      assert.equal(ray.intersectObject(printed).length,0,"shift light "+i+" clears the lip");
+    }
+    printed.material.side=face;
+    const camera=new Vector3(-.831,.526,-.07);
+    const target=new Vector3(.0274,.0752,.007);
+    const ray=new Raycaster(camera,target.sub(camera).normalize(),0,1);
+    const cover=ray.intersectObject(printed)[0];
+    assert.ok(cover?.uv.x<.098 && cover.face.normal.y>.8,"camera sees the printed cover");
+  } finally {
+    delete globalThis.document;
+  }
+}
+
 // Verify the cameras point through their respective pod apertures.
 // Both share chassis suspension travel and orientation.
 const chassis=new Object3D();
@@ -2471,7 +2524,11 @@ for(const span of [.11,.152,.21,.279,.281,.36,.54,.76]) {
 // narrow foot of the centre post where they meet the existing tub.
 const fullCrown={...blade,narrowIntake:false};
 const height=(d,p)=>fitPoint(d,...p).y;
-assert.ok(Math.abs(height(fullCrown,stations[0])-height(blade,stations[0])-.026)<.0001);
+const insert=d=>bodyGeometry(arch.clone(),d).attributes.position.getY(0);
+assert.ok(Math.abs(insert(fullCrown)-insert(blade)-.026)<.0001,"retain the unloaded print coordinates");
+const lowered=height(fullCrown,stations[0])-height(blade,stations[0]);
+assert.ok(lowered>.038 && lowered<.040,"the rear face rolls down towards the driver");
+assert.ok(fitPoint(blade,.5,.94,.12).z>fitPoint(fullCrown,.5,.94,.12).z+.025,"wide front radius");
 for(const p of [stations[3],[.49,.717,0]])
   assert.equal(height(blade,p),height(fullCrown,p));
 assert.ok(mirrorHeight(blade,.786)-mirrorHeight(blade,.723)<.046);
@@ -2605,7 +2662,7 @@ for (const design of [...designs,openShell,blade]) {
         assert.ok(n.dot(face)>.5,"cowling normals follow the fitted skin");
       }
     }
-    const cap=bodyGeometry(mirrorCap(side,design.rake,design.shortMirrors),design).attributes;
+    const cap=bodyGeometry(mirrorCap(side,design),design).attributes;
     const camera=design.shortMirrors ? highLens : forwardLens;
     let top=0;
     for(let i=0;i<cap.position.count;i++) {
@@ -2629,8 +2686,18 @@ for (const design of [...designs,openShell,blade]) {
       const above=new Raycaster(pod,dest.clone().sub(pod).normalize(),.1,dest.distanceTo(pod)-.001);
       if(above.intersectObject(fittings).length)shaded++;
     }
-    fittings.material.dispose();
     assert.equal(visible,15,"driver sees the full mirror on side "+side);
+    if(design.foldedMirrors) {
+      let lo=1,hi=-1;
+      for(let i=0;i<cap.position.count;i++) {
+        const {x}=new Vector3().fromBufferAttribute(cap.position,i).project(camera);
+        lo=Math.min(lo,x);hi=Math.max(hi,x);
+      }
+      assert.ok(hi-lo>.25 && hi-lo<.29,"compact folded mirror in the onboard");
+      const ray=new Raycaster(new Vector3(.357,.66,side*.68),new Vector3(0,0,-side),0,.09);
+      assert.ok(ray.intersectObject(fittings).length,"stay between foot and outer adjuster");
+    }
+    fittings.material.dispose();
     if(design.shortMirrors)assert.ok(shaded<=3,"short shell exposes the reflection to the high camera");
     else assert.ok(shaded>=12,"the top skin shades the glass from the higher camera");
   }

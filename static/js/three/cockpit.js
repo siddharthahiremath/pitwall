@@ -88,8 +88,8 @@ function display(gauges,pedals) {
         // Anti-reflection cover over the backlit display. The black
         // mask is hidden against the surround except at grazing angles.
         float ray=clamp(abs(dot(normalize(vDialEye),normalize(vDialFace))),0.,1.);
-        float coat=.012+.13*pow(1.-ray,4.);
-        diffuseColor.rgb=lcd*frame*(.58+.12*ray)+vec3(.7,.84,1.)*coat*
+        float coat=.005+.083*pow(1.-ray,4.);
+        diffuseColor.rgb=lcd*frame*(.16+.34*pow(ray,5.))+vec3(.7,.84,1.)*coat*
           (.35+.65*pow(max(dial.y,0.),2.));`)
       // Negative alpha flags live digits in the HDR scene. Geometry still
       // follows the steering column but changes to the reading are immediate.
@@ -112,7 +112,7 @@ function shiftLights(gauges) {
         vec2 lens=vec2(led.x-0.009*lamp,led.y-0.0657)/0.003;
         float core=1.0-smoothstep(0.18,1.14,length(lens));
         float dome=1.0-smoothstep(.72,1.1,length(lens));
-        vec3 diode=mix(vec3(.009),hue*(.04+lit*(.62+core*2.8))+lit*core*core*.44,dome);
+        vec3 diode=mix(vec3(.005),hue*(.014+lit*(.18+core*.95))+lit*core*core*.17,dome);
         diffuseColor.rgb=led.y>0.05?diode:vec3(0.68,0.013,0.01);`);
   };
   return lights;
@@ -121,8 +121,8 @@ function shiftLights(gauges) {
 // Millimetres on the NOVA steering column, y up. The existing switches
 // stand proud of the carbon face by 5.5 and 10.5 mm. Batch their printed
 // caps with the faceplate so the whole assembly costs one extra draw.
-let fascia;
-function wheelPrint() {
+const fascia=[];
+function wheelPrint(marked) {
   const c=document.createElement("canvas");
   c.width=1024;
   c.height=512;
@@ -131,9 +131,9 @@ function wheelPrint() {
   ctx.scale(4,4);
   ctx.textAlign="center";
   ctx.textBaseline="middle";
-  function vertex(x,y,d) {
+  function vertex(x,y,d,u=x,v=y) {
     xyz.push((0.34202*y-0.93969*d)*0.001,(0.93969*y+0.34202*d)*0.001,x*0.001);
-    uv.push((128+x)/256,(58+y)/128);
+    uv.push((128+u)/256,(58+v)/128);
   }
   function cap(x,y,r,d) {
     for(let i=0;i<24;i++) {
@@ -155,11 +155,13 @@ function wheelPrint() {
     ctx.fillText(text,x,-y);
   }
   // Carbon weave and the two lips around the glass.
-  ctx.fillStyle="#1c2026";
+  ctx.fillStyle="#131419";
   ctx.fillRect(-128,-70,256,128);
-  for(let i=-32;i<32;i++) for(let j=-17;j<15;j++) {
-    ctx.fillStyle=(i+j)%2?"#272b31":"#16191c";
-    ctx.fillRect(i*4,j*4,3.6,3.6);
+  // Two-over-two twill with a diagonal repeat across the mould.
+  for(let i=-64;i<64;i++)for(let j=-35;j<30;j++) {
+    const light=(i-j)&2;
+    ctx.fillStyle=light ? "#21232b" : "#191b21";
+    ctx.fillRect(i*2,j*2,light ? 1.75 : 2,light ? 2 : 1.75);
   }
   for(const [w,color] of [[53,"#555c62"],[52,"#080a0f"],[50,"#293038"]]) {
     ctx.fillStyle=color;
@@ -209,15 +211,77 @@ function wheelPrint() {
     disk(side*59,y,1.5,"#141719");
     cap(side*59,y,3.4,20.9);
   }
+  // The rolled carbon cover above the shift lights follows the steering
+  // column. Pack its print into the left margin of the existing atlas.
+  ctx.save();
+  ctx.translate(-114,-6);
+  ctx.rotate(Math.PI/2);
+  ctx.scale(.57,.42);
+  ctx.fillStyle="#17191f";
+  ctx.fillRect(-109,-27,218,54);
+  if(marked) {
+    ctx.fillStyle="#ddddda";
+    ctx.font="bold 22px Arial";
+    ctx.fillText("Santander",11,0,107);
+    ctx.beginPath();
+    ctx.ellipse(-56,4,11,5,0,0,2*Math.PI);
+    ctx.fill();
+    for(const x of [-59,-54]) {
+      ctx.beginPath();
+      ctx.moveTo(x,5);
+      ctx.bezierCurveTo(x+3,1,x-10,-2,x,-12);
+      ctx.bezierCurveTo(x-2,-5,x+10,0,x,5);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  // Follow the section from the forward edge over the brow to the
+  // narrow return facing the LEDs. Share normals across each bend.
+  const hood=[[-19,63,-24],[-19,77,-23],[-17,81,-22],[-12,82,-20],
+    [8,79,4],[17,76,17],[20,73,21],[20,70,23],[16,68,24]];
+  const index=Array.from({length:xyz.length/3},(_,i)=>i);
+  for(let i=0;i<=20;i++) {
+    const t=(i-10)/10, x=97*t, corner=t**6;
+    for(let k=0;k<hood.length;k++) {
+      const [d,h,v]=hood[k];
+      vertex(x,h-6*corner,d-3*corner,-114-.42*v,6-.57*x);
+      if(!i || !k)continue;
+      const b=xyz.length/3-2,a=b-hood.length;
+      index.push(a,a+1,b,b,a+1,b+1);
+    }
+  }
+  // Flat end plates have their own normals and no part of the print.
+  for(const side of [-1,1]) {
+    const start=xyz.length/3;
+    for(const [d,h] of hood)vertex(97*side,h-6,d-3,-114,-51);
+    for(let k=2;k<hood.length;k++) {
+      if(side>0)index.push(start,start+k-1,start+k);
+      else index.push(start,start+k,start+k-1);
+    }
+  }
   const geo=new THREE.BufferGeometry();
+  geo.setIndex(index);
   geo.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
   geo.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
   geo.computeVertexNormals();
   const map=new THREE.CanvasTexture(c);
   map.colorSpace=THREE.SRGBColorSpace;
-  return new THREE.Mesh(geo,new THREE.MeshStandardMaterial({
-    map,roughness:0.56,emissive:0xffffff,emissiveMap:map,emissiveIntensity:0.34,
-  }));
+  const switchBank=new THREE.MeshStandardMaterial({
+    map,roughness:.64,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.021,
+  });
+  // The vertical switch face looks into the driver's suit, while
+  // the raised hood has a narrow opening to the sky above the tub.
+  switchBank.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader
+      .replace("#include <aomap_fragment>",`#include <aomap_fragment>
+        float opening=vMapUv.x<.098 ? .64 : .28;
+        reflectedLight.indirectDiffuse*=opening;
+        reflectedLight.indirectSpecular*=opening*.46;
+      `);
+  };
+  const wheel=new THREE.Mesh(geo,switchBank);
+  wheel.receiveShadow=true;
+  return wheel;
 }
 
 // The high-detail NOVA has a separate pair of gloves. Loft both hands in
@@ -386,6 +450,7 @@ function fabric(material,sw,glove,patches=null) {
 
 export function instruments(m,patches=null,design) {
   m.fascia=null;
+  m.wheelBadge=!!patches;
   m.loadingScreen=null;
   const low=mirrorHeight(design,.723);
   const span=mirrorHeight(design,.7858)-low;
@@ -419,8 +484,9 @@ export function updateDashboard(m,car) {
     for(const mesh of m.lodMeshes[0]) {
       if(mesh.material===m.mats.gloves) mesh.geometry=drivingGloves(m.sw.position);
     }
-    fascia??=wheelPrint();
-    m.fascia=fascia.clone();
+    const slot=m.wheelBadge ? 1 : 0;
+    fascia[slot]??=wheelPrint(m.wheelBadge);
+    m.fascia=fascia[slot].clone();
     m.sw.add(m.fascia);
   }
   if(m.fascia) m.fascia.visible=m.lod===0;

@@ -302,6 +302,16 @@ function components(yellow,design,mercedes) {
     part(new THREE.CylinderGeometry(0.014,0.022,0.031,10),black,x,y,z);
   }
   if(design.narrowIntake) {
+    // Rear-facing pod under the brow. The foot overlaps the carbon
+    // tube, clear of the steering wheel and the opening above it.
+    const x=.439,y=.843,r=.013;
+    part(roundedBox(.041,.027,.026,.006),black,x+.01,y+.01,0);
+    const barrel=(at,len,rad,ink)=>part(new THREE.CylinderGeometry(rad,rad,len,24)
+      .rotateZ(Math.PI/2),ink,x+at,y,0);
+    barrel(0,.04,r,black);
+    barrel(-.02,.002,.79*r,0x2d2c31);
+    barrel(-.021,.002,.70*r,0x08090c);
+    barrel(-.022,.0015,.46*r,glass);
     for(const side of [-1,1])
       part(new THREE.CylinderGeometry(.003,.0045,.009,8),alloy,loopX,loopBase,loopSpan*side);
   }

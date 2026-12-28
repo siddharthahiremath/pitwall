@@ -162,7 +162,7 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
   helmet.metalness = 0.08;
   helmet.roughness = 0.44;
   helmet.clearcoat = 0.88;
-  helmet.clearcoatRoughness = 0.105;
+  helmet.clearcoatRoughness = trim?.style===2 ? .218 : .105;
   helmet.onBeforeCompile = shader => {
     shader.uniforms.trim = {value:new THREE.Color(trim?.flash ?? (stint.value.w<0.5 ? 0xffe633 : 0xe4f4fd))};
     shader.uniforms.racePrint = print;
@@ -204,7 +204,7 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
             float upper=smoothstep(-w,w,top);
             vec3 racing=vec3(.87,.005,.013);
             vec3 deep=vec3(.173,.002,.012);
-            vec3 crown=flag ? vec3(.015,.019,.027) : dark;
+            vec3 crown=flag ? vec3(.013,.017,.027) : dark;
             vec3 base=mix(racing,crown,upper);
             float equator=abs(shell.y-.733-.081*t+zig);
             float pin=abs(equator-.016);
@@ -216,9 +216,28 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
                      .78*(1.-smoothstep(.002-w,.002+w,lip)));
             float width=abs(shell.z)-(.022+.018*smoothstep(-.026,.074,t));
             if(flag) {
-              float flash=smoothstep(.051,.074,t);
+              // The red centre panel widens above the visor. Double
+              // pinstripes turn down onto the side panels behind it.
+              float flash=smoothstep(.038,.069,t);
+              float rim=abs(width);
               base=mix(base,racing,flash*(1.-smoothstep(-w,w,width)));
-              base=mix(base,dark,flash*(1.-smoothstep(.001-w,.001+w,abs(width))));
+              base=mix(base,dark,flash*(1.-smoothstep(.001-w,.001+w,rim)));
+              float branch=abs(shell.z)-.063+.76*(t-.007);
+              float flank=abs(shell.z)-.092+.17*(t+.021);
+              float key=max(branch+.010,-flank-.01);
+              float returnEdge=min(abs(key),abs(key-.004));
+              float tail=upper*smoothstep(-.116,-.05,t)*(1.-smoothstep(.025,.059,t));
+              base=mix(base,racing,tail*(1.-smoothstep(-w,w,key)));
+              base=mix(base,deep,tail*(1.-smoothstep(.00052-w,.00052+w,returnEdge)));
+              // The Spanish band bridges the two red fields on the
+              // rear shell, folding down at the visor hardware.
+              float fold=.016*smoothstep(-.023,.005,t)-.009*smoothstep(.01,.026,t);
+              float flagEdge=abs(shell.y-.729-.10*t-fold)-.022;
+              float widthFade=1.-smoothstep(.012,.042,t);
+              base=mix(base,trim,widthFade*(1.-smoothstep(-w,w,flagEdge)));
+              base=mix(base,deep,widthFade*(1.-smoothstep(.001-w,.001+w,abs(flagEdge))));
+              float foil=abs(shell.y-.774+.074*t+.12*fold);
+              base=mix(base,trim,widthFade*(1.-smoothstep(.0012-w,.0012+w,foil)));
             } else {
               // A single rounded pinstripe follows the crown around
               // both intakes. End the centre ribbon against the pin,
@@ -285,12 +304,12 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
           diffuseColor.rgb=diffuseColor.rgb*(1.-logo.a)+logo.rgb;
         #endif
         // Printed colours describe the enamel under the clear resin.
-        diffuseColor.rgb*=(shellDesign==3. || shellDesign==5.) ? .8 : .59;
+        diffuseColor.rgb*=(shellDesign==3. || shellDesign==5.) ? .8 : (shellDesign==2. ? .68 : .59);
         vec2 intake=vec2(abs(shell.z)-0.057,shell.x+0.043);
         float vent=length(intake*vec2(2.5,1.0));
         if (shell.y>0.806) {
           diffuseColor.rgb=mix(diffuseColor.rgb,dark,1.0-smoothstep(0.011,0.014,vent));
-          diffuseColor.rgb+=vec3(0.21)*details*(1.0-smoothstep(0.0,0.0016,abs(vent-0.014)));
+          diffuseColor.rgb+=vec3(.064)*details*(1.0-smoothstep(0.0,0.0016,abs(vent-0.014)));
         }`);
     headReflection(shader,trim,probe,body,pal);
     shader.fragmentShader=shader.fragmentShader

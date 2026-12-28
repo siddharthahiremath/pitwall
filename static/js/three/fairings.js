@@ -104,9 +104,33 @@ export function wheelBrow(side) {
   },side<0);
 }
 
-// The overhanging top skin shades the glass from the camera above the
-// driver. Keep the return above the driver's sightline through the mirror.
-export function mirrorCap(side,rake,short=false) {
+// The folded mirror sweeps inboard above the glass. Roll down the
+// outboard tip beyond the driver's sight line and turn the lower hem
+// up at the inboard end so the driver still sees the opposite edge.
+function foldedShell(side) {
+  const section=[
+    [.411,.789,253],[.386,.785,252],[.368,.779,251],
+    [.366,.775,250],[.361,.773,249],[.357,.776,248],
+    [.357,.794,245],[.359,.800,244],[.363,.804,243],
+    [.372,.806,241],[.399,.807,236],[.438,.804,230],
+    [.466,.800,225],[.485,.791,223],[.498,.777,223],
+    [.501,.766,222],[.496,.772,222],[.471,.785,222],
+    [.438,.791,253],[.411,.789,253],
+  ];
+  return loft(section,26,(t,[x,y,v])=>{
+    const span=2*t-1, edge=span**10, outside=(1+side*span)*.5;
+    const aft=1-THREE.MathUtils.smoothstep(x,.36,.47);
+    const sweep=-.015+.013*outside+.007*edge;
+    const z=side*(.55-aft*(.011+.036*outside))+.085*span;
+    const top=THREE.MathUtils.smoothstep(y,.773,.807);
+    const lower=.008-.002*outside-.012*THREE.MathUtils.smoothstep(outside,.65,.93);
+    const lift=(1-top)*lower-top*(.008+.003*edge);
+    return [x+aft*sweep,y+lift*THREE.MathUtils.smoothstep(.504-x,0,.059),z,336+151*span,v];
+  });
+}
+
+export function mirrorCap(side,{rake,shortMirrors,foldedMirrors}) {
+  if(foldedMirrors)return foldedShell(side);
   const section=[
     [0.367,0.782,252],[0.358,0.778,252],[0.352,0.768,252],
     [0.347,0.760,252],[0.340,0.759,252],[0.335,0.762,251],
@@ -127,7 +151,7 @@ export function mirrorCap(side,rake,short=false) {
     const hem=(.007+.010*(1-outer))*(1-THREE.MathUtils.smoothstep(y,.759,.79));
     // A short shell turns down at the same glass, visible from
     // the roll hoop as well as the seat.
-    if(short) {
+    if(shortMirrors) {
       return [.501+.367*(x-.501)+.076*sweep,
         .78+.535*(y-.78)+aft*.33*hem-.003*edge,0.55*side+0.085*span,336+151*span,v];
     }
@@ -484,8 +508,8 @@ function fittingPrint(team,scale) {
   if(team && !faenza) {
     ctx.save();
     if(team.name==="Ferrari") {
-      ctx.translate(336,234);
-      ctx.scale(5.4,.56);
+      ctx.translate(336,233.6);
+      ctx.scale(6.3,.51);
       text("VGW",-9.8,0,10.8,25,team.ink);
       text("PLAY",13,0,9,19,team.accent);
     } else if(team.name!=="Aston" && team.name!=="McLaren") {

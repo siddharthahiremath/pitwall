@@ -171,12 +171,17 @@ export function helmetDecal(ctx,team,number) {
   if(ferrari && !front) {
     // Two slanted figures in red enamel, with a narrow keyline.
     const five=new Path2D("M-24 -24 H20 V-15 H-11 L-12 -6 H11 Q21 -6 21 5 V14 Q21 23 11 23 H-24 V14 H8 Q10 14 10 11 V6 Q10 3 7 3 H-24Z");
-    ctx.scale(1.01,1.04);
+    ctx.scale(1.065,1.13);
     for(const sign of [-1,1]) {
       ctx.save();ctx.translate(1+24*sign,0);
-      ctx.strokeStyle="#d3d2be";ctx.lineWidth=2.6;ctx.stroke(five);
+      ctx.strokeStyle="#b89e75";ctx.lineWidth=2.75;ctx.stroke(five);
       ctx.strokeStyle=black;ctx.lineWidth=1.7;ctx.stroke(five);
-      ctx.fillStyle="#f51218";ctx.fill(five);
+      ctx.fillStyle="#ff0c1c";ctx.fill(five);
+      ctx.strokeStyle="#5e141a";ctx.lineWidth=.79;
+      ctx.beginPath();
+      ctx.moveTo(-24,19);ctx.lineTo(11,19);ctx.quadraticCurveTo(16,19,16,12);
+      ctx.lineTo(16,0);ctx.moveTo(20,-19);ctx.lineTo(-20,-19);
+      ctx.lineTo(-20,-2);ctx.stroke();
       ctx.restore();
     }
   } else if(!ferrari) {
@@ -196,7 +201,7 @@ export function helmetDecal(ctx,team,number) {
     ctx.fillStyle=milk;ctx.fillText(team.engine,0,0,90);
   } else {
     ctx.fillStyle=front ? "#ffe75b" : "#edc869";
-    rivaScript(ctx,front ? 112 : 89);
+    rivaScript(ctx,front ? 112 : 91);
   }
   if(ferrari && !front) {
     for(const [i,colour] of ["#077643",milk,red].entries()) {
@@ -608,7 +613,7 @@ export function hoopDecals(ctx,team,number) {
   const {shape,text,shell,dot,rect}=tools;
   if(name==="Ferrari") {
     rect(milk,-29,-32,58,64);
-    hpRoundel(ctx,0,0,13.35,17.25);
+    hpRoundel(ctx,0,-.8,12.55,16.65);
     shell(-75,1,13.6);
     text("SCUDERIA",73,-5,36,8.5);
     text("FERRARI APP",73,6,41,8.4);

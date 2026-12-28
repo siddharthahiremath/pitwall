@@ -95,7 +95,7 @@ const haloTrim=`
       // Split on the moulded crest so the white T-cam stripe ends
       // before the leading edge, regardless of the viewing angle.
       float side=abs(p.z);
-      float crest=p.x-.495+side*(.5+4.8*side);
+      float crest=p.x-.4835+side*(.514+4.84*side);
       float outer=abs(rimCoat.w)<1. ? smoothstep(-arcPixel,arcPixel,crest)
         *(1.-smoothstep(.079,.103,side)) : 0.;
       lacquer=max(lacquer,outer*smoothstep(.71,.791,p.y));
@@ -140,6 +140,9 @@ const haloTrim=`
       // ridge at the joint. Use one plane across the entire insert.
       float front=(.916-bridgeY-.24*(p.x-.46))-.027*smoothstep(.048,.134,abs(p.z));
       float u=sign(p.z)*mix(467.*abs(p.z),a*(82.+16.77*a*a),smoothstep(.064,.157,abs(p.z)));
+      // Wrap the centre sponsor over the wider SF-24 insert without
+      // stretching the disc, fading into the shoulder artwork.
+      if(abs(rimCoat.w)<1.)u+=13.1*p.z/length(vec2(p.z,.061))*(1.-smoothstep(.067,.22,abs(p.z)));
       float v=mix(887.*front,924.*(path-transverse),smoothstep(.36,.93,a));
       if(p.x>.548)v=40.;
     #else
@@ -158,7 +161,7 @@ const haloTrim=`
       // The separate forward badge sits high on the rolled lip. The
       // print faces the other way here. Only its white border carries
       // around the disc, leaving the rest of the fairing uncovered.
-      vec2 badge=vec2(-304.*p.z,1420.*(.925-bridgeY+.134*(p.x-.521)));
+      vec2 badge=vec2(-395.*p.z,1420.*(.925-bridgeY+.134*(p.x-.521)));
       vec2 bx=dFdx(badge),by=dFdy(badge);
       float radius=length(badge/vec2(13.35,17.25));
       float aa=clamp(.57*fwidth(radius),.016,.57);

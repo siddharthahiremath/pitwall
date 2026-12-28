@@ -38,7 +38,8 @@ const garageProfiles = [
 // The AT04 mirror and SF-24 inlet use independent visibility bakes.
 // Keep all four garage shape assignments stable.
 const at04={...garageProfiles[2],shortMirrors:true};
-const sf24={...garageProfiles[3],narrowIntake:true,spoonWing:true,mirrorScale:.68,
+const sf24={...garageProfiles[3],narrowIntake:true,spoonWing:true,
+  foldedMirrors:true,mirrorScale:.68,
   lift:.035, inset:.084, pinch:.044, brow:.047, width:-.105, rearDrop:.032};
 export const bodyProfiles=[...garageProfiles,at04,sf24];
 
@@ -134,14 +135,24 @@ function section(d,x,y,z,out,withHoop,wrap) {
     // behind the steering wheel, then deepen the centre insert. Blend
     // back to the original pads below the arc and the foot of the post.
     const rail=ramp(.713,.856,top)*Math.max(ramp(.072,.106,x),ramp(.135,.176,lateral));
-    const fall=shoulderArc(x)*rail;
+    // The SF-24 bridge has a lower, wider crown and a deeper inside
+    // return. Keep the extra spread on the arch, above the pillar,
+    // and bring it back to zero before the side mounts.
+    // Blend into the underside before the painted crest. The crest
+    // stays above both shoulders when seen from a trackside lens.
+    const reshape=d.narrowIntake ? rail*ramp(.75,.818,top) : 0;
+    const crownDrop=reshape*ramp(-.04,.139,x)*ramp(.66,.49,x)
+      *(.0067+.0033*ramp(.197,.003,lateral)+.0055*ramp(.158,.02,lateral)*ramp(.921,.87,top)
+        -.0065*ramp(.895,.908,top)*ramp(.30,.445,x));
+    const fall=shoulderArc(x)*rail+crownDrop;
     const lip=ramp(.334,.458,x)*ramp(.657,.563,x)*rail
       *(.003+.35*(height-.918)+.006*ramp(.129,.011,lateral)+.009*ramp(.427,.508,x));
     const spread=rail*lateral/Math.hypot(lateral,.119)
       *.084*ramp(-.16,.277,x)*ramp(.546,.373,x);
     // The rear fairings flatten into the two stays.
     const taper=.23*rail*ramp(-.23,-.094,x)*ramp(.41,.163,x);
-    const dz=Math.sign(z)*(spread-taper*(lateral+spread-.264));
+    const flare=reshape*.034*lateral/Math.hypot(lateral,.061)*ramp(.094,.384,x)*ramp(.602,.478,x);
+    const dz=Math.sign(z)*(spread+flare-taper*(lateral+spread-.264));
     if(wrap)wrap.set(fall-lip,-dz);
     return out.set(top-fall+lip,Math.sign(z)*lateral+dz);
   }

@@ -469,22 +469,35 @@ function bodyFittings(design) {
     part(cockpitPad(side),0x202024);
     part(cowling(side),0xe2e1e1,0,0,0,true);
     part(mirrorVane(side),0xdddcdb,0,0,0,true);
-    part(mirrorCap(side,design.rake,design.shortMirrors),0xe7e6e5,0,0,0,true);
+    part(mirrorCap(side,design),0xe7e6e5,0,0,0,true);
     // Keep the fins at the sides of the glass. Both attach to the lower
     // lip, wrapping onto the nose of the housing below the top skin.
     plate([[.427,.79],[.428,.72],[.472,.714],[.496,.733],
       [.492,.768],[.473,.793]],.467*side,.004,carbon);
-    const end=design.shortMirrors
-      ? [[.435,.787],[.431,.749],[.433,.727],[.441,.714]]
-      : [[.37,.79],[.382,.753],[.407,.723],[.428,.714]];
-    plate([...end,[.474,.714],[.496,.733],[.492,.768],[.473,.793],
-      design.shortMirrors ? [.447,.793] : [.401,.797]],.633*side,.004,carbon);
-    // The shell of each mirror is 170 mm across. The small inboard
-    // adjuster, bright outer tab and lower return sit on its front
-    // face. The same deformation carries the glass and these fittings.
-    part(new THREE.BoxGeometry(.003,.019,.032),0x2a292c,.499,.749,.603*side);
-    part(new THREE.BoxGeometry(.003,.011,.024),reflector,.501,.749,.603*side);
-    rod([.496,.747,.493*side],[.502,.747,.493*side],.004,alloy);
+    let end,returnTip;
+    if(design.foldedMirrors) {
+      end=[[.433,.783],[.429,.751],[.425,.72],[.43,.714]];
+      returnTip=[.452,.797];
+    } else if(design.shortMirrors) {
+      end=[[.435,.787],[.431,.749],[.433,.727],[.441,.714]];
+      returnTip=[.447,.793];
+    } else {
+      end=[[.37,.79],[.382,.753],[.407,.723],[.428,.714]];
+      returnTip=[.401,.797];
+    }
+    plate([...end,[.474,.714],[.496,.733],[.492,.768],[.473,.793],returnTip],
+      .633*side,.004,carbon);
+    if(design.foldedMirrors) {
+      // The outer stay sits on a separate foot on the inlet roll.
+      plate([[.224,.573],[.24,.589],[.409,.703],[.443,.724],
+        [.478,.723],[.457,.709],[.27,.57]],.624*side,.007,0xad111d);
+      plate([[.22,.577],[.233,.593],[.263,.592],[.294,.567]],.624*side,.014,0xa91119);
+    } else {
+      // Outer tab and inboard adjuster on the 170 mm shell.
+      part(new THREE.BoxGeometry(.003,.019,.032),0x2a292c,.499,.749,.603*side);
+      part(new THREE.BoxGeometry(.003,.011,.024),reflector,.501,.749,.603*side);
+      rod([.496,.747,.493*side],[.502,.747,.493*side],.004,alloy);
+    }
     lip([[.491,.714,.466*side,.035,-.008],[.502,.715,.489*side,.063,-.006],
       [.499,.715,.613*side,.06,-.006],[.489,.72,.637*side,.028,-.003]],carbon);
     // Original radiator recess at X=.235, Z=.435..644. The lip, splitter
