@@ -58,7 +58,7 @@ function tile(name,bytes,srgb,anisotropy=8) {
 export function surfaceMaps(id) {
   const [r,g,b]=base[id];
   // Preserve the narrow detail in grazing views down the race line.
-  const filter=id==="circuit" || id==="lane" ? 16 : 8;
+  const filter=id==="circuit" || id==="lane" || id==="trap" ? 16 : 8;
   const mean=new THREE.Color().setRGB(r/255,g/255,b/255,THREE.SRGBColorSpace).toArray();
   return {
     map:tile(id,base[id],true,filter),

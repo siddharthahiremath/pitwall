@@ -1006,47 +1006,74 @@ export function asphaltMaterial(rubberTex, { tint = 1.0, trackLen = 0, pitLength
   m.userData.tint = tint; m.userData.wetU = wetU; m.userData.envBase = 0.75;   // the weather code scales these each frame
   return m;
 }
-export function gravelMaterial(outer = 0, wet, seed=0) {
+export function gravelMaterial(outer = 0, wet, seed=0, inner=0) {
   const { map, normal } = surfaceMaps("trap");
   const prints=outer ? trapPrints() : null;
   const material=groundShader(new THREE.MeshStandardMaterial({ map, roughness: 0.97, metalness: 0, envMapIntensity: 0.8 }), {
-    normal, bed:!!outer, tile: GRAVEL_TILE*1.26, tile2: 1.63, bumpNear: 1.34, bumpFar: 0.0,
+    normal, bed:!!outer, tile: outer ? 4.07 : GRAVEL_TILE*1.26, tile2: outer ? 1.225 : 1.63, bumpNear: outer ? 1.54 : 1.34, bumpFar: 0.0,
     ...(outer ? {
       defs: "uniform float gravelWet, quartz;"+trapGLSL,
-      uniforms: { furrows:{value:prints.map}, gravelWet: wet, quartz:{value:((Math.imul(seed,0x85ebca6b)>>>20)&255)/255} },
+      uniforms: { furrows:{value:prints.map}, gravelWet: wet, quartz:{value:rng(seed)()} },
       // The UVs are in six metre units along and across the run-off.
       // Drag marks follow the bend. Fade fine ridges before they alias.
       albedo: `
         float width = abs(vMapUv.y)*6.0;
         float verge = ${f1(outer)}-width;
-        float rake = verge+0.21*vn(wp*0.17)+0.025*vn(wp*1.5);
-        float ridge = cos(rake*47.0)*(1.0-smoothstep(0.018,0.1,fwidth(rake)));
+        float rake = verge+.28*vn(wp*.15)+.048*vn(wp*1.24);
+        float ridge = cos(rake*65.)*(1.-smoothstep(.017,.063,fwidth(rake)));
         float rut = abs(abs(fract(rake/3.3)-0.5)-0.27);
         float tracks = 1.0-smoothstep(0.023,0.065,rut);
-        float patches = vn(wp*0.21)+0.19*vn(wp*1.23)+0.21*vn(wp*6.0);
+        float patches = .24+.60*vn(wp*.21)+.22*vn(wp*1.23)+.1*vn(wp*5.1);
         float soaked = gravelWet*smoothstep(0.39,1.1,patches+0.23*tracks);
         // Quartz, sandstone and basalt have different reflected
         // colours. Keep the rock blend consistent across the circuit.
         // The underlying scan is already sand coloured. Neutralise its
         // red cast on siliceous, light grey beds without losing flecks.
-        float silica=smoothstep(.08,.38,quartz);
-        vec3 dryStone=mix(vec3(.91,.657,.457),vec3(.723,.816,1.01),silica);
-        dryStone*=mix(1.,.72,smoothstep(.47,.96,quartz));
+        float silica=smoothstep(.035,.66,quartz);
+        vec3 dryStone=mix(vec3(1.027,.667,.398),vec3(1.098,1.13,1.244),silica);
+        dryStone*=mix(1.,.638,smoothstep(.61,1.,quartz));
+        // Recover variance lost by combining two decorrelated sets of
+        // stones. Centre on the mean albedo of the linearised scan.
+        vec3 mineral=vec3(.299,.255,.189);
+        float area=smoothstep(.002,.015,soilFoot);
+        float hue=clamp((ga.g-gb.g)*1.8,-.52,.52);
+        vec3 variation=(g-mineral)*mix(1.59,3.09,area);
+        g=max(vec3(.006),mineral+variation/(1.+max(-variation-.106,vec3(0.))*3.8));
+        g*=1.+hue*vec3(.47,.04,-.403);
         g*=dryStone*mix(1.,.47,soaked);
         float run=abs(rake-5.65-0.25*vn(vec2(vMapUv.x*0.21,4.2)));
         float rutDepth=1.0-smoothstep(0.072,0.27,abs(run-0.87));
         float disturbed=rutDepth*smoothstep(0.53,0.68,vn(vec2(vMapUv.x*0.32,6.2)));
-        float stones=vn(wp*19.0+vec2(rake,0.0))-0.5;
+        // A displaced stone exposes a different face. The shoulder
+        // casts a short shadow into the tyre groove, with breaks where
+        // stones have rolled back in.
+        float stones=hue+clamp((ga.g+gb.g-.51)*1.04,-.37,.37);
         vec2 rutSlope;
         float furrow=compaction(wp,soilFoot,rutSlope);
         float mound=smoothstep(.0,.13,furrow)*(1.-smoothstep(.17,.5,furrow));
-        g*=1.-(.47-.21*stones)*furrow+(.205+.23*stones)*mound;
-        g *= (0.935+0.077*ridge-0.106*tracks-0.32*disturbed)*(0.51+0.49*smoothstep(0.0,1.8,verge));
-        g *= 1.0+stones*1.03*(1.0-smoothstep(0.034,0.128,soilFoot));
-        g *= 0.645+0.465*patches;
+        float loosened=vn(wp*3.42+2.16);
+        rutSlope*=1.92+stones;
+        g*=1.-(.55-.36*stones-.25*loosened)*furrow+(.45+.56*stones)*mound;
+        // Narrow worn strip of soil and aggregate at the mown edge.
+        // Use the actual scanned stones to break the line at close range.
+        float boundary=width-${f1(inner)};
+        float fringe=boundary+.093*(vn(wp*1.84)-.64)+.071*stones+.044*(loosened-.5);
+        float grit=(1.-smoothstep(.013,.080,soilFoot))*clamp((ga.g-gb.g)*.16,-.049,.048);
+        float feather=min(.13,.6*fwidth(boundary))+.011;
+        float cover=smoothstep(.058-feather,.107+feather,fringe);
+        vec3 earth=vec3(.155,.113,.057)*(.91+.54*stones+.3*loosened);
+        g=mix(earth*mix(1.,.43,gravelWet),g,cover);
+        g*=.82+.18*smoothstep(.014,.32,fringe);
+        g *= (.955+.038*ridge-.077*tracks-.24*disturbed)*(.66+.34*smoothstep(0.,1.4,verge));
+        g *= .68+.48*patches;
       `,
       rough: "roughnessFactor -= 0.41 * soaked;",
-      post: "reflectedLight.directSpecular*=mix(.34,1.,soaked);",
+      post: `
+        // All texture gradients must be evaluated before clipping
+        // individual stones against the grass beneath them.
+        if(fringe+grit<.043)discard;
+        reflectedLight.directSpecular*=mix(.34,1.,soaked);
+      `,
       bumpFar: 0.55,
     } : {
       albedo: "g *= mix(0.82, 1.1, fbm(wp * 0.15)) * mix(0.92, 1.06, fbm(wp * 1.7));",

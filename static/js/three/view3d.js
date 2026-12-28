@@ -511,7 +511,7 @@ function buildCircuit() {
   const gravelBeds=new Map();
   {
     const tarm = !PHOTO && layer(std({ map: aspTex, color: 0xc8c8c8, roughness: 0.95 }), 1);
-    const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet,T.scenery_seed) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
+    const grav = layer(PHOTO ? PH.gravelMaterial(broadcast ? W-0.6 : 0, WX.roadWet,T.scenery_seed,hw+kerb+2.2) : worldShader(std({ map: canvasTex(256, 256, gravel), roughness: 1 }),
       "diffuseColor.rgb *= mix(0.8, 1.08, fbm(vWP.xz * 0.15));"), 1);
     grav.map.repeat.set(1, 1);
     v3.gravel = nightCircuit?.gravelBed();
