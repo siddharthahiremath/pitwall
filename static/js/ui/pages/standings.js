@@ -5,10 +5,8 @@ import * as C from "../components.js";
 import { esc, seasonName, carParts } from "../../fmt.js";
 import { page, sampleNote, teamColor, teamApi, loading, errorBox } from "./common.js";
 
-const thisSeason = () => new Date().toISOString().slice(0, 7);
-
 export async function mount(el, _p, q) {
-  let tab = q.get("view") || "teams", season = q.get("season") || thisSeason();
+  let tab = q.get("view") || "teams", season = q.get("season") || "";   // none: the server picks the season being raced (it can run ahead of the calendar)
   const main = page(el, loading());
   async function load() {
     main.innerHTML = loading();
