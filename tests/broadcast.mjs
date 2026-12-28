@@ -2183,6 +2183,9 @@ arch.setAttribute("normal",new Float32BufferAttribute(rails.map((_,i)=>Number(i%
   globalThis.document={createElement:()=>({getContext:()=>context})};
   try {
     const mat=fairingMaterial(null), field=mat.map;
+    const uniforms={};
+    mat.onBeforeCompile({uniforms,vertexShader:"",fragmentShader:""});
+    assert.equal(uniforms.capHeight.value,.778+mirrorLift);
     const first={}, second={};
     mat.printDetail(first,true);
     const close=mat.map;

@@ -2,6 +2,7 @@
 // These share the fitting batches, including their steering and heave.
 import * as THREE from "three";
 import { hpRoundel, rivaScript } from "./grid-paint.js";
+import { bodyDesign, mirrorHeight } from "./bodywork.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 // The carbon shroud fits inside the existing 218 mm rim bore. The
@@ -493,7 +494,9 @@ export function fairingMaterial(team,scale=1) {
       mat.map=map;
     }
   };
+  const capHeight=mirrorHeight(bodyDesign({exhibition:team}),.778);
   mat.onBeforeCompile=shader=>{
+    shader.uniforms.capHeight={value:capHeight};
     const varyings=`
       varying vec4 fittingSurface;
       varying vec3 fittingPoint, coatingRay;
@@ -505,7 +508,7 @@ export function fairingMaterial(team,scale=1) {
         vec3 eye=(cameraPosition-modelMatrix[3].xyz)*mat3(modelMatrix)-transformed;
         coatingRay=reflect(-eye,objectNormal);
       `);
-    shader.fragmentShader=varyings+shader.fragmentShader
+    shader.fragmentShader="uniform float capHeight;\n"+varyings+shader.fragmentShader
       .replace("#include <roughnessmap_fragment>",`
         // Carbon occupies the first 160 pixels of the print.
         bool lacquer=vMapUv.x>160./768.;
@@ -534,7 +537,7 @@ export function fairingMaterial(team,scale=1) {
           ray.z*=sign(p.z);
           p.z=abs(p.z);
           if(ray.y>.025) {
-            vec2 gap=(vec2(.703,.783)-p.y)/ray.y;
+            vec2 gap=(vec2(.703,capHeight)-p.y)/ray.y;
             vec2 arm=abs(p.xz+gap.x*ray.xz-vec2(.435,.408))-vec2(.073,.132);
             vec2 cap=abs(p.xz+gap.y*ray.xz-vec2(.419,.566))-vec2(.087,.084);
             vec2 blur=vec2(.004,.011)+.134*max(gap,0.);

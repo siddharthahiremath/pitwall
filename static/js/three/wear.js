@@ -703,7 +703,15 @@ export function tyreMaterial(m, wet) {
       float smear=smoothstep(.044,.47,beltMotion.x);
       float scuff=(grit.a-.5)*(.49-.406*spin)+(coarse.a-.5)*(1.16+.12*spin-.37*smear);
       float rubberGrit=grain*(coarse.b-.073)*(1.65-1.09*smear);
-      float tear=grain*(smoothstep(0.083,0.55,coarse.r)*(1.0-0.78*smear)+
+      // A rolling slick polishes fastest where the belt bears load.
+      // Keep the rough edge where tyre pickup is out of the footprint.
+      // A locked wheel exposes the stationary cuts to the camera.
+      float clean=spin*(1.-film)*(1.-edge)*(.48+.40*treadProfile.y)
+        *(1.-.60*stint.z)*(1.-.68*beltMotion.w);
+      float textureGain=1.-.48*clean;
+      scuff*=textureGain;
+      rubberGrit*=textureGain;
+      float tear=grain*textureGain*(smoothstep(0.083,0.55,coarse.r)*(1.0-0.78*smear)+
                         smoothstep(0.23,0.71,grit.b)*(1.0-0.96*spin));
       float pickup = smoothstep(0.24,0.81,grit.r+grit.b*0.4+0.18*edge);
       // The central contact band is scoured smooth. Rolled-up rubber
@@ -711,7 +719,7 @@ export function tyreMaterial(m, wet) {
       float shoulder = smoothstep(0.48,0.72,crossBelt)*(1.0-smoothstep(0.85,0.99,crossBelt));
       // Scrub tears small holes in the pickup. Integrate the torn edge
       // with the pits so neither boils when the tyre rolls at speed.
-      float torn=grain*(.5+.85*edge+.22*stint.z);
+      float torn=grain*textureGain*(.5+.85*edge+.22*stint.z);
       float bite=smoothstep(.128,.65,coarse.r+coarse.g*.38)*torn;
       float ridges=torn*clamp(coarse.b-.075,-.2,.59);
       float grainBand = shoulder*grain*(0.23+stint.z+0.45*beltMotion.z);
@@ -771,7 +779,7 @@ export function tyreMaterial(m, wet) {
       // narrow ridges. Keep it stationary in the rotating wheel frame.
       vec2 beltUv=vec2(patchUv.x,(z+stint.w)*0.825+.137+origin.y);
       vec4 rasp=textureGrad(transfer,beltUv,across*vec2(1.,.5),along);
-      float pores=(rasp.a-.5)*0.53*(1.-.58*smear);
+      float pores=(rasp.a-.5)*0.53*(1.-.58*smear)*textureGain;
       float textureSlope=clamp(.25*(polish-.5)+.097*(ripple-.5)*grain+.17*scuff+.20*pores,-.22,.22);
       diffuseColor.rgb*=1.+loaded*(-.336+.734*pores+.32*textureSlope);
       diffuseColor.rgb*=max(0.22,1.0+loaded*(0.49*scuff+0.058*(ripple-0.5)-0.39*tear-0.42*rubberGrit));
@@ -851,12 +859,12 @@ export function tyreMaterial(m, wet) {
         float drive=smoothstep(.164,.196,treadProfile.x);
         float scrubbed=drive*lane*(.73+.27*stint.z);
         float dust=clamp(.093+.095*scuff+.134*pores+.037*ridges+.016*textureSlope,.009,.17);
-        dust*=1.-drive*(.392+.16*slick);
+        dust*=1.-drive*(.28+.18*slick);
         // The broad band of sky across the belt fades quickly when
         // the tread is seen at a grazing angle.
         float face=clamp(dot(normal,normalize(vViewPosition)),0.,1.);
         float top=max(0.,receiverNormal.y);
-        float shade=.072+2.48*dome*(1.-.61*top)*(.128+1.76*face*face);
+        float shade=.072+2.37*dome*(1.-.53*top)*(.155+1.61*face*face);
         // The curved carbon deflector sits about 45 mm over the inboard
         // shoulder. Approximate the projected arc of sky between its edges.
         vec2 span=vec2(-.167,-.043)-upright.y;
@@ -866,15 +874,19 @@ export function tyreMaterial(m, wet) {
         // Near the monocoque the back of the wheel faces dark bodywork
         // and the underside of the flap above the suspension.
         float aft=smoothstep(-.061,.18,-upright.x)*(1.-drive);
-        float opening=(1.-.92*cover)*(1.-.89*aft);
+        // The inboard side looks back at the monocoque and front wing
+        // while the outer shoulder sees almost the whole hemisphere.
+        float halfWidth=treadProfile.x;
+        float nearCar=1.-smoothstep(-.88*halfWidth,.68*halfWidth,upright.y);
+        float opening=(1.-.92*cover)*(1.-.89*aft)*(1.-.38*nearCar);
         reflectedLight.indirectDiffuse*=mix(1.,opening,loaded);
         reflectedLight.indirectSpecular*=mix(1.,opening,loaded);
         // Direct light reaches the same grains as the diffuse sky.
         // Honour both the wheel fairing's shadow and the exposed tread.
-        vec3 field=skyReturn*lit*shade*(1.-.145*scrubbed);
+        vec3 field=skyReturn*lit*shade*(1.-.088*scrubbed);
         vec3 beam=reflectedLight.directDiffuse/max(material.diffuseColor,vec3(.012));
         field=(field+beam*(.332-.14*scrubbed)*(1.-.74*top))*opening;
-        reflectedLight.indirectSpecular+=struck*field*dust*vec3(1.12,.968,.887);
+        reflectedLight.indirectSpecular+=struck*field*dust*vec3(1.035,.977,.953);
         float mottled=loaded*clamp(ridges-.68*bite,-.65,.75);
         reflectedLight.directDiffuse*=1.+mottled;
         reflectedLight.indirectDiffuse*=1.+mottled;
