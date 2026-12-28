@@ -3,7 +3,7 @@
 // positions, including heave, pitch and roll of the sprung chassis.
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { bodyDesign, mirrorLift, mirrorOut } from "./bodywork.js";
+import { bodyDesign, mirrorHeight, mirrorOut } from "./bodywork.js";
 
 // Seat the pod just above the airbox. Both barrels and the optics
 // use the same datum, including over suspension travel.
@@ -66,16 +66,29 @@ function roundedBox(width,height,depth,radius) {
 // A rolled intake around the triangular opening above the headrest.
 // Sweep from the shell around the leading edge and back into the duct.
 // Rake the upper edge back under the forward barrel, clear of its view.
-function airbox() {
+// A rounded triangular throat carried by a blade behind the seat.
+// Stations run from the top to the lower return on the right hand side.
+const throat=[
+  [1.029,0],[1.024,.010],[1.012,.016],[.977,.031],[.944,.045],
+  [.910,.059],[.874,.074],[.843,.085],[.829,.085],[.820,.078],
+  [.815,.065],[.813,.036],[.813,0],
+];
+function airbox(narrow) {
   const vertices=[],indices=[],count=24;
   for(const [depth,radius] of [[-0.099,0.92],[-0.032,1],[-0.009,1],
     [-0.002,0.97],[0,0.928],[-0.004,0.886],[-0.014,0.864],[-0.096,0.75]]) {
     const base=vertices.length/3;
     for(let i=0;i<count;i++) {
-      const angle=i*2*Math.PI/count, v=Math.cos(angle);
-      const y=0.907+0.103*v*radius;
-      const z=0.116*Math.sin(angle)*(1-0.22*v)*radius;
-      vertices.push(-0.318-0.45*(y-0.907)+depth,y,z);
+      if(narrow) {
+        const [height,span]=throat[Math.min(i,count-i)];
+        const y=.887+(height-.887)*radius;
+        vertices.push(-.255-.54*(y-.82)+depth,y,(i<count/2 ? span : -span)*radius);
+      } else {
+        const angle=i*2*Math.PI/count, v=Math.cos(angle);
+        const y=0.907+0.103*v*radius;
+        const z=0.116*Math.sin(angle)*(1-0.22*v)*radius;
+        vertices.push(-0.318-0.45*(y-0.907)+depth,y,z);
+      }
       if(base) {
         const a=base+i,b=base+(i+1)%count;
         indices.push(a-count,b-count,a,b-count,b,a);
@@ -157,12 +170,13 @@ function components(yellow,design) {
     g.translate(x,y,z);
     pieces.push(g);
   }
-  part(airbox(),0x24252a,0,0,0);
+  const narrow=design.narrowIntake;
+  part(airbox(narrow),narrow ? 0x5a5050 : 0x24252a,0,0,0);
   const base=1.006;
-  const mast=pod.y-0.039-base;
-  part(roundedBox(0.19,0.037,0.112,0.013).rotateZ(0.196),black,pod.x,base,0);
-  part(roundedBox(0.106,mast,0.064,0.017),black,pod.x,base+mast/2,0);
-  part(roundedBox(0.109,0.052,0.069,0.013),cap,pod.x,pod.y-0.064,0);
+  const mast=pod.y-(narrow ? .015 : .039)-base;
+  part(roundedBox(0.19,0.037,narrow ? .051 : .112,0.013).rotateZ(0.196),black,pod.x,base,0);
+  part(roundedBox(0.106,mast,narrow ? .038 : .064,0.017),black,pod.x,base+mast/2,0);
+  if(!narrow)part(roundedBox(0.109,0.052,0.069,0.013),cap,pod.x,pod.y-0.064,0);
   // A thin carbon fin grows out of the sloping engine cover. Its lower
   // contour stays just inside the shell, including on the far mesh.
   const fin=new THREE.Shape();
@@ -180,9 +194,9 @@ function components(yellow,design) {
   blade.dispose();
   // The high-visibility lid stops inside the two black end blocks.
   // Both optical centres and the stem stay on their original mounts.
-  part(roundedBox(.192,.049,.275,.012),black,pod.x,pod.y-.011,0);
+  part(roundedBox(.192,narrow ? .032 : .049,.275,.012),black,pod.x,pod.y-(narrow ? .005 : .011),0);
   part(roundedBox(.193,.035,.207,.01),cap,pod.x,pod.y+.024,0);
-  for(const z of [-.045,0,.045])
+  for(const z of narrow ? [0] : [-.045,0,.045])
     part(new THREE.CylinderGeometry(.004,.009,.018,7),black,pod.x-.032,pod.y+.049,z);
   for(const side of [-1,1]) {
     part(roundedBox(.191,.039,.034,.008),black,pod.x,pod.y+.021,.120*side);
@@ -196,16 +210,17 @@ function components(yellow,design) {
       glass,end+s*0.004,lensY,z);
     part(roundedBox(0.046,0.017,0.006,0.0025),alloy,pod.x,pod.y-0.018,0.137*s);
     for(const dx of [-0.062,0.062]) {
-      part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,0.033*s);
+      part(new THREE.CylinderGeometry(0.006,0.006,0.006,6),grey,pod.x+dx,base+0.019+dx*0.2,(narrow ? .015 : .033)*s);
     }
-    // Join each probe shaft (120 mm from centre) to the intake fairing.
-    // The three parts share the same transverse axis.
-    part(new THREE.CylinderGeometry(0.012,0.019,0.055,12).rotateX(s*Math.PI/2),
-      black,-0.39,0.954,0.102*s);
-    part(new THREE.CylinderGeometry(0.0125,0.0125,0.004,12).rotateX(Math.PI/2),
-      grey,-0.39,0.954,0.124*s);
+    // The narrow shell carries the probes directly on the lower duct.
+    if(!narrow) {
+      part(new THREE.CylinderGeometry(0.012,0.019,0.055,12).rotateX(s*Math.PI/2),
+        black,-0.39,0.954,0.102*s);
+      part(new THREE.CylinderGeometry(0.0125,0.0125,0.004,12).rotateX(Math.PI/2),
+        grey,-0.39,0.954,0.124*s);
+    }
     // Carbon backing lip and the adjusters at the edge of the glass.
-    const mirror=(geo,tint,x,y,z)=>part(geo,tint,x,y+mirrorLift,z+s*mirrorOut);
+    const mirror=(geo,tint,x,y,z)=>part(geo,tint,x,mirrorHeight(design,y),z+s*mirrorOut);
     for (const z of [0.483,0.617]) {
       mirror(new THREE.CylinderGeometry(0.0038,0.0038,0.004,6).rotateZ(Math.PI/2),alloy,0.435,0.77,z*s);
     }

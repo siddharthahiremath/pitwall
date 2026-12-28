@@ -7,6 +7,11 @@ import { BufferGeometry, Vector2, Vector3 } from "three";
 // Keep the lower T-cam's view of both mirrors clear of the halo. Move
 // the housings, optical surface and pickup point by the same amount.
 export const mirrorLift=0.005, mirrorOut=0.016;
+// The return, adjustment screws and glass share a fixed lower pivot.
+// Derive the height in the rear-view camera from that same hinge.
+export function mirrorHeight(design,y) {
+  return y+mirrorLift+((design?.mirrorScale ?? 1)-1)*(y-.736);
+}
 
 // Transverse strain per metre of height on the rear wing. The print
 // shader unwinds the same taper before looking up the flap artwork.
@@ -27,13 +32,16 @@ const garageProfiles = [
   { lift:-0.048, inset: 0.052, waist: -0.016, rise:  0.008, width: -0.09, tip: 0.69, sweep:-0.07, rake: 0.24, pinch:0.032, brow:0.015, rearDrop:0.050 },
 ];
 
-// The exhibition AT04 needs a separate mirror shell and visibility
-// bake. Keep all four garage shape assignments stable.
+// The AT04 mirror and SF-24 inlet use independent visibility bakes.
+// Keep all four garage shape assignments stable.
 const at04={...garageProfiles[2],shortMirrors:true};
-export const bodyProfiles=[...garageProfiles,at04];
+const sf24={...garageProfiles[3],narrowIntake:true,mirrorScale:.68,
+  lift:.035, inset:.084, pinch:.044, brow:.047, width:-.105, rearDrop:.032};
+export const bodyProfiles=[...garageProfiles,at04,sf24];
 
 export function bodyDesign(car) {
   if(car.exhibition?.name==="AlphaTauri")return at04;
+  if(car.exhibition?.name==="Ferrari")return sf24;
   const name = String(car.exhibition?.name || car.owner || car.name || car.slot || "").split("#")[0].toLowerCase();
   let hash = 2166136261;
   for (let i=0;i<name.length;i++) hash = Math.imul(hash ^ name.charCodeAt(i),16777619);
@@ -50,6 +58,18 @@ function inFloorEdge(x,y,s) {
 }
 
 function displace(d,x,y,z,out) {
+  const point=section(d,x,y,z,out);
+  // Draw the cover and inner ducts in towards the narrow roll blade.
+  // Blend continuously down the headrest and back along the spine.
+  if(d.narrowIntake && x<-.235 && point.x>.668 && Math.abs(z)<.35) {
+    const taper=ramp(-1.58,-.65,x)*ramp(-.235,-.273,x)*ramp(.35,.205,Math.abs(z));
+    const rise=ramp(.668,.90,point.x);
+    point.y*=1.-taper*rise*(.48+.26*ramp(.926,1.026,point.x));
+  }
+  return point;
+}
+
+function section(d,x,y,z,out) {
   const s = Math.abs(z);
   // Roll both rear elements through the same spanwise curve. Keep
   // the centre actuator at the factory pivot. The endplates, gurney
@@ -64,10 +84,10 @@ function displace(d,x,y,z,out) {
     const flare=Math.max(ramp(.125,.398,s),ramp(.543,.746,y));
     return out.set(fitted,z*(1+rearSlope*(fitted-rearNeutral)*fair*flare));
   }
-  // The side sensors are separate from the airbox moulding. Raise their
-  // stems and housings as a single piece, keeping the axes horizontal.
+  // Move each probe and its shaft together. The blade carries the
+  // pickups on its base instead of the two upper shoulders.
   if(x< -0.34 && x> -0.439 && y>0.893 && y<0.939 && s>0.115 && s<0.205)
-    return out.set(y+0.039,z);
+    return d.narrowIntake ? out.set(y-.066,z*.47) : out.set(y+.039,z);
   // Carry the airbox crown up to the base of the recorder. Fade into
   // the original shoulder outside the intake and below the headrest.
   let airboxLift=0, airboxInset=0;
@@ -95,13 +115,16 @@ function displace(d,x,y,z,out) {
       *Math.max(ramp(.077,.197,x),ramp(.168,.215,s));
     const height=arcY+(.027-.17*(arcY-.889))*bridge-(.032+.14*(arcY-.86))*stay;
     const side=arcZ-stay*(.039+.105*(arcZ-.26));
-    return out.set(height,Math.sign(z)*side);
+    const post=d.narrowIntake ? .37*ramp(.456,.545,x)*ramp(.094,.038,s)*ramp(.675,.73,y) : 0;
+    return out.set(height,Math.sign(z)*side*(1-post));
   }
   // Fade the mirror displacement into the side of the tub behind
   // the trailing lip. Keep both faces of the lip on the same contour.
   if(x>.266 && x<.56 && y>.635 && s>.381) {
     const mount=ramp(.381,.46,s)*ramp(.635,.70,y)*ramp(.266,.292,x);
-    return out.set(y+mirrorLift*mount,z+Math.sign(z)*mirrorOut*mount);
+    const lift=mirrorHeight(d,y)-y;
+    const root=ramp(.683,.713,y);
+    return out.set(y+mount*(mirrorLift+(lift-mirrorLift)*root),z+Math.sign(z)*mirrorOut*mount);
   }
   // Blend from the wide cockpit flange to the crash structure.
   // Blend out along each arm before the rocker to keep both kingpins fixed.
@@ -188,9 +211,12 @@ function displace(d,x,y,z,out) {
   // above. A step here inverts the normal where its 0.5 mm stencil
   // crosses the join, even when the triangles still face upwards.
   let shell=1;
-  if(y>.50 && x>-.49) {
-    const surround=ramp(.553,.675,y)*ramp(-.49,-.325,x);
-    const stand=ramp(.50,.635,y)*ramp(.30,.381,s)*ramp(.14,.266,x)*ramp(.77,.56,x);
+  if(y>.49 && x>-.49) {
+    // Start the stand transition on the long shoulder. A short fade
+    // across the last 120 mm would pinch the sparse triangles at
+    // the inboard lip and turn the top surface back under the duct.
+    const surround=ramp(.566,.675,y)*ramp(-.49,-.325,x);
+    const stand=ramp(.49,.635,y)*ramp(.312,.381,s)*ramp(-.49,.266,x)*ramp(.77,.56,x);
     shell=(1-surround)*(1-stand);
   }
   return out.set(y+shell*(shoulder+lip)+floorLift+airboxLift,

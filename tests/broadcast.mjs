@@ -14,7 +14,7 @@ import { trapPrints } from "./trap-prints.js";
 import { setTrackField, rng } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks, roadDebris } from "./racing-surface.js";
-import { bodyDesign, bodyGeometry, fitBody, fitPoint, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
+import { bodyDesign, bodyGeometry, fitBody, fitPoint, mirrorHeight, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
 import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings, hoopDecals } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
@@ -1845,7 +1845,8 @@ assert.equal(designs.size,4);
   // underlying start list. The far mesh stores a closed, static flap.
   const exhibition={name:"Ferrari"};
   assert.equal(bodyDesign({owner:"A",exhibition}),bodyDesign({owner:"B",exhibition}));
-  assert.equal(bodyDesign({owner:"A",exhibition}),bodyDesign({owner:"Ferrari"}));
+  assert.notEqual(bodyDesign({owner:"A",exhibition}),bodyDesign({owner:"Ferrari"}));
+  assert.equal(bodyDesign({owner:"A",exhibition:{name:"McLaren"}}),bodyDesign({owner:"McLaren"}));
   const frame=new BufferGeometry();
   const pivot=new Vector3(rearPin.x,rearPin.y,0);
   const stations=[[-3.089,1.034,0],[-2.873,.946,.47],[-2.851,.959,.47],
@@ -2216,7 +2217,12 @@ arch.setAttribute("normal",new Float32BufferAttribute(rails.map((_,i)=>Number(i%
 const openShell=bodyDesign({exhibition:{name:"AlphaTauri"}});
 assert.equal(openShell.shortMirrors,true);
 assert.ok(!designs.has(openShell) && designs.has(bodyDesign({owner:"AlphaTauri"})));
-for (const design of [...designs,openShell]) {
+const blade=bodyDesign({exhibition:{name:"Ferrari"}});
+assert.ok(!designs.has(blade) && designs.has(bodyDesign({owner:"Ferrari"})));
+assert.ok(mirrorHeight(blade,.786)-mirrorHeight(blade,.723)<.046);
+assert.ok(mirrorHeight(blade,.786)-mirrorHeight(blade,.723)>.039);
+assert.equal(mirrorHeight(openShell,.754),.754+mirrorLift);
+for (const design of [...designs,openShell,blade]) {
   const fitted=bodyGeometry(arch,design).attributes.position;
   let span=0;
   for(let i=0;i<fitted.count;i+=2) {
@@ -2234,7 +2240,7 @@ for (const design of [...designs,openShell]) {
   assert.ok(span>1.39 && span<1.65);
   const mirrors=bodyGeometry(glass,design).attributes.position;
   assert.ok(Math.abs(mirrors.getZ(1)-0.55-mirrorOut)<1e-6);
-  assert.ok(Math.abs(mirrors.getY(0)-0.754-mirrorLift)<1e-6);
+  assert.ok(Math.abs(mirrors.getY(0)-mirrorHeight(design,.754))<1e-6);
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
   // Sleeves should stay concentric after fitting the nose. They would
@@ -2298,7 +2304,7 @@ for (const design of [...designs,openShell]) {
     fittings.material.side=DoubleSide;
     let visible=0, shaded=0;
     for(const dz of [-.06,-.03,0,.03,.06])for(const dy of [-.022,0,.022]) {
-      const dest=new Vector3(.436,.754+mirrorLift+dy,side*(.55+mirrorOut+dz));
+      const dest=new Vector3(.436,mirrorHeight(design,.754+dy),side*(.55+mirrorOut+dz));
       const ray=new Raycaster(eye,dest.clone().sub(eye).normalize(),0.1,dest.distanceTo(eye)-.001);
       if(!ray.intersectObject(fittings).length)visible++;
       const pod=camera.position;
@@ -2341,7 +2347,7 @@ for (const design of [...designs,openShell]) {
   const other=bodyGeometry(surface.clone(),design);
   assert.deepEqual(mesh.attributes.position.array,other.attributes.position.array);
 }
-assert.equal(noses.size,4);
+assert.equal(noses.size,5,"four garage nose profiles and a separate Ferrari crash structure");
 assert.deepEqual(surface.attributes.position.array,new Float32Array(xyz));
 
 // The carbon lips, radiator and shell share the same deformation.
@@ -2356,7 +2362,7 @@ assert.deepEqual(surface.attributes.position.array,new Float32Array(xyz));
   }
   inlet.setAttribute("position",new Float32BufferAttribute(samples,3));
   inlet.setAttribute("normal",new Float32BufferAttribute(Array(samples.length/3).fill([1,0,0]).flat(),3));
-  for(const design of designs) {
+  for(const design of [...designs,openShell,blade]) {
     const {position,normal}=bodyGeometry(inlet,design).attributes;
     for(let i=0;i<position.count;i+=3) {
       const at=j=>new Vector3().fromBufferAttribute(position,i+j);
@@ -2364,6 +2370,23 @@ assert.deepEqual(surface.attributes.position.array,new Float32Array(xyz));
       assert.ok(u.cross(v).x>0.1*.0005**2,"radiator profile must preserve winding");
       assert.ok(normal.getX(i)>0,"intake faces forward");
     }
+  }
+}
+
+// Long triangles at the inner lip run past the mirror mounting foot.
+// Sampling the local derivative alone misses folds across their span.
+{
+  const cheeks=[
+    [[-.422639,.550951,.329568],[-.389969,.557698,.334895],[-.328180,.577939,.338801]],
+    [[.117833,.572967,.365730],[.147307,.572967,.365375],[.226851,.578294,.351525]],
+    [[.147307,.575808,.366440],[.117833,.575453,.367150],[.226851,.580780,.352946]],
+    [[.065277,.576163,.367209],[.146951,.575808,.366499],[.194891,.580425,.354070]],
+  ];
+  const face=([a,b,c])=>b.sub(a).cross(c.sub(a)).normalize();
+  for(const design of [...designs,openShell,blade])for(const side of [-1,1])for(const triangle of cheeks) {
+    const skin=face(triangle.map(([x,y,z])=>new Vector3(x,y,z*side)));
+    const bent=face(triangle.map(([x,y,z])=>fitPoint(design,x,y,z*side)));
+    assert.ok(bent.dot(skin)>0,"the two faces of the inlet must keep their winding");
   }
 }
 

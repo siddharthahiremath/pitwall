@@ -1,7 +1,7 @@
 // Live instruments and driver movement on the rigged NOVA. Gear changes
 // share the sound model's ratios and hysteresis. No new snapshot fields.
 import * as THREE from "three";
-import { mirrorLift, mirrorOut } from "./bodywork.js";
+import { mirrorHeight, mirrorOut } from "./bodywork.js";
 import { gearbox, RPM_MAX } from "../sound/model.js";
 
 // Bake the glyphs just once. Changing a readout only updates uniforms, even
@@ -384,10 +384,13 @@ function fabric(material,sw,glove,patches=null) {
   material.customProgramCacheKey=()=>glove?"driver-glove":"driver-suit";
 }
 
-export function instruments(m,patches=null) {
+export function instruments(m,patches=null,design) {
   m.fascia=null;
   m.loadingScreen=null;
-  m.mirrorFeed={image:{value:null},ready:{value:false}};
+  const low=mirrorHeight(design,.723);
+  const span=mirrorHeight(design,.7858)-low;
+  m.mirrorFeed={image:{value:null},ready:{value:false},height:mirrorHeight(design,.754),
+    glassRange:{value:new THREE.Vector2(low,span)}};
   m.mats.mirrors=glass(m.mirrorFeed);
   m.gauges={value:new THREE.Vector4()};
   m.pedals={value:new THREE.Vector2()};
@@ -435,10 +438,11 @@ function glass(feed) {
   mirror.onBeforeCompile=shader=>{
     shader.uniforms.rearImage=feed.image;
     shader.uniforms.hasRear=feed.ready;
-    shader.vertexShader="varying vec3 glassUV;\n"+shader.vertexShader
+    shader.uniforms.glassRange=feed.glassRange;
+    shader.vertexShader="varying vec3 glassUV; uniform vec2 glassRange;\n"+shader.vertexShader
       .replace("#include <begin_vertex>",`#include <begin_vertex>
         float side=sign(position.z);
-        glassUV=vec3(0.5-(position.z-${(0.55+mirrorOut).toFixed(4)}*side)/0.149,(position.y-${(0.723+mirrorLift).toFixed(4)})/0.0628,side);`);
+        glassUV=vec3(0.5-(position.z-${(0.55+mirrorOut).toFixed(4)}*side)/0.149,(position.y-glassRange.x)/glassRange.y,side);`);
     shader.fragmentShader="varying vec3 glassUV; uniform bool hasRear; uniform sampler2D rearImage;\n"+shader.fragmentShader
       .replace("#include <opaque_fragment>",`
         if(hasRear) {
@@ -499,7 +503,7 @@ export function mirrors(balanced=false,low=false) {
       const body=model.body.matrixWorld;
       for(const side of [-1,1]) {
         if(!both && side!==older) continue;
-        camera.position.set(0.429,0.754+mirrorLift,(0.55+mirrorOut)*side).applyMatrix4(body);
+        camera.position.set(0.429,feed.height,(0.55+mirrorOut)*side).applyMatrix4(body);
         camera.up.set(0,1,0).transformDirection(body);
         aim.set(-1,-0.012,side*0.34).transformDirection(body).add(camera.position);
         camera.lookAt(aim);

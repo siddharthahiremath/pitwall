@@ -824,7 +824,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   // Reserve the fine sheet for the onboard subject, including through
   // changes of mesh level and any later shader compilations.
   const print={value:m.print};
-  instruments(m,car.exhibition?.name==="Ferrari" ? print : null);
+  instruments(m,car.exhibition?.name==="Ferrari" ? print : null,design);
   m.printDetail=active=>{
     if(active && !m.closePrint) {
       m.closePrint=chassisPrint(car,2*printScale);
