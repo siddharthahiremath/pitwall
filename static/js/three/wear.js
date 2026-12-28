@@ -90,6 +90,16 @@ const haloTrim=`
     float facing=dot(pn.xz,normalize(vec2(0.25+1.22*p.x,sign(p.z)+0.001)));
     float lacquer=smoothstep(rimCoat.w-.06,rimCoat.w+.06,facing)*smoothstep(-0.58,-0.28,pn.y)
       *smoothstep(0.715,0.762,p.y);
+    #ifdef PW_GP_PRINT
+      // The SF24 has a black cockpit face and a red outer fairing.
+      // Split on the moulded crest so the white T-cam stripe ends
+      // before the leading edge, regardless of the viewing angle.
+      float side=abs(p.z);
+      float crest=p.x-.495+side*(.5+4.8*side);
+      float outer=abs(rimCoat.w)<1. ? smoothstep(-arcPixel,arcPixel,crest)
+        *(1.-smoothstep(.079,.103,side)) : 0.;
+      lacquer=max(lacquer,outer*smoothstep(.71,.791,p.y));
+    #endif
     colour=mix(colour,rimCoat.rgb*0.62,lacquer);
     #ifndef PW_GP_PRINT
       float bandMask=1.0-smoothstep(0.018-arcPixel,0.018+arcPixel,edge);
@@ -138,14 +148,32 @@ const haloTrim=`
     vec2 dx=dFdx(local),dy=dFdy(local);
     vec2 width=clamp(.5*(abs(dx)+abs(dy)),.15,2.);
     vec2 mask=1.-smoothstep(vec2(254.,30.)-width,vec2(254.,30.)+width,abs(local));
-    if(mask.x*mask.y>.001) {
+    float coverage=mask.x*mask.y;
+    #ifdef PW_GP_PRINT
+      coverage*=1.-outer;
+      // The separate forward badge sits high on the rolled lip. The
+      // print faces the other way here. Only its white border carries
+      // around the disc, leaving the rest of the fairing uncovered.
+      vec2 badge=vec2(-304.*p.z,1420.*(.925-p.y+.134*(p.x-.521)));
+      vec2 bx=dFdx(badge),by=dFdy(badge);
+      float radius=length(badge/vec2(13.35,17.25));
+      float aa=clamp(.57*fwidth(radius),.016,.57);
+      float disc=outer*(1.-smoothstep(1.1-aa,1.1+aa,radius));
+      if(disc>.001) {
+        local=badge;
+        dx=bx;
+        dy=by;
+        coverage=disc;
+      }
+    #endif
+    if(coverage>.001) {
       #ifdef PW_GP_PRINT
         vec2 mark=vec2(256.,32.)+local;
       #else
         vec2 mark=vec2(256.0,p.z<0.0?32.0:96.0)+local;
       #endif
       const vec2 unit=vec2(1./512.,1./256.);
-      vec4 decal=textureGrad(chassisPrint,mark*unit,dx*unit,dy*unit)*(mask.x*mask.y);
+      vec4 decal=textureGrad(chassisPrint,mark*unit,dx*unit,dy*unit)*coverage;
       // Reduce the print at grazing angles where it foreshortens into
       // a bright, broken line on the underside of the tube.
       float facingEye=max(0.0,dot(normalize(vNormal),normalize(vViewPosition)));

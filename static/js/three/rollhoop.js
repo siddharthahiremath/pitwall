@@ -104,20 +104,43 @@ function airbox(narrow) {
 }
 
 const aerials=[[.89,.664,.048,.302],[1.037,.626,-.031,.291]];
+// The SF-24 carries a fine loop standing proud of the crash structure
+// just beyond the race number. Both feet meet the crown at 566 mm.
+const loopX=1.596, loopBase=.566, loopSpan=.022;
 // The steel shafts taper to 2.2 mm. A solid triangle mesh blinks out
 // between samples on a long pan. Integrate each shaft's cross section
 // over the raster pixel, before the camera resolves depth and motion.
-function whips() {
-  const vertices=[],uv=[],indices=[];
+function whips(design) {
+  const vertices=[],uv=[],indices=[],axes=[];
   for(const [x,y,z,h] of aerials) {
     const i=vertices.length/3;
     for(const dy of [.01,h+.0115])for(const side of [-1,1]) {
       vertices.push(x,y+dy,z);
+      axes.push(0,1,0);
       uv.push(side,h+.0115-dy);
     }
     indices.push(i,i+1,i+2,i+2,i+1,i+3);
   }
+  if(design.narrowIntake) {
+    // A continuous strip with a shared tangent through the bend.
+    // Negative V records a constant radius instead of a distance
+    // to one of the aerial tips.
+    const path=[[-loopSpan,0],[-.020,.076],[-.019,.084],[-.015,.092],
+      [-.009,.099],[0,.104],[.009,.099],[.015,.092],[.019,.084],[.020,.076],[loopSpan,0]];
+    for(let j=0;j<path.length;j++) {
+      const [z,y]=path[j], a=path[Math.max(j-1,0)], b=path[Math.min(j+1,path.length-1)];
+      const dz=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dy,dz);
+      const i=vertices.length/3;
+      for(const side of [-1,1]) {
+        vertices.push(loopX,loopBase+y,z);
+        axes.push(0,dy/length,dz/length);
+        uv.push(side,-.00126);
+      }
+      if(j)indices.push(i-2,i-1,i,i,i-1,i+1);
+    }
+  }
   const geo=new THREE.BufferGeometry();
+  geo.setAttribute("normal",new THREE.Float32BufferAttribute(axes,3));
   geo.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
   geo.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
   geo.setIndex(indices);
@@ -132,20 +155,21 @@ function whips() {
     shader.vertexShader="varying vec2 wire;\n"+shader.vertexShader
       .replace("#include <beginnormal_vertex>",`
         vec3 eye=(cameraPosition-modelMatrix[3].xyz)*mat3(modelMatrix)-position;
-        vec3 face=vec3(eye.x,0.,eye.z);
+        vec3 face=eye-normal*dot(eye,normal);
         vec3 objectNormal=face/max(length(face),.00001);
       `)
       .replace("#include <begin_vertex>",`
         float depth=abs((modelViewMatrix*vec4(position,1.)).z);
         float halfSpan=.0027+.004*depth/projectionMatrix[1][1];
         wire=vec2(uv.x*halfSpan,uv.y);
-        vec3 transformed=position+vec3(objectNormal.z,0.,-objectNormal.x)*wire.x;
+        vec3 transformed=position+cross(normal,objectNormal)*wire.x;
       `);
     shader.fragmentShader="varying vec2 wire;\n"+shader.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
         vec2 pixel=max(vec2(.000001),fwidth(wire));
         float sleeve=1.-smoothstep(.023-.5*pixel.y,.023+.5*pixel.y,wire.y);
         float radius=mix(.0011+.0033*wire.y,.0025,sleeve);
+        if(wire.y<0.){sleeve=0.;radius=-wire.y;}
         float area=min(2.*radius,radius+.5*pixel.x-abs(wire.x));
         if(area<=.008*pixel.x)discard;
         diffuseColor.a=clamp(area/pixel.x,0.,1.);
@@ -231,6 +255,10 @@ function components(yellow,design) {
   for(const [x,y,z] of aerials) {
     part(new THREE.CylinderGeometry(0.014,0.022,0.031,10),black,x,y,z);
   }
+  if(design.narrowIntake) {
+    for(const side of [-1,1])
+      part(new THREE.CylinderGeometry(.003,.0045,.009,8),alloy,loopX,loopBase,loopSpan*side);
+  }
   // Pressure probe with a forward-facing opening and an insulated shank.
   part(new THREE.CylinderGeometry(0.004,0.008,0.092,8),grey,1.225,0.621,0);
   part(new THREE.CylinderGeometry(0.0054,0.0054,0.065,8).rotateZ(Math.PI/2),alloy,1.254,0.666,0);
@@ -239,7 +267,7 @@ function components(yellow,design) {
   const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.43,metalness:0.24});
   const hardware=new THREE.Mesh(geo,mat);
   hardware.name="Camera pod and probes";
-  hardware.add(whips());
+  hardware.add(whips(design));
   hardware.castShadow=hardware.receiveShadow=true;
   return hardware;
 }

@@ -1670,6 +1670,21 @@ forwardLens.updateMatrixWorld();
     if(point.y>.29 && point.y<.45 && Math.abs(point.x)<.13)terminals.add(side);
   }
   assert.equal(terminals.size,2);
+  // The extra nose loop shares the aerial draw and pixel footprint.
+  // Its endpoints have to meet the narrow shell at both levels of detail.
+  const ferrari=instrumentPod({num:55,exhibition:{name:"Ferrari"}}).getObjectByName("Radio aerials");
+  const {position,normal,uv:ink}=ferrari.geometry.attributes;
+  assert.equal(position.count,normal.count);
+  assert.equal(position.count,ink.count);
+  const foot=new Vector3().fromBufferAttribute(position,p.count);
+  const last=new Vector3().fromBufferAttribute(position,position.count-1);
+  assert.ok(Math.abs(foot.x-1.596)<1e-6 && Math.abs(foot.y-.566)<.0005);
+  assert.ok(Math.abs(last.z-foot.z-.044)<1e-6 && last.y===foot.y);
+  for(let i=p.count;i<position.count;i++) {
+    assert.ok(ink.getY(i)<0);
+    assert.ok(Math.abs(new Vector3().fromBufferAttribute(normal,i).length()-1)<1e-6);
+    assert.ok(position.getY(i)<.68);
+  }
 }
 assert.ok(front.want.z<=-0.06 && Math.abs(back.want.z)<1e-6);
 assert.ok(Math.abs(front.want.z)+0.036<0.157,"the front barrel stays inside the cap");
