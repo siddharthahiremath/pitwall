@@ -2,7 +2,7 @@
 // Each profile defines a continuous change of coordinates shared by the
 // various material islands, level meshes and shadow passes. Kingpins, the
 // cockpit aperture, wheel housings and the floor stay on their hardpoints.
-import { BufferGeometry, Vector2, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Vector2, Vector3 } from "three";
 
 // Keep the lower T-cam's view of both mirrors clear of the halo. Move
 // the housings, optical surface and pickup point by the same amount.
@@ -60,8 +60,8 @@ function inFloorEdge(x,y,s) {
   return x>-1.49 && x<0.56 && s>0.68 && y<0.34;
 }
 
-function displace(d,x,y,z,out) {
-  const point=section(d,x,y,z,out);
+function displace(d,x,y,z,out,withHoop=true,wrap) {
+  const point=section(d,x,y,z,out,withHoop,wrap);
   // Draw the cover and inner ducts in towards the narrow roll blade.
   // Blend continuously down the headrest and back along the spine.
   if(d.narrowIntake && x<-.235 && point.x>.668 && Math.abs(z)<.35) {
@@ -72,7 +72,13 @@ function displace(d,x,y,z,out) {
   return point;
 }
 
-function section(d,x,y,z,out) {
+function shoulderArc(x) {
+  return .071*ramp(-.187,.062,x)*ramp(.484,.011,x)
+    +.009*ramp(-.141,.064,x)*ramp(.33,.128,x)
+    -.017*ramp(-.18,.014,x)*ramp(.237,.061,x);
+}
+
+function section(d,x,y,z,out,withHoop,wrap) {
   const s = Math.abs(z);
   // Roll both rear elements through the same spanwise curve. Keep
   // the centre actuator at the factory pivot. The endplates, gurney
@@ -122,7 +128,22 @@ function section(d,x,y,z,out) {
     // The low Ferrari cowl carries a shallower crown. The bridge
     // blends into the post and the stays above the sight line.
     const drop=d.narrowIntake ? bridgeDrop*ramp(.04,.328,x)*ramp(.764,.848,height) : 0;
-    return out.set(height-drop,Math.sign(z)*side*(1-post));
+    const top=height-drop, lateral=side*(1-post);
+    if(!withHoop)return out.set(top,Math.sign(z)*lateral);
+    // A halo is a continuous arch. Roll the two shoulders out and down
+    // behind the steering wheel, then deepen the centre insert. Blend
+    // back to the original pads below the arc and the foot of the post.
+    const rail=ramp(.713,.856,top)*Math.max(ramp(.072,.106,x),ramp(.135,.176,lateral));
+    const fall=shoulderArc(x)*rail;
+    const lip=ramp(.334,.458,x)*ramp(.657,.563,x)*rail
+      *(.003+.35*(height-.918)+.006*ramp(.129,.011,lateral)+.009*ramp(.427,.508,x));
+    const spread=rail*lateral/Math.hypot(lateral,.119)
+      *.084*ramp(-.16,.277,x)*ramp(.546,.373,x);
+    // The rear fairings flatten into the two stays.
+    const taper=.23*rail*ramp(-.23,-.094,x)*ramp(.41,.163,x);
+    const dz=Math.sign(z)*(spread-taper*(lateral+spread-.264));
+    if(wrap)wrap.set(fall-lip,-dz);
+    return out.set(top-fall+lip,Math.sign(z)*lateral+dz);
   }
   // Fade the mirror displacement into the side of the tub behind
   // the trailing lip. Keep both faces of the lip on the same contour.
@@ -242,7 +263,7 @@ function section(d,x,y,z,out) {
 // The vertices on the outer skin inherited the cut faces' normals and
 // sky visibility. Fit a common tangent across the seam before bending
 // the shell to suit each chassis. Distances are in metres.
-const crowns=new WeakMap();
+const crowns=new WeakMap(), shells=new WeakSet();
 export function noseCrown(geo) {
   if(crowns.has(geo))return crowns.get(geo);
   const {position:p,normal:n,skyAccess:ao}=geo.attributes;
@@ -299,6 +320,7 @@ export function noseCrown(geo) {
     if(position)result.setAttribute("position",position);
   }
   crowns.set(geo,result);
+  shells.add(result);
   return result;
 }
 
@@ -331,6 +353,11 @@ export function* fitBody(source,design,pivot) {
   const dx0=pivot?.x ?? 0, dy0=pivot?.y ?? 0;
   const step=0.0005;
   let points, normals;
+  // The projected print is present only on the main shell, never on
+  // fittings batched together for the distant cars.
+  const shell=shells.has(source);
+  const wrap=shell ? new BufferAttribute(new Int16Array(position.count*2),2,true) : null;
+  const delta=wrap ? new Vector2() : null;
   for (let i=0;i<position.count;i++) {
     if(i && !(i%4096)) {
       yield;
@@ -339,7 +366,12 @@ export function* fitBody(source,design,pivot) {
     const x=position.getX(i)+dx0, y=position.getY(i)+dy0, z=position.getZ(i);
     const floor=inFloorEdge(x,y,Math.abs(z));
     if (!floor && x<=2 && (y<=0.14 || (x<=-2.13 && y<=.306) || Math.abs(z)>=0.81)) continue;
-    displace(design,x,y,z,p);
+    displace(design,x,y,z,p,shell,delta?.set(0,0));
+    if(delta && (delta.x!==0 || delta.y!==0)) {
+      // Keep the old coordinates alongside the fitted normal so every
+      // colour separation follows the same bend, including at UV seams.
+      wrap.setXY(i,delta.x,delta.y);
+    }
     if (p.x===y && p.y===z) continue;
     points ??= position.clone();
     normals ??= normal.clone();
@@ -347,9 +379,9 @@ export function* fitBody(source,design,pivot) {
     // Apply the cofactor of the deformation gradient to the original
     // split normal. Rebuilding normals per triangle loses the smooth
     // shading across separate materials, UV cuts and hard creases.
-    displace(design,x+step,y,z,dx).sub(p).multiplyScalar(1/step);
-    displace(design,x,y+step,z,dy).sub(p).multiplyScalar(1/step);
-    displace(design,x,y,z+step,dz).sub(p).multiplyScalar(1/step);
+    displace(design,x+step,y,z,dx,shell).sub(p).multiplyScalar(1/step);
+    displace(design,x,y+step,z,dy,shell).sub(p).multiplyScalar(1/step);
+    displace(design,x,y,z+step,dz,shell).sub(p).multiplyScalar(1/step);
     const nx=normal.getX(i), ny=normal.getY(i), nz=normal.getZ(i);
     const a=dy.cross(dz)*nx+dz.cross(dx)*ny+dx.cross(dy)*nz;
     const b=dz.y*ny-dy.y*nz, c=dy.x*nz-dz.x*ny;
@@ -364,6 +396,7 @@ export function* fitBody(source,design,pivot) {
     for (const [key,attr] of Object.entries(source.attributes)) result.setAttribute(key,attr);
     result.setAttribute("position",points);
     result.setAttribute("normal",normals);
+    if(wrap)result.setAttribute("haloWrap",wrap);
     result.computeBoundingSphere();
   }
   shapes.set(design,result);

@@ -2404,7 +2404,25 @@ assert.ok(mirrorHeight(blade,.786)-mirrorHeight(blade,.723)<.046);
 assert.ok(mirrorHeight(blade,.786)-mirrorHeight(blade,.723)>.039);
 assert.equal(mirrorHeight(openShell,.754),.754+mirrorLift);
 for (const design of [...designs,openShell,blade]) {
-  const fitted=bodyGeometry(arch,design).attributes.position;
+  // Fittings and the visor pass through this same region. Only the
+  // paint shell carries the bowed hoop and its unrolled artwork.
+  const fixture=bodyGeometry(arch.clone(),design).attributes;
+  assert.ok(!fixture.haloWrap);
+  const {position:fitted,haloWrap}=bodyGeometry(noseCrown(arch),design).attributes;
+  assert.ok(haloWrap.normalized && haloWrap.array instanceof Int16Array);
+  for(let i=0;i<fitted.count;i++) {
+    assert.ok(Math.abs(fitted.getY(i)+haloWrap.getX(i)-fixture.position.getY(i))<.00002);
+    assert.ok(Math.abs(fitted.getZ(i)+haloWrap.getY(i)-fixture.position.getZ(i))<.00002);
+  }
+  // With a trackside lens looking down a straight at about 7 degrees,
+  // the arch should rise towards the centre rather than dip at the post.
+  const crest=(...at)=>{
+    const p=fitPoint(design,...at);
+    return p.y-.12*p.x;
+  };
+  const lip=crest(.489,.956,.005);
+  assert.ok(lip>crest(.298,.951,.173)+.01 && lip>crest(-.165,.875,.305)+.008);
+  assert.ok(fitted.getZ(3)>.25 && fitted.getZ(3)<.30);
   let span=0;
   for(let i=0;i<fitted.count;i+=2) {
     const a=new Vector3().fromBufferAttribute(fitted,i);

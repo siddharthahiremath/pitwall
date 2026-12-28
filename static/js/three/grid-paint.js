@@ -607,7 +607,7 @@ export function hoopDecals(ctx,team,number) {
   const tools=printTools(ctx,name);
   const {shape,text,shell,dot,rect}=tools;
   if(name==="Ferrari") {
-    rect(milk,-36,-32,72,64);
+    rect(milk,-29,-32,58,64);
     hpRoundel(ctx,0,0,13.35,17.25);
     shell(-75,1,13.6);
     text("SCUDERIA",73,-5,36,8.5);

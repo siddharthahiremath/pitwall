@@ -265,8 +265,8 @@ export function bodySurface(shader, wear, print, trim) {
   shader.uniforms.chassisPrint = print;
   shader.uniforms.transfer = {value:transferMap()};
   shader.uniforms.stint = wear;
-  shader.vertexShader="varying vec3 bodyPoint;\n"+shader.vertexShader
-    .replace("#include <begin_vertex>", "#include <begin_vertex>\nbodyPoint=position;");
+  shader.vertexShader="attribute vec2 haloWrap; varying vec3 bodyPoint;\n"+shader.vertexShader
+    .replace("#include <begin_vertex>", "#include <begin_vertex>\nbodyPoint=position;bodyPoint.yz+=haloWrap;");
   shader.fragmentShader = `
     uniform sampler2D transfer;
     uniform vec4 stint;
