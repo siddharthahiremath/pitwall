@@ -89,8 +89,10 @@ export function mount(el) {
           button.disabled = true;
           const { state } = await send("start");
           sessionStorage.setItem("pw_discord_state", state);
+          // The callback needs this tab's sessionStorage. Pages serves HTML at extensionless URLs.
+          const callback = location.hostname.endsWith(".pages.dev") ? "/discord-callback" : "/discord-callback.html";
           const query = new URLSearchParams({ client_id: "1575696927100502056", state,
-            redirect_uri: "https://pitwalls.vercel.app/discord-callback.html", response_type: "token", scope: "identify" });
+            redirect_uri: location.origin + callback, response_type: "token", scope: "identify" });
           location.assign("https://discord.com/oauth2/authorize?" + query);
         }
       }

@@ -1,4 +1,4 @@
-// Start the model and Draco decoder alongside the 3D view. The Vercel
+// Start the model and Draco decoder alongside the 3D view. The static
 // build bundles the Three add-ons, so preloading their source URLs wastes requests.
 function preloadDependencies() {
   document.head.append(Object.assign(document.createElement("link"), {

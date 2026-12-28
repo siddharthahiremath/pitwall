@@ -1,7 +1,8 @@
 {
   "private": true,
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "build:pages": "node build.mjs --pages"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
