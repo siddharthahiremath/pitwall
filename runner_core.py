@@ -15,10 +15,19 @@ from botapi.controls import decision_fields
 from botview import TrackView, build_state
 
 MEM_CAP = 64 * 1024     # bytes of JSON per car memory (and per team memory)
+LINE_MAX = 512 * 1024   # characters in one line to the server, which skips a longer one (six cars' and the team's memory fit)
 
 
 class LoadError(Exception):
     pass
+
+
+def bounded(results, what):
+    """One result per car, small enough for one line to the server (LINE_MAX): else an error that says so."""
+    if len(json.dumps(results)) <= LINE_MAX - 1000:
+        return results
+    too_much = "%s returned too much (at most %d KB)" % (what, LINE_MAX // 1024)
+    return {k: {"error": str(v["error"])[-2000:] if "error" in v else too_much} for k, v in results.items()}
 
 
 def static_geometry(track):

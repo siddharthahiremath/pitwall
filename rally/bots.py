@@ -59,6 +59,7 @@ class Team:
 
 
 MAX_LINE = 4 << 20          # one message from a bot process: longer lines are thrown away unread (the server's memory is not the bot's)
+LOAD_S = 15.0               # until a script has loaded; after that a tick is answered within 3 s
 
 
 def _capped(f, cap=MAX_LINE):
@@ -181,6 +182,10 @@ class Proc:
         self.proc = None
         self.gen = 0
         self.busy_since = None
+        self.out = queue.Queue()     # lines for _writer: the init line, then a tick at a time
+        self.unsent = False          # the process has not taken all of them yet
+        self.sent_at = 0.0           # the last tick was handed over
+        self.loaded_at = None        # its first message came: the script has loaded
         self.alive_flag = False
         self.restart_at = None
         self.backoff = 0.0
@@ -206,18 +211,38 @@ class Proc:
         if code is not None:
             init["code"] = code
         try:
+            line = json.dumps(init, separators=(",", ":")) + "\n"
             self.proc = self.popen(self.path) if self.role == "legacy" else self.popen(self.path, self.role)
-            self.proc.stdin.write(json.dumps(init, separators=(",", ":")) + "\n")
-            self.proc.stdin.flush()
         except Exception as e:
             t.note("[error] failed to start: %s" % e)
             self.proc = None
             return
+        self.out, self.unsent = queue.Queue(), True
+        self.out.put(line)
+        self.busy_since = self.loaded_at = None
         self.alive_flag = True
-        self.busy_since = None
         t.started = time.time()
+        threading.Thread(target=self._writer, args=(self.proc.stdin, self.out, gen), daemon=True).start()
         threading.Thread(target=self._reader, args=(self.proc.stdout, gen), daemon=True).start()
         threading.Thread(target=self._stderr, args=(self.proc.stderr, gen), daemon=True).start()
+
+    def _writer(self, pipe, lines, gen):
+        """Writes what start() and push() hand over: a process that is slow to read keeps this thread waiting, not the rally."""
+        while True:
+            line = lines.get()
+            if line is None:
+                return
+            try:
+                pipe.write(line)
+                pipe.flush()
+            except Exception as e:
+                if gen == self.gen and self.alive_flag:
+                    self.alive_flag = False
+                    self.restart_at = time.time() + 1
+                    self.team.note("[error] pipe broken: %s" % e)
+                return
+            if gen == self.gen and lines.empty():
+                self.unsent = False
 
     def _reader(self, lines, gen):
         t = self.team
@@ -242,6 +267,8 @@ class Proc:
         t = self.team
         if not isinstance(msg, dict):
             return
+        if self.loaded_at is None:
+            self.loaded_at = time.time()
         ty = msg.get("type")
         if ty == "fatal":
             err = str(msg.get("error", "fatal error"))[-2000:]
@@ -280,7 +307,7 @@ class Proc:
         _consume(self, msg.get("r") or {})
 
     def _stderr(self, lines, gen):
-        for line in lines:
+        for line in _capped(lines):
             if gen != self.gen:
                 return
             self.team.note("[stderr] " + line.rstrip())
@@ -288,25 +315,24 @@ class Proc:
     def push(self, line):
         if not self.alive_flag or self.proc is None:
             return
-        if self.busy_since is not None:
-            if time.time() - self.busy_since > 3.0:
-                self.team.note("[error] %s took > 3 s, restarting the bot" % ("call()" if self.role == "tech" else "drive()"))
+        now = time.time()
+        if self.busy_since is not None or (self.unsent and self.loaded_at is not None):
+            limit = LOAD_S if self.loaded_at is None else 3.0
+            if now - max(self.sent_at, self.loaded_at or 0.0) > limit:
+                self.team.note("[error] %s took > %.0f s, restarting the bot" % (
+                    "loading the script" if self.loaded_at is None else "call()" if self.role == "tech" else "drive()", limit))
                 self.alive_flag = False
-                self.restart_at = time.time()
+                self.restart_at = now
                 self.stop()
-            return                               # still thinking about the last tick: skip this one
-        try:
-            self.busy_since = time.time()
-            self.proc.stdin.write(line)
-            self.proc.stdin.flush()
-        except Exception as e:
-            self.alive_flag = False
-            self.restart_at = time.time() + 1
-            self.team.note("[error] pipe broken: %s" % e)
+            return                               # still thinking about the last tick (or not reading it): skip this one
+        self.busy_since = self.sent_at = now
+        self.unsent = True
+        self.out.put(line)
 
     def stop(self):
         self.gen += 1
         self.alive_flag = False
+        self.out.put(None)                       # its writer ends
         p, self.proc = self.proc, None
         if p:
             try:

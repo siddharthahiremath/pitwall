@@ -43,6 +43,7 @@ from race import setup as SETUP
 from race import weather as WX
 from botapi.controls import decision_fields, parse_v2
 from race import dynamics as DYN
+from runner_core import LINE_MAX
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PITWALL_DATA") or os.path.join(ROOT, "data")   # never committed: accounts, sessions, scripts, stats
@@ -286,6 +287,7 @@ def event(kind, text, **extra):
 # and a third of the processes (memory is most of the hosting bill).
 HOSTS = {}                       # (owner, script path) -> BotHost
 HOSTS_LOCK = threading.Lock()
+BOT_READ_MAX = 4000000           # characters a second read from one bot process (a team's replies, logs and memory: about 0.2 M)
 
 
 def popen_bot(path):
@@ -293,20 +295,38 @@ def popen_bot(path):
     return subprocess.Popen(
         bot_command(path),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=ROOT, text=True, bufsize=1,
+        cwd=ROOT, text=True, errors="replace", bufsize=1,
         env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1",
              "HOME": "/var/empty", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1",
              "PITWALL_GUARD": "1" if _linux_bot_user() else "0"},
         **bot_popen_extra())
 
 
+def _lines(stream):
+    """The lines of a bot process, read in bounded pieces: one longer than LINE_MAX is left out, and one process is
+    read at BOT_READ_MAX characters a second at most (a line counts 2000 more for the work it makes)."""
+    whole, took, since = True, 0, time.monotonic()
+    while True:
+        try:
+            part = stream.readline(LINE_MAX)
+        except (OSError, ValueError):
+            return
+        if not part:
+            return
+        end = part.endswith("\n")
+        if whole and (end or len(part) < LINE_MAX):
+            yield part
+        whole = end
+        took += len(part) + 2000
+        if took > BOT_READ_MAX:
+            time.sleep(max(0.0, since + 1.0 - time.monotonic()))
+            took, since = 0, time.monotonic()
+
+
 def _pump(stream, q):
     """Copy a pipe into a queue (None at EOF), so a hot-swap trial and then the live host can read it in turn."""
-    try:
-        for line in stream:
-            q.put(line)
-    except (OSError, ValueError):
-        pass
+    for line in _lines(stream):
+        q.put(line)
     q.put(None)
 
 
@@ -331,6 +351,9 @@ class BotHost:
         self.proc = None
         self.gen = 0
         self.busy_since = None
+        self.unsent = None       # since when the last tick waits to be read by the process (None = it is through)
+        self.out = queue.Queue() # ticks for _writer
+        self.written = threading.Event()
         self.dirty = False
         self.alive = False
         self.backoff = 0.0       # seconds before restarting a process that died on its own (doubles, max 30)
@@ -354,6 +377,7 @@ class BotHost:
         if not ws:
             return
         for w in ws:
+            w.car.ctrl_warned = set()      # the log starts anew, and so do the explanations in it
             with w.lock:
                 w.latest, w.error, w.log = None, None, []
         try:
@@ -382,7 +406,7 @@ class BotHost:
             self.setups.clear()
         self.busy_since = time.monotonic()
         self.alive = True
-        self._listen(self.proc.stdout, self.proc.stderr, gen)
+        self._listen(_lines(self.proc.stdout), _lines(self.proc.stderr), gen)
 
     def init_msg(self):
         """The init line a fresh bot process gets: track, params, this team's cars and their saved memory."""
@@ -402,6 +426,8 @@ class BotHost:
         return init
 
     def _listen(self, out_lines, err_lines, gen):
+        self.out, self.unsent = queue.Queue(), None
+        threading.Thread(target=self._writer, args=(self.proc.stdin, self.out, gen), daemon=True).start()
         threading.Thread(target=self._reader, args=(out_lines, gen), daemon=True).start()
         threading.Thread(target=self._stderr, args=(err_lines, gen), daemon=True).start()
 
@@ -416,6 +442,7 @@ class BotHost:
         self.busy_since = self.retry_at = None
         self.backoff = 0.0
         for w in list(self.workers.values()):
+            w.car.ctrl_warned = set()
             with w.lock:
                 w.latest, w.error, w.log = None, None, list(log)[-12:]
         self._listen(_drain(out_q), _drain(err_q), self.gen)
@@ -511,27 +538,44 @@ class BotHost:
                 with w.lock:
                     w.log = (w.log + ["[stderr] " + line.rstrip()])[-12:]
 
+    def _writer(self, pipe, ticks, gen):
+        """Writes what send() hands over: a process that is slow to read keeps this thread waiting, not the race loop."""
+        while True:
+            line = ticks.get()
+            if line is None:
+                return
+            try:
+                pipe.write(line)
+                pipe.flush()
+            except Exception as e:
+                if gen == self.gen and self.alive:
+                    self.alive = False
+                    self.retry_at = time.time() + 1.0
+                    for w in list(self.workers.values()):
+                        w.result({"error": "pipe broken: %s" % e})
+                return
+            if gen == self.gen and ticks.empty():
+                self.unsent = None
+                self.written.set()
+
     def ready(self):
-        return self.alive and self.api is not None and not self.dirty and self.busy_since is None
+        return (self.alive and self.api is not None and not self.dirty
+                and self.busy_since is None and self.unsent is None)
 
     def send(self, line):
         if not self.alive:
             return
-        try:
-            self.pending_tick = SIM.tick
-            self.busy_since = time.monotonic()
-            self.proc.stdin.write(line)
-            self.proc.stdin.flush()
-        except Exception as e:
-            self.alive = False
-            self.retry_at = time.time() + 1.0
-            for w in list(self.workers.values()):
-                w.result({"error": "pipe broken: %s" % e})
+        self.pending_tick = SIM.tick
+        self.busy_since = self.unsent = time.monotonic()
+        self.written.clear()
+        self.out.put(line)
+        self.written.wait(0.02)      # as a rule it is through at once (and the bot thinks while the physics goes on)
 
     def check_hang(self):
         now = time.time()
         timeout = 15.0 if self.api is None else 3.0
-        if self.alive and self.busy_since is not None and time.monotonic() - self.busy_since > timeout:
+        since = self.busy_since if self.unsent is None else self.unsent
+        if self.alive and since is not None and time.monotonic() - since > timeout:
             event("error", "%s: bot timed out, restarting" % self.owner)
             self.spawn()
             for w in list(self.workers.values()):
@@ -544,6 +588,7 @@ class BotHost:
     def kill(self):
         self.gen += 1
         self.alive = False
+        self.out.put(None)           # its writer ends
         if self.proc:
             try:
                 self.proc.kill()
@@ -2154,7 +2199,8 @@ class Sim:
             car.next_tyre = v["tyre"]
         car.service = v.get("service", {})
         car.release = v.get("release", "auto")   # bots that don't choose get the cautious automatic release
-        new = [w for w in warns if w not in car.ctrl_warned]
+        # each thing once, and a hundred at most: a wrong value can be another one every tick
+        new = [m for m in (w[:300] for w in warns) if m not in car.ctrl_warned][:max(0, 100 - len(car.ctrl_warned))]
         if new:
             car.ctrl_warned.update(new)
             w = car.worker
@@ -2208,7 +2254,11 @@ class Sim:
                         if inspecting:
                             intent, received = w.decision, w.decision_at
                     if c is not None or err:
-                        self.apply_controls(car, c if not err else None)
+                        try:
+                            self.apply_controls(car, c if not err else None)
+                        except Exception as e:      # this car brakes until its next decision; the others go on
+                            err = w.error = "the server can't use these controls (%s)" % type(e).__name__
+                            self.apply_controls(car, None)
                         if inspecting:
                             if err or time.monotonic() > w.inspect_until:
                                 w.applied.clear()
@@ -3339,10 +3389,18 @@ def hot_swap(user, code):
             line = SIM.world_line(list(SIM.cars.values()), trial=True)
         try:
             proc = popen_bot(bot_path(user))
-            proc.stdin.write(json.dumps(init) + "\n" + line)
-            proc.stdin.flush()
         except Exception as e:
             raise SwapRejected("couldn't start your new script: %s" % e)
+
+        def feed(p=proc, data=json.dumps(init) + "\n" + line):
+            # init + world can be bigger than the pipe buffer: written from here, a script that is slow to load
+            # doesn't keep the deploy waiting past its deadline. A broken pipe shows up below as an exit.
+            try:
+                p.stdin.write(data)
+                p.stdin.flush()
+            except Exception:
+                pass
+        threading.Thread(target=feed, daemon=True).start()
         out_q, err_q = queue.Queue(), queue.Queue()
         threading.Thread(target=_pump, args=(proc.stdout, out_q), daemon=True).start()
         threading.Thread(target=_pump, args=(proc.stderr, err_q), daemon=True).start()
@@ -4144,11 +4202,59 @@ def gzip_static(body):
     return gzip.compress(body, 6, mtime=0)
 
 
+class BodyCount:
+    """A connection's input that counts what is read with read(): the bodies (request lines and headers come with readline)."""
+    def __init__(self, f):
+        self.f, self.count = f, 0
+
+    def read(self, *a):
+        data = self.f.read(*a)
+        self.count += len(data)
+        return data
+
+    def __getattr__(self, k):
+        return getattr(self.f, k)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    body_len = 0       # what this request's Content-Length says (None = its end can't be told)
 
     def log_message(self, *a):
         pass
+
+    def setup(self):
+        super().setup()
+        self.rfile = BodyCount(self.rfile)
+
+    def parse_request(self):
+        self.body_len = 0
+        if not super().parse_request():
+            return False
+        lengths = {v.strip() for v in self.headers.get_all("Content-Length") or ()} - {""}
+        if self.headers.get("Transfer-Encoding") or len(lengths) > 1 or any(not re.fullmatch("[0-9]{1,18}", v) for v in lengths):
+            self.body_len, self.close_connection = None, True
+            if self.command == "POST":
+                self._send(400, {"error": "send the body with one Content-Length"})
+                return False
+        else:
+            self.body_len = int(lengths.pop()) if lengths else 0
+        return True
+
+    def handle_one_request(self):
+        """The rest of a body that the reply didn't wait for (not logged in, no such page...) is read and dropped here, so that the
+        next request starts where it should, and a connection that closes now doesn't take the reply along (_too_large)."""
+        self.rfile.count = self.body_len = 0
+        super().handle_one_request()
+        if self.body_len is None:
+            self._discard(DISCARD_MAX, wait=0.2)
+            return
+        left = self.body_len - self.rfile.count
+        if left > 0 and (self.body_len <= DISCARD_MAX or not self.close_connection):
+            self._discard(left)
+            self.connection.settimeout(self.timeout)
+            if left > DISCARD_MAX:
+                self.close_connection = True
 
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -4717,7 +4823,12 @@ class Handler(BaseHTTPRequestHandler):
         """Refuse an n-byte body with a 413. Closing while the client is still sending resets the connection, and it can
         lose the reply (always on Windows), so read the body first and drop it."""
         self.close_connection = True
-        self.connection.settimeout(10)
+        self._discard(n)
+        return self._send(413, {"error": error})
+
+    def _discard(self, n, wait=10):
+        """Read n bytes of a body (DISCARD_MAX at most) and drop them."""
+        self.connection.settimeout(wait)
         left = min(n, DISCARD_MAX)
         try:
             while left > 0:
@@ -4725,9 +4836,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not got:
                     break
                 left -= got
-        except OSError:          # too slow, or gone
-            pass
-        return self._send(413, {"error": error})
+        except OSError:          # too slow, or gone: nobody waits for it a second time
+            self.close_connection = True
+            self.body_len = 0
 
     def _livery(self):
         """POST a PNG body (Content-Type: image/png) to paint your cars. Any time, races included: it's only paint."""
@@ -5145,6 +5256,9 @@ class Handler(BaseHTTPRequestHandler):
             save_json(os.path.join(DATA_DIR, "setups", "%s.json" % user), {"levels": lv, "locked": bool(data.get("locked", True))})
             return self._send(200, {"ok": True, "levels": lv, "cost": SETUP.cost(lv)})
         if path == "/api/my/box":
+            dd = SIM.director
+            if dd is not None and not dd.uploads_open():
+                return self._send(409, {"error": "cars can't be reset during a session"})
             for car in SIM.team(user):
                 if data.get("id") in (None, car.id):
                     with SIM.lock:
@@ -5257,6 +5371,8 @@ class Handler(BaseHTTPRequestHandler):
                         ln = int.from_bytes(self.rfile.read(2), "big")
                     elif ln == 127:
                         ln = int.from_bytes(self.rfile.read(8), "big")
+                    if ln > 65535:       # nothing the page sends is longer than a line
+                        break
                     mask = self.rfile.read(4) if hdr[1] & 0x80 else b"\0\0\0\0"
                     data = bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(ln)))
                     if op == 0x8:
