@@ -1170,10 +1170,9 @@ function renderPackedDepth() {
 function directDaylight() {
   return WX.daylight.value*(1-0.74*(v3.sun?.cover ?? WX.cover.value));
 }
-function exposureSeconds() {
+function exposureSeconds(shot=curShot()) {
   const base=v3.mb?.shutter ?? 0.004;
   if (!broadcast || PQ.has("mblur")) return base;
-  const shot=curShot();
   // Use the same shutter time on the wheels and the rest of the frame.
   const cloud=v3.sun?.cover ?? WX.cover.value;
   const time=(v3.shutterRatio ?? 0.16)*(1+0.41*cloud);
@@ -2073,10 +2072,11 @@ function stageCloseUp(parts) {
     group.clear();
   }
 }
-function syncCars(cars, dt, clock) {
-  const seen = new Set(), exposure = v3.exposure = exposureSeconds();
+function syncCars(cars, dt, clock, view) {
+  const seen = new Set(), exposure = v3.exposure = exposureSeconds(view.shot);
   const focus=cars.find(c=>c.id===S.selected);
-  const halfView=Math.tan(THREE.MathUtils.degToRad(camera.fov)*0.5);
+  const {position,fov}=view.anchor ?? camera;
+  const halfView=Math.tan(THREE.MathUtils.degToRad(fov)*0.5);
   for (const c of cars) {
     seen.add(c.id);
     let m = v3.cars.get(c.id);
@@ -2098,7 +2098,7 @@ function syncCars(cars, dt, clock) {
     m.g.rotation.set(-Math.atan(bank),c.h,Math.atan(rise),"YZX");
     const isSel = c.victory || c.id === S.selected;
     if (m.lodMeshes) {   // level of detail by how big the car is on screen; the followed car is always full detail up close
-      const k = camera.position.distanceTo(m.g.position)*halfView;
+      const k = position.distanceTo(m.g.position)*halfView;
       // On a telephoto shot, metres from the focus plane matter as well as
       // projected size. Reserve the full rig for cars in the actual battle.
       const separation=focus ? Math.hypot(c.x-focus.x,c.y-focus.y) : 0;
@@ -2106,10 +2106,10 @@ function syncCars(cars, dt, clock) {
       // needs the same wing profiles and lettering as an onboard shot.
       m.nearAero = k < (m.nearAero ? 10.4 : 8.7);
       const previousLod = m.lod;
-      const onboard=isSel && (curShot()==="cockpit" || curShot()==="tcam");
+      const onboard=isSel && (view.shot==="cockpit" || view.shot==="tcam");
       const closeUp=isSel && k<(m.lod===0 ? 4.1 : 3.35);
       const mid=MOBILE ? !(onboard || closeUp) : !isSel && (BALANCED || k>4 || separation>(m.lod===0 ? 23 : 18));
-      novaLod(m,k,isSel && k<20,isSel && curShot()==="cockpit",mid ? 1 : 0,MOBILE ? stageCloseUp : null);
+      novaLod(m,k,isSel && k<20,isSel && view.shot==="cockpit",mid ? 1 : 0,MOBILE ? stageCloseUp : null);
       if (m.printDetail && (onboard || (!isSel && m.closePrint))) m.printDetail(onboard);
       if (m.trim && (MOBILE || TIER==="high")) {
         // k is half the height of the picture in metres at the car.
@@ -3007,11 +3007,8 @@ function composeTV(frame,car,dt) {
   opening.shift+=(opening.goal.shift-opening.shift)*k;
   return broadcast.tvFraming(frame,car,camera.aspect,opening);
 }
-function place(c, dt, cars) {
-  camera.up.set(0,1,0);
-  const fwd = c ? new THREE.Vector3(Math.cos(c.h), 0, -Math.sin(c.h)) : null, side = c ? new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)) : null;
+function planView(c, dt, cars) {
   const pos = c ? P(c.x, c.y, c.altitude) : null;
-  let fov = 60, want, target, lerpK = 1;
   let shot = c?.victory && v3.cam === "auto" ? (broadcast ? "tv" : "parade") : c ? curShot() : "orbit";
   let frame;
   if (shot === "tv" && v3.trackside) {
@@ -3020,16 +3017,21 @@ function place(c, dt, cars) {
   }
   v3.tvSite=frame?.base ?? frame?.station;
   broadcast?.setTVShutter(v3,frame,c?.v ?? 0);
-  if (frame) {
-    const seconds=exposureSeconds();
-    if(finish && seconds!==v3.exposure) {
-      v3.exposure=seconds;
-      for(const car of cars) {
-        const m=v3.cars.get(car.id);
-        if(m?.tyreMotion)finish.exposeWheels(m,car.v || 0,seconds);
-      }
-    }
+  // These cameras need the sprung body or the crew's jack height.
+  // Estimate projected size at the mount until that pose is available.
+  let anchor;
+  if (["tcam","rear","cockpit","wheel"].includes(shot)) {
+    anchor={position:pos,fov:shot==="cockpit" ? 82 : shot==="wheel" ? 70 : shot==="rear" ? 56 : 48};
+  } else if (shot.startsWith("pit")) {
+    const box=crews.get(c.id)?.frame ?? T.pit?.boxes?.[c.slot];
+    anchor={position:box ? P(box.x,box.y) : pos,fov:shot==="pitfront" ? 27 : 34};
   }
+  return {shot,frame,pos,anchor};
+}
+function place(c, dt, {shot,frame,pos}) {
+  camera.up.set(0,1,0);
+  const fwd = c ? new THREE.Vector3(Math.cos(c.h), 0, -Math.sin(c.h)) : null, side = c ? new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)) : null;
+  let fov = 60, want, target, lerpK = 1;
   // The temporary loading box is centred above the ground and has no sprung frame.
   const mount = broadcast && c && v3.cars.get(c.id);
   const body = mount?.lodMeshes && mount.body;
@@ -3311,16 +3313,20 @@ function loop(now) {
   runDirector(cars, now);
   updateWeather();
   v3.water?.update(cars,clock,WX.wet);
-  syncCars(cars, dt, clock);
-  updateCrews(cars, dt, now, clock);
-  if (!hyper) updateFx(cars, dt);
   // Frame the circuit between sessions instead of following a parked car through the pit wall.
   const idle = !v3.parade && ["results", "break", "overnight"].includes(S.race.phase);
   const sel = idle ? null : v3.parade ? cars[0] : cars.find((c) => c.id === S.selected);
   // The feed runs ahead of the interpolation buffer. Expose the camera
   // car at presentation time for the instantaneous dashboard readings.
   v3.frameCar = sel;
-  place(sel, dt, cars);
+  // Pick detail with the incoming lens. At a cut the previous camera
+  // can be kilometres away from a car now filling the frame.
+  const view=planView(sel,dt,cars);
+  if (!view.anchor) place(sel,dt,view);
+  syncCars(cars,dt,clock,view);
+  updateCrews(cars,dt,now,clock);
+  if (view.anchor) place(sel,dt,view);
+  if (!hyper) updateFx(cars,dt);
   v3.paddock?.(cars,now/1000,camera,canvas.height,v3.cars);
   v3.audience?.update(camera,canvas.height,sel);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);

@@ -4,7 +4,6 @@ import { lightProbe, locateWheels, nearbyGLSL, coatReflection } from "./local-li
 import { skyField, cloudPhotoGLSL } from "./cycle.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
 import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, wheelBands } from "./wear.js";
-export { exposeWheels } from "./wear.js";
 export { exhibitionReplay } from "./grid-paint.js";
 import { LIV, prepTexture } from "./livery.js";
 import { drawExhibition, bybit, alternateFlap, maranelloFlap, papayaFlap, haasWord, hoopDecals, helmetDecal, glovePatches, exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings } from "./grid-paint.js";

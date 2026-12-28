@@ -161,6 +161,15 @@ future runs. The local capture path intercepts the replay loader only to
 supply the archive snapshots and a repeatable clock. It uses the production
 render loop, simulation data, subject selection and camera operator.
 
+Use `--check-detail` on the current build to check the selected car on
+every trackside and roll-hoop tick, including the gaps between saved
+frames. It stops on a missing close mesh or missing aero detail. For
+example, the Glenmarra helicopter cuts to a tight Ferrari at six seconds.
+
+```sh
+node "$V/capture.cjs" --gp --check-detail --out=cuts --sequence=5.9-6.2 clips/2026-12-23-1030.json
+```
+
 `--match` checks the replay, tick, driver, car count, position, speed,
 Director choice and actual shot. Omit `--compare-lenses` when no camera
 logic changed. With it, the operator may use another fixed head or lens

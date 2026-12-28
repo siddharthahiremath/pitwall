@@ -1,7 +1,24 @@
 "use strict";
 const assert=require("node:assert/strict");
 const test=require("node:test");
-const {checkFrame,options,cameraControl,schedule}=require("./capture.cjs");
+const {checkFrame,checkDetail,options,cameraControl,schedule}=require("./capture.cjs");
+
+test("a cut cannot leave a telephoto subject on the helicopter's distant mesh",()=>{
+  assert.ok(options(["--out=after","--check-detail","clip.json"]).checkDetail);
+  const car={g:{position:100},lod:2,nearAero:false};
+  const camera={position:{distanceTo:x=>x},fov:52};
+  const state={gfx:{camera},cars:new Map([[2,car]]),frameCar:{id:2},audioShot:"tv"};
+  checkDetail(state,119);
+  camera.fov=1.8;
+  assert.throws(()=>checkDetail(state,120),/tick 120 on tv/);
+  car.lod=0;
+  assert.throws(()=>checkDetail(state,120),/Incomplete car/);
+  car.nearAero=true;
+  checkDetail(state,120);
+  state.audioShot="tcam";
+  car.lod=1;
+  assert.throws(()=>checkDetail(state,160),/tick 160 on tcam/);
+});
 
 test("render-only control imports trackside and mounted cameras and enforces a strict match",()=>{
   const code=n=>"export function trackside(){\n  return "+n+";\n}\nexport function tvFraming(){\n  return "+n+";\n}";

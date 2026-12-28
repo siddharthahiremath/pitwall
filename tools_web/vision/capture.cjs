@@ -11,7 +11,7 @@ function options(argv) {
   const {values,positionals}=require("node:util").parseArgs({
     args:argv, allowPositionals:true,
     options:{...Object.fromEntries(["root","out","match","fps","seconds","width","every","control","sequence"].map(k=>[k,{type:"string"}])),
-      "compare-lenses":{type:"boolean"},gp:{type:"boolean"}}
+      "compare-lenses":{type:"boolean"},"check-detail":{type:"boolean"},gp:{type:"boolean"}}
   });
   assert.ok(values.out && positionals.length,"Specify --out and at least one race clip");
   if(values.control)assert.ok(values.match && !values["compare-lenses"],"A camera control requires strict pose matching");
@@ -36,6 +36,7 @@ function options(argv) {
     });
   }
   return {width,height:width*9/16,fps,seconds,every,sequence,files:positionals,gp:!!values.gp,
+    checkDetail:!!values["check-detail"],
     control:values.control && path.resolve(values.control,"static"),
     dir:path.resolve(values.out),base:values.match && path.resolve(values.match),lenses:values["compare-lenses"],
     root:path.resolve(values.root || path.join(__dirname,"../.."),"static")};
@@ -141,6 +142,20 @@ function prepare({epoch,seed}) {
   Date.now=()=>epoch;
 }
 
+// Runs inside the page, after all high-detail meshes have streamed.
+// Check against the lens that actually rendered this tick. A distant
+// helicopter can cut directly to a car filling a telephoto frame.
+function checkDetail(state,tick) {
+  if(!["tv","tcam","rear"].includes(state.audioShot))return;
+  const car=state.cars.get(state.frameCar?.id);
+  if(!car)throw Error("Missing camera car at tick "+tick);
+  const {camera}=state.gfx;
+  const halfHeight=camera.position.distanceTo(car.g.position)*Math.tan(camera.fov*Math.PI/360);
+  if((halfHeight<20 && car.lod!==0) || (halfHeight<8.7 && !car.nearAero))
+    throw Error("Incomplete car at tick "+tick+" on "+state.audioShot+
+      " (LOD "+car.lod+", half height "+halfHeight.toFixed(2)+" m)");
+}
+
 async function setClock({fps,seed,epoch}) {
   const {S,ingest}=await import("/js/store.js");
   if(v3.cam!=="auto" || S.locked!=null)throw Error("Expected an unlocked Director");
@@ -176,6 +191,7 @@ async function setClock({fps,seed,epoch}) {
       S.clock.offset=time+S.netDelay-now/1000;
       v3.gov.at=now;
       window.step(now);
+      window.checkDetail?.(v3,tick);
       if(v3.cam!=="auto" || S.locked!=null || S.latest.pitReplay)throw Error("Manual or scripted camera");
     }
     if(!save)return;
@@ -234,6 +250,7 @@ async function record(browser,cfg,file) {
     });
     page.setDefaultTimeout(90000);
     await page.addInitScript(prepare,{epoch,seed});
+    if(cfg.checkDetail)await page.addInitScript("window.checkDetail="+checkDetail.toString());
     const host="http://127.0.0.1:8195";
     // All resources are fulfilled from the checkout. No API, local server
     // or network access is needed during capture.
@@ -319,4 +336,4 @@ async function main() {
   finally {await browser.close();}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={checkFrame,options,cameraControl,schedule,record};
+module.exports={checkFrame,checkDetail,options,cameraControl,schedule,record};
