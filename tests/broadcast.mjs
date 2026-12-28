@@ -1033,9 +1033,26 @@ assert.equal(pack[0].c.id,0);
     const shadow={visible:c.id!==2,material:{map:"patch",opacity:0.75}};
     cars.set(c.id,{g,lod:c.id===1 ? 2 : 0,shadow});
   }
+  const wheels=[-1,1,-1,1].map((side,j)=>{
+    const steer=new Object3D(),spin=new Object3D();
+    steer.position.set(j<2 ? 1.55 : -2.05,.36,(j<2 ? .8 : .78)*side);
+    if(j<2)steer.rotation.y=.23;
+    return {steer,spin,load:.65,lift:0,height:0};
+  });
+  wheels[0].steer.rotation.x=.044;
+  wheels[2].height=.06;
+  wheels[2].lift=.06; // On top of the kerb, still supported.
+  wheels[3].lift=.055;
+  cars.get(car.id).wheels=wheels;
   poses.projectFootprints(cars);
   assert.deepEqual(poses.uniforms.footprintOpacity.value.toArray(),[0.75,0.75,0,0]);
   assert.equal(poses.uniforms.groundFrame.value[1].elements[12],-110);
+  const patches=poses.uniforms.tyrePose.value;
+  assert.equal(patches.length,16);
+  assert.deepEqual(patches.slice(0,5).map(p=>p.w),[1.65,1.65,1.65,0,-1]);
+  assert.ok(patches[0].y<-.81 && patches[0].x<1.55,"camber offsets the contact patch");
+  assert.ok(Math.abs(patches[1].z-Math.sin(.23))<1e-6,"front patch follows steering");
+  assert.deepEqual(patches[2].toArray().slice(0,3),[-2.05,-.78,0]);
   assert.deepEqual([...cars.values()].map(m=>m.shadow.visible),[false,false,true,false,true,true]);
   poses.restoreFootprints();
   assert.deepEqual([...cars.values()].map(m=>m.shadow.visible),[true,true,true,false,true,true]);
@@ -1768,6 +1785,8 @@ for(const front of [true,false]) {
   const crown=r=>new Raycaster(new Vector3(r,0,.4),new Vector3(0,0,-1),0,.35)
     .intersectObject(mesh)[0].point.z-mesh.position.z;
   const crest=crown(.154);
+  assert.ok(crest>crown(.009) && crown(.009)>crown(.048)+.008,"the lock clears the bearing and sits behind the dish");
+  assert.ok(crest>crown(.07)+.034,"a recessed centre gives the inner ring a curved return");
   assert.ok(crest>crown(.093)+.005,"the annulus curves up from the recessed centre");
   assert.ok(crest>crown(.18)+.004 && crown(.18)>crown(.192)+.012,
     "the fairing rolls over its outer edge before the outlet");

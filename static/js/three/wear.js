@@ -552,7 +552,7 @@ function tyrePrint(exhibition) {
     if(exhibition) {
       // Raised P, long overbar and two underlines. The remaining
       // sidewall is bare rubber. Do not turn the ink into a solid ring.
-      pen.scale(i ? 2.02 : 2.67,1.07);
+      pen.scale(i ? 1.54 : 1.89,1.01);
       if(i) {
         pen.font="italic 900 61px Arial, sans-serif";
         pen.fillText("P ZERO",0,2);
@@ -571,12 +571,16 @@ function tyrePrint(exhibition) {
       pen.save();
       pen.translate(1024*i,0);
       pen.beginPath();
-      pen.moveTo(584,17); pen.lineTo(1012,17);
-      pen.quadraticCurveTo(1020,17,1016,24);
-      pen.lineTo(1007,40); pen.quadraticCurveTo(1004,46,995,46);
-      pen.lineTo(564,46); pen.lineTo(578,21);
+      pen.moveTo(568,19); pen.lineTo(1013,19);
+      pen.quadraticCurveTo(1021,19,1018,23);
+      pen.lineTo(1009,40); pen.quadraticCurveTo(1007,45,1001,45);
+      pen.lineTo(559,45); pen.lineTo(562,29);
       pen.closePath(); pen.fill();
-      pen.fillStyle="black"; pen.fillRect(590,19,9,26);
+      pen.fillStyle="black"; pen.fillRect(580,19,4,26);
+      pen.fillStyle="white";
+      pen.lineWidth=2;pen.strokeStyle="white";
+      pen.beginPath();pen.moveTo(543,39);pen.lineTo(550,20);pen.lineTo(557,39);pen.closePath();pen.stroke();
+      pen.fillRect(559,51,22,3);
       pen.restore();
       continue;
     }
@@ -814,11 +818,16 @@ export function tyreMaterial(m, wet) {
       float breakup = 0.35*scuff+0.27*pickup+stint.z*(0.45*edge-0.29*polish);
       float rimShadow=smoothstep(0.236,0.28,r);
       float rib=0.5+0.5*sin(r*784.0+stint.w);
-      float sidewall=(0.408+0.067*rib*grain+0.185*lip+0.28*mould)*(0.372+.499*rimShadow);
+      float sidewall=(0.32+0.062*rib*grain+0.185*lip+0.28*mould)*(0.372+.499*rimShadow);
       diffuseColor.rgb *= mix(sidewall,0.67+0.49*polish,tread)*(1.0-film*0.26+breakup);
       // Ink sits above the dark rubber. Keep its pigment out of the
       // sidewall shading term, including the lettering blurred by spin.
-      diffuseColor.rgb += (compound+0.006)*(0.70*marking+compoundRings*printWear*
+      // Coloured ink is on the curved sidewall. The chalk-white
+      // compound picks up a buff film from rubber and brake dust.
+      float chalk=smoothstep(.31,.77,min(compound.r,min(compound.g,compound.b)));
+      vec3 label=compound*mix(vec3(1.),vec3(.72,.67,.57),chalk*(.62+.38*stint.x));
+      float polishFilm=0.79*(1.-.082*stint.x);
+      diffuseColor.rgb += (label+0.006)*(polishFilm*marking+compoundRings*printWear*
         (band+0.21*border)*smoothstep(0.117,0.145,abs(z)));
       float loaded=tread*(1.0-0.38*edge)*(1.0-film);
       float rubbed=loaded*(.44+.36*treadProfile.y+.20*stint.z);
@@ -881,7 +890,15 @@ export function tyreMaterial(m, wet) {
       // moving tyre remains the source of light and relief variation.
       float crown=.18+.82*smoothstep(.139,.454,treadProfile.z);
       reflectedLight.directDiffuse*=mix(1.,crown,loaded);
-      reflectedLight.indirectSpecular*=mix(.322,1.,tread)*(1.+loaded*(textureSlope*1.34+.4*pores));
+      // The sidewall bulges into the light at the crown and faces
+      // the track at the loaded patch. Use contact-relative height so
+      // this falloff stays still as the printed rubber rotates.
+      float wallFlux=mix(.51,1.36,smoothstep(.16,.72,treadProfile.z));
+      float underRim=mix(wallFlux,1.,tread);
+      reflectedLight.indirectDiffuse*=underRim;
+      reflectedLight.directDiffuse*=underRim;
+      reflectedLight.directSpecular*=underRim;
+      reflectedLight.indirectSpecular*=mix(.114*wallFlux,1.,tread)*(1.+loaded*(textureSlope*1.34+.4*pores));
       float grazing=1.-smoothstep(.23,.80,dot(normal,normalize(vViewPosition)));
       // Grazing rays cross more of the rough, broken surface. Water
       // fills the asperities and restores the reflective interface.

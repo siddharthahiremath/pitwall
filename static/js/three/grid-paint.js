@@ -41,16 +41,16 @@ const helmets={
 
 // Paint, radius, half-width, secondary ring and retention collar.
 export const exhibitionBands={
-  McLaren:      [0xe77811,.127,.021,0xc4f623,0xd1fa34],
-  Mercedes:     [0x009881,.147,.003,0x176652,0x99aa9f],
+  McLaren:      [0xe77811,.143,.024,0xc4f623,0xacd72a],
+  Mercedes:     [0x009881,.090,.002,0x176652,0x99aa9f],
   Ferrari:      [0xda111b,.14,.049,0xffc821,0xd7fa25],
   "Red Bull":   [0xce1024,.201,.006,0xd6ef22,0xd6ef22],
   Alpine:       [0x0088e9,.158,.011,0x263951,0x80df29],
   Aston:        [0xbabd11,.090,.004,0x003931,0xb43619],
   Williams:     [0xc7d8dd,.187,.006,0x13274b,0xdd3923],
-  Haas:         [0xeae7e5,.122,.014,0x791416,0xc3e816],
-  AlphaTauri:   [0xc41426,.123,.029,0x293149,0xdfde5b],
-  Alfa:         [0xd7142a,.145,.030,0x411215,0xd23b1f],
+  Haas:         [0xeae7e5,.119,.010,0x791416,0xc3e816],
+  AlphaTauri:   [0xdb0a19,.098,.012,0xdb0a19,0xdfde5b],
+  Alfa:         [0xbe0d1d,.144,.022,0x411215,0xd23b1f],
   "Racing Point":[0xf598c3,.168,.006,0x243065,0xc1e32c],
 };
 

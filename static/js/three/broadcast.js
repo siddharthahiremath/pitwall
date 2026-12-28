@@ -416,6 +416,8 @@ export function motion(mobile = false) {
   const footprints=[];
   uniforms.activeCars={value:0};
   uniforms.groundFrame={value:current.slice(0,4).map(()=>new THREE.Matrix4())};
+  const centre=new THREE.Vector3(),axle=new THREE.Vector3();
+  uniforms.tyrePose={value:Array.from({length:16},()=>new THREE.Vector4(0,0,0,-1))};
   uniforms.footprintMap={value:null};
   uniforms.footprintOpacity={value:new THREE.Vector4(0,0,0,0)};
   let tracked=false;
@@ -429,12 +431,40 @@ export function motion(mobile = false) {
     uniforms, shutter:mobile ? shutter : "#define PW_CAST_SHADOW\n"+shutter, maxTaps:mobile ? 14 : 32,
     glsl: reliefGLSL+`
       uniform mat4 groundFrame[4];
+      uniform vec4 tyrePose[16];
       uniform sampler2D footprintMap;
       uniform vec4 footprintOpacity;
       float contactAtPatch(int i, vec3 p) {
         vec2 uv=vec2(0.5)+vec2((p.x+0.25)/6.4,-p.z/2.9);
         if(any(greaterThan(abs(uv-0.5),vec2(0.5))))return 0.;
-        float coverage=textureLod(footprintMap,uv,0.0).a*(1.0-smoothstep(0.052,0.18,abs(p.y)));
+        // Reproject just the tyre portion of the baked visibility map.
+        // The floor, wings and body stay in the unsteered car frame.
+        bool front=p.x>0.;
+        vec4 patchPose=tyrePose[4*i+(front ? 0 : 2)+(p.z>0. ? 1 : 0)];
+        vec2 delta=p.xz-patchPose.xy;
+        float contact=0.;
+        if(patchPose.w>=0. && dot(delta,delta)<.51) {
+          vec2 side=vec2(patchPose.z,sqrt(max(0.,1.-patchPose.z*patchPose.z)));
+          vec2 local=vec2(dot(delta,side.yx*vec2(1.,-1.)),dot(delta,side));
+          vec2 rest=vec2(front ? 1.55 : -2.05,sign(p.z)*(front ? .80 : .78));
+          float fade=1.-smoothstep(.38,.67,length(delta));
+          uv+=fade*(rest+local-p.xz)/vec2(6.4,-2.9);
+          // Same radial compression and lateral bulge as the rubber
+          // in wear.js. The chord grows as more tread meets the road.
+          float load=clamp(patchPose.w-1.,0.,1.);
+          float deflection=.006+.011*load;
+          float halfChord=sqrt(deflection*(.72-deflection));
+          float halfTread=(front ? .153 : .203)*(1.026+.044*load);
+          vec2 edge=max(vec2(0.),abs(local)-vec2(halfChord,halfTread-.067));
+          contact=1.-smoothstep(.025,.335,length(edge));
+        }
+        float coverage=textureLod(footprintMap,uv,0.0).a;
+        if(contact>0.) {
+          float seated=smoothstep(0.,1.,patchPose.w);
+          coverage=mix(coverage,min(coverage,.57),contact*(1.-seated));
+          coverage=max(coverage,contact*seated);
+        }
+        coverage*=1.0-smoothstep(0.052,0.18,abs(p.y));
         return footprintOpacity[i]*coverage;
       }
       uniform int activeCars;
@@ -521,6 +551,21 @@ export function motion(mobile = false) {
         if(!m?.shadow?.visible || !m.g.visible || !(m.lod<2))continue;
         m.g.updateWorldMatrix(true,false);
         uniforms.groundFrame.value[i].copy(m.g.matrixWorld).invert();
+        for(let j=0;j<4;j++) {
+          const point=uniforms.tyrePose.value[4*i+j], w=m.wheels?.[j];
+          if(!w?.spin || !w.steer) { point.set(0,0,0,-1); continue; }
+          // Project the lowest point of the cambered tyre onto the
+          // same contact plane used to compress its rotating tread.
+          axle.set(0,0,1).applyQuaternion(w.steer.quaternion);
+          centre.copy(w.spin.position).applyQuaternion(w.steer.quaternion).add(w.steer.position);
+          centre.addScaledVector(axle,.36*axle.y);
+          // Above 1 the last component carries the tyre load. Below
+          // that, release the contact shadow as the wheel lifts clear.
+          const lift=Math.max(0,(w.lift??0)-(w.height??0));
+          const seated=Math.max(0,1-lift/.044);
+          const load=(w.load??0)*Math.max(0,1-lift/.011);
+          point.set(centre.x,centre.z,axle.x,seated+load);
+        }
         uniforms.footprintMap.value=m.shadow.material.map;
         alpha.setComponent(i,m.shadow.material.opacity);
         footprints.push(m.shadow);

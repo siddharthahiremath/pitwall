@@ -664,22 +664,23 @@ function wheelDisc(m,wet) {
   // Wheel cover paint varies independently of the compound marking.
   const trim=exhibitionBands[m.exhibition];
   const ring=trim ? new THREE.Color(trim[0]) : m.trim ? m.mats.pal.primary : new THREE.Color(0x1b1b1b);
-  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x292a2c, metalness:0.29, roughness:0.54 });
+  const material = m.mats.cover = new THREE.MeshStandardMaterial({ color:0x1e1e22, metalness:0.29, roughness:0.54 });
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms,{rotationBlur:m.tyreMotion,discWet:wet,stint:m.stint,
       hubInk:{value:ring},hubBand:{value:new THREE.Vector2(trim?.[1] ?? .161,trim?.[2] ?? .003)},
       innerInk:{value:new THREE.Color(trim?.[3] ?? 0x212124)},collarInk:{value:new THREE.Color(trim?.[4] ?? 0xa58340)},
       sectors:{value:m.exhibition==="McLaren" ? 1 : 0},
+      silverSlashes:{value:m.exhibition==="AlphaTauri" ? 1 : 0},
       pinstripes:{value:m.exhibition==="Ferrari" ? 1 : 0},sweep:m.sweep});
-    shader.vertexShader = "varying vec3 coverPoint;\n"+shader.vertexShader
-      .replace("#include <begin_vertex>","#include <begin_vertex>\n coverPoint=position;");
+    shader.vertexShader = "varying vec3 coverPoint; varying float hubElevation;\n"+shader.vertexShader
+      .replace("#include <begin_vertex>","#include <begin_vertex>\n coverPoint=position; hubElevation=(mat3(modelMatrix)*vec3(position.xy,0.)).y;");
     shader.fragmentShader = wheelBands+`
       uniform float rotationBlur,discWet;
       uniform vec3 hubInk,innerInk,collarInk;
       uniform vec2 hubBand;
-      uniform float sectors,pinstripes,sweep;
+      uniform float sectors,pinstripes,silverSlashes,sweep;
       uniform vec4 stint;
-      varying vec3 coverPoint;
+      varying vec3 coverPoint; varying float hubElevation;
 
       // Integrated area of equally spaced countersunk holes up to x.
       // Subtract two samples for a box shutter of any angular width.
@@ -696,7 +697,7 @@ function wheelDisc(m,wet) {
         float spinning = smoothstep(0.02,0.45,rotationBlur);
         float lip = ringCoverage(r-0.225,0.003,px);
         float lock = ringCoverage(r,0.032,px);
-        float machined = lip+lock+0.55*ringCoverage(r-0.047,0.003,px);
+        float machined=lip+.15*lock+.41*ringCoverage(r-.026,.002,px)+.19*ringCoverage(r-.047,.002,px);
         float lathe = sin(r*1470.0)*(1.0-smoothstep(0.0008,0.004,px));
         float weave = sin((hub.x-hub.y)*980.0)*sin((hub.x+hub.y)*980.0);
         float dust = 0.5+0.5*sin(r*238.0+1.5*sin(41.0*r+stint.w));
@@ -719,7 +720,8 @@ function wheelDisc(m,wet) {
         // Painted annulus on the fairing, with an exposed alloy lip.
         float annulus=ringCoverage(r-hubBand.x,hubBand.y,px);
         float pin=ringCoverage(r-.211,.0013,px);
-        float liner=ringCoverage(r-.089,.004,px);
+        float liner=sectors>.5 ? ringCoverage(r-.082,.018,px) : ringCoverage(r-.063,.003,px);
+        if(silverSlashes>.5)liner=ringCoverage(r-.075,.014,px);
         float keyline=0.;
         if(pinstripes>.5) {
           // Two separate arcs of ink round the centre recess. Integrate
@@ -727,7 +729,7 @@ function wheelDisc(m,wet) {
           liner=ringCoverage(r-.113,.0049,px);
           keyline=ringCoverage(r-.1015,.0054,px);
         }
-        float keeper=ringCoverage(r,0.0178,px);
+        float keeper=ringCoverage(r-.019,.0025,px);
         // Integrate fastener cut-outs over the exposure and projected
         // footprint. The radial derivative alone broadens holes on
         // the leading and trailing edge of a wheel seen obliquely.
@@ -752,14 +754,34 @@ function wheelDisc(m,wet) {
           enamel=share.x*vec3(.88,.037,.012)+share.y*vec3(.96,.56,.009)
             +share.z*vec3(.008,.47,.057)+share.w*vec3(.009,.099,.83);
         }
-        float transfer=(.924-.221*stint.x*dust)*(.82+.18*lipShade+.06*rotor)*slot;
+        float transfer=(.802-.24*stint.x*dust)*(.82+.18*lipShade+.06*rotor)*slot;
+        if(silverSlashes>.5) {
+          // Four raked groups of silver slashes around a red centre.
+          // Integrate each stroke over the actual angular exposure.
+          float band=clamp((r-.11)/.071,0.,1.);
+          float drift=.51*band;
+          float path=max(.002,4.*sweep+4.*trail+.51*px/.071);
+          float weight=ringCoverage(r-.1455,.0355,px);
+          float arc=0.;
+          for(int j=0;j<4;j++) {
+            float pitch=1.124*band-.094*float(j);
+            float ink=.073*max(0.,1.-abs(2.*pitch-1.));
+            float phase=a*.63661977+drift-.113*float(j);
+            arc+=openings(phase+.5*path,ink)-openings(phase-.5*path,ink);
+          }
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.88,.87,.85)*transfer,weight*clamp(arc/path,0.,1.));
+        }
         diffuseColor.rgb=mix(diffuseColor.rgb,enamel*transfer,annulus);
         diffuseColor.rgb=mix(diffuseColor.rgb,innerInk*transfer,liner);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.89,.86,.83)*transfer,keyline);
         diffuseColor.rgb+=vec3(.054,.056,.063)*pin;
         diffuseColor.rgb+=vec3(.30,.298,.29)*(machined-.64*lip)*(1.+.16*lathe)*(1.-.8*lock*spline);
         diffuseColor.rgb=mix(diffuseColor.rgb,collarInk,keeper);
-        diffuseColor.rgb*=1.-.44*ringCoverage(r,.004,px);
+        // Steel axle in a dark lock socket. The retaining collar is
+        // a thin band on the socket and leaves the nut exposed.
+        float axle=ringCoverage(r,.011,px);
+        diffuseColor.rgb*=1.-.81*ringCoverage(r,.048,px);
+        diffuseColor.rgb+=vec3(.45,.44,.40)*axle;
         diffuseColor.rgb*=1.-.985*air;
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
         if(inboard) {
@@ -774,7 +796,19 @@ function wheelDisc(m,wet) {
         roughnessFactor = inboard ? .548 : clamp(0.34+0.09*dust+0.20*outlet+0.24*vents*ports-0.145*machined-0.054*annulus+0.46*air-0.12*discWet,0.23,0.87);
       `)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
-        metalnessFactor = inboard ? .09 : mix(0.16*(1.-annulus),0.74,clamp(machined-0.66*keeper,0.0,1.0));
+        metalnessFactor = inboard ? .09 : mix(0.16*(1.-annulus),0.74,clamp(machined+.39*axle,0.0,1.0));
+      `)
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+        if(!inboard) {
+          // The vertical axis is fixed to the road as the hub spins.
+          float recessLight=.34+.66*smoothstep(.041,.09,r);
+          recessLight=mix(recessLight,.96,lock);
+          float dome=.49+.62*smoothstep(-.16,.16,hubElevation);
+          reflectedLight.indirectDiffuse*=dome*recessLight;
+          reflectedLight.indirectSpecular*=dome*mix(.14,.61,recessLight);
+          reflectedLight.directDiffuse*=.53+.47*recessLight;
+          reflectedLight.directSpecular*=mix(.36,.67,recessLight);
+        }
       `);
   };
   return new THREE.Mesh(wheelFairing(true),material);
