@@ -15,6 +15,7 @@ Pure bookkeeping: no sim or HTTP here. server.py decides when markets open, clos
 under DATA_DIR/markets/.
 """
 import json
+import math
 import os
 import threading
 import time
@@ -415,6 +416,8 @@ class Markets:
     def trade(self, user, mid, car, side, coins=None, shares=None, limit=None):
         """Buy `coins` worth (or a number of `shares`) of a car, or sell `shares` ("all"), against the market maker.
         The price moves with every trade. limit: the worst average price per share you accept. -> the trade record."""
+        if any(isinstance(x, float) and not math.isfinite(x) for x in (coins, shares, limit)):
+            raise TradeError("amounts must be numbers")      # (NaN passes every "too little" and "too much" below)
         with self.lock:
             m = self.markets.get(mid)
             if not m:

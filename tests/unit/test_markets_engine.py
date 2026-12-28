@@ -47,6 +47,17 @@ def test_book_maths():
     assert BK.shares_for_coins(0.01, 1e6, 100.0) < 1.1e6            # no overflow on huge orders
 
 
+@pytest.mark.parametrize("order", [dict(coins=math.nan), dict(shares=math.nan), dict(coins=5.0, limit=math.nan), dict(coins=math.inf),
+                                   dict(shares=math.inf), dict(side="sell", shares=math.nan), dict(side="sell", shares="all", limit=math.nan)])
+def test_an_order_of_nan_coins_is_refused(mk, order):
+    """NaN is neither under the smallest trade nor over the wallet, so no other check stops it. Nothing may have moved when it is refused."""
+    mk.trade("sid", "r1-win", "a#1", "buy", coins=10)
+    wallet, prices = dict(mk.wallet("sid")), mk.prices(mk.markets["r1-win"])
+    with pytest.raises(E.TradeError, match="numbers") as e:
+        mk.trade("sid", "r1-win", "a#1", **dict({"side": "buy"}, **order))
+    assert e.value.status == 400 and mk.wallet("sid") == wallet and mk.prices(mk.markets["r1-win"]) == prices
+
+
 def test_everyone_starts_with_START_and_the_old_pool_is_archived(tmp_path):
     legacy = tmp_path / "bets.json"
     legacy.write_text(json.dumps({"bal": {"sid": 40}, "races": {}}))
