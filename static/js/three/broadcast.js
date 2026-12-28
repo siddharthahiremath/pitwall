@@ -1104,7 +1104,8 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const margin=directed ? 1.24+1.87*across : 4.23;
     const minimum=2*Math.atan2((margin+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
     zoom=Math.max(zoom,Math.min(85,minimum));
-    return {station,base,target:aim,fov:zoom,cut,directed,across,pan:directed && across>0.71};
+    const receding=radial/Math.max(1,speed);
+    return {station,base,target:aim,fov:zoom,cut,directed,across,receding,pan:directed && across>0.71};
   };
 }
 
@@ -1136,10 +1137,12 @@ export function setTVShutter(rig,frame,speed) {
     const remote=p.y-altitude(p.x,p.z)<2.04;
     const pan=frame.pan || (remote && (!frame.directed || frame.across>.59));
     const approach=remote ? .123+.092*preset : .038+.023*preset;
-    const time=frame.directed ? (pan ? .362+.385*preset : approach)
+    // A pan starts with 2.08–4.94 ms at the base 4 ms shutter.
+    // A front-on take can still open to 1.92–4 ms mid-pass.
+    const time=frame.directed ? (pan ? .52+.715*preset : approach)
       : (pan ? .58+.57*preset : .044+.043*preset);
     rig.headTime=time*(1-.28*fast);
-    rig.passTime=.268+.135*preset;
+    rig.passTime=.48+.52*preset;
     rig.stop=pan ? 5+(frame.directed ? 4 : 5)*preset : 1+3*preset;
     // Assign each surveyed station a fixed 16:9 camera format, from a
     // compact remote to a Super 35 or full-frame long lens. Changing
@@ -1148,7 +1151,10 @@ export function setTVShutter(rig,frame,speed) {
     const gate=format<-.77 ? .00742 : !remote && format>.72 ? .02025 : .01365;
     rig.gate=frame.directed ? gate : undefined;
   }
-  const across=frame.directed ? smooth(frame.across ?? 0,.58,.91) : 0;
+  // Start to follow as the car turns across the lens, and hold
+  // the pan a few degrees longer as it recedes past the station.
+  const exit=.05*smooth(frame.receding ?? 0,-.15,.65);
+  const across=frame.directed ? smooth(frame.across ?? 0,.434-exit,.938-.15*exit) : 0;
   const minimum=rig.passTime*(1-.28*fast);
   rig.shutterRatio=THREE.MathUtils.lerp(rig.headTime,Math.max(rig.headTime,minimum),across);
 }

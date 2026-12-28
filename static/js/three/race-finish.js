@@ -715,7 +715,7 @@ function wheelDisc(m,wet) {
           liner=ringCoverage(r-.113,.0049,px);
           keyline=ringCoverage(r-.1015,.0054,px);
         }
-        float keeper=ringCoverage(r,0.012,px);
+        float keeper=ringCoverage(r,0.0178,px);
         // Integrate fastener cut-outs over the exposure and projected
         // footprint. The radial derivative alone broadens holes on
         // the leading and trailing edge of a wheel seen obliquely.
@@ -747,7 +747,7 @@ function wheelDisc(m,wet) {
         diffuseColor.rgb+=vec3(.054,.056,.063)*pin;
         diffuseColor.rgb+=vec3(.30,.298,.29)*(machined-.64*lip)*(1.+.16*lathe)*(1.-.8*lock*spline);
         diffuseColor.rgb=mix(diffuseColor.rgb,collarInk,keeper);
-        diffuseColor.rgb*=1.-.75*ringCoverage(r,.005,px);
+        diffuseColor.rgb*=1.-.44*ringCoverage(r,.004,px);
         diffuseColor.rgb*=1.-.985*air;
         diffuseColor.rgb += vec3(0.16,0.14,0.11)*recess*detail*(1.0-smoothstep(0.0014,0.0024,length(bolt)));
         if(inboard) {

@@ -1935,8 +1935,9 @@ function loadCar() {
     const data=ctx.createImageData(256,116);
     for(let i=0;i<v.ground.length;i++) {
       const skyLoss=v.ground[i]/255;
-      // Partial coverage of the sky still admits the direct sun.
-      data.data[4*i+3]=Math.round(255*skyLoss*skyLoss);
+      // The narrow gap at the contact patch admits almost no sky.
+      // Leave more direct light at the outer edge of the penumbra.
+      data.data[4*i+3]=Math.round(255*skyLoss*Math.sqrt(skyLoss));
     }
     ctx.putImageData(data,0,0);
     map.needsUpdate=true;
@@ -2017,7 +2018,7 @@ function contactMap() {
   }, false);
 }
 function contactShadow(m) {
-  const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: contactMap(), transparent: true, depthWrite: false, opacity: broadcast ? 0.89 : 0.75 }), 6));
+  const s = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.9), layer(new THREE.MeshBasicMaterial({ map: contactMap(), transparent: true, depthWrite: false, opacity: broadcast ? 0.972 : 0.75 }), 6));
   s.rotation.x = -Math.PI / 2; s.position.set(-0.25, 0.035-carDatum, 0); s.renderOrder = 1; m.g.add(s); m.shadow = s;
 }
 function simpleCar(m, color) {   // placeholder until the model streams in
