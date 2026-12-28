@@ -3446,6 +3446,17 @@ def build_frame():
     return frame, idn
 
 
+def current_season():
+    """The season being raced now. Back to back, races run ahead of their ids' slot times, so the live or last
+    race id can already be next month's (season = race id month); never earlier than the calendar month."""
+    from race import schedule as SCHED
+    d = SIM.director
+    ids = [SCHED.race_id(SCHED.local_date(SIM.clock()), 0)]
+    if d is not None:
+        ids += [s["race_id"] for s in [getattr(d, "slot", None)] + (getattr(d, "recent", None) or [])[-1:] if s]
+    return SCHED.season_id(max(ids))
+
+
 def team_colours(tab):
     """Standings tables + each team's colour and bot API version (for the site's team chips)."""
     tab = dict(tab)
@@ -4293,7 +4304,7 @@ class Handler(BaseHTTPRequestHandler):
             path = path.replace("/api/f3/", "/api/race-b/", 1)
             q = parse_qs(urlparse(self.path).query)
             if path == "/api/race-b/standings":
-                season = (q.get("season") or [SCHED.season_id(SCHED.race_id(SCHED.local_date(SIM.clock()), 0))])[0]
+                season = (q.get("season") or [current_season()])[0]
                 if season == "all":
                     return self._send(200, team_colours(st.alltime()))
                 if not re.match(r"^\d{4}-\d{2}$", season):
@@ -4387,7 +4398,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "pace_s_km": round(sch.pace(), 2) if live else None})
         if path == "/api/standings" and d is not None:
             from race import schedule as SCHED
-            season = (q.get("season") or [SCHED.season_id(SCHED.race_id(SCHED.local_date(SIM.clock()), 0))])[0]
+            season = (q.get("season") or [current_season()])[0]
             if season == "all":
                 return self._send(200, team_colours(d.store.alltime()))
             if not re.match(r"^\d{4}-\d{2}$", season):

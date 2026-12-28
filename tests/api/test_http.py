@@ -304,6 +304,27 @@ def test_upload_during_a_session_is_queued_then_goes_live(tmp_path, monkeypatch)
     assert S.apply_queued() == ["qtest"] and deployed == [("qtest", "def drive(s):\n    return {'throttle': 1}\n")]
 
 
+def test_default_season_follows_races_run_ahead_of_the_calendar(monkeypatch):
+    """Back to back, race ids run days ahead: once they reach next month, that is the season standings default to."""
+    import datetime as dt
+    import server as S
+    from race import schedule as SCHED
+
+    class D:
+        slot = None
+        recent = []
+    d = D()
+    monkeypatch.setattr(S.SIM, "director", d)
+    monkeypatch.setattr(S.SIM, "clock", lambda: dt.datetime(2026, 12, 28, 23, 0, tzinfo=SCHED.TZ).timestamp())
+    assert S.current_season() == "2026-12"                             # nothing raced yet: the calendar month
+    d.recent = [{"race_id": "2026-12-31-2230"}]
+    assert S.current_season() == "2026-12"
+    d.slot = {"race_id": "2027-01-01-0800"}                            # the next race already counts for January
+    assert S.current_season() == "2027-01"
+    d.slot, d.recent = None, [{"race_id": "2027-01-01-0800"}]          # and stays there between races
+    assert S.current_season() == "2027-01"
+
+
 def test_markets_api(server):
     base, tmp = server
     lst = get(base, "/api/markets")
