@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 // Grass banks with groups of fans on the near slope and hospitality tents behind.
 // Batch by shape so the number of draw calls doesn't grow with the crowd.
-export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots, rnd, mobile, bankMaterial, audience, rain }) {
+export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots, rnd, mobile, banks, audience, rain }) {
   // A broad crest tapering into the field, with a different outline on each side.
   const rise = (x, z) => Math.max(0, 1 - x ** 4 - (z + 0.09 * Math.sin(x * 5)) ** 2) ** 2;
   const bank = new THREE.PlaneGeometry(2, 2.2, 44, 32).rotateX(-Math.PI / 2);
@@ -11,7 +11,6 @@ export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots
   bank.computeVertexNormals();
   const groves = [];
   const batches = new Map([
-    ["bank", bank],
     ["box", new THREE.BoxGeometry()],
     ["roof", new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4)],
     ["head", new THREE.IcosahedronGeometry(1, 0)],
@@ -42,10 +41,10 @@ export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots
     const fans = audience?.batch(frame,true);
     const seated = audience?.batch(frame);
     const height = 4 + rnd() * 3;
-    const surface = (u, v) => height * rise(u / 38, v / 23) - 0.06;
+    const depth=22.6+0.8*rnd();
+    const surface=banks.add(bank,frame,0,-0.06,0,38,height,depth);
     const grove = world(0, 0, -56);
     groves.push([grove.x, -grove.z]);
-    part("bank", pick([0x596b3b, 0x686e40, 0x516839]), 0, -0.06, 0, 38, height, 23);
     // Fit each soft footprint to the local slope. A horizontal quad would
     // cut through the embankment on its high side and float on the other.
     function shade(u,v,w,d) {
@@ -120,7 +119,7 @@ export function spectatorBanks({ scene, track, offset, clearOf, addPt, flagSpots
   for (const [key, geometry] of batches) {
     const list = parts.get(key);
     if (!list.length) continue;
-    const mesh = new THREE.InstancedMesh(geometry, key === "bank" ? bankMaterial : material, list.length);
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length);
     list.forEach(([matrix, color], i) => {
       mesh.setMatrixAt(i, matrix);
       mesh.setColorAt(i, new THREE.Color(color));

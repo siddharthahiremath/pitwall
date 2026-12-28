@@ -79,7 +79,7 @@ async function benchmark(browser) {
       const start = await next(), frame = v3.temporal.frame;
       let last = start, rendered = frame;
       const intervals = [], canvas = v3.gfx.renderer.domElement;
-      const scene=()=>v3.gfx.composer.readBuffer;
+      const scene=()=>v3.racePass?.target || v3.gfx.composer.readBuffer;
       let minWidth=scene().width, minHeight=scene().height;
       const [id,car]=v3.cars.entries().next().value;
       const initial=car.g.position.clone();

@@ -42,6 +42,15 @@ out.snap = packField(st, cars, L(true), 1 / 30, 2 / 30, "c5").snap;
 // cars that vanish give their slot back after 2 s
 m = packField(st, [], L(), 1 / 30, 5, "c5");
 out.freed = m.free.length; out.left = st.cars.size;
+// The onboard voice must use the same clock and drivetrain as the dash.
+// After a seek, a stale rig should fall back to the road-speed estimate.
+const rig = { onKerb: true, g: { visible: true, position: { y: 6 } }, transmission: { gear: 3, rpm: 11345, clock: 12 } };
+const listener = { ...L(), rigs: new Map([["c0", rig]]), clock: 12.05 };
+for (const key of ["driven", "stale"]) {
+  m = packField(st, cars, listener, 1 / 30, 6, "c0");
+  out[key] = [row(m, "c0")[F.gear], row(m, "c0")[F.rpm], row(m, "c0")[F.surf]];
+  listener.clock = 3;
+}
 console.log(JSON.stringify(out));
 """
 
@@ -108,6 +117,11 @@ def test_each_car_gets_a_stable_slot_and_a_detail_level(pack):
     assert d["far"] is None                  # out of earshot: not even sent
     assert pack["n"] == 4
     assert pack["slots1"] == {k: v for k, v in pack["slots2"].items() if k in pack["slots1"]}
+
+
+def test_audio_reads_the_onboard_transmission_until_a_seek(pack):
+    assert pack["driven"] == [3, 11345, 1]
+    assert pack["stale"] == [4, 10400, 0]
 
 
 def test_an_upshift_sends_a_cut_cue(pack):

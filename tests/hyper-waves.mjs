@@ -47,6 +47,17 @@ assert.ok(pools.height.every((h,i) => i % 32 < 16 || h === 0));
 pools.setWater(divided, 0);
 assert.ok(pools.height.every(h => h === 0));
 
+// A stationary wave grid must observe the next drying-line update.
+const flat=()=>0.46;
+const traffic={texture:{version:1},clearing:()=>0};
+pools.setWater(flat,1,traffic);
+assert.ok(pools.depth[16*32+16]>0);
+traffic.clearing=x=>x>=0 ? 0.45 : 0;
+traffic.texture.version++;
+pools.setWater(flat,1,traffic);
+assert.equal(pools.depth[16*32+16],0);
+assert.ok(pools.depth[16*32+1]>0);
+
 const drop = {x:0,y:2,z:0,vx:5,vy:1,vz:-3,drag:2,mass:1};
 const split = {...drop};
 flyDrop(drop, .1, 3, 2);

@@ -15,6 +15,9 @@ export function decodeReplay(data) {
     const cars = c.map(row => {
       const car = { ...data.cars[row[0]] };
       data.fields.forEach((key,i) => { car[key] = row[i]; });
+      // build_frame stores the actuator fraction. The live snapshot,
+      // cockpit and wing rig use percentage points.
+      if(Number.isFinite(car.drs))car.drs=Math.round(100*car.drs);
       return car;
     });
     // Archive clips without the pit sequence run the normal race director.
@@ -31,8 +34,8 @@ export function decodeReplay(data) {
   });
 }
 
-export async function playPitReplay() {
-  const response = await fetch("/fixtures/pit-replay.json");
+export async function playPitReplay(director = false) {
+  const response = await fetch(director ? "/fixtures/director-replay.json" : "/fixtures/pit-replay.json");
   if (!response.ok) throw new Error("Pitwall replay unavailable");
   const data = await response.json();
   const frames = decodeReplay(data);

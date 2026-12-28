@@ -2,7 +2,7 @@
 // backing wall wherever there is an energy-absorbing row in front of it.
 // Keep the original samples for pit-lane clearance and never edit T.
 export function barrierPlan(T, nearPit) {
-  const stacks = [], n = T.centerline.length;
+  const stacks = [], belts = [], n = T.centerline.length;
   const walls = [T.wall_left, T.wall_right].map((wall, side) => {
     const blocked = wall.map(nearPit), outside = new Uint8Array(n);
     const sign = side ? -1 : 1;
@@ -23,10 +23,17 @@ export function barrierPlan(T, nearPit) {
     // Accumulate distance along each continuous run. Restarting the pitch
     // at every vertex causes doubled stacks at irregular intervals.
     const start = (outside.indexOf(0)+1)%n;
-    let next = 0.33;
+    let next = 0.33, belt;
     for (let k = 0; k < n; k++) {
       const i = (start+k)%n;
-      if (!outside[i]) { next = 0.33; continue; }
+      if (!outside[i]) { next = 0.33; belt=null; continue; }
+      // The belt follows the track-facing line, tangent to the stacks.
+      // Accumulate continuous runs so seams meet at the original joins.
+      if(!belt) {
+        belt=[wall[i]];
+        belts.push(belt);
+      }
+      belt.push(wall[(i+1)%n]);
       const [x, y] = centers[i], b = centers[(i+1)%n];
       const dx = b[0]-x, dy = b[1]-y, length = Math.hypot(dx,dy);
       for (; next < length; next += 0.663) {
@@ -36,5 +43,49 @@ export function barrierPlan(T, nearPit) {
     }
     return backing;
   });
-  return { walls, stacks };
+  return { walls, stacks, belts };
+}
+
+// A booking covers ten low panels or five double-width scrims. Both
+// faces share a schedule, so a wall never carries two rows of sponsors.
+// Negative entries are concrete (-1), steel (-2) or white rail (-3).
+// 0..5 are low vinyl, 6..11 are on the mesh above bare concrete.
+const bays=48;
+export function boardPlan(seed=0) {
+  let state=seed>>>0;
+  const unit=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+  const plan=new Float32Array(bays);
+  const partner=Math.floor(unit()*6);
+  let row=-1;
+  for(let i=0;i<bays;i++) {
+    const slot=unit();
+    if(slot<.39)plan[i]=slot<.17 ? -1 : slot<.27 ? -2 : -3;
+    else {
+      const next=unit()<.29 ? partner : Math.floor(unit()*6);
+      row=next===row ? (next+1+Math.floor(unit()*5))%6 : next;
+      plan[i]=slot<.84 ? row : row+6;
+    }
+  }
+  return plan;
+}
+
+export const boardGLSL=`
+  uniform float bookings[${bays}];
+  float booking(float u) {
+    int bay=int(mod(floor(u*.1),${bays}.));
+    return bookings[bay];
+  }`;
+
+// Fit whole sheets between openings. Carry the first station through to
+// the paint probe, even when the backing moved to clear the tyre stacks.
+export function boardSpan(points,closed,side,first) {
+  let length=0;
+  const n=points.length;
+  for(let i=1;i<(closed?n+1:n);i++) {
+    const a=points[i-1], b=points[i%n];
+    length+=Math.hypot(a[0]-b[0],a[1]-b[1]);
+  }
+  const count=2*Math.max(1,Math.round(length/16.8));
+  const offset=10*((Math.floor(first/21)+(side<0 ? 23 : 0))%bays);
+  return {first,offset,scale:count/Math.max(.1,length)};
 }

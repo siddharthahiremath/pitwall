@@ -185,6 +185,8 @@ function listener(cars) {
   const p = live.L;
   L.mount=cam ? mounts[live.v3.audioShot] || 0 : 0;
   L.puddles=cam ? live.v3.puddles : null;
+  L.rigs=cam ? live.v3.cars : null;
+  L.clock=live.time;
   L.wet=S.latest?.weather?.wetness || 0;
   L.pitSpeed=S.track?.pit?.speed_limit;
   L.halfWidth=S.track?.half_width;
