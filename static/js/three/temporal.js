@@ -116,6 +116,12 @@ const edgeContact=`
     }
     return light*alpha;
   }
+  vec3 contactSample(vec2 uv,vec3 paint) {
+    vec4 tap=texture2D(tDiffuse,uv);
+    if(tap.a<1.02)return tap.rgb;
+    vec4 p=invVP*vec4(uv*2.-1.,texture2D(tDepth,uv).r*2.-1.,1.);
+    return max(vec3(0.),tap.rgb-edgeLight(p.xyz/p.w,groundPart(tap,paint),tap.a<25.));
+  }
   vec3 underBody(vec2 centre,vec3 paint) {
     // Work in integer units common to both grids. A pixel touches
     // two samples per axis at 2x and up to three on an odd 1.5x grid.
@@ -191,11 +197,13 @@ export class TemporalPass extends ShaderPass {
           vec3 original = c, lo = c, hi = c, bounce = vec3(0.0);
           vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
           vec4 paint=surface;
+          float neighbour=surface.a;
           for (int i = 0; i < 4; i++) {
             vec2 dir = i < 2 ? vec2(i == 0 ? 1.0 : -1.0, 0.0) : vec2(0.0, i == 2 ? 1.0 : -1.0);
             vec4 samplePoint=texture2D(tDiffuse, centre + dir * pixel);
             vec3 nearColor=samplePoint.rgb;
             if(samplePoint.a<paint.a)paint=samplePoint;
+            neighbour=max(neighbour,samplePoint.a);
             lo = min(lo, nearColor);
             hi = max(hi, nearColor);
             ${indirect ? "" : `// Lightweight fallback for devices without the indirect pass.
@@ -209,6 +217,7 @@ export class TemporalPass extends ShaderPass {
               edgeLight(world.xyz,groundPart(surface,paint.rgb),true);
             c=max(vec3(0.),c-edge);
           }` : ""}
+          vec3 covered=c;
           ${indirect ? `
           if(z<1.0) {
             vec3 transfer=contactAt(centre,depth);
@@ -271,6 +280,17 @@ export class TemporalPass extends ShaderPass {
           float error2=dot(dist,dist);
           // At a cut or a disocclusion fall back to the spatial estimate.
           vec3 spatial=${motion ? "clamp(cubicHistory(tDiffuse,source,1.0/pixel),lo,hi)" : "texture2D(tDiffuse,source).rgb"}+lighting;
+          ${motion ? `// A reconstruction pixel may straddle the contact patch.
+          // Integrate the shaded neighbours before temporal accumulation.
+          if(vehiclePixel && !supersampled && neighbour>1.02 &&
+             world.y-altitude(world.xz)<.38) {
+            vec2 delta=-sign(dist)*pixel;
+            vec3 x=contactSample(centre+vec2(delta.x,0.),paint.rgb);
+            vec3 y=contactSample(centre+vec2(0.,delta.y),paint.rgb);
+            vec3 xy=contactSample(centre+delta,paint.rgb);
+            vec2 f=abs(dist);
+            spatial=mix(mix(covered,x,f.x),mix(y,xy,f.x),f.y)+c-covered;
+          }` : ""}
           float trust=0.0;
           vec3 previous=spatial;
           if (valid && prior.w > 0.0 && all(lessThan(abs(uv - 0.5), vec2(0.5)))) {
