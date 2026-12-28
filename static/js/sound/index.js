@@ -1,19 +1,14 @@
-// Sound for the live broadcast: every car's engine, physically modelled on the audio thread (fleet.js →
-// engine-worklet.js: firing pulses through exhaust pipes, turbo, the hybrid motor, gearbox, tyres, real Doppler and
-// distance), with the older oscillator voices (engine.js) as the fallback where AudioWorklet is missing; tyres, contact, wheel guns, DRS, battery cues for the car on screen, start beeps and lights out, the crowd,
-// rain, race-control stings and a playlist that gives way to the winning team’s anthem.
-// js/ui/broadcast.js attaches it while the live page is open; panel.js is the sound button's mixer.
-// Browsers only allow sound after a tap or key press, so the audio graph is built on the first one.
+// The race broadcast has two microphone feeds: the camera and the field.
+// Build on the first gesture and ramp all changes on the audio clock.
 import { S, on, local, phase, serverNow, renderTime, interpCars } from "../store.js";
-import { pickVoices, lightsLit } from "./model.js";
-import { EngineVoice } from "./engine.js";
+import { stopPlan } from "../pit-service.js";
 import { createFleet } from "./fleet.js";
-import { makeShared, SFX, Ambience, placeAt, gainN } from "./synth.js";
+import { makeShared, service, contact, Ambience, gainN } from "./synth.js";
 import { BroadcastMusic } from "./music.js";
 import { consent } from "../consent.js";
 
 const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
-const DEFAULTS = { on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.5 };
+const DEFAULTS = { on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.32 };
 export const prefs = (() => {
   try { return Object.assign({}, DEFAULTS, JSON.parse(local.get("pw_sound") || "{}")); } catch { return { ...DEFAULTS }; }
 })();
@@ -54,7 +49,7 @@ function mix() {
   const audible = prefs.on && live && !hushed;
   if (!audible || !prefs.music || !prefs.master) live?.music?.reset();
   A.master.gain.setTargetAtTime(audible ? prefs.master : 0, t, 0.08);
-  b.engines.gain.setTargetAtTime(prefs.engines * (A.fleet ? 0.55 : 0.42), t, 0.05);   // onboard at full throttle ~0.3 RMS
+  b.engines.gain.setTargetAtTime(prefs.engines * 1.48, t, 0.05);
   b.fx.gain.setTargetAtTime(prefs.fx * 0.9, t, 0.05);
   b.music.gain.setTargetAtTime(prefs.music * 1.25, t, 0.05);        // ~0.06 RMS racing: under the engines, still heard
   if (!audible) setTimeout(() => { if (A && (!prefs.on || !live || hushed) && A.ctx.state === "running") A.ctx.suspend().then(notify); }, 400);
@@ -69,22 +64,24 @@ function build() {
   if (!Ctx) return;
   const ctx = new Ctx({ latencyHint: "interactive" });
   const sh = makeShared(ctx);
-  const comp = ctx.createDynamicsCompressor();   // glue + a ceiling, so a big crash never clips
-  comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.3;
-  const master = gainN(ctx, 0);
-  master.connect(comp); comp.connect(ctx.destination);
-  const bus = () => { const g = gainN(ctx, 1); g.connect(master); return g; };
-  const buses = { engines: bus(), fx: bus(), music: bus() };
-  const conv = ctx.createConvolver(); conv.buffer = sh.reverb;
-  const verb = gainN(ctx, 1), verbOut = gainN(ctx, 0.5);
-  verb.connect(conv); conv.connect(verbOut); verbOut.connect(master);
-  A = { ctx, sh, master, buses, verb };
-  A.voices = []; A.fleet = null;
-  const fallback = () => { if (!A.voices.length) A.voices = Array.from({ length: MOBILE ? 3 : 6 }, () => new EngineVoice(A, !MOBILE)); };
-  // phones: 3 cars in full detail and 10 in all; desktop: 8 and 24 (the rest of the field is too far to hear)
-  createFleet(A, MOBILE ? { full: 3, total: 10 } : { full: 8, total: 24 })
-    .then((f) => { if (f) { A.fleet = f; mix(); } else fallback(); })
-    .catch((e) => { console.warn("engine worklet unavailable, using simple engines", e); fallback(); });
+  const comp=ctx.createDynamicsCompressor();
+  comp.threshold.value=-13; comp.knee.value=8; comp.ratio.value=6;
+  comp.attack.value=0.003; comp.release.value=0.17;
+  const master=gainN(ctx);
+  const hp=ctx.createBiquadFilter();
+  hp.type="highpass"; hp.frequency.value=32; hp.Q.value=0.62;
+  master.connect(hp); hp.connect(comp); comp.connect(ctx.destination);
+  const bus=()=>{ const g=gainN(ctx); g.connect(master); return g; };
+  const buses={engines:bus(),fx:bus(),music:bus()};
+  const verb=ctx.createConvolver();
+  verb.buffer=sh.reverb;
+  // Both the direct signal and its outdoor reflections obey Engines mute.
+  const returns=gainN(ctx,0.57);
+  verb.connect(returns); returns.connect(buses.engines);
+  A={ctx,sh,master,buses,verb,fleet:null};
+  createFleet(A,MOBILE ? {full:3,total:10} : {full:8,total:24})
+    .then(fleet=>{ A.fleet=fleet; })
+    .catch(e=>console.warn("Race audio unavailable",e));
   A.amb = new Ambience(A);
   ctx.onstatechange = notify;
   mix();
@@ -100,7 +97,7 @@ function cool(key, secs) {   // true at most once every `secs` per key
 
 /** Start sound for the live page; v3 = the 3D view (its camera is the listener) or null. -> detach */
 export function attachSound(v3, host, getProfile) {
-  live = { v3, host, getProfile, t0: performance.now(), last: 0, lit: 0, outDone: false, L: null, prev: new Map(), selPrev: null, raf: 0 };
+  live = { v3, host, getProfile, t0: performance.now(), last: 0, L: null, prev: new Map(), stops: new Map(), raf: 0 };
   const gesture = () => { if (prefs.on && live) { build(); resume(); mix(); notify(); } };
   const vis = () => { if (!A) return; if (document.hidden) { live.music?.reset(); A.ctx.suspend().then(notify); } else resume(); };
   for (const ev of ["pointerdown", "keydown", "touchend"]) window.addEventListener(ev, gesture, true);
@@ -115,7 +112,7 @@ export function attachSound(v3, host, getProfile) {
     document.removeEventListener("visibilitychange", vis);
     live.music?.dispose();
     live = null;
-    if (A) { const t = A.ctx.currentTime; A.voices.forEach((v) => v.id != null && v.release(t)); if (A.fleet) A.fleet.silence(); mix(); }
+    if (A) { A.fleet?.silence(); mix(); }
     notify();
   };
 }
@@ -137,33 +134,42 @@ function frame(now) {
     // Team anthems load from YouTube or the team's own host: only with the visitor's OK (consent.js).
     // No profile = no anthem, so the house victory track plays instead.
     live.music ??= new BroadcastMusic(A, live.host, (owner) => (consent.media ? live.getProfile(owner) : Promise.resolve({})));
-    live.music.update(s, serverNow(), S.track?.length, prefs.master * prefs.music);
+    live.music.update(s, serverNow(), S.track?.length, prefs.master * prefs.music, !!live.L?.mount);
   }
-  const cars = interpCars(renderTime(now));
+  const time=renderTime(now);
+  if (time<live.time-0.5) { live.prev.clear(); live.stops.clear(); live.L=null; }
+  live.time=time;
+  const cars = interpCars(time);
   const L = listener(cars);
-  if (!L) return;
+  if (!L) { A.fleet?.silence(); A.amb.set(0,0,0,0); return; }
   placeListener(L, t);
 
   // engines: the car on screen plus the loudest others; off in the garage between sessions
   const session = ph === "quali" || ph === "grid" || ph === "race";
   const running = cars.filter((c) => session || (ph === "results" && (c.v || 0) > 1));
-  if (A.fleet) A.fleet.update(running, L, dt, now / 1000, S.selected);
-  const byId = new Map(running.map((c) => [c.id, c]));
-  const ids = pickVoices(running, L.sx, L.sy, L.y, S.selected, A.voices.length);
-  const want = new Set(ids);
-  for (const v of A.voices) if (v.id != null && !want.has(v.id)) v.release(t);
-  for (const id of ids) {
-    let v = A.voices.find((x) => x.id === id);
-    if (!v) { v = A.voices.find((x) => x.id == null && t >= x.freeAt); if (!v) continue; v.assign(id, t); }
-    v.update(byId.get(id), L, dt, t, id === S.selected);
+  A.fleet?.update(running,L,dt,now/1000,S.selected);
+  let stands=0;
+  for(const bay of live.v3?.spectatorSections || []) {
+    const d=Math.hypot(bay.x-L.x,bay.y+L.z,L.y);
+    stands=Math.max(stands,Math.exp(-d/85));
   }
-
-  carCues(cars, L, t);
-  lights(t);
-  const rain = s && s.weather ? Math.min(1, s.weather.rain || 0) : 0;
-  A.amb.set(ph === "race" ? 0.09 : ph === "grid" ? 0.1 : ph === "quali" ? 0.05 : 0.02, rain * 0.16);
+  const selected=cars.find(c=>c.id===S.selected);
+  A.amb.set(session ? stands : 0,s?.weather?.rain || 0,L.mount,selected?.v || 0);
+  for(const c of running) {
+    if(c.st==="boxed" && live.prev.has(c.id) && live.prev.get(c.id)!=="boxed") {
+      const stop=live.stops.get(c.id);
+      const distance=Math.hypot(c.x-L.x,c.y+L.z,L.y);
+      if(distance<95 && prefs.on && !hushed) {
+        const plan=stop && Math.abs(stop.t-time)<1 ? stop : {seconds:2.6,tyres:4};
+        service(A,t+distance/343,c,plan);
+      }
+      live.stops.delete(c.id);
+    }
+    live.prev.set(c.id,c.st);
+  }
 }
 
+const mounts={tcam:1,cockpit:2,wheel:3,rear:4};
 /** The camera in 3D; in the 2D map, a spot just above the car on screen. Three.js coords: (x, up, -y). */
 function listener(cars) {
   const cam = live.v3 && live.v3.on && live.v3.camera;
@@ -177,8 +183,15 @@ function listener(cars) {
     L = { x: c.x, y: 22, z: -c.y, fx: Math.cos(c.h), fy: 0, fz: -Math.sin(c.h), ux: 0, uy: 1, uz: 0 };
   }
   const p = live.L;
-  L.cut = !p || Math.hypot(L.x - p.x, L.y - p.y, L.z - p.z) > 25;   // a camera cut, not movement: no Doppler sweep
-  L.sx = L.x; L.sy = -L.z;
+  L.mount=cam ? mounts[live.v3.audioShot] || 0 : 0;
+  L.puddles=cam ? live.v3.puddles : null;
+  L.rigs=cam ? live.v3.cars : null;
+  L.clock=live.time;
+  L.wet=S.latest?.weather?.wetness || 0;
+  L.pitSpeed=S.track?.pit?.speed_limit;
+  L.halfWidth=S.track?.half_width;
+  L.kerb=S.track?.kerb;
+  L.cut = !p || p.mount!==L.mount || Math.hypot(L.x - p.x, L.y - p.y, L.z - p.z) > 25;   // a camera cut, not movement: no Doppler sweep
   live.L = L;
   return L;
 }
@@ -192,62 +205,27 @@ function placeListener(L, t) {
   } else { l.setPosition(L.x, L.y, L.z); l.setOrientation(L.fx, L.fy, L.fz, L.ux, L.uy, L.uz); }
 }
 
-/** Per-car moments: wheel guns at a stop near the camera; DRS and battery cues for the car on screen. */
-function carCues(cars, L, t) {
-  for (const c of cars) {
-    const p = live.prev.get(c.id);
-    if (p && c.st === "boxed" && p.st !== "boxed" && (c.id === S.selected || Math.hypot(c.x - L.sx, c.y - L.sy) < 150))
-      SFX.wheelGun(A, t + 0.2, placeAt(A, c.x, c.y));
-    live.prev.set(c.id, { st: c.st });
-  }
-  const sel = cars.find((c) => c.id === S.selected), q = live.selPrev;
-  if (sel && q && q.id === sel.id && S.latest && phase(S.latest) === "race") {
-    const kw = sel.ers || 0;
-    if (sel.drsOpen && !q.drs) SFX.drs(A, t);
-    if (kw > 110 && q.kw <= 110 && cool("boost", 4)) SFX.boost(A, t);
-    if (sel.bat != null && sel.bat < 0.05 && (sel.deploying || kw > 5) && cool("lowbat", 20)) SFX.lowBattery(A, t);
-    if (sel.bat != null && q.bat != null && sel.bat >= 0.995 && q.bat < 0.995 && cool("charged", 30)) SFX.charged(A, t);
-  }
-  live.selPrev = sel ? { id: sel.id, drs: !!sel.drsOpen, kw: sel.ers || 0, bat: sel.bat } : null;
-}
-
-/** A beep for each start light, then the boom at lights out. */
-function lights(t) {
-  const s = S.latest, ph = phase(s);
-  const left = S.race.at && (ph === "grid" || ph === "race") ? S.race.at - serverNow() : null;
-  if (left == null || left > 6) { live.lit = 0; live.outDone = false; return; }
-  const lit = lightsLit(left);
-  if (lit > live.lit) SFX.beep(A, t);
-  if (left <= 0 && live.lit >= 3 && !live.outDone) {
-    live.outDone = true;
-    SFX.boom(A, t); SFX.crowd(A, t + 0.15, 1.3);
-  }
-  live.lit = lit;
-}
-
-// ---------------------------------------------------------------- server events and contact
-function onEvents(evs) {
-  if (!A || A.ctx.state !== "running" || performance.now() - live.t0 < 4000) return;   // not the backlog on arrival
-  const t = A.ctx.currentTime;
-  for (const e of evs) {
-    const k = e.kind || "", tx = e.text || "";
-    if (k === "overtake" || k === "pass") { if (cool("pass", 1.2)) { SFX.whoosh(A, t); SFX.crowd(A, t + 0.1, 0.5); } }
-    else if (k === "deploy" || k === "attack") { if (cool("surge", 2)) SFX.surge(A, t); }
-    else if (k === "fastest" || /fastest lap/i.test(tx)) SFX.chime(A, t, "purple");
-    else if (k === "crash" || k === "contact") { if (cool("crash", 1)) { SFX.crunch(A, t, 0.9); SFX.crowd(A, t + 0.1, 1); } }
-    else if (k === "retired" || k === "dnf") SFX.powerDown(A, t);
-    else if (k === "penalty") SFX.buzz(A, t);
-    else if (k === "sc" || /SAFETY CAR/i.test(tx)) { if (cool("sc", 6)) SFX.alert(A, t); }
-    else if ((k === "rain" || k === "weather") && /rain/i.test(tx)) { if (cool("thunder", 30)) SFX.thunder(A, t); }
-    else if (k === "flag" || /CHEQUERED/i.test(tx)) { if (cool("flag", 90)) SFX.crowd(A, t, 1.5); }
-    else if (k === "results" || k === "track") { if (cool("chime", 5)) SFX.chime(A, t, "soft"); }
-  }
-}
+// Distant contact is heard at the microphone after propagation. Do not
+// play a global crash for another sector, or a second one for the ticker.
 function onSnap(s) {
-  if (!A || A.ctx.state !== "running" || !s.sparks || !s.sparks.length || !live.L) return;
-  const t = A.ctx.currentTime, L = live.L;
-  for (const sp of s.sparks) {   // contact where it happened, if it's near enough to hear
-    if (sp.p < 0.12 || Math.hypot(sp.x - L.sx, sp.y - L.sy) > 260 || !cool("spark", 0.25)) continue;
-    SFX.crunch(A, t, Math.min(1, sp.p * 1.3), placeAt(A, sp.x, sp.y));
+  if (!A || A.ctx.state!=="running" || !live?.L || !s.sparks || hushed) return;
+  const L=live.L;
+  for (const sp of s.sparks) {
+    const d=Math.hypot(sp.x-L.x,sp.y+L.z,L.y);
+    if(sp.p<0.12 || d>160 || !cool("spark",0.19)) continue;
+    contact(A,A.ctx.currentTime+d/343,sp.x,sp.y,sp.p*1.4);
+  }
+}
+
+function onEvents(events) {
+  for(const event of events) {
+    if(event.kind==="pit") {
+      const plan=stopPlan(event);
+      if(plan) live.stops.set(event.car,plan);
+    }
+    if(!A || !live.L || performance.now()-live.t0<2000) continue;
+    if(event.kind==="flag") A.amb.cheer=0.24;
+    if((event.kind==="overtake" || event.kind==="pass") && event.car===S.selected)
+      A.amb.cheer=Math.max(A.amb.cheer,0.12);
   }
 }

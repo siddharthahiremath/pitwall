@@ -42,6 +42,15 @@ out.snap = packField(st, cars, L(true), 1 / 30, 2 / 30, "c5").snap;
 // cars that vanish give their slot back after 2 s
 m = packField(st, [], L(), 1 / 30, 5, "c5");
 out.freed = m.free.length; out.left = st.cars.size;
+// The onboard voice must use the same clock and drivetrain as the dash.
+// After a seek, a stale rig should fall back to the road-speed estimate.
+const rig = { onKerb: true, g: { visible: true, position: { y: 6 } }, transmission: { gear: 3, rpm: 11345, clock: 12 } };
+const listener = { ...L(), rigs: new Map([["c0", rig]]), clock: 12.05 };
+for (const key of ["driven", "stale"]) {
+  m = packField(st, cars, listener, 1 / 30, 6, "c0");
+  out[key] = [row(m, "c0")[F.gear], row(m, "c0")[F.rpm], row(m, "c0")[F.surf]];
+  listener.clock = 3;
+}
 console.log(JSON.stringify(out));
 """
 
@@ -110,6 +119,11 @@ def test_each_car_gets_a_stable_slot_and_a_detail_level(pack):
     assert pack["slots1"] == {k: v for k, v in pack["slots2"].items() if k in pack["slots1"]}
 
 
+def test_audio_reads_the_onboard_transmission_until_a_seek(pack):
+    assert pack["driven"] == [3, 11345, 1]
+    assert pack["stale"] == [4, 10400, 0]
+
+
 def test_an_upshift_sends_a_cut_cue(pack):
     assert pack["ev"] == [[pack["c0slot"], 1]]
 
@@ -122,3 +136,94 @@ def test_where_the_car_is_from_the_listener(pack):
 
 def test_cars_that_leave_give_their_slots_back(pack):
     assert pack["freed"] == 4 and pack["left"] == 0
+
+
+def test_camera_mics_weather_and_cuts():
+    """Real-time and compatibility paths use the same voice renderer."""
+    from pathlib import Path
+    js = r"""
+import assert from "node:assert/strict";
+const { packField, makeFieldState, FIELDS } = await import(process.argv[1]);
+const { RaceMix } = await import(new URL("./engine.js", process.argv[1]));
+const car = {id:2, h:0, x:1.2, y:0, v:72, thr:1, brk:0, lat:0, st:"track"};
+const L = {x:0,y:1,z:0,fx:1,fy:0,fz:0,ux:0,uy:1,uz:0,cut:true,halfWidth:7.5,kerb:1.4};
+function frame(mount,wet,c=car) {
+  return {t:"f",...packField(makeFieldState(),[c],{...L,mount,wet},1/30,0,c.id)};
+}
+const field=(m,name)=>m.a[FIELDS.indexOf(name)];
+const cockpit=frame(2,0);
+assert.equal(field(cockpit,"pan"),0);
+assert.equal(field(cockpit,"pitch"),1);
+assert.equal(field(cockpit,"vr"),0);
+assert.ok(field(frame(0,0),"pitch")<1);
+assert.equal(field(frame(1,0,{...car,lat:-7}),"surf"),1);
+assert.equal(field(frame(1,0,{...car,lat:10}),"surf"),2);
+assert.equal(field(frame(1,0,{...car,lat:42,st:"pit_in"}),"surf"),0);
+for(const sr of [44100,48000,96000]) {
+  const sample=m=>{
+    const mix=new RaceMix(sr), left=new Float32Array(4096), right=new Float32Array(4096);
+    mix.receive(m,0);
+    mix.render(left,right,null,0);
+    assert.ok(left.every(Number.isFinite) && right.every(Number.isFinite));
+    const tail=new Float32Array(8192);
+    mix.receive({t:"mute"},0.12);
+    mix.render(tail,new Float32Array(8192),null,0.12);
+    assert.ok(tail.slice(-128).every(v=>Math.abs(v)<0.002));
+    return left;
+  };
+  const a=sample(cockpit);
+  assert.ok(a.some(v=>Math.abs(v)>0.08));
+  assert.notDeepEqual(a,sample(frame(2,0.95)));
+  assert.notDeepEqual(a,sample(frame(3,0)));
+}
+console.log(JSON.stringify(true));
+"""
+    assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())
+
+
+def test_sustained_revs_and_road_effects():
+    from pathlib import Path
+    js = r"""
+import assert from "node:assert/strict";
+const { packField, makeFieldState } = await import(process.argv[1]);
+const { RaceMix, F } = await import(new URL("./engine.js", process.argv[1]));
+const { plankContact, plankSparks } = await import(new URL("../road-contact.js", process.argv[1]));
+const car = {id:7, x:9, y:0, h:0, v:95, thr:1, st:"track", surf:"asphalt"};
+const L = {x:9,y:1,z:0,fx:1,fy:0,fz:0,ux:0,uy:1,uz:0,mount:1};
+const frame=(c,l=L)=>({t:"f",...packField(makeFieldState(),[c],l,1/30,0,c.id)});
+const scrape=plankContact(car);
+assert.ok(scrape>0 && scrape<=1);
+assert.equal(frame(car).a[F.plank],Math.fround(scrape));
+for(const patch of [{inPit:true},{st:"boxed"},{surf:"grass"},{v:30}])
+  assert.equal(plankContact({...car,...patch}),0);
+let count=0;
+plankSparks(car,1/30,(x,y,vx,vy,life)=>{
+  assert.ok(x<car.x && vx>0 && vx<car.v && life>0 && life<=0.4);
+  count++;
+});
+assert.ok(count>0 && count<=7);
+
+// 13 ms RMS windows resolve the old 14 Hz ignition cuts. Compare the
+// 90th and 10th percentiles after the filters have settled.
+const mix=new RaceMix(48000), levels=[];
+const steady=frame({...car,x:0});
+for(let i=0;i<180;i++) {
+  const t=i/75, left=new Float32Array(640);
+  mix.receive(steady,t);
+  mix.render(left,new Float32Array(640),null,t);
+  if(i>=30) levels.push(left.reduce((sum,x)=>sum+x*x,0));
+}
+levels.sort((a,b)=>a-b);
+const spread=10*Math.log10(levels[135]/levels[15]);
+
+const wet={...L,wet:0.9,puddles:new Map([[car.id,0.8]])};
+const slide=frame({...car,slide:true,surf:"kerb"},wet);
+mix.receive(slide,2.4);
+const motor=mix.voices[0];
+assert.ok(motor.splash>0.79);
+mix.render(new Float32Array(4800),new Float32Array(4800),null,2.4);
+mix.receive(slide,2.5);
+assert.ok(motor.splash<0.4 && motor.squeal>0 && motor.kerb>0 && motor.spray>0);
+console.log(JSON.stringify({spread}));
+"""
+    assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())["spread"] < 3

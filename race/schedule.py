@@ -357,6 +357,8 @@ class BackToBack:
                     row["start_at"] = d.t_phase + d.quali_s + self.QUALI_RUNOFF_EST + d.grid_s + 5.0
             else:                                   # revealed, qualifying coming up
                 km = self.km_for(cur["race_id"])
+                if d.hold_until is not None:
+                    row["hold_until"] = d.hold_until
                 q = max(cur["quali_at"], now)
                 row.update(state="next", start_at=q + d.quali_s + self.QUALI_RUNOFF_EST + d.grid_s + 5.0,
                            est=False)                # revealed: qualifying starts at this time
@@ -385,7 +387,9 @@ class BackToBack:
 
     def next_slot(self, now):
         cur = self.d.slot
-        if cur and cur["quali_at"] > now:
+        # A division hold can run past the deadline. Only the phase change
+        # consumes the slot, otherwise clients jump ahead by an entire race.
+        if cur and self.d.phase in ("break", "overnight"):
             return cur
         up = self._upcoming(now, None, n=1)
         return up[0] if up else None

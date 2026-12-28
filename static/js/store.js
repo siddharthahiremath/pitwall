@@ -10,6 +10,7 @@
 //   "lock"     the camera lock changed (car id or null)
 //   "conn"     connection status changed (S.conn)
 //   "quality"  the live feed quality changed (S.quality: "high" | "low"; js/quality.js)
+//   "follow"   the 2D map's Follow toggle changed (S.opts.follow; js/map2d.js)
 import { pace } from "./pace.js";
 import { lerp, lerpAngle } from "./fmt.js";
 
@@ -27,7 +28,7 @@ export const S = {
   latest: null,                  // newest frame (full state merged with positions)
   selected: null, selBy: null,   // car id, and who picked it ("user" | "director" | "drive")
   locked: null,                  // car id the camera stays on (the viewer picked it); null = the director chooses
-  opts: { lidar: true, hitbox: false, labels: false },
+  opts: { lidar: true, hitbox: false, labels: false, follow: false },
   clock: { offset: 0, rate: 1, init: false },
   race: { at: 0, skew: 0, phase: "race", quali: {}, names: [] },
   auth: { token: null, user: null, admin: false },
@@ -201,6 +202,28 @@ export function interpCars(rt) {
     // a jump further than the car could drive in the gap is a teleport (pit box, respawn): show it where it is now.
     // The bound grows with the gap: on Low (frames 0.5 s apart) a car at 100 m/s covers 50 m between frames.
     if (!ca || Math.hypot(cb.x - ca.x, cb.y - ca.y) > teleportDist(ca, cb, dt)) return cb;
+    // Presentation-only motion for the selected car. Never modify buffered snapshots.
+    let motion;
+    if (cb.id === S.selected && dt > 0 && dt < .75) {
+      const dx = cb.x - ca.x, dy = cb.y - ca.y;
+      const distance = Math.hypot(dx, dy);
+      const heading = Math.atan2(dy, dx);
+      // A spinning car can travel straight. Measure the change in travel
+      // direction across adjacent chords rather than rotating with its nose.
+      const cp = before && carsById(before).get(cb.id);
+      const prevDt = before && a.t - before.t;
+      const prevDist = cp && Math.hypot(ca.x - cp.x, ca.y - cp.y);
+      let yaw = 0;
+      if (distance > .25 && prevDt > 0 && prevDt < .75 && prevDist > .25 &&
+          prevDist <= teleportDist(cp, ca, prevDt)) {
+        const dh = heading - Math.atan2(ca.y - cp.y, ca.x - cp.x);
+        yaw = Math.atan2(Math.sin(dh), Math.cos(dh)) / ((dt + prevDt) / 2);
+      } else if (!ca.slide && !cb.slide) {
+        yaw = Math.atan2(Math.sin(cb.h - ca.h), Math.cos(cb.h - ca.h)) / dt;
+      }
+      motion = { t: rt, yaw, acceleration: (cb.v - ca.v) / dt,
+        direction: distance > .05 ? heading + (u - .5) * dt * yaw : lerpAngle(ca.h, cb.h, u) };
+    }
     if (dt > 0 && dt < 0.75) {   // Hermite along the velocity: good up to Low quality's 2 frames/s
       const u2 = u * u, u3 = u2 * u, h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
       // velocity at each end of the pair: the chord from the frame before to the next (centred), or just the pair's own
@@ -210,7 +233,7 @@ export function interpCars(rt) {
       const own = [(cb.x - ca.x) / dt, (cb.y - ca.y) / dt];
       const va = (cp && along(cp, cb, before.t, b.t)) || own, vb = (cn && along(ca, cn, a.t, after.t)) || own;
       return Object.assign({}, cb, {
-        x: h00 * ca.x + h10 * va[0] * dt + h01 * cb.x + h11 * vb[0] * dt,
+        motion, x: h00 * ca.x + h10 * va[0] * dt + h01 * cb.x + h11 * vb[0] * dt,
         y: h00 * ca.y + h10 * va[1] * dt + h01 * cb.y + h11 * vb[1] * dt,
         h: lerpAngle(ca.h, cb.h, u), v: lerp(ca.v, cb.v, u),
         thr: lerp(ca.thr || 0, cb.thr || 0, u), brk: lerp(ca.brk || 0, cb.brk || 0, u), str: lerp(ca.str || 0, cb.str || 0, u) });

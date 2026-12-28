@@ -1,5 +1,5 @@
 // The sound button and its mixer: on / off, and levels for the overall volume, engines, effects (tyres, crashes,
-// battery cues, the crowd) and music. Used by js/ui/broadcast.js (camera bar on desktop, the top strip on phones).
+// pit service, the crowd) and music. Used by js/ui/broadcast.js (camera bar on desktop, the top strip on phones).
 import { prefs, setPref, soundState, onSound } from "./index.js";
 import { icon } from "../ui/components.js";
 import { act } from "../track.js";
@@ -34,7 +34,7 @@ export function toggleSoundPanel(anchor, host) {
     <p class="snd__st muted" data-st></p>
     ${ROWS.map(([k, n]) => { const v = Math.round(prefs[k] * 100);
       return `<label class="slider snd__row"><span>${n}</span><input type="range" min="0" max="100" step="1" data-k="${k}" value="${v}" style="--fill:${v}%" aria-label="${n}"><b>${v}</b></label>`; }).join("")}
-    <p class="snd__hint muted">Music by Abstraction. The leader’s anthem fades in on the final lap. Press S to mute.</p>`;
+    <p class="snd__hint muted">Music controls Abstraction and the leader’s anthem. Press S to mute.</p>`;
   host.append(el);
   anchor.setAttribute("aria-expanded", "true");
   const sw = el.querySelector("[data-on]"), stEl = el.querySelector("[data-st]");

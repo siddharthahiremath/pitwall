@@ -15,6 +15,26 @@ function limb(parts, a, b, base, tip, sides = 3) {
   parts.push(g);
 }
 
+// A reflection on a rough surface resolves the canopy as a single mass.
+// Keep its height, width, lean and colour without drawing every twig.
+function reflection(whole, width, lean, conifer) {
+  const g=newGeo(), trunk=[];
+  for(let i=0;i<3;i++) {
+    const y=conifer ? 0.37+0.253*i : 0.47+0.234*i;
+    const radius=conifer ? width*(1.04-0.32*i) : (width+0.225)*(1-0.15*i);
+    for(let j=0;j<4;j++) {
+      const angle=i*1.59+j*Math.PI*0.5;
+      const p=radial(angle,radius*0.19,y).addScaledVector(lean,y);
+      const n=radial(angle,1,-0.22+0.32*i).normalize();
+      pushCard(g,p,n,0,radius,conifer ? 0.245 : 0.287,0.49+0.17*i,n);
+    }
+  }
+  limb(trunk,radial(0,0,-0.02),lean.clone().multiplyScalar(0.91).setY(0.91),0.032,0.006,4);
+  const crown=finishGeo(g);
+  whole.addEventListener("dispose",()=>{ crown.dispose(); trunk[0].dispose(); });
+  return {crown,trunk:trunk[0]};
+}
+
 function broadleaf(seed, width, mobile) {
   const random = rng(seed), wood = [], near = newGeo(), far = newGeo();
   const lean = radial(random() * 6.28, 0.065, 0);
@@ -55,7 +75,11 @@ function broadleaf(seed, width, mobile) {
     if (i % 2 === 0) cluster(elbow, a, 0.14);
   }
   cluster(stem(0.97), 0, 0.18);
-  return { near: finishGeo(near), far: finishGeo(far), wood: mergeGeometries(wood) };
+  // In the distance the trunk and lower forks still show against the
+  // sky. Small twigs are entirely inside the crown or below a pixel.
+  const low=finishGeo(far);
+  return { near: finishGeo(near), far: low, reflected:reflection(low,width,lean,false), wood: mergeGeometries(wood),
+    stem:mergeGeometries(wood.slice(0,3).concat(wood.slice(3,19).filter((_,i)=>i%3===0))) };
 }
 
 function spruce(seed, width, mobile) {
@@ -96,7 +120,8 @@ function spruce(seed, width, mobile) {
       if (j % 2 === 0) bough(far, root, dir, side, len, droop, len * 0.48, shade, roll, 1);
     }
   }
-  return { near: finishGeo(near), far: finishGeo(far), wood: mergeGeometries(wood) };
+  const low=finishGeo(far);
+  return { near: finishGeo(near), far: low, reflected:reflection(low,width,new THREE.Vector3(),true), wood: mergeGeometries(wood) };
 }
 
 export function treeModels(mobile) {

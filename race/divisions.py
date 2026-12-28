@@ -26,10 +26,19 @@ def advance(teams, results, capacity, promote=(2, 3)):
         rows = result.get("rows", [])
         finish[tier] = list(dict.fromkeys(row["owner"] for row in rows))
         if tier > 1 and tier in promote:
-            above = (results.get(tier - 1) or {}).get("rows") or []
+            upper = results.get(tier - 1) or {}
+            above = upper.get("rows") or []
+            if result.get("void") or upper.get("void") or not above:
+                continue
+            # Only ranked incumbents can be relegated, even with partial results.
+            ranked = {row["owner"] for row in above}
+            protected = sum(level == tier - 1 and owner not in ranked for owner, level in updated.items())
+            places = max(0, capacity - protected)
             for row in rows:
                 owner = row["owner"]
-                if row["classified"] and row["pos"] <= 3 and teams.get(owner) == tier and fast_enough(row, above):
+                if (places and row["classified"] and row["pos"] <= 3
+                        and updated.get(owner) == tier and fast_enough(row, above)):
+                    places -= 1
                     updated[owner] = tier - 1
     for tier in (1, 2):
         excess = sum(level == tier for level in updated.values()) - capacity
@@ -71,3 +80,23 @@ def allocate(directory, rid, ranked, capacity, previous):
     state = dict(race_id=rid, teams=teams, pending=pending[-12:], changes=changes)
     _write(os.path.join(directory, "divisions.json"), state)
     return state
+
+
+def select_entries(previous, race_id, owners, levels, boxes):
+    """Keep promoted divisions on track and rotate the remaining boxes in queue order.
+
+    Remember both groups so reloading the same qualifying session cannot advance
+    the queue. New entrants join behind teams that already missed a session.
+    """
+    selected = previous.get("selected", [])
+    waiting = previous.get("waiting", [])
+    eligible = dict.fromkeys(owners)
+    if previous.get("race_id") == race_id:
+        order = dict.fromkeys([*selected, *waiting, *eligible])
+    else:
+        protected = [name for name in eligible if levels.get(name) in (1, 2)]
+        returning = set(selected)
+        newcomers = [name for name in eligible if name not in returning]
+        order = dict.fromkeys([*protected, *waiting, *newcomers, *selected])
+    order = [name for name in order if name in eligible]
+    return {"race_id": race_id, "selected": order[:boxes], "waiting": order[boxes:]}

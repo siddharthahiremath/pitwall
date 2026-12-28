@@ -12,6 +12,8 @@ def drive(state):
 
 Use `steer`, `throttle` and `brake` instead to drive yourself. The server takes care of ERS, DRS, tyre selection and stops until you override them. Set `manual_pit=True` in the returned controls to drive the pit lane. See **API → API v3** on the site for the new sensors and controls. V1 and v2 scripts still run. Everyone races with the same evolving surface, wind, wakes, tyre and battery temperatures.
 
+You can sign up even when all 42 pit boxes are in use. At qualifying, F1 and F2 teams keep their places after promotions and relegations. The remaining teams take turns in queue order. Your saved race script enters automatically when a place opens. Practice runs separately.
+
 The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining teams and later newcomers start in F3. From then on each division has its own qualifying, at the same time and on the same track, which sets its grid. One classified podium by either car promotes the team one level at the next qualifying after results are available, if that car would also have been classified in the division above (90% of the distance covered, at its race pace, when that race's winner took the flag). Teams with the lowest best-car finishes move down when space is needed. F1, F2 and F3 score separately. Previous results stay in the full season and all-time tables.
 
 ## Private testing
@@ -63,11 +65,45 @@ Run `python3 -m tools_web.bake_demo` to refresh the recordings after changing th
 
 Only the local preview uses Node at startup to load the nine built-in Python starters. Guest practice accepts preset names only. Guest cars expire 30 minutes after the last change. Normal servers keep the signup flow below.
 
+## Watching in Broadcast mode
+
+Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
+
+Open `/?fixtures&phase=race&camera=cockpit&light=day` to start a sample race onboard in daylight. Use `camera=tcam` or `camera=tv` for the same circuit from the other cameras. Low graphics streams the full steering wheel and cockpit on demand for onboard views. Medium and High also show live mirrors.
+
+Broadcast follows a 24-hour day synchronized to the server clock, with noon at 12 UTC. Clouds, shadows and floodlights follow the sun. Add `?cycle=fast` to preview a full day in 20 minutes. The live feed supplies rain and surface wetness in both modes.
+
+Grades, banking and wheel travel are visual effects. The viewer estimates tyre slip from the car’s motion and controls, and tracks rubber and displaced water from traffic seen since you joined. The dashboard, driver card and engine use the same estimated gear and RPM when the 3D car is in view. Race physics, timing and bot inputs stay on the server.
+
+**Graphics** defaults to **Auto**. It uses the browser's logical processor count, available device memory estimate and pointer type to choose **Low**, **Medium** or **High**. You can also select a level yourself. Older Low and Potato preferences carry over as Low. Changing levels reloads the scene. Resolution adapts to measured frame times unless you enable **Fixed 4K** on High. Performance depends on the GPU, browser and scene.
+
+Tap or press a key to start sound. **S** mutes the broadcast. The engine mix follows the active camera, throttle, gear, surface and wetness. Music starts at 32% for new viewers and recedes onboard and in rain. Saved levels, including mute, take precedence. The sound panel controls the soundtrack and the leader’s anthem. Run `node tools_web/engine_render.mjs demo /tmp/pitwall.wav` to hear an offline engine test or `node tools_web/engine_render.mjs bench` to time the 22-car mix.
+
+The animated spectators use two original, AI-generated texture sheets of fictional adult faces and neutral fabrics in `static/assets/crowd-*.webp`. Both are optional. The renderer uses procedural details while they load or if the files are unavailable.
+
+The [daylight Director replay](https://pitwalls.vercel.app/?broadcast=director&light=day&hud=0) loops a minute of 22 cars at San Varo. The normal Director chooses the drivers, cameras and framing. Cars keep their Pitwall teams and race numbers. Uploaded artwork takes priority over factory paint. Tap or press **H** to show the controls. The [offline graphics benchmark](tools_web/vision/README.md) compares these and other races with F1 photography.
+
+The [wet pit replay](https://pitwalls.vercel.app/?broadcast=pit&camera=cockpit) loops 26 seconds of Harrowfield from Pitwall's replay archive. The 22 cars, weather, tyres and service events come from race `2026-12-25-1030`, chunk 18. Camera cuts and pit crew movements are animated. Run `python3 tools_web/bake_pit_replay.py` to rebuild the clip while the archive is available.
+
+With Chrome and Playwright installed, benchmark a local server. The first command measures the live race. The second measures the replay with a throttled CPU. Add `--extra` for cockpit and wheel cameras. The benchmark reports rendered frames, frame times, internal and output resolution and car movement. CPU throttling does not simulate a low-end GPU.
+
+```sh
+node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/' --mode=auto --seconds=10
+node tools_web/broadcast_bench.cjs 'http://127.0.0.1:4174/?broadcast=pit' --mode=auto --level=low --seconds=27 --cpu=4 --uncapped
+```
+
+After re-exporting the NOVA car meshes, rebuild the broadcast lighting data with Chrome and `playwright-core`. The offline bake records how much light reaches each vertex at all three levels of detail, on all seven chassis profiles and on both front uprights. If only the procedural fittings changed, pass `--fittings-only`. The graphics tests check the files against the meshes.
+
+```sh
+node tools_web/bake_nova_visibility.cjs
+python3 -m pytest tests/unit/test_graphics.py
+```
+
 ## Playing
 
 1. Open the race site and click **Sign up**. Pick a username and follow the sign-in prompt. Returning players can use **Log in**.
-2. Choose a car setup and when to pull out for a pass. Click **Start my team & watch** to follow one car in live practice and enter your team for the next qualifying. The generated Python bot is yours to edit. Practice and race scripts are saved separately.
-3. To code directly, choose **Write my own script** instead. **My script** opens the first-lap setup if you have no race script yet. Otherwise it opens your saved race bot. Edit it, then hit **Deploy** (or ⌘S), or use **Upload .py**. A new team's cars join at the next qualifying. Every deploy after that hot-swaps the code on all of
+2. Choose a car setup and when to pull out for a pass. Click **Start my team & watch** to follow one car in live practice and enter your team for the next available qualifying session. The generated Python bot is yours to edit. Practice and race scripts are saved separately.
+3. To code directly, choose **Write my own script** instead. **My script** opens the first-lap setup if you have no race script yet. Otherwise it opens your saved race bot. Edit it, then hit **Deploy** (or ⌘S), or use **Upload .py**. A new team joins the next available qualifying session. Every deploy after that hot-swaps the code on all of
    them, in qualifying and mid-race too; laps, positions, tyres, battery and API v2 memory carry over. The new
    script first loads in its own sandbox and drives one tick of the live race: if it fails to load, crashes,
    or takes over 8 s, the deploy is rejected with the error and your old script keeps driving. `state["me"]["car_number"]` (1–2) lets one script give each
@@ -182,12 +218,7 @@ every page footer and the More menu. Keep them true to the code:
 
 ## Festive season
 
-From 1 December to 6 January the site dresses up for the holidays (`static/js/festive.js`): a string of
-Christmas lights under the top bar, a Santa hat on the wordmark and light snow over the pages (not on the live
-view, and none of it moves with reduced motion). On the 3D circuit (`static/js/three/christmas.js`) snow falls and
-covers the ground, the spectator banks and the tree tops, the light turns to a winter dusk, the catch fences carry
-strings of coloured bulbs and every tree is wound with lights. Visitors can switch it off with "Festive: snow &
-lights" in the graphics panel (stored as `pw_festive`). `?festive=1` or `?festive=0` forces it on or off for testing.
+From 1 December to 6 January, non-racing pages show holiday lights and snow. The site respects reduced motion and previous opt-outs. The live circuit follows the same game weather and clock throughout the year.
 
 ## Hosting on Railway (always on)
 

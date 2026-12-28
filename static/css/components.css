@@ -182,11 +182,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tower__slot.is-moving.is-up { z-index: 3; }
 .trow:hover { background: var(--hover); }
 .trow__p { text-align: center; font-weight: var(--fw-bold); }
-.trow__n { font-weight: var(--fw-bold); letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trow__n { display: flex; align-items: baseline; min-width: 0; font-weight: var(--fw-bold); letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trow__n em { font-style: normal; font-weight: var(--fw-regular); color: var(--text-2); margin-left: 3px; }
 .trow__g { text-align: right; white-space: nowrap; }
-.trow__n--pen { display: flex; align-items: baseline; min-width: 0; }
-.trow__n--pen > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.trow__n > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .trow__pen { flex: none; margin-left: 5px; font-size: var(--fs-12); font-weight: var(--fw-bold); color: var(--alert); }
 .trow__g .chip { height: 16px; padding: 0 5px; border-radius: 3px; }
 .trow--own { background: var(--wash); }
@@ -200,10 +199,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @keyframes pw-up { 0%, 30% { box-shadow: inset 3px 0 0 var(--good); background: rgba(52, 210, 123, .16); } }
 @keyframes pw-down { 0%, 30% { box-shadow: inset 3px 0 0 var(--alert); background: rgba(255, 77, 79, .12); } }
 .trow--fastest .trow__g { color: var(--fastest); }
-/* the tower collapsed to a strip: position, tick and three-letter name only */
-.tower--collapsed { width: 132px; }
-.tower--collapsed .trow { grid-template-columns: 24px 3px minmax(0, 1fr) 6px; }
-.tower--collapsed .trow__g, .tower--collapsed .tyre, .tower--collapsed .bat, .tower--collapsed .v1tag { display: none; }
 /* team rows under the cars */
 .trow--team { cursor: default; grid-template-columns: 24px 3px minmax(0, 1fr) auto; }
 

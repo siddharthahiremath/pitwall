@@ -1,25 +1,10 @@
-// The holiday look: on by itself from December 1 to January 6, or forced with ?festive=1 / ?festive=0, and the
-// "Festive" switch in the graphics panel remembers a visitor's own pick (localStorage pw_festive).
-// The site side lives here: a string of lights under the top bar, a Santa hat on the wordmark and gentle snow over
-// the pages. The 3D side (snow, lights on the catch fences, lit-up trees) is js/three/christmas.js.
+// Holiday decorations belong to the site pages. The race always uses game weather.
 import { local } from "./store.js";
 
-const KEY = "pw_festive";
 const inSeason = (d = new Date()) => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
-const forced = (() => { try { const v = new URLSearchParams(location.search).get("festive"); return v == null ? null : v !== "0"; } catch { return null; } })();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
-
-let on = forced ?? (local.get(KEY) ? local.get(KEY) === "on" : inSeason());
-const subs = new Set();
+let on = false;
 export const festive = () => on;
-/** fn(on) whenever the switch flips. -> unsubscribe */
-export function onFestive(fn) { subs.add(fn); return () => subs.delete(fn); }
-export function setFestive(v) {
-  on = !!v;
-  local.set(KEY, on === inSeason() ? null : on ? "on" : "off");   // only remember a pick that differs from the calendar
-  paint();
-  subs.forEach((fn) => { try { fn(on); } catch (e) { console.error(e); } });
-}
 
 // ---------------------------------------------------------------- lights under the top bar
 const COLORS = ["#ff3b3b", "#ffd23f", "#2bd96b", "#3fa9ff", "#ff7ad9", "#ff9a2e"];
@@ -53,7 +38,7 @@ function paintStrand() {
   bar.append(strand);
 }
 
-// ---------------------------------------------------------------- snow over the pages (the live 3D view has its own)
+// ---------------------------------------------------------------- snow over the pages
 let snow = null;
 function startSnow() {
   if (snow || reduceMotion.matches) return;
@@ -95,10 +80,12 @@ function startSnow() {
 }
 
 function paint() {
+  const route = document.body.dataset.route;
+  on = !!route && route !== "live" && inSeason() && local.get("pw_festive") !== "off";
   document.documentElement.classList.toggle("festive", on);
   paintStrand();
   if (on) startSnow(); else snow?.stop();
 }
 addEventListener("resize", () => { if (on) paintStrand(); });
 reduceMotion.addEventListener?.("change", () => { snow?.stop(); paint(); });
-if (document.readyState === "loading") addEventListener("DOMContentLoaded", paint); else queueMicrotask(paint);
+addEventListener("pw:route", paint);

@@ -36,6 +36,7 @@ export function privacy(el) {
   <h3>Your account</h3>
   <ul>
     <li><b>Username and password.</b> The password is stored only as a salted PBKDF2 hash; nobody can read it.</li>
+    <li><b>Discord linking is optional.</b> We check your Discord identity once and store your Discord user ID to sync visible driver and achievement roles through our Vercel service. We discard the OAuth token after checking it. Unlink at <a href="/discord">Discord &amp; badges</a> or delete your account. We retain the ID until role removal succeeds.</li>
     <li><b>When you signed up</b>, which version of these terms you accepted, and a salted hash of the IP address you signed up from (to spot duplicate accounts; the address itself isn’t stored).</li>
     <li><b>If you use Sign in with Google:</b> your verified Google email address and a hashed form of your Google account ID, which Google sends us when you choose your account. We use them to log you in, to keep it to one team per person, and to contact you about your account if we need to. Google’s own <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">privacy policy</a> applies on its side.</li>
   </ul>
@@ -246,6 +247,7 @@ const CREDITS = [
   ["Grand Prix car", `Adapted from <a href="https://sketchfab.com/3d-models/f1-2022-freedownload-e3b0f2bfb00d42c98945385a5506141b" target="_blank" rel="noopener">“F1 – 2022”</a> by timo74, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.`],
   ["Pit crew", `Microsoft Rocketbox avatar “Construction_Male_05”, © Microsoft Corporation, <a href="https://github.com/microsoft/Microsoft-Rocketbox/blob/master/LICENSE.md" target="_blank" rel="noopener">MIT License</a>. Changes: hard hat and textures removed, shown in team colours.`],
   ["Sky", `<a href="https://polyhaven.com/a/kloofendal_38d_partly_cloudy_puresky" target="_blank" rel="noopener">Kloofendal 38d Partly Cloudy (Pure Sky)</a> by Greg Zaal and Jarod Guest, Poly Haven, <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0</a>.`],
+  ["Exhaust sound", 'Filtered using impulse responses from <a href="https://github.com/ange-yaghi/engine-sim" target="_blank" rel="noopener">Engine Simulator</a> by Ange Yaghi, <a href="/js/sound/engine-sim-LICENSE.txt">MIT license</a>.'],
   ["Music", `<a href="https://tallbeard.itch.io/music-loop-bundle" target="_blank" rel="noopener">Free Music Loop Bundle</a> by Abstraction (Tallbeard Studios), <a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0</a>.`],
   ["Rally trees, grass and soil", `Derived from <a href="https://sketchfab.com/3d-models/low-poly-tree-scene-free-89daa5e21f0d4f08a59dba0d566e88bd" target="_blank" rel="noopener">“Low Poly Tree Scene Free”</a> by Nicholas-3D, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Changes: split, decimated, textures baked into one atlas, cropped and resized.`],
   ["Font", `Titillium Web by Accademia di Belle Arti di Urbino, <a href="/assets/fonts/OFL.txt">SIL Open Font License 1.1</a>.`],
@@ -253,7 +255,7 @@ const CREDITS = [
   ["Design studio", `Web Awesome (MIT), Lit (BSD-3-Clause), Floating UI (MIT) and the Geist and IBM Plex fonts (SIL OFL 1.1); full texts in <code>static/design/studio/vendor/</code>.`],
 ];
 export function credits(el) {
-  doc(el, "Credits & licenses", `PITWALL is built on other people’s generous work. Everything else (tracks, the engine sound, the simulator and the site) is made for PITWALL.`, `
+  doc(el, "Credits & licenses", `PITWALL is built on other people’s generous work. Everything else (tracks, the simulator and the site) is made for PITWALL.`, `
   <div class="table-wrap"><table class="tbl tbl--compact"><tbody>
     ${CREDITS.map(([what, text]) => `<tr><td class="l"><b>${what}</b></td><td class="l">${text}</td></tr>`).join("")}
   </tbody></table></div>

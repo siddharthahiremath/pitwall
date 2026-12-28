@@ -1,16 +1,9 @@
-// The bridge to engine-worklet.js: every frame, turn every running car into the numbers its engine model needs
-// (rpm and gear from its speed, throttle, battery power, sliding, surface, pit limiter) and where it is relative to
-// the listener (distance, ground-bounce path, left/right, front/back, closing speed for Doppler), then post them to
-// the audio thread in one Float32Array. The worklet does all the sound; this file has no Web Audio in its logic so
-// tests can run packField() in node (tests/unit/test_sound_worklet.py).
-import { gearbox, pickVoices, RPM_IDLE } from "./model.js";
-
-// Field layout, shared with engine-worklet.js (which can't import it).
-export const FIELDS = ["rpm", "thr", "gear", "v", "ers", "slide", "surf", "lim", "brk",
-  "dist", "hh", "pan", "front", "vr", "detail", "prio", "seed", "slot", "still"];
-export const STRIDE = FIELDS.length;
-const F = Object.fromEntries(FIELDS.map((k, i) => [k, i]));
-export const MAX_SLOTS = 32;
+// Send one compact telemetry packet per frame. Camera velocities and
+// propagation use the same metre scale as the 3D scene.
+import { plankContact } from "../road-contact.js";
+import { gearbox, pickVoices, RPM_IDLE, SOUND_SPEED } from "./model.js";
+import { F, FIELDS, MAX_SLOTS, STRIDE, RaceMix } from "./engine.js";
+export { FIELDS, STRIDE, MAX_SLOTS };
 const SURF = { kerb: 1, grass: 2, gravel: 3, sand: 3 };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
@@ -65,28 +58,58 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
 
     const boxed = c.st === "boxed", pit = boxed || c.inPit || c.st === "pit_in" || c.st === "pit_out";
     const v = Math.max(0, c.v || 0), still = !boxed && v < 2;
-    const gb = gearbox(v, m.g);
+    const rig=L.rigs?.get(c.id);
+    const drive=rig?.g?.visible && Math.abs(rig.transmission?.clock-L.clock)<0.25 ? rig.transmission : null;
+    const gb = drive ?? gearbox(v, m.g);
     if (!m.fresh && gb.gear !== m.g && !still) ev.push([m.slot, gb.gear > m.g ? (m.thr > 0.4 ? 1 : 0) : -1]);
     m.g = gb.gear;
     const wob = Math.sin(t * 4.3 + (m.seed % 97));
-    const rpm = boxed ? RPM_IDLE * (1 + 0.02 * Math.sin(t * 2.7 + m.seed)) : still ? RPM_IDLE + m.thr * 4300 + 250 * wob : gb.rpm;
+    const rpm = drive ? drive.rpm : boxed ? RPM_IDLE * (1 + 0.02 * Math.sin(t * 2.7 + m.seed)) : still ? RPM_IDLE + m.thr * 4300 + 250 * wob : gb.rpm;
 
-    // where it is, from the listener
-    const px = c.x - L.x, py = 0.55 - L.y, pz = -c.y - L.z;
-    const d = Math.max(0.5, Math.hypot(px, py, pz)), ux = px / d, uy = py / d, uz = pz / d;
-    const cvx = v * Math.cos(c.h || 0), cvz = -v * Math.sin(c.h || 0);
-    const vr = (cvx - lvx) * ux + (0 - lvy) * uy + (cvz - lvz) * uz;   // + = moving apart
+    // Locate the emitter when the sound left it. Solve |r - velocity*t| = c*t.
+    // A microphone bolted to the selected car cannot Doppler against itself.
+    const px=c.x-L.x, py=(rig?.g?.position?.y||0)+0.55-L.y, pz=-c.y-L.z;
+    const direct=Math.hypot(px,py,pz);
+    const own=c.id===selected && (L.mount || (L.mount==null && direct<3));
+    const mount=own ? L.mount || 1 : 0;
+    const hx=Math.cos(c.h || 0), hz=-Math.sin(c.h || 0);
+    const cvx=v*hx, cvz=v*hz;
+    const b=px*cvx+pz*cvz;
+    const air2=Math.max(1,SOUND_SPEED**2-v*v);
+    const delay=own ? 0 : (Math.sqrt(b*b+air2*direct*direct)-b)/air2;
+    const x=px-cvx*delay, z=pz-cvz*delay;
+    const d=Math.max(0.5,Math.hypot(x,py,z)), ux=x/d, uy=py/d, uz=z/d;
+    const source=cvx*ux+cvz*uz, listener=lvx*ux+lvy*uy+lvz*uz;
+    const vr=own ? 0 : source-listener;
+    const pitch=own ? 1 : (SOUND_SPEED+listener)/Math.max(100,SOUND_SPEED+source);
 
     const kw = typeof c.ers === "number" ? c.ers : c.deploying ? 60 : c.harvesting ? -60 : 0;
     const o = n * STRIDE;
     a[o + F.rpm] = rpm; a[o + F.thr] = boxed ? 0 : m.thr; a[o + F.gear] = gb.gear; a[o + F.v] = v;
-    a[o + F.ers] = pit ? 0 : kw; a[o + F.slide] = c.slide && v > 10 && !pit ? 1 : 0; a[o + F.surf] = SURF[c.surf || c.surface] || 0;
-    a[o + F.lim] = pit && !boxed && v > 10 ? 1 : 0; a[o + F.brk] = clamp01(c.brk || 0);
+    a[o + F.ers] = pit ? 0 : kw;
+    a[o + F.slide] = c.slide && v > 10 && !pit ? 1 : 0;
+    // The archive has lateral offset but no named surface. Start rumble
+    // when the outer tyre reaches the kerb, never from pit lane offset.
+    const edge=Math.abs(c.lat || 0)+0.91-(L.halfWidth ?? Infinity);
+    const surface=c.surf || c.surface;
+    const reported=surface ? SURF[surface] || 0 : edge<=0 ? 0 : edge<=(L.kerb || 0) ? 1 : 2;
+    const kerb=drive ? rig.onKerb : undefined;
+    a[o + F.surf] = pit ? 0 : reported>1 || kerb==null ? reported : kerb ? 1 : 0;
+    a[o + F.plank] = pit ? 0 : plankContact(c, a[o + F.surf] === 1);
+    a[o + F.puddle] = clamp01(L.puddles?.get(c.id) || 0);
+    a[o + F.lim] = pit && !boxed && Math.abs(v-(L.pitSpeed || 22.2))<1.2 ? 1 : 0; a[o + F.brk] = clamp01(c.brk || 0);
     a[o + F.dist] = d; a[o + F.hh] = Math.max(0, L.y) * 0.55;
     a[o + F.pan] = Math.max(-1, Math.min(1, ux * rx + uy * ry + uz * rz));
     a[o + F.front] = ux * L.fx + uy * L.fy + uz * L.fz;
     a[o + F.vr] = Math.max(-160, Math.min(160, vr));
-    a[o + F.detail] = detail; a[o + F.prio] = c.id === selected ? 1 : 0.72;
+    a[o + F.detail] = detail;
+    a[o + F.prio] = own ? 1 : L.mount ? 0.23 : c.id===selected ? 1 : 0.79;
+    a[o + F.pitch] = Math.min(1.54,Math.max(0.58,pitch));
+    a[o + F.mount] = mount;
+    a[o + F.rear] = mount ? (mount===4 ? 1 : 0.28) : 0.5+0.5*(hx*ux+hz*uz);
+    a[o + F.wet] = clamp01(L.wet || 0);
+    a[o + F.boxed] = boxed ? 1 : 0;
+    a[o + F.load] = drive && Number.isFinite(rig.turn) ? Math.abs(rig.turn) : clamp01(Math.abs(c.str || 0)*v/16);
     a[o + F.seed] = m.seed; a[o + F.slot] = m.slot; a[o + F.still] = still ? 1 : 0;
     m.fresh = false;
     n++;
@@ -97,22 +120,35 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
   return { n, a, ev, free, snap: !!L.cut };
 }
 
-/** Load the worklet and wire it into the mixer. -> fleet, or null where AudioWorklet isn't available. */
+// AudioWorklet and legacy Web Audio share the same engine. On the main
+// thread fallback use fewer voices and a longer buffer.
 export async function createFleet(A, opts) {
-  const ctx = A.ctx;
-  if (!ctx.audioWorklet || typeof AudioWorkletNode === "undefined") return null;
-  await ctx.audioWorklet.addModule(new URL("./engine-worklet.js", import.meta.url));
-  const node = new AudioWorkletNode(ctx, "field-engines", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 2] });
-  const send = new GainNode(ctx, { gain: 0.6 });
-  node.connect(A.buses.engines, 0); node.connect(send, 1); send.connect(A.verb);
-  const st = makeFieldState(opts);
+  const ctx=A.ctx;
+  let node, post;
+  if (ctx.audioWorklet && typeof AudioWorkletNode!=="undefined") {
+    try {
+      await ctx.audioWorklet.addModule("/js/sound/engine-worklet.js");
+      node=new AudioWorkletNode(ctx,"field-engines",{numberOfInputs:0,numberOfOutputs:2,outputChannelCount:[2,2]});
+      node.connect(A.verb,1);
+      post=msg=>node.port.postMessage(msg,msg.a ? [msg.a.buffer] : []);
+    } catch (e) { console.warn("Using buffered race audio",e); }
+  }
+  if (!post) {
+    opts={full:2,total:6};
+    const render=new RaceMix(ctx.sampleRate);
+    node=ctx.createScriptProcessor(2048,0,2);
+    node.onaudioprocess=({outputBuffer:b})=>{
+      const l=b.getChannelData(0), r=b.getChannelData(1);
+      l.fill(0); r.fill(0);
+      render.render(l,r,null,ctx.currentTime);
+    };
+    post=msg=>render.receive(msg,ctx.currentTime);
+  }
+  node.connect(A.buses.engines,0);
+  const st=makeFieldState(opts);
   return {
-    node, st,
-    update(cars, L, dt, t, selected) {
-      const m = packField(st, cars, L, dt, t, selected);
-      node.port.postMessage({ t: "f", n: m.n, a: m.a, ev: m.ev, free: m.free, snap: m.snap }, [m.a.buffer]);
-    },
-    /** Fade every car out (leaving the page, garage time). */
-    silence() { node.port.postMessage({ t: "mute" }); },
+    node,st,
+    update(cars,L,dt,t,selected) { post({t:"f",...packField(st,cars,L,dt,t,selected)}); },
+    silence() { post({t:"mute"}); },
   };
 }

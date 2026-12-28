@@ -128,7 +128,7 @@ def test_v2_teammate_waits_for_the_box():
     assert waited and a.status in ("pit_out", "track") and b.status == "boxed" and b.pit_stops == 1
 
 
-def test_signup_cap_is_one_box_per_team():
+def test_pit_lane_has_42_boxes():
     assert S.track.max_boxes == 42
 
 

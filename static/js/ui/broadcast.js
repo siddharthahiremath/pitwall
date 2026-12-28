@@ -1,30 +1,35 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones a compact control bar and expandable live timing.
-import { S, guestMode, on, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { S, guestMode, on, interpCars, renderTime, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
 import { api, want, setView, getData } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
-import { esc, lap, gap as fmtGap, countdown, kmh, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
+import { esc, lap, gap as fmtGap, countdown, divisionHold, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
+import { penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
+import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
-import { decisionPanel, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
+import { decisionPanel, inspecting, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
 import { wheelTemperatures } from "./wheel-temps.js";
-import { setMap } from "../map2d.js";
+import { setMap, setFollow } from "../map2d.js";
 import { openFirstDrive, runGuest } from "./first-drive.js";
 import { openScript, openLogin, openPractice } from "./account.js";
 import { teamColor } from "./pages/common.js";
 import { act } from "../track.js";
+import { gearbox, RPM_MAX } from "../sound/model.js";
 import { attachSound, toggleSound, onSound, soundState, setSoundView } from "../sound/index.js";
 import { paintSoundBtn, toggleSoundPanel, closeSoundPanel } from "../sound/panel.js";
-import { onGraphics } from "../graphics.js";
+import { onGraphics, sceneMode } from "../graphics.js";
 import { paintGfxBtn, toggleGfxPanel, closeGfxPanel } from "./gfxpanel.js";
 
 const MOBILE = matchMedia("(max-width: 1024px)");
 const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["map", "Map"]];
-const ROW_H = 24;
+if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
+  CAMS.splice(3,0,["tcam", "T-cam"],["rear", "Rear"]);
+}
 
 export async function mount(el) {
   const demo = S.demo;
@@ -65,6 +70,7 @@ export async function mount(el) {
     if (k === "map") { v3 && v3.set3d(false); setMap(true); }
     else { setMap(false); if (v3) { v3.set3d(true); v3.setCam(k); } }
     camBar.querySelectorAll("[data-cam]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cam === k)));
+    paintFollow();
     tellFeed();
     repaintTop();
   };
@@ -85,7 +91,7 @@ export async function mount(el) {
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
-    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
+    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button data-follow aria-pressed="false" title="Keep the map on the selected car (F)" hidden>Follow</button><button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop" id="mtop">
       <div class="bc__status glass" id="mstatus"></div>
@@ -109,6 +115,7 @@ export async function mount(el) {
     if (e.target.closest("[data-q]")) return cycleQuality();
     if (e.target.closest("[data-layout]")) { closeView(); closeSoundPanel(); closeGfxPanel(); return layout.open(); }
     if (e.target.closest("[data-hud]")) { closeView(); return toggleHud(); }
+    if (e.target.closest("[data-follow]")) { closeView(); return toggleFollow(); }
     const b = e.target.closest("[data-cam]"); if (b) { closeView(); setCamMode(b.dataset.cam, true); }
   });
   // stream quality: Auto (measured, js/quality.js) / High / Low. Low = fewer, leaner frames; it doesn't change how the 3D picture is drawn
@@ -130,7 +137,7 @@ export async function mount(el) {
   const detachSound = attachSound(v3, el.querySelector(".bc"), name => S.sample || demo ? Promise.resolve({}) : getProfile(name));
   subs.push(onSound(tellFeed));   // engines and effects need the scene detail even on the map
   paintSoundBtn(sndBtn);
-  // graphics settings (js/graphics.js): resolution, shadows, ambient occlusion, bloom - independent of stream quality
+  // Rendering quality is independent of the network stream.
   const gfxBtn = camBar.querySelector("[data-gfx]");
   subs.push(onGraphics(() => { paintGfxBtn(gfxBtn); paintMobileTop(); }));
   paintGfxBtn(gfxBtn);
@@ -154,21 +161,39 @@ export async function mount(el) {
     const html = lockHTML(false);
     lockBtn.hidden = !html;
     lockBtn.setAttribute("aria-pressed", String(S.locked != null));
+    lockBtn.setAttribute("aria-label", S.locked != null ? "Unlock camera" : "Lock camera on this car");
     lockBtn.title = S.locked != null ? "The camera stays on this car. Click (or press L) to let the director choose." : "Keep the camera on this car (L)";
     if (lockBtn._h !== html) { lockBtn.innerHTML = html; lockBtn._h = html; }
   }
   subs.push(on("lock", paintLock), on("select", paintLock));
+  // Follow (map only): the 2D map stays zoomed in on the selected car; dragging the map lets go again
+  const followBtn = camBar.querySelector("[data-follow]");
+  function paintFollow() {
+    followBtn.hidden = cam !== "map";
+    followBtn.setAttribute("aria-pressed", String(!!S.opts.follow));
+  }
+  function toggleFollow() { setFollow(!S.opts.follow); act("follow", { on: S.opts.follow }); }
+  subs.push(on("follow", paintFollow));
   // Subscribe immediately so the timing tower and controls work during the
   // Three.js download. A later camera choice wins if the import is still pending.
   if (!lazy3d) tellFeed();
-  const cameraReady = setCamMode(lazy3d ? "map" : demo ? "chase" : "auto");
+  // Share repeatable camera previews without changing live viewer defaults.
+  const watchQuery = new URLSearchParams(location.search);
+  const directorReplay = !demo && watchQuery.get("broadcast") === "director";
+  // A local Director clip has no live stream. A saved low-bandwidth
+  // preference should not open the track map in place of this replay.
+  const previewCam = directorReplay ? "auto" :
+    watchQuery.has("fixtures") && CAMS.find(([key])=>key===watchQuery.get("camera"))?.[0];
+  const cameraReady = previewCam ? setCamMode(previewCam,true) : setCamMode(lazy3d ? "map" : demo ? "chase" : "auto");
   paintQuality(qBtn);
 
   // ---------------------------------------------------------------- tower
   const towerEl = $("tower");
-  let towerMode = "int", towerPicked = false, collapsed = localStorage.getItem("pw_tower") === "min";
+  let rowHeight;
+  let towerMode = "int", towerPicked = false, collapsed = false;
+  try { collapsed = localStorage.getItem("pw_tower") === "focus"; } catch {}
   const rowEls = new Map(), flashes = new Map();
-  towerEl.innerHTML = `<div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
+  towerEl.innerHTML = `<div class="tower__race" id="twRace"></div><div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
   // The rain fixture has no signed-in team. Keep a picker outside the
   // configurable HUD so even a hidden timing tower can be recovered.
@@ -197,7 +222,6 @@ export async function mount(el) {
     if (cam === "auto" || cam === "map" || cam === "orbit") setCamMode("chase", true);
   });
   let rosterKey, otherDivision;
-  const watchQuery = new URLSearchParams(location.search);
   let autoWatch = watchQuery.get("watch") === "mine";
   function watchCar(id) {
     const car = myCars().find(c => c.id === id);
@@ -252,10 +276,21 @@ export async function mount(el) {
   towerEl.addEventListener("click", (e) => {
     const m = e.target.closest("[data-mode]");
     if (m) { towerMode = m.dataset.mode; towerPicked = true; return paint(); }
-    if (e.target.closest("[data-collapse]")) { collapsed = !collapsed; try { localStorage.setItem("pw_tower", collapsed ? "min" : ""); } catch {} return paint(); }
+    const toggle = e.target.closest("[data-collapse]");
+    if (toggle) {
+      toggleTower();
+      if (!e.detail) twh.querySelector("[data-collapse]")?.focus();
+      return;
+    }
     const r = e.target.closest(".trow[data-id]");
     if (r && r.dataset.id) pick(+r.dataset.id);
   });
+  function toggleTower() {
+    collapsed = !collapsed;
+    try { localStorage.setItem("pw_tower", collapsed ? "focus" : "full"); } catch {}
+    towerEl.scrollTop = 0;
+    paint();
+  }
   function pick(id) { select(id, "user"); if (v3 && v3.director) v3.director.until = 0; }   // locks the camera on it
   subs.push(on("flash", ({ id, dir }) => flashes.set(id, { dir, at: performance.now() })));
 
@@ -264,6 +299,8 @@ export async function mount(el) {
   // and race_b_quali (F2). Until it loads, the live quali times stand in.
   let qg = { rid: null, data: null, at: 0 };
   function loadGrid(s) {
+    // The local replay contains a race segment without a qualifying grid.
+    if (s?.pitReplay || directorReplay) return;
     const rid = s && s.race && s.race.race_id, ph = phase(s);
     if (!rid || PR || !["grid", "race", "results"].includes(ph)) return;
     if (qg.rid === rid && (qg.data || Date.now() - qg.at < 15000)) return;
@@ -276,8 +313,8 @@ export async function mount(el) {
   function gridRows(s) {
     const byName = new Map(s.cars.map((c) => [c.name, c]));
     const times = (qg.data && qg.data.times) || s.quali || {};
-    let grid = qg.data && qg.data.grid ? qg.data.grid.map((g) => g.car)
-      : Object.keys(times).sort((a, b) => times[a] - times[b]);
+    const grid = qg.data && qg.data.grid ? qg.data.grid.map((g) => g.car)
+      : provisionalGrid(s.cars, times);
     const out = grid.map((name, i) => ({ car: byName.get(name), name, gpos: i + 1, time: times[name] }));
     const seen = new Set(grid);
     for (const c of s.cars.filter((c) => c.pos != null && !seen.has(c.name)).sort((a, b) => a.pos - b.pos)) out.push({ car: c, name: c.name, gpos: null, time: null });
@@ -303,6 +340,11 @@ export async function mount(el) {
   // qualifying: the time that sets the grid (race/director.py lap_done), not the car's raw best lap, which also has
   // laps started after the flag or deleted for track limits. Practice: the best lap.
   const qBest = (c) => PR ? c.best : ((S.latest && S.latest.quali) || {})[c.name];
+  function runningOrder(s, inQ) {
+    const rows = s.cars.filter(c => c.pos != null).sort((a, b) => a.pos - b.pos);
+    if (inQ) rows.sort((a, b) => (qBest(a) ?? Infinity) - (qBest(b) ?? Infinity));
+    return rows;
+  }
   function gapHTML(c, i, rows, inQ) {
     if (c.retired) return C.chip("OUT", "alert");
     if (demo?.finished) return (c.owner === demo.owner ? demo.time : demo.rival).toFixed(3) + " s";
@@ -334,41 +376,70 @@ export async function mount(el) {
     const gridOk = hasGrid(s);
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
-    const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
-    if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));
+    const grid = mode === "grid" && !collapsed ? gridRows(s) : null;
+    const pitch = timingPitch(innerHeight, grid?.length ?? s.cars.length);
+    if (rowHeight !== pitch) {
+      rowHeight = pitch;
+      towerEl.style.setProperty("--row-height", pitch + "px");
+    }
+    const rows = runningOrder(s, inQ);
     const pair = battlePair(rows);
     const mine = new Set(myCars().map((c) => c.id));
-    const fastest = Math.min(...rows.map((c) => qBest(c) ?? 1e9));
+    const bestTime = c => inQ ? qBest(c) : c.best;
+    let fastest = Infinity;
+    for (const c of rows) {
+      const best = bestTime(c);
+      if (best > 0 && best < fastest) fastest = best;
+    }
     towerEl.hidden = false;
     towerEl.classList.toggle("tower--collapsed", collapsed);
     towerEl.classList.add("tower");
     const sc = s.sc && s.sc.on;
+    const race = $("twRace");
+    const distance = s.race?.laps_total;
+    const raceTitle = demo ? "Sprint" : PR ? "Practice" : inQ ? "Qualifying" : ph === "grid" ? "Starting grid" :
+      ph === "race" ? `Lap <b>${s.race?.lap || (rows[0]?.laps ?? 0) + 1}</b>${distance ? `<span>/ ${distance}</span>` : ""}` : "Classification";
+    const record = ph === "race" && Number.isFinite(fastest)
+      ? `<span class="tower__record" title="Fastest lap" aria-label="Fastest lap ${lap(fastest)}">${lap(fastest)}</span>` : "";
+    const heading = `<i class="tower__mark" aria-hidden="true"></i><strong>${raceTitle}</strong>${sc ? '<b class="tower__sc">SC</b>' : record}`;
+    if (race._h !== heading) { race.innerHTML = heading; race._h = heading; }
     twh.className = "tower__head" + (sc && collapsed ? " tower__head--sc" : "");
+    const collapseBtn = `<button class="btn btn--icon" data-collapse aria-label="Focus standings on selected driver" aria-expanded="true" aria-controls="twl" title="Focus on selected driver (T)">${C.icon.chevronL}</button>`;
     const head = collapsed
-      ? (sc ? `<span>SC</span>` : `<span class="label">${demo ? "DEMO" : PR ? "PRACTICE" : inQ ? "QUALI" : "LAP " + (s.race?.lap ?? rows[0]?.laps ?? "")}</span>`) + `<button class="btn--icon btn" data-collapse aria-label="Expand timing tower">${C.icon.chevronR}</button>`
-      : PR || demo ? `<span class="label">${demo ? "SPRINT" : "BEST LAPS"}</span><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div><button class="btn btn--icon" data-collapse aria-label="Collapse timing tower">${C.icon.chevronL}</button>`;
+      ? `<button class="tower__expand" data-collapse aria-expanded="false" aria-controls="twl" title="All standings (T)">
+          <span class="label">${sc ? "Safety car" : demo ? "Sprint" : PR ? "Practice" : inQ ? "Qualifying" : "Standings"}</span>
+          <span>All ${rows.length}${C.icon.chevronD}</span></button>`
+      : PR || demo ? `<span class="label">${demo ? "SPRINT" : "BEST LAPS"}</span>${collapseBtn}` : `<div class="seg" role="group" aria-label="Tower shows">${[["int", "INT"], ["leader", "LEADER"], ["tyres", "TYRES"], ...(gridOk ? [["grid", "GRID", "Qualifying: the starting grid and lap times"]] : [])].map(([k, n, t]) => `<button data-mode="${k}" class="${mode === k ? "on" : ""}"${t ? ` title="${t}"` : ""}>${n}</button>`).join("")}</div>${collapseBtn}`;
     if (twh._h !== head) { twh.innerHTML = head; twh._h = head; }
-    if (mode === "grid" && !collapsed) return paintGridTower(s, mine);
-    twl.style.height = rows.length * ROW_H + "px";
+    if (grid) {
+      twl.classList.remove("tower__list--split");
+      return paintGridTower(s, mine, grid);
+    }
+    paintBattle(pair);
+    const indices = timingRows(rows.length, rows.findIndex(c => c.id === S.selected), collapsed);
+    twl.style.height = indices.length * rowHeight + "px";
+    twl.classList.toggle("tower__list--split", indices[1] > 1);
+    battleEl.classList.toggle("bc__battle--inset", insetBattle(innerHeight, indices.length, rowHeight));
     const seen = new Set(), now = performance.now();
-    rows.forEach((c, i) => {
+    indices.forEach((i, slot) => {
+      const c = rows[i];
       seen.add(c.id);
       const [o, n] = driverParts(c);
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
-      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", qBest(c) === fastest && fastest < 1e9 && inQ && "fastest", fl].filter(Boolean).join(" ");
+      const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", bestTime(c) === fastest && (inQ || ph === "race") && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
         pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);
-      if (!r) { r = document.createElement("div"); r.style.transform = `translateY(${i * ROW_H}px)`; twl.append(r); rowEls.set(c.id, r); }
+      if (!r) { r = document.createElement("div"); r.style.transform = `translateY(${slot * rowHeight}px)`; twl.append(r); rowEls.set(c.id, r); }
       if (r._h !== html) { r.innerHTML = html; r._h = html; }
-      const ty = `translateY(${i * ROW_H}px)`;
+      const ty = `translateY(${slot * rowHeight}px)`;
       if (r.style.transform !== ty) {
         const was = r._i ?? i;
         r.style.transform = ty;
         r._moveUntil = now + 450; r._up = i < was;
       }
       r._i = i;
-      r.className = "tower__slot" + (r._moveUntil > now ? " is-moving" + (r._up ? " is-up" : "") : "");
+      r.className = "tower__slot" + (slot%2 ? " tower__slot--alt" : "") + (r._moveUntil > now ? " is-moving" + (r._up ? " is-up" : "") : "");
     });
     for (const [id, r] of rowEls) if (!seen.has(id)) { r.remove(); rowEls.delete(id); }
     // team points (v1 style, live): only when players run several cars
@@ -377,24 +448,23 @@ export async function mount(el) {
       foot = `<div class="tower__foot"><span>${esc(s.race?.type ? cap(s.race.type) : "Classic")} · ${rows.length} cars</span><span>${s.weather && s.weather.wetness > 0.05 ? "wet " + pct(s.weather.wetness) + "%" : ""}</span></div>`;
     }
     if (twt._h !== foot) { twt.innerHTML = foot; twt._h = foot; }
-    paintBattle(pair);
   }
 
-  function paintGridTower(s, mine) {
-    const g = gridRows(s), pole = g[0] && g[0].time, racing = phase(s) === "race" || phase(s) === "results";
-    twl.style.height = g.length * ROW_H + "px";
+  function paintGridTower(s, mine, g) {
+    const pole = g[0] && g[0].time, racing = phase(s) === "race" || phase(s) === "results";
+    twl.style.height = g.length * rowHeight + "px";
     const seen = new Set(), now = performance.now();
     g.forEach((r, i) => {
       const key = r.car ? r.car.id : "g:" + r.name;
       seen.add(key);
       const html = gridRowHTML(r, pole, racing, mine);
       let el2 = rowEls.get(key);
-      if (!el2) { el2 = document.createElement("div"); el2.style.transform = `translateY(${i * ROW_H}px)`; twl.append(el2); rowEls.set(key, el2); }
+      if (!el2) { el2 = document.createElement("div"); el2.style.transform = `translateY(${i * rowHeight}px)`; twl.append(el2); rowEls.set(key, el2); }
       if (el2._h !== html) { el2.innerHTML = html; el2._h = html; }
-      const ty = `translateY(${i * ROW_H}px)`;
+      const ty = `translateY(${i * rowHeight}px)`;
       if (el2.style.transform !== ty) { const was = el2._i ?? i; el2.style.transform = ty; el2._moveUntil = now + 450; el2._up = i < was; }
       el2._i = i;
-      el2.className = "tower__slot" + (el2._moveUntil > now ? " is-moving" + (el2._up ? " is-up" : "") : "");
+      el2.className = "tower__slot" + (i%2 ? " tower__slot--alt" : "") + (el2._moveUntil > now ? " is-moving" + (el2._up ? " is-up" : "") : "");
     });
     for (const [id, r] of rowEls) if (!seen.has(id)) { r.remove(); rowEls.delete(id); }
     const foot = gridFoot() || `<div class="tower__foot"><span>Grid from qualifying${racing ? " · ▲▼ places since the start" : ""}</span></div>`;
@@ -414,18 +484,18 @@ export async function mount(el) {
     const trend = secs > 8 && b.g0 != null && chaser.int != null ? b.g0 - chaser.int : 0;
     const side = (c, right) => {
       const [o, n] = driverParts(c);
-      const name = `${esc(o)} ${multiCar() ? esc(n) : ""}`;
-      const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} laps</span>` : "", c.bat != null ? `<span class="meter" style="width:84px"><i style="width:${pct(c.bat)}%"></i></span><span>${pct(c.bat)}%</span>` : C.chip("v1"), c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
+      const name = `<span class="bt__name">${esc(o)} ${multiCar() ? esc(n) : ""}</span>`;
+      const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} ${c.age === 1 ? "lap" : "laps"}</span>` : "", c.bat != null ? `<span class="meter"><i style="width:${pct(c.bat)}%"></i></span><span>${pct(c.bat)}%</span>` : C.chip("v1"), c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
       return `<div class="bt__side${right ? " r" : ""}" style="${C.teamStyle(c.color)}"><div class="bt__who">${right ? `<span class="bt__p">P${c.pos}</span>${name}${C.tick(c.color, true)}` : `${C.tick(c.color, true)}${name}<span class="bt__p">P${c.pos}</span>`}</div><div class="bt__meta">${(right ? meta.slice().reverse() : meta).join("")}</div></div>`;
     };
     battleEl.hidden = false;
     battleEl.innerHTML = `<div class="bt__h"><span class="label">Battle for P${held.pos}</span><span class="label faint">${secs > 60 ? Math.round(secs / 60) + " min" : Math.round(secs) + " s"}</span></div>
-      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${chaser.int != null ? chaser.int.toFixed(2) : "–"}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "dropping back" : "holding"}</span></div>${side(held, true)}</div>`;
+      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${chaser.int != null ? chaser.int.toFixed(2) : "–"}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "losing time" : "holding"}</span></div>${side(held, true)}</div>`;
   }
 
   // ---------------------------------------------------------------- selected-car card
   const cardEl = $("card");
-  subs.push(stopDecisions, on("auth", invalidateDecisions), on("track", invalidateDecisions));
+  subs.push(stopDecisions, on("auth", invalidateDecisions), on("track", invalidateDecisions), on("session", invalidateDecisions));
   let openRequested = !demo && !S.sample && watchQuery.get("decisions") === "1";
   let requestedCamera = openRequested ? watchQuery.get("camera") || "map" : null;
   let prompted = false;
@@ -473,60 +543,83 @@ export async function mount(el) {
     if (MOBILE.matches) paintSheet(); else paintCard();
   }
   cardEl.addEventListener("click", decisionClick);
-  const trace = { id: null, lap: null, pts: [], prev: [] };
+  const traces = new Map();
+  let traceTrack, traceRace;
   const heatHost = el.querySelector(".bc");
   function paintCard(force = false) {
     const c = selectedCar();
     if (!c || (MOBILE.matches && !force)) { cardEl.hidden = true; return; }
-    if (MOBILE.matches) cardEl.hidden = true;
-    if (!MOBILE.matches) cardEl.hidden = false;
+    cardEl.hidden = MOBILE.matches;
     if (!force && cardEl.matches(":active")) return;
     const [o, n] = driverParts(c);
-    const L = demo?.distance || S.track?.length || 4734;
     const wakePct = pct(c.wake), ersPct = Number.isFinite(c.ers_limit) ? pct(c.ers_limit) : null;
     const boostLimit = ersPct == null ? "" : ` · max boost ${ersPct}%`;
-    // speed trace for this lap (vs the last one), sampled by lap distance
-    if (trace.id !== c.id) { trace.id = c.id; trace.pts = []; trace.prev = []; trace.lap = c.laps; }
-    if (c.laps !== trace.lap) { trace.prev = trace.pts; trace.pts = []; trace.lap = c.laps; }
-    const progress = c.s / L;
-    if (demo && trace.pts.at(-1)?.[0] > progress) { trace.prev = trace.pts; trace.pts = []; }
-    if (c.s != null && (!demo || trace.pts.at(-1)?.[0] !== progress)) trace.pts.push([progress, c.v || 0]);
-    if (trace.pts.length > 900) trace.pts.splice(0, 300);
+    const trace = traces.get(c.id) || { pts: [], prev: [], gear: 0, top: c.v || 0 };
+    const sectors = demo ? [] : (S.track?.sectors || []);
+    const sector = Number.isFinite(c.s) ? sectors.filter(start => c.s >= start).length : 0;
+    const source = S.latest?.pitReplay ? "Replay" : "API v"+(c.api || 1);
+    const subtitle = [sector && "Sector "+sector, source].filter(Boolean).join(" · ");
+    const live = v3?.on && v3.frameCar?.id === c.id ? v3.frameCar :
+      inspecting(c) ? interpCars(renderTime()).find(car => car.id === c.id) ?? c : c;
+    const transmission = live.transmission ?? gearbox(live.v, live === c ? trace.gear : v3?.cars?.get(c.id)?.gear ?? trace.gear);
+    trace.gear = transmission.gear;
+    const gear = transmission.gear + 1;
+    const rpm = Math.round(transmission.rpm / 10) * 10;
+    const lit = Math.round(12 * Math.max(0, Math.min(1, (transmission.rpm / RPM_MAX - 0.74) / 0.254)));
+    const drs = live.drsOpen || live.drs > 40 ? "open" : live.drs_available ? "ready" : "closed";
+    const inQ = phase() === "quali" || PR;
+    const best = inQ ? qBest(c) : c.best;
+    const delta = best > 0 && c.last > 0 ? c.last - best : null;
+    cardEl.style.setProperty("--team", c.color || "");
+    cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
-    const top = Math.max(0, ...trace.pts.map((p) => p[1]));
-    const ahead = PR ? "" : c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
+    const top = trace.top;
+    let position = c.pos;
+    let ahead = c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
+    if (inQ) {
+      const order = runningOrder(S.latest, true);
+      position = order.indexOf(c) + 1 || null;
+      const fastest = order.length && qBest(order[0]);
+      ahead = !best || !fastest ? "No time" : position === 1 ? "Fastest" : `+${(best - fastest).toFixed(3)} to P1`;
+    }
     const ers = c.ers != null && c.bat != null ? `${c.ers > 5 ? "DEPLOY" : c.ers < -5 ? "HARVEST" : "HOLD"}` : "";
     const setup = c.setup && typeof c.setup === "object" ? c.setup : null;
     const SU = [["downforce", "DF"], ["drag", "DRAG"], ["battery", "BATT"], ["tyres", "TYRE"], ["weight", "WGT"]];
     const mine = S.auth.user && c.owner === S.auth.user;
     // the lap it is on (c.laps counts the ones it has finished), out of the race distance when there is one
-    const rc = S.latest && S.latest.race, lapTot = !PR && rc && rc.laps_total > 0 ? rc.laps_total : 0;
+    const rc = S.latest && S.latest.race, lapTot = !inQ && rc && rc.laps_total > 0 ? rc.laps_total : 0;
     const lapOn = c.laps != null ? Math.max(1, lapTot ? Math.min(lapTot, c.laps + 1) : c.laps + 1) : null;
     const lapTag = lapOn == null ? "" : `<div class="cc__lap" role="img" aria-label="Lap ${lapOn}${lapTot ? " of " + lapTot : ""}"><span class="label">Lap</span><b>${lapOn}${lapTot ? `<small>/${lapTot}</small>` : ""}</b></div>`;
-    cardEl.style.setProperty("--team", c.color || "");
-    cardEl.style.setProperty("--team-ink", c.color ? inkFor(c.color) : "");
     const scroll = cardEl.querySelector(".cc__bd")?.scrollTop || 0;
-    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${c.pos ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm">${esc(o)} ${multiCar() ? esc(n) : ""}<small>${esc(c.owner)} · API v${c.api || 1}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
+    cardEl.innerHTML = `<div class="cc__h"><div class="cc__p">${position ?? "–"}</div>${lapTag}${C.tick(c.color, true)}<div class="cc__nm" title="${esc(c.name || c.owner || o)}"><div><span>${esc(o)}</span>${multiCar() && n ? `<b>${esc(n)}</b>` : ""}</div><small>${esc(subtitle)}</small></div><span class="muted cc__gap">${ahead}</span><button class="btn btn--icon btn--sm cc__lock" data-lock aria-pressed="${S.locked === c.id}" title="${S.locked === c.id ? "Camera locked on this car: click to unlock (L)" : "Lock the camera on this car (L)"}" aria-label="${S.locked === c.id ? "Unlock camera" : "Lock camera on this car"}">${S.locked === c.id ? C.icon.lock : C.icon.unlock}</button></div>
       <div class="cc__bd">
-        <div class="cc__spd"><div><div class="cc__v">${speed(c.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
-          <div class="cc__gear">${kmh(c.v) < 5 ? "N" : Math.min(8, 1 + Math.floor(kmh(c.v) / 44))}</div>
-          <div class="cc__laps"><span class="muted">Last <b>${lap(c.last)}</b></span><span class="muted">Best <b class="good">${lap(c.best)}</b></span></div>
-          <div class="pedals" aria-label="Throttle and brake"><span><i style="height:${pct(c.thr)}%"></i></span><span><i style="height:${pct(c.brk)}%"></i></span></div></div>
-        ${decisionPanel(c)}
+        <div class="cc__spd"><div><div class="cc__v">${speed(live.v)}</div><button class="label cc__unit" data-units title="Show ${isImperial() ? "km/h and °C" : "mph and °F"}">${speedUnit()}</button></div>
+          <div class="cc__gear" aria-label="Gear ${gear}">${gear}</div>
+          <div class="cc__laps"><span class="muted">Last <b>${lap(c.last)}</b></span><span class="muted">Best <b class="good">${lap(best)}</b></span></div>
+          <div class="pedals" aria-label="Throttle ${pct(live.thr)}%, brake ${pct(live.brk)}%" title="Throttle ${pct(live.thr)}% · Brake ${pct(live.brk)}%"><span><i style="height:${pct(live.thr)}%"></i></span><span><i style="height:${pct(live.brk)}%"></i></span></div></div>
+        ${MOBILE.matches ? "" : `<div class="cc__engine">
+          <span title="Estimated from speed and the cockpit gearbox">${rpm.toLocaleString("en-US")} <small>RPM</small></span>
+          <span class="cc__lights" aria-hidden="true"><i style="clip-path:inset(0 ${100 - lit * 100 / 12}% 0 0)"></i></span>
+          <b class="cc__drs cc__drs--${drs}" title="DRS ${drs}" aria-label="DRS ${drs}">DRS</b>
+          ${delta == null ? "" : `<span title="Last lap compared with personal best">Δ ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}</span>`}
+        </div>`}
+        ${decisionPanel(c, live)}
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
         ${c.wake != null ? `<div class="kv" title="Draft from a car ahead can reduce drag and downforce."><span class="kv__k">DRAFT</span><span class="kv__v">${wakePct ? `In wake · ${wakePct}%` : "Clear air · 0%"}</span></div>` : ""}
         ${c.bat != null && Number.isFinite(c.battery_temp) ? `<div class="kv" title="ERS temperature; heat reduces the power available."><span class="kv__k">ERS TEMP</span><span class="kv__v">${temp(c.battery_temp)} ${tempUnit()}${boostLimit}</span></div>` : ""}
-        <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} L` : ""}</span></div>
+        <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:${pct(c.wear)}%;background:var(--tc)" class="tyre--${(c.tyre || "m")[0].toUpperCase()}"></i></span><span class="kv__v">${tyreName(c.tyre)} · ${pct(c.wear)}% worn${c.age != null ? ` · ${c.age} lap${c.age===1?"":"s"}` : ""}</span></div>
         ${penRow(c)}
         ${c.dmg > 0.02 ? `<div class="kv"><span class="kv__k">DAMAGE</span><span class="meter"><i style="width:${pct(c.dmg)}%;background:var(--alert)"></i></span><span class="kv__v">${pct(c.dmg)}%</span></div>` : ""}
         ${wheelTemperatures(c, heatHost)}
         ${setup ? `<div class="cc__su" aria-label="Setup">${SU.map(([k, l]) => `<div><span class="label">${l} ${setup[k] ?? 0}</span>${C.pips(setup[k] ?? 0)}</div>`).join("")}</div>` : ""}
-        <div class="cc__tel"><div class="cc__telh"><span>Speed · this ${demo ? "run" : "lap"} vs last</span><span>${speed(top)} ${speedUnit()} top</span></div>
+        <div class="cc__tel"><div class="cc__telh"><span class="cc__legend"><b>This ${demo ? "run" : "lap"}</b>${trace.prev.length ? "<span>Last</span>" : ""}</span><span>Peak <b>${speed(top)} ${speedUnit()}</b></span></div>
           <svg viewBox="0 0 300 58" preserveAspectRatio="none" role="img" aria-label="Speed trace for the current ${demo ? "run" : "lap"}">
             <line x1="0" y1="14" x2="300" y2="14" class="grid"/><line x1="0" y1="34" x2="300" y2="34" class="grid"/>
-            <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/></svg></div>
+            ${sectors.slice(1).map(s => `<line class="cc__sector" x1="${s / S.track.length * 300}" x2="${s / S.track.length * 300}" y1="3" y2="56"/>`).join("")}
+            <path d="${path(trace.prev)}" class="prev"/><path d="${path(trace.pts)}" class="cur"/>
+            ${trace.pts.length ? `<circle cx="${trace.pts.at(-1)[0] * 300}" cy="${56 - Math.min(1,trace.pts.at(-1)[1] / 95) * 50}" r="2.4"/>` : ""}</svg></div>
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
       </div>`;
     if (scroll) cardEl.querySelector(".cc__bd").scrollTop = scroll;
@@ -602,11 +695,19 @@ export async function mount(el) {
     if (k === "rain" || k === "weather") return { kind: "rain", text: t.replace(/^RAIN:?\s*/i, ""), prio: 3 };
     if (k === "fastest" || /fastest lap/i.test(t)) return { kind: "fastest", text: t.replace(/^FASTEST LAP:?\s*/i, ""), prio: 3 };
     if (k === "pit" && /stop|stationary/i.test(t)) return { kind: "pit", text: t.replace(/^PIT( STOP)?:?\s*/i, ""), prio: 2 };
-    if (k === "overtake" || k === "pass") return { kind: "pass", text: t.replace(/^OVERTAKE:?\s*/i, ""), color, prio: 3 };
+    if (k === "overtake" || k === "pass") {
+      const focus=selectedCar(), text=t.replace(/^OVERTAKE:?\s*/i, "");
+      // Older event feeds only identify the passing car. Keep the
+      // announcement local when we're following the other driver.
+      const involved=focus && (e.car===focus.id || e.other===focus.id ||
+        text.endsWith(" from "+focus.name));
+      const elsewhere=cam!=="map" && focus && car && !involved;
+      return { kind:"pass", text:(elsewhere ? "Elsewhere · " : "")+text, color, prio:3 };
+    }
     if (k === "deploy" || k === "attack") return { kind: "deploy", text: t, color, prio: 3 };
     if (k === "crash" || k === "contact") return { kind: "contact", text: t, prio: 4 };
     if (k === "retired" || k === "dnf") return { kind: "retired", text: t, prio: 4 };
-    if (k === "penalty") return { kind: "penalty", text: t.replace(/^PENALTY:?\s*/i, ""), prio: 3 };
+    if (k === "penalty") return penaltyHeadline(t);
     if (k === "start") return { kind: "start", text: t, prio: 5 };
     if (k === "flag" || /CHEQUERED/i.test(t)) return { kind: "flag", text: t.replace(/^CHEQUERED FLAG:?\s*/i, "").replace(/\s*\(laps already started still count\)/i, " · last laps count"), prio: 5 };
     if (k === "results") return { kind: "results", text: t.replace(/^RESULTS\s+[\d-]+:\s*/i, ""), prio: 4 };
@@ -628,6 +729,9 @@ export async function mount(el) {
   // ---------------------------------------------------------------- center: lights, countdowns, quali sheet, break card
   const finish = finale(el.querySelector(".bc"));
   const center = $("center"), pillEl = $("pill");
+  const also = document.createElement("div");
+  also.className = "tower__also";
+  towerEl.append(also);
   let guide, demoFailed = false, joining = false;
   function paintCenter() {
     const s = S.latest, ph = phase(s), now = serverNow();
@@ -678,16 +782,18 @@ export async function mount(el) {
       pill = end ? `<div class="bc__pill glass"><span class="chip chip--live">${RB ? division + " " : ""}QUALIFYING</span><b>${end - now > 0 ? countdown(end - now) : "Last laps"}</b><span class="muted hide-sm">${end - now > 0 ? "left" : ""} · each team's #1 car sets the grid</span></div>` : "";
     } else if (ph === "break" || ph === "overnight") {
       const nx = s.race && s.race.next;
+      const hold = divisionHold(nx, now);
       const res = s.race && s.race.results;
       const win = res?.rows?.[0]?.classified ? res.rows[0] : null;
       html = `<div class="bc__panel glass bc__next">
         ${win ? `<span class="label">Last race · ${esc(cap(res.type || ""))}</span><b class="bc__win">${C.tick(byName(win.car)?.color, true)}${esc(carLabel(win.car))} won</b>` : ""}
-        ${nx ? `<span class="label">Next race · ${nx.name ? esc(nx.name) + " · " + (nx.length_km ? nx.length_km + " km · " : "") : ""}${esc(cap(nx.type))}</span><div class="countdown">${countdown(nx.quali_at - now)}<small>until qualifying</small></div><span class="muted">Qualifying at ${at(nx.quali_at, true)} · uploads and setup are open</span>` : `<span class="label">That's it for today</span><span class="muted">Racing resumes tomorrow morning.</span>`}
+        ${nx ? `<span class="label">Next race · ${nx.name ? esc(nx.name) + " · " + (nx.length_km ? nx.length_km + " km · " : "") : ""}${esc(cap(nx.type))}</span><div class="countdown">${hold || countdown(nx.quali_at - now)}<small>until qualifying</small></div><span class="muted">${hold ? "Waiting for F2/F3 results" : "Qualifying at " + at(nx.quali_at, true)} · uploads and setup are open</span>` : `<span class="label">That's it for today</span><span class="muted">Racing resumes tomorrow morning.</span>`}
         <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">Today's schedule</a>${S.auth.user ? `<button class="btn btn--sm" data-act="script">My script</button>` : `<button class="btn btn--sm" data-act="login">Enter a bot</button>`}</div></div>`;
     }
     const rb = s && s.race_b;
+    let f2Link = "";
     if (!PR && !RB && !pill && rb && (rb.phase === "grid" || rb.phase === "race") && (rb.lineup || []).length)
-      pill = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
+      pill = f2Link = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
       pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
     if (!demo && guestEntry) {
@@ -702,6 +808,13 @@ export async function mount(el) {
       pill = `<a class="bc__pill bc__pill--link glass" href="/team/${encodeURIComponent(S.auth.user)}">My team &amp; results ›</a>`;
     }
     if (center._h !== html) { center.innerHTML = html; center._h = html; }
+    // Keep the other division with the timing data. The alert slot stays
+    // available for incidents without stacking two banners over the action.
+    const withTower = !MOBILE.matches && !towerEl.hidden && !towerEl.classList.contains("hud-disabled") &&
+      f2Link && pill === f2Link;
+    const secondary = withTower ? pill : "";
+    if (withTower) pill = "";
+    if (also._h !== secondary) { also.innerHTML = secondary; also._h = secondary; }
     if (pillEl._h !== pill) { pillEl.innerHTML = pill; pillEl._h = pill; }
     // Leave the focused guide controls intact while the live reading changes.
     if (speeds) {
@@ -806,8 +919,7 @@ export async function mount(el) {
       html = g.map((r) => gridRowHTML(r, g[0] && g[0].time, racing, mine)).join("") + gridFoot();
     } else if (sheetTab === "standings") {
       const mine = new Set(myCars().map((c) => c.id)), inQ = phase(s) === "quali" || PR;
-      const rows = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);
-      if (inQ) rows.sort((a, b) => (qBest(a) ?? 1e9) - (qBest(b) ?? 1e9));   // same order as the tower
+      const rows = runningOrder(s, inQ);
       html = rows.map((c, i) => {
         const [o, n] = driverParts(c);
         return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
@@ -826,7 +938,13 @@ export async function mount(el) {
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
-  let hudOff = false; try { hudOff = !demo && localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
+  // A clean Director replay is a local preview. Leave the live viewer's
+  // HUD preference intact even if the viewer toggles H during the clip.
+  const cleanReplay = directorReplay && watchQuery.get("hud") === "0";
+  let hudOff = cleanReplay;
+  if (!cleanReplay && !demo) {
+    try { hudOff = localStorage.getItem("pw.hudOff") === "1"; } catch (_) {}
+  }
   const viewBtn = mtop.querySelector("[data-view]"), mobileLock = mtop.querySelector("[data-lock]");
   const status = $("mstatus");
   function closeView() {
@@ -840,9 +958,20 @@ export async function mount(el) {
   const resetPanels = e => {
     if (!e.isTrusted) return; // The renderer also signals a resize when enabling 3D.
     closeView(); closeSoundPanel(); closeGfxPanel();
+    // A paused race may not send another snapshot for half a second.
+    // Reflow the timing slots on resize, without animating a false pass.
+    twl.classList.add("tower__list--reflow");
+    t1 = 0;
+    tick();
+    cancelAnimationFrame(reflow);
+    reflow = requestAnimationFrame(() => {
+      reflow = requestAnimationFrame(() => twl.classList.remove("tower__list--reflow"));
+    });
   };
+  let reflow;
   window.addEventListener("resize", resetPanels);
   subs.push(() => {
+    cancelAnimationFrame(reflow);
     document.removeEventListener("pointerdown", dismissView);
     window.removeEventListener("resize", resetPanels);
   });
@@ -921,6 +1050,12 @@ export async function mount(el) {
   const tick = () => {
     const now = performance.now();
     if (t1 && now - t1 < 120) return; t1 = now;
+    if (traceTrack !== S.track || traceRace !== S.latest?.race?.race_id) {
+      traces.clear();
+      traceTrack = S.track;
+      traceRace = S.latest?.race?.race_id;
+    }
+    recordSpeeds(traces, S.latest?.cars, demo?.distance || S.track?.length, !!demo);
     if (openRequested && S.auth.user && S.latest) openMyDecisions();
     if (MOBILE.matches) { paintPreview(); updateWatch(); }
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
@@ -932,12 +1067,28 @@ export async function mount(el) {
   const iv = setInterval(() => { t1 = 0; tick(); }, 500);
   // hide the HUD: ranking, speed card, race events and the rest, so nothing blocks the map or the 3D view (H key, or the button)
   const hudBtn = camBar.querySelector("[data-hud]");
+  if (cleanReplay) {
+    const reveal = document.createElement("button");
+    reveal.className = "replay-reveal";
+    reveal.type = "button";
+    reveal.textContent = "Show race controls (H)";
+    reveal.onclick = toggleHud;
+    document.body.append(reveal);
+    subs.push(() => reveal.remove());
+  }
   function paintHud() {
     document.body.classList.toggle("hud-off", hudOff);
+    document.body.classList.toggle("clean-replay", cleanReplay && hudOff);
     hudBtn.textContent = hudOff ? "Show HUD" : "Hide HUD"; hudBtn.setAttribute("aria-pressed", String(hudOff)); hudBtn.title = "Hide or show the panels over the track (H)";
     paintMobileTop();
   }
-  function toggleHud() { hudOff = !hudOff; try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {} paintHud(); act("hud", { off: hudOff }); }
+  function toggleHud() {
+    hudOff = !hudOff;
+    if (!cleanReplay) {
+      try { localStorage.setItem("pw.hudOff", hudOff ? "1" : "0"); } catch (_) {}
+    }
+    paintHud(); act("hud", { off: hudOff });
+  }
   paintHud();
   // A direct link can arrive before the account check or the first live frame.
   subs.push(on("auth", () => { if (openRequested) openMyDecisions(); }));
@@ -952,8 +1103,9 @@ export async function mount(el) {
     const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
     if (k) setCamMode(k, true);
     if (e.key === "h" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleHud();
-    if (e.key === "t") { collapsed = !collapsed; paint(); }
+    if (e.key === "t" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggleTower();
     if (e.key === "l") toggleLock();
+    if (e.key === "f" && cam === "map" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFollow();
     if (e.key === "x" && v3) v3.xray = !v3.xray;   // X-ray: see through the followed car's bodywork to the power unit
     if (e.key === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleSound(); act("sound", { on: soundState().on, key: true }); }
   };
@@ -981,7 +1133,7 @@ export async function mount(el) {
     setView("none");   // no cars on screen: the feed drops to the standings
     release(); subs.forEach((f) => f()); clearInterval(iv); banners.clear();
     window.removeEventListener("keydown", onKey);
-    document.body.classList.remove("hud-off");
+    document.body.classList.remove("hud-off", "clean-replay");
     finish.dispose(); detachSound(); closeSoundPanel(); closeGfxPanel();
     if (v3) v3.set3d(false);
     setMap(false);

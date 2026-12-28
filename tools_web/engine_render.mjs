@@ -2,7 +2,7 @@
 //   node tools_web/engine_render.mjs demo out.wav     onboard lap-ish run, a trackside fly-by, then a 20-car pack
 //   node tools_web/engine_render.mjs bench            ms of audio-thread time per second of audio, 24 cars
 //   node tools_web/engine_render.mjs json             numbers for tests (levels, pitch, Doppler)
-//   node tools_web/engine_render.mjs win onboard      RMS / peak every 0.5 s of a scene; SOLO=ex,turbo,... plays only those stems
+//   node tools_web/engine_render.mjs win onboard      RMS / peak every 0.5 s of a scene
 import { writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
@@ -13,7 +13,6 @@ const SOUND = path.join(here, "..", "static", "js", "sound");
 
 globalThis.sampleRate = SR;
 globalThis.currentTime = 0;
-if (process.env.SOLO) { const m = { ex: 0, in: 0, mech: 0, turbo: 0, ers: 0, gear: 0, tyre: 0 }; for (const k of process.env.SOLO.split(",")) m[k] = 1; globalThis.__engineMix = m; }
 let Proc = null;
 globalThis.AudioWorkletProcessor = class { constructor() { this.port = { postMessage() {}, onmessage: null }; } };
 globalThis.registerProcessor = (_n, c) => { Proc = c; };
@@ -116,7 +115,7 @@ if (mode === "win") {
 if (mode === "demo") {
   const gap = { L: new Float32Array(SR * 0.6), R: new Float32Array(SR * 0.6) };
   const a = render(14, scenes.onboard), b = render(9, scenes.flyby), c = render(16, scenes.pack);
-  const gain = 1.6;   // roughly what the mixer's engine bus + compressor do
+  const gain = 0.8 * 0.8 * 1.48;   // default engine and master trim
   for (const r of [a, b, c]) for (const ch of [r.L, r.R]) for (let i = 0; i < ch.length; i++) ch[i] = Math.tanh(ch[i] * gain);
   wav(process.argv[3] || "engine-demo.wav", [a, gap, b, gap, c]);
   console.log(JSON.stringify({ onboardRms: rms(a.L), flybyPeak: peak(b.L), packPeak: peak(c.L) }));

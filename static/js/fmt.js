@@ -34,6 +34,12 @@ export function countdown(sec) {
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
 }
 
+// Qualifying may start as soon as both division results arrive.
+export function divisionHold(next, now) {
+  if (!next?.hold_until) return "";
+  return next.hold_until > now ? "Up to " + countdown(next.hold_until - now) : "Starting soon";
+}
+
 const hm = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
 const monthFmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });

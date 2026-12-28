@@ -15,14 +15,7 @@ import os
 import sys
 import traceback
 
-proto = sys.stdout
-path = sys.argv[1]
 MEM_EVERY = 40          # ticks between memory reports (2 s at 20 Hz)
-
-
-def out(obj):
-    proto.write(json.dumps(obj) + "\n")
-    proto.flush()
 
 
 _BLOCK = ("socket.", "subprocess.", "os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork",
@@ -47,6 +40,17 @@ def install_guard():
 
 
 def main():
+    # Keep ordinary bot output, including native writes, off the protocol pipe.
+    # The host must still validate every message.
+    proto = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    sys.__stdout__ = sys.stderr
+    path = sys.argv[1]
+
+    def out(obj):
+        proto.write(json.dumps(obj) + "\n")
+        proto.flush()
+
     line = sys.stdin.readline()
     if not line:
         return
@@ -70,18 +74,18 @@ def main():
         bots = runner_core.BotSpaces(src, path, cars, init["track"], init["params"], init.get("tyres"),
                                      mem=init.get("mem"), team=init.get("team"))
     except BaseException:
-        sys.stdout = proto
-        out({"type": "fatal", "error": traceback.format_exc(limit=6)})
+        sys.stdout = sys.stderr
+        out({"type": "fatal", "error": traceback.format_exc(limit=6)[-4000:]})
         # keep draining so the server doesn't block; report the error each tick
-        err = "script failed to load:\n" + traceback.format_exc(limit=0)
+        err = "script failed to load:\n" + traceback.format_exc(limit=0)[-4000:]
         for line in sys.stdin:
             out({"r": {str(c["car_id"]): {"error": err} for c in cars}})
         return
-    sys.stdout = proto
-    out({"type": "ready", "api": bots.api, "log": buf.getvalue()})
+    sys.stdout = sys.stderr
+    out({"type": "ready", "api": bots.api, "log": buf.getvalue()[-4000:]})
     if init.get("setup_ctx") and bots.api >= 2:      # the break before a race: choose a setup for this track
         try:
-            out({"type": "setup", "cars": bots.run_setup(init["setup_ctx"])})
+            out({"type": "setup", "cars": runner_core.bounded(bots.run_setup(init["setup_ctx"]), "setup()")})
         except (TypeError, ValueError):
             out({"type": "setup", "cars": {}})
 
@@ -94,7 +98,7 @@ def main():
         active = world.get("active")
         res_all = bots.tick(world, set(active) if isinstance(active, list) else None)
         try:
-            out({"tick": world.get("tick"), "r": res_all})
+            out({"tick": world.get("tick"), "r": runner_core.bounded(res_all, "drive()")})
         except (TypeError, ValueError):   # a drive() returned something JSON can't carry
             out({"tick": world.get("tick"), "r": {k: ({"error": "drive() returned a value that isn't JSON-serialisable"} if "controls" in v else v)
                                                   for k, v in res_all.items()}})

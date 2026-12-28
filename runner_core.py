@@ -4,6 +4,7 @@ so the tests run exactly the code that runs in production.
 A player's cars all run one script; each car gets its own copy of the script's globals ("space").
 The script's module-level `API` picks the bot API: 1 (default, today's state, frozen), 2 or 3.
 """
+import copy
 import io
 import json
 import sys
@@ -14,16 +15,33 @@ from botapi.controls import decision_fields
 from botview import TrackView, build_state
 
 MEM_CAP = 64 * 1024     # bytes of JSON per car memory (and per team memory)
+LINE_MAX = 512 * 1024   # characters in one line to the server, which skips a longer one (six cars' and the team's memory fit)
 
 
 class LoadError(Exception):
     pass
 
 
+def bounded(results, what):
+    """One result per car, small enough for one line to the server (LINE_MAX): else an error that says so."""
+    if len(json.dumps(results)) <= LINE_MAX - 1000:
+        return results
+    too_much = "%s returned too much (at most %d KB)" % (what, LINE_MAX // 1024)
+    return {k: {"error": str(v["error"])[-2000:] if "error" in v else too_much} for k, v in results.items()}
+
+
+def static_geometry(track):
+    """Share large read-only coordinate arrays without cloning a circuit at 20 Hz."""
+    return {key: tuple(tuple(p) if isinstance(p, list) else p for p in value)
+            if isinstance(value, list) else value for key, value in track.items()}
+
+
 class BotSpaces:
     def __init__(self, src, path, cars, track, params, tyres, mem=None, team=None, log=None):
         """Compile the script once and exec it once per car. Raises on any load problem (the caller reports it)."""
-        self.track, self.params, self.tyres = track, params, tyres
+        self.track = static_geometry(track)
+        self.track["pit"] = static_geometry(track["pit"])
+        self.params, self.tyres = params, tyres
         self.spaces = {}
         self.api = 1
         code = compile(src, path, "exec")
@@ -37,7 +55,7 @@ class BotSpaces:
                 raise LoadError("API must be 1, 2 or 3 (got %r)" % (api,))
             self.api = api
             if callable(g.get("init")):
-                g["init"](track, params)
+                g["init"](copy.deepcopy(track), copy.deepcopy(params))
             self.spaces[c["car_id"]] = g
         self.view = TrackView(track)
         mem = mem or {}
@@ -57,7 +75,7 @@ class BotSpaces:
                 continue
             sys.stdout = io.StringIO()
             try:
-                r = g["setup"](dict(ctx, car_id=cid))
+                r = g["setup"](copy.deepcopy(dict(ctx, car_id=cid)))
                 out[str(cid)] = r if isinstance(r, dict) else {"error": "setup() must return a dict of levels"}
             except BaseException:
                 out[str(cid)] = {"error": "setup() failed:\n" + traceback.format_exc(limit=3)}
@@ -75,9 +93,10 @@ class BotSpaces:
             if self.api == 3:
                 from botapi.v3 import sensors
                 sensors(st, world, self.view.length)
-            st["track"] = self.track
-            st["params"] = self.params
-            st["tyres"] = self.tyres
+            pit = self.track["pit"]
+            st["track"] = dict(self.track, pit=dict(pit, boxes=[dict(b) for b in pit["boxes"]]))
+            st["params"] = dict(self.params, surface=self.params["surface"].copy())
+            st["tyres"] = copy.deepcopy(self.tyres)
         return st
 
     def tick(self, world, active=None):

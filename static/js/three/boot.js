@@ -1,18 +1,11 @@
-// Load only on a 3D request. Start the decoder and secondary module imports in
-// parallel with Three, without making the map or other pages pay for them.
+// Start the model and Draco decoder alongside the 3D view. The Vercel
+// build bundles the Three add-ons, so preloading their source URLs wastes requests.
 function preloadDependencies() {
   document.head.append(Object.assign(document.createElement("link"), {
     rel: "preload", as: "fetch", crossOrigin: "anonymous", href: "/assets/car_nova_l2.glb",
   }));
   if (!import.meta.resolve) return;
   const addon = path => import.meta.resolve("three/addons/" + path);
-  for (const name of ["postprocessing/Pass", "postprocessing/MaskPass", "math/SimplexNoise",
-    "shaders/SMAAShader", "shaders/OutputShader", "shaders/LuminosityHighPassShader",
-    "shaders/GTAOShader", "shaders/PoissonDenoiseShader"]) {
-    document.head.append(Object.assign(document.createElement("link"), {
-      rel: "modulepreload", href: addon(name + ".js"),
-    }));
-  }
   if (window.WebAssembly) for (const file of ["draco_wasm_wrapper.js", "draco_decoder.wasm"]) {
     document.head.append(Object.assign(document.createElement("link"), {
       rel: "preload", as: "fetch", crossOrigin: "anonymous", href: addon("libs/draco/gltf/" + file),

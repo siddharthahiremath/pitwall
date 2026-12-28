@@ -4,7 +4,7 @@ import { api } from "../net.js";
 import { clamp, esc, speed, speedUnit } from "../fmt.js";
 
 let session = null;
-const canInspect = c => !S.demo && !S.sample && !!S.auth.token && !!S.auth.user && c?.owner === S.auth.user;
+const canInspect = c => !S.demo && !S.sample && !S.latest?.pitReplay && !c?.victory && !c?.retired && c?.st !== "retired" && !!S.auth.token && !!S.auth.user && c?.owner === S.auth.user;
 const current = () => session && session.token === S.auth.token && session.feed === S.feed &&
   canInspect(selectedCar()) && !document.hidden && !document.body.classList.contains("hud-off");
 
@@ -24,6 +24,18 @@ export function invalidateDecisions() {
   session.revision++;
 }
 
+// Overlapping half-second windows cover normal polling jitter. Keep enough
+// history for Low quality's delayed rendering only in this private session.
+function mergeWindows(previous, cars) {
+  for (const [id, d] of Object.entries(cars || {})) {
+    const old = previous?.[id]?.frames;
+    if (!old || !d?.frames?.length || d.t < previous[id].t) continue;
+    const first = d.frames[0].t;
+    d.frames = old.filter(f => f.t < first && f.t >= d.t - 2).concat(d.frames);
+  }
+  return cars;
+}
+
 export function startDecisions() {
   stopDecisions();
   if (!canInspect(selectedCar())) return;
@@ -34,11 +46,11 @@ export function startDecisions() {
     if (!current()) view.cars = null;
     else {
       try {
-        const revision = view.revision;
+        const revision = view.revision, sent = performance.now();
         const data = await api("/api/my/decisions?feed=" + encodeURIComponent(view.feed));
         if (session !== view) return;
-        view.cars = revision === view.revision ? data.cars : null;
-        view.expires = performance.now() + 1000;
+        view.cars = revision === view.revision && current() ? mergeWindows(view.cars, data.cars) : null;
+        view.expires = sent + 1000;
         view.status = "Waiting for a live decision";
       } catch (e) {
         if (session !== view) return;
@@ -52,7 +64,7 @@ export function startDecisions() {
         view.status = "Feed unavailable · retrying";
       }
     }
-    view.timer = setTimeout(poll, view.cars ? 250 : 1000);
+    view.timer = setTimeout(poll, view.cars ? 200 : 1000);
   }
   poll();
 }
@@ -62,33 +74,54 @@ export function inspecting(c) {
 }
 
 export function decisionFor(c) {
-  return inspecting(c) &&
-    performance.now() < session.expires ? session.cars?.[c.id] : null;
+  if (!inspecting(c) || !(performance.now() < session.expires)) return null;
+  const latest = session.cars?.[c.id];
+  if (!latest) return null;
+  // The private feed can lead the interpolated car by several control ticks.
+  // Never show a future command or carry an old intent across a stalled feed.
+  const t = c.motion?.t ?? S.latest?.t;
+  let sample = latest;
+  if (latest.frames && Number.isFinite(t)) {
+    sample = latest.frames.findLast(frame => frame.t <= t + .001);
+    if (!sample || t - sample.t > .4) return null;
+  }
+  const result = { ...sample };
+  // Between position frames the public pedals are smoothly blended. Prefer
+  // the exact applied tick when available, then fall back to the live feed.
+  if (!latest.frames || !Number.isFinite(t) || t - sample.t > .051) {
+    if (Number.isFinite(c.thr)) result.throttle = c.thr;
+    if (Number.isFinite(c.brk)) result.brake = c.brk;
+    if (Number.isFinite(c.str) && !c.noSteering) result.steer = c.str;
+  }
+  if (result.braking_distance != null && Number.isFinite(t) && Number.isFinite(sample.t))
+    result.braking_distance = Math.max(0, result.braking_distance - Math.max(0, t - sample.t) * c.v);
+  return result;
 }
 
-export function decisionPanel(c) {
-  if (!c || S.demo || S.sample) return "";
+export function decisionPanel(c, displayed = c) {
+  if (!c || S.demo || S.sample || S.latest?.pitReplay || c.victory) return "";
   if (!S.auth.user) return `<button class="decision-toggle" data-act="decision-login">
     <span>Live decisions</span><small>Sign in to view your bot</small></button>`;
+  if (c.retired || c.st === "retired") return "";
   if (!canInspect(c)) {
     const mine = S.latest?.cars.find(car => canInspect(car) && !car.retired && car.st !== "retired");
     if (mine) return `<button class="decision-toggle" data-act="decision-follow">
       <span>Live decisions</span><small>Follow my bot ›</small></button>`;
     return `<div class="decision-toggle"><span>Live decisions</span><small>Only ${esc(c.owner)} can view this car</small></div>`;
   }
-  const d = decisionFor(c);
+  const d = decisionFor(displayed);
   const header = `<button class="decision-toggle" data-act="decisions" aria-pressed="${!!session}">
     <span>Live decisions</span><small>Private · ${session ? "On" : "Off"}</small></button>`;
   if (!session) return header;
   if (!d) return header + `<div class="muted">${session.status}</div>`;
   const percent = v => Math.round(100 * v) + "%";
   const rows = [
-    ["Steer", percent(d.steer ?? 0)], ["Throttle", percent(d.throttle ?? 0)], ["Brake", percent(d.brake ?? 0)],
+    ["Steer", percent(d.steer ?? 0)], [d.throttle < 0 ? "Reverse" : "Throttle", percent(Math.abs(d.throttle ?? 0))], ["Brake", percent(d.brake ?? 0)],
     ["Line", d.line != null && d.line.toFixed(1) + " m", "#55edaa"],
     ["Speed goal", d.target_speed != null && speed(d.target_speed) + " " + speedUnit()],
     ["Brake in", d.braking_distance != null && Math.round(d.braking_distance) + " m", "#ff786f"],
     ["Target ID", d.target_car, "#ffd769"], ["Risk", d.risk != null && percent(d.risk), "#ffad65"],
-    ["ERS", d.ers != null && percent(d.ers)], ["DRS", d.drs != null && d.drs + "%"], ["Pit", d.pit && "Requested"],
+    ["ERS request", d.ers != null && (d.ers < 0 ? "Harvest " : d.ers > 0 ? "Deploy " : "") + percent(Math.abs(d.ers))], ["DRS request", d.drs != null && d.drs + "%"], ["Pit", d.pit && "Requested"],
   ];
   return header + `<div class="decision-data">
     ${d.intent ? `<strong>${esc(d.intent)}</strong>` : ""}
@@ -97,8 +130,29 @@ export function decisionPanel(c) {
     <small>┄ Estimated path · 0.5 s</small></div>`;
 }
 
-// The target offset follows the circuit. The dashed estimate holds the
-// current steering request and speed fixed, without running another race.
+// Extrapolate measured travel direction, yaw and acceleration, including
+// grip-limited turns, slides and reversing. Stop at zero rather than bouncing.
+export function predictedPath(c, d) {
+  const motion = c.motion;
+  const dt = .025, path = [];
+  let x = c.x, y = c.y, v = Math.max(0, c.v), distance = 0;
+  let h = motion?.direction ?? (c.h);
+  const yaw = motion?.yaw ?? v * Math.tan(clamp(d.steer ?? 0, -1, 1) * .32) / 3.6;
+  const acceleration = motion?.acceleration ?? 0;
+  for (let i = 0; i < 20 && v > 0; i++) {
+    const stepTime = acceleration < 0 ? Math.min(dt, -v / acceleration) : dt;
+    const step = (v + .5 * acceleration * stepTime) * stepTime;
+    x += step * Math.cos(h + yaw * stepTime / 2);
+    y += step * Math.sin(h + yaw * stepTime / 2);
+    h += yaw * stepTime;
+    v += acceleration * stepTime;
+    distance += step;
+    if (distance >= 2) path.push([x, y]);
+  }
+  return path;
+}
+
+
 export function drawDecision(ctx, c, cars, d, project) {
   const t = S.track;
   if (!t?.centerline?.length || !Number.isFinite(c.s)) return;
@@ -149,16 +203,7 @@ export function drawDecision(ctx, c, cars, d, project) {
     ctx.stroke();
   }
   if (!c.inPit && d.line != null) stroke(Array.from({length: 41}, (_,i) => point(3 + i*2, d.line)), "#55edaa");
-  const turn = Math.tan(Math.min(1, Math.max(-1, d.steer ?? 0)) * .32) / 3.6;
-  let x = c.x, y = c.y, h = c.h;
-  const step = c.v / 40, path = [];
-  for (let i = 0; i < 20; i++) {
-    x += step * Math.cos(h + turn*step/2);
-    y += step * Math.sin(h + turn*step/2);
-    h += turn*step;
-    if (i*step >= 2) path.push(project(x,y));
-  }
-  stroke(path, "#c8a3ff", true);
+  stroke(predictedPath(c, d).map(([x,y]) => project(x,y)), "#c8a3ff", true);
   if (!c.inPit && d.braking_distance != null) {
     const line = d.line ?? 0;
     stroke([point(d.braking_distance, line-2), point(d.braking_distance, line+2)], "#ff635d");
@@ -193,10 +238,10 @@ function roundRect(ctx, x, y, w, h, r) {
 export function drawDecisionReadout(ctx, d, x, y, scale = 1) {
   const canvas = ctx.canvas;
   const pct = v => Math.round((v ?? 0)*100) + "%";
-  const steer = d.steer > 0 ? "Left" : d.steer < 0 ? "Right" : "Straight";
+  const steer = Math.round(Math.abs(d.steer || 0)*100) === 0 ? "Straight" : d.steer > 0 ? "Left" : "Right";
   const title = d.intent || (d.pit ? "Pit requested" : "Live decisions");
-  const inputs = steer + (d.steer ? " " + pct(Math.abs(d.steer)) : "") +
-    "   Gas " + pct(d.throttle) + "   Brake " + pct(d.brake);
+  const inputs = steer + (steer !== "Straight" ? " " + pct(Math.abs(d.steer)) : "") +
+    (d.throttle < 0 ? "   Reverse " : "   Gas ") + pct(Math.abs(d.throttle ?? 0)) + "   Brake " + pct(d.brake);
   const width = Math.min(226, canvas.clientWidth-12);
   const left = clamp(x-width/2, 6, canvas.clientWidth-width-6);
   const top = clamp(y, 6, canvas.clientHeight-54);

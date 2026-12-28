@@ -4,7 +4,7 @@ import { start, api } from "./net.js";
 import { route, startRouter, navigate } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
-import { at, until, esc, cap, pct } from "./fmt.js";
+import { at, until, divisionHold, esc, cap, pct } from "./fmt.js";
 import { icon, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./festive.js";   // the holiday look (December to Epiphany): lights, snow, see js/three/christmas.js
@@ -22,6 +22,7 @@ route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
 if (/^\/f3\/?$/.test(location.pathname)) S.feed = "/f3";
 route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2: the second division
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
+route("/discord", () => import("./ui/pages/discord.js"), { name: "discord" });
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
@@ -107,8 +108,11 @@ function paintRaceBar() {
   }
   if (S.feed === "/f3") parts.push(`<div><span class="big">F3</span></div>`);
   if (S.feed === "/race-b") parts.push(`<div><span class="big">F2</span></div>`);
-  if (ph === "race") parts.push(`<div><span class="label">Lap</span><span class="big">${r.lap ?? (Math.max(0, ...s.cars.map((c) => c.laps || 0)) + 1)}${r.laps_total ? `<span class="muted"> / ${r.laps_total}</span>` : ""}</span></div>`);
-  else {
+  if (ph === "race") {
+    const circuit = s.track_name || S.track?.name || (r.type && cap(r.type));
+    if (circuit) parts.push(`<div class="racebar__circuit"><b>${esc(circuit)}</b></div>`);
+    parts.push(`<div class="racebar__lap"><span class="label">Lap</span><span class="big">${r.lap ?? (Math.max(0, ...s.cars.map((c) => c.laps || 0)) + 1)}${r.laps_total ? `<span class="muted"> / ${r.laps_total}</span>` : ""}</span></div>`);
+  } else {
     const far = !r.next || r.next.quali_at - now > 2 * 3600;   // "Overnight" only when racing is hours away
     parts.push(`<div><span class="big">${ph === "quali" ? "Qualifying" : ph === "grid" ? "Grid" : ph === "results" ? "Results" : ph === "overnight" && far ? "Overnight" : ph === "break" || ph === "overnight" ? "Break" : cap(ph)}</span></div>`);
   }
@@ -120,10 +124,13 @@ function paintRaceBar() {
     parts.push(`<div class="hide-sm">${rain ? icon.rain : w.sky === "sunny" ? icon.sun : icon.cloud}${rain ? (w.kind === "heavy" ? "Heavy rain" : "Light rain") : wet ? "Drying" : "Dry"}${sky ? `<span class="muted">· ${sky}</span>` : ""}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
   if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
-    parts.push(`<div class="hide-sm"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
-  if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
+    parts.push(`<div class="hide-sm racebar__other"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
+  const hold = divisionHold(r.next, now);
+  if (hold)
+    parts.push(`<div><span class="muted">Waiting for F2/F3</span>${hold}</div>`);
+  else if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
-  if (S.sample) parts.push(`<div><span class="sample">Sample data</span></div>`);
+  if (S.sample) parts.push(`<div><span class="sample">${s.pitReplay ? "Pitwall replay" : "Sample data"}</span></div>`);
   const html = parts.join("");
   raceBar.hidden = false;
   if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }
@@ -160,6 +167,7 @@ function paintAcct() {
     <div class="menu__list glass" hidden role="menu">
       <a role="menuitem" href="${S.feed || "/"}?decisions=1" data-external>Live decisions</a>
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
+      <a role="menuitem" href="/discord">Discord &amp; badges</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
       ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
       ${googleOn && verifyAction ? `<button role="menuitem" data-a="verify">${verifyAction}</button>` : ""}
@@ -222,7 +230,7 @@ function paintVerify() {
   const when = d.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const left = Math.max(0, Math.ceil((d - Date.now()) / 86400000));
   if (S.auth.benched || d <= Date.now()) {
-    vb.innerHTML = `<span><b>Your team is benched until you verify with Google.</b> <span class="muted">Your cars, script and coins are safe; verify and you're back from the next qualifying.</span></span>
+    vb.innerHTML = `<span><b>Your team is benched until you verify with Google.</b> <span class="muted">Your cars, script and coins are safe; verify to rejoin qualifying.</span></span>
     <button class="btn btn--primary btn--sm" data-v>Verify now</button>`;
     return;
   }

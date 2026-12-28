@@ -212,7 +212,7 @@ function onBinary(buf, sock) {
     if (type === 5) {   // lean map record: no steering, battery/ERS come with the state
       c = Object.assign({}, base, {
         x: dv.getInt16(o + 2, true) / 10, y: dv.getInt16(o + 4, true) / 10, h: dv.getUint16(o + 6, true) / 65536 * 2 * Math.PI,
-        v: dv.getInt16(o + 8, true) / 100, thr: dv.getInt8(o + 10) / 127, brk: dv.getUint8(o + 11) / 255, str: 0, pos: cars.length + 1 });
+        v: dv.getInt16(o + 8, true) / 100, thr: dv.getInt8(o + 10) / 127, brk: dv.getUint8(o + 11) / 255, str: 0, noSteering: true, pos: cars.length + 1 });
       f = dv.getUint8(o + 12);
     } else {
       c = Object.assign({}, base, {
@@ -337,7 +337,16 @@ function checkTrack(s) {
 export async function start() {
   if (S.demo) return setConn("fixtures");  // the broadcast plays a local recording, with no socket or polling
   const q = new URLSearchParams(location.search);
-  if (q.has("fixtures") || (q.get("decisions") !== "1" && local.get("pw_fixtures") === "1")) return startFixtures(q.get("phase") || "race");
+  if (q.get("broadcast") !== "live") {
+    const director = q.get("broadcast") === "director";
+    if (director || q.get("broadcast") === "pit" || q.get("pitReplay") === "1") {
+      S.sample = true;
+      setConn("fixtures");
+      const { playPitReplay } = await import("./pit-replay.js");
+      return playPitReplay(director);
+    }
+    if (q.has("fixtures") || (q.get("decisions") !== "1" && local.get("pw_fixtures") === "1")) return startFixtures(q.get("phase") || "race");
+  }
   S.api = await resolveApi();
   for (let tries = 0; ; tries++) {
     try { await loadTrack(); break; } catch {

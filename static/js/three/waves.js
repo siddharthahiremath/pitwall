@@ -1,3 +1,16 @@
+// One fill curve for the wave grid, tyre pickup and the asphalt shader.
+// Basin values are dimensionless, with larger values in lower ground.
+export const POOL = { start: 0.06, full: 0.27, sill: 0.63, rise: 0.245, shore: 0.078, deep: 0.23 };
+function ramp(x) {
+  const u = Math.max(0, Math.min(1, x));
+  return u*u*(3-2*u);
+}
+const waterline = wet => POOL.sill - POOL.rise * wet;
+const fill = wet => ramp((wet - POOL.start) / (POOL.full - POOL.start));
+export function poolCoverage(basin, wet) {
+  return fill(wet) * ramp((basin - waterline(wet)) / POOL.shore);
+}
+
 // Local, world-anchored wave equation. Scroll by whole cells so old waves
 // remain where the tyre hit, even when the chase camera moves or turns.
 export class Waves {
@@ -36,21 +49,47 @@ export class Waves {
   }
   // Sample only newly exposed terrain as the grid moves. The waterline
   // changes smoothly with weather without flushing waves already in flight.
-  setWater(sampleBasin, wet) {
+  setWater(sampleBasin, wet, traffic) {
+    // During a stop the grid can sit over the same asphalt for hundreds
+    // of frames. Only the impulses and the wave equation keep changing.
+    if (this.sampler !== sampleBasin) this.reset();
+    const version=traffic?.texture.version;
+    if (this.sampler === sampleBasin && this.waterX === this.x && this.waterZ === this.z &&
+        this.level === wet && this.trafficVersion === version) return;
+    this.trafficVersion=version;
+    this.sampler=sampleBasin;
+    this.waterX=this.x;
+    this.waterZ=this.z;
+    this.level=wet;
     const { n, spacing, basin, depth, height, last } = this;
-    const waterline = 0.615 - 0.19 * wet + 0.055 * 0.5;
-    const fill = Math.min(1, Math.max(0, (wet - 0.06) / 0.21));
+    // Clearing varies over whole lanes. Sample it every 16 cells and
+    // interpolate, keeping the detailed basin cached at full resolution.
+    const stride=16, side=Math.ceil(n/stride)+1;
+    if(traffic) {
+      this.film??=new Float32Array(side*side);
+      for(let j=0;j<side;j++) for(let k=0;k<side;k++) {
+        const cleared=traffic.clearing((this.x+k*stride)*spacing,(this.z+j*stride)*spacing);
+        this.film[j*side+k]=wet*(1-cleared);
+      }
+    }
     for (let row = 0; row < n; row++) {
+      const j=Math.floor(row/stride)*side, fy=(row%stride)/stride;
       for (let col = 0; col < n; col++) {
         const i = row * n + col;
         if (basin[i] < 0) basin[i] = sampleBasin((this.x + col) * spacing, (this.z + row) * spacing);
-        const d = Math.max(0, Math.min(1, (basin[i] - waterline) / 0.23));
-        depth[i] = d * d * (3 - 2 * d) * fill * fill * (3 - 2 * fill);
+        let local=wet;
+        if(traffic) {
+          const k=j+Math.floor(col/stride), fx=(col%stride)/stride, film=this.film;
+          local=(1-fy)*((1-fx)*film[k]+fx*film[k+1]) + fy*((1-fx)*film[k+side]+fx*film[k+side+1]);
+        }
+        const head = basin[i] - waterline(local);
+        depth[i] = fill(local) * ramp(head / POOL.shore) * ramp(head / POOL.deep);
         if (depth[i] <= 0.0001) height[i] = last[i] = 0;
       }
     }
   }
   reset() {
+    this.sampler=null;
     this.height.fill(0);
     this.last.fill(0);
     this.basin.fill(-1);

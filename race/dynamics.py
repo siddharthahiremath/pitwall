@@ -127,5 +127,7 @@ def assist(car, controls, wet, zone):
     wrong = (wet > .28 if tyre not in ("inter", "wet") else
              wet < .17 or wet > .83 if tyre == "inter" else wet < .73)
     controls.setdefault("pit", max(car.wears) >= .73 or car.damage > .45 or wrong)
-    controls.setdefault("tyre", "wet" if wet > .78 else "inter" if wet > .22 else "medium")
-    controls.setdefault("service", {}).setdefault("compound", controls["tyre"])
+    service = controls.setdefault("service", {})
+    default = "wet" if wet > .78 else "inter" if wet > .22 else "medium"
+    controls.setdefault("tyre", car.compound if service.get("tyres") == 2 else default)
+    service.setdefault("compound", controls["tyre"])

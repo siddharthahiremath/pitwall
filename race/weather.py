@@ -11,6 +11,7 @@
 """
 import random
 
+DEFAULT_RAIN_CHANCE = 0.60
 W_PTS = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 GRIP = {
     "soft":   (1.06, 0.88, 0.72, 0.60, 0.52, 0.46),
@@ -56,7 +57,7 @@ def surface_wet(surface, base, w):
 
 
 class Weather:
-    def __init__(self, seed, length_s=95 * 60.0, chance=0.35, cells=None, sky=None):
+    def __init__(self, seed, length_s=95 * 60.0, chance=DEFAULT_RAIN_CHANCE, cells=None, sky=None):
         """cells: explicit [(start_s, duration_s, peak)] (tests); otherwise seeded: rain with `chance`.
         sky: one of SKY (tests); otherwise seeded from `seed` alone, so a restored session keeps it."""
         rng = random.Random(seed)

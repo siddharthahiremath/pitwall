@@ -13,6 +13,7 @@ import os
 from race import schedule as SCHED
 from race import standings as ST
 from race.store import Store
+from race.weather import DEFAULT_RAIN_CHANCE
 
 LIGHTS_S = 5.0               # five red lights, one per second, then a random hold
 QUALI_RUNOFF_S = 150.0       # after the flag, laps already started may still finish
@@ -30,7 +31,7 @@ DIVISION_QUALI_WAIT_S = 30.0    # the grid waits this much past the run-off for 
 
 class Director:
     def __init__(self, S, data_dir, laps_total=50, quali_s=900.0, grid_s=180.0, results_s=120.0, schedule=None,
-                 weather_cells=None, rain_chance=0.35):
+                 weather_cells=None, rain_chance=DEFAULT_RAIN_CHANCE):
         self.S = S
         self.store = Store(data_dir)
         self.laps_total = laps_total
@@ -55,8 +56,10 @@ class Director:
         self.finish_laps = {}       # car name -> laps when it took the flag
         self.fastest = (None, 1e9)  # (car name, lap time)
         self.last_results = None
-        self.pending = {}           # owner -> script path: joins at the next qualifying
+        self.pending = {}           # owner -> script path, awaiting a qualifying place
+        self.waiting = set()        # overflow teams sitting out the current session
         self.levels = {}            # owner -> division (1, 2, 3) this weekend
+        self.hold_until = None      # latest qualifying start while waiting for division results
         self.called = None          # race_id whose qualifying called the F2 and F3 races still running
         self.split_quali = False    # this qualifying runs per division (False: one session that seeds them)
         self.weather_cells = weather_cells   # tests: force a rain script [(start_s, dur_s, peak)]
@@ -146,16 +149,17 @@ class Director:
                     self.save()
             if nxt and now >= nxt["reveal_at"] and self.revealed != nxt["race_id"]:
                 self.reveal(nxt)
-            elif self.phase == "break" and self.schedule.is_overnight(now) and not (self.slot and self.slot["quali_at"] > now
-                                                                                    and now >= self.slot["reveal_at"]):
+            elif self.phase == "break" and self.schedule.is_overnight(now) and not self.slot:
                 self.go_overnight()
             if (self.parked and self.slot and self.revealed == self.slot["race_id"]
                     and now >= self.slot["quali_at"] - BOT_WAKE_S):
                 self.wake_bots()
             if self.slot and self.revealed == self.slot["race_id"]:
-                due = max(self.slot["quali_at"], getattr(self, "requali_at", 0.0))
-                if now >= due and not self.wait_for_divisions(now, due):
-                    self.start_quali()
+                due = self.slot["quali_at"]
+                if now >= due:
+                    self.hold_until = self.division_deadline(now, due)
+                    if self.hold_until is None:
+                        self.start_quali()
         elif self.phase == "quali":
             if self.quali_over():
                 times = self.division_times()     # None: F2 or F3 are still on their last laps
@@ -175,7 +179,7 @@ class Director:
                 S.event("flag", "CHEQUERED FLAG: the race is over (time limit)")
             self.checkpoint()
             if self.flag_t is not None:
-                live = [c for c in sim.cars.values() if c.name not in self.finish and c.status == "track"]
+                live = [c for c in sim.cars.values() if c.name not in self.finish and c.status != "retired"]
                 if (sim.cars and not live) or sim.t - self.flag_t > RACE_RUNOFF_S:
                     self.results()
         elif self.phase == "results":
@@ -201,23 +205,25 @@ class Director:
         hook = getattr(self, "on_divisions_racing", None)
         return bool(getattr(self, "divisions", False) and hook is not None and hook())
 
-    def wait_for_divisions(self, now, due):
-        """Hold qualifying while F2 or F3 still race. Past the limit their race is called, and qualifying still waits for
-        that result: start_quali promotes on all three, so one missing result would hold every team back a round."""
+    def division_deadline(self, now, due):
+        """Latest possible start, or None when qualifying can begin. Allow called races
+        time to save their results so all three divisions can promote together."""
         if not self.divisions_racing():
-            return False
-        if now < due + DIVISION_RACE_WAIT_S:
-            return True
+            return None
         hook = getattr(self, "on_call_divisions", None)
+        call_at = due + DIVISION_RACE_WAIT_S
+        deadline = call_at + (DIVISION_CALL_S if hook is not None else 0)
+        if now < call_at:
+            return deadline
         if hook is None:
-            return False
+            return None
         if self.called != self.slot["race_id"]:
             self.called = self.slot["race_id"]
             try:
                 hook()
             except Exception:
                 self.S.traceback.print_exc()
-        return now < due + DIVISION_RACE_WAIT_S + DIVISION_CALL_S
+        return deadline if now < deadline else None
 
     def division_times(self):
         """F2's and F3's qualifying times, {} if only this session ran, None while one of them is still running."""
@@ -259,18 +265,25 @@ class Director:
             for c in sim.cars.values():
                 if c.status == "track" and abs(c.lat) > TRACK_LIMIT:
                     self.lap_bad[c.id] = True
-        for c in list(sim.cars.values()):
-            done = self.seen_laps.get(c.id, c.laps)
-            if c.laps > done:
-                self.lap_done(c)
+        crossed = []
+        for c in sim.cars.values():
+            if c.laps > self.seen_laps.get(c.id, c.laps) and (self.phase != "race" or c.name not in self.finish):
+                crossed.append(c)
             self.seen_laps[c.id] = c.laps
+        # Resolve the flag before recording lapped cars from the same physics tick.
+        if self.phase == "race" and crossed:
+            crossed.sort(key=lambda c: (-c.laps, c.crossing_fraction, c.id))
+        for c in crossed:
+            self.lap_done(c, crossed)
+        return {c.name for c in crossed if c.name in self.finish} if crossed else ()
 
-    def lap_done(self, c):
+    def lap_done(self, c, crossed=()):
         S, sim = self.S, self.S.SIM
         lt = c.last_lap
         if self.phase == "quali":
             started = (c.lap_start if c.lap_start is not None else sim.t) - (lt or 0)   # lap_start: this crossing
-            ok = lt is not None and c.flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
+            flying = c.last_lap_flying if c.last_lap_flying is not None else c.flying
+            ok = lt is not None and flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
             if ok:
                 lt = round(lt, 3)              # laps are whole ticks: drop the float noise so equal laps tie exactly
             if ok and lt < self.quali.get(c.name, 1e9):
@@ -281,10 +294,18 @@ class Director:
                 S.event("quali", "%s: lap deleted (track limits)" % c.name, car=c.id)
             self.lap_bad[c.id] = False
         elif self.phase == "race":
+            if c.name in self.finish:
+                return
             if lt is not None and lt < self.fastest[1]:
                 self.fastest = (c.name, lt)
             if self.flag_t is None:
                 over = self.race_t0 is not None and sim.t - self.race_t0 > MAX_RACE_S
+                # At the time cap a lapped car can draw level on lap count while
+                # the leader is still well ahead on the road.
+                if over and c.laps < self.laps_total:
+                    over = all(other.status == "retired" or sim.timing.progress(other) <= sim.timing.progress(c)
+                               or (other.laps == c.laps and other in crossed)
+                               for other in sim.cars.values())
                 if c.laps >= self.laps_total or over:
                     self.flag_t = sim.t
                     S.event("flag", "CHEQUERED FLAG: %s wins!" % c.name, car=c.id)
@@ -372,9 +393,8 @@ class Director:
             sim.phase = "break"
             for c in list(sim.cars.values()) + list(self.garage.values()):
                 sim.cars[c.name] = c
+                c.reset_session()
                 c.put_in_box(first=True, wait=0.0)
-                c.penalty = c.pen_left = c.pen_served = 0.0
-                c.track_limits = 0
                 c.damage = 0.0          # repaired between races
             self.garage = {}
         self.respawn_bots()
@@ -437,13 +457,47 @@ class Director:
             if getattr(w, "host", None) is None and hasattr(w, "run_setup"):   # in-process test workers
                 w.run_setup(ctx)
 
+    def prepare_entries(self, split):
+        """Called under the simulation lock before qualifying. Never displace a live race car."""
+        from race.divisions import select_entries
+        S, sim = self.S, self.S.SIM
+        if not self.pending:
+            return
+        active = {c.owner: c.path for c in sim.cars.values()}
+        pending = {owner: path for owner, path in self.pending.items()
+                   if owner not in active and os.path.isfile(path) and not S.benched(owner)}
+        self.pending.clear()
+        self.waiting.clear()
+        entrants = {**active, **pending}
+        limit = S.track.max_boxes
+        if len(entrants) <= limit:
+            for owner, path in pending.items():
+                sim.add_team(owner, path)
+            return
+
+        # Resolve promotions before rotating F3. allocate() is idempotent per race ID.
+        if split:
+            self.allot(sorted(entrants))
+        path = os.path.join(self.store.dir, "entries.json")
+        rotation = select_entries(S.load_json(path, {}), self.slot["race_id"], entrants,
+                                  self.levels if split else {}, limit)
+        S.save_json(path, rotation)
+        self.waiting = set(rotation["waiting"])
+        self.pending.update((name, entrants[name]) for name in rotation["waiting"])
+        for car in list(sim.cars.values()):
+            if car.owner in self.waiting:
+                sim.cars.pop(car.name)
+                car.worker.stop()
+        for owner in rotation["selected"]:
+            if owner not in active:
+                sim.add_team(owner, entrants[owner])
+        S.event("info", "%d teams entered qualifying, %d waiting for a pit box" %
+                (len(rotation["selected"]), len(self.waiting)))
+
     def start_quali(self):
         S, sim = self.S, self.S.SIM
         if self.parked:
             self.wake_bots()
-        for owner, path in list(self.pending.items()):
-            self.pending.pop(owner)
-            sim.add_team(owner, path)
         bench = getattr(S, "bench_sweep", None)   # accounts not verified by the deadline sit this one out (server.py)
         if bench is not None:
             try:
@@ -452,6 +506,11 @@ class Director:
                 S.traceback.print_exc()
         out, away = [], []
         with sim.lock:
+            # Divisions exist: each one qualifies alone, here only F1. Without them this session seeds all three.
+            known = S.load_json(os.path.join(self.store.dir, "divisions.json"), {}).get("teams") \
+                if getattr(self, "divisions", False) else None
+            self.split_quali = bool(known) and getattr(self, "on_quali", None) is not None
+            self.prepare_entries(self.split_quali)
             self.phase = "quali"
             self.t_phase = sim.clock()
             self.quali, self.lap_bad, self.quali_end = {}, {}, None
@@ -469,14 +528,10 @@ class Director:
             sim.start_at = 0.0
             self.garage = {}
             self.line_up_quali()
-            # Divisions exist: each one qualifies alone, here only F1. Without them this session seeds all three.
-            known = S.load_json(os.path.join(self.store.dir, "divisions.json"), {}).get("teams") \
-                if getattr(self, "divisions", False) else None
-            self.split_quali = bool(known) and getattr(self, "on_quali", None) is not None
             if self.split_quali:
                 teams = sorted({c.owner for c in sim.cars.values()} | {c.owner for c in self.garage.values()})
                 self.allot(teams)
-                out = [name for name in teams if self.levels[name] != 1]
+                out = [name for name in teams if self.levels.get(name, 3) != 1]
                 for c in list(sim.cars.values()):
                     if c.owner in out:
                         self.garage[c.name] = sim.cars.pop(c.name)
@@ -540,8 +595,6 @@ class Director:
             sim.start_at = sim.clock() + self.grid_s + LIGHTS_S + sim.rng.uniform(0.2, 3.0)
             for c in order:
                 c.soc = c.ers_cap                 # full battery at lights out
-                c.penalty = c.pen_left = c.pen_served = 0.0
-                c.track_limits = 0
             self.finish, self.flag_t, self.race_t0 = {}, None, None
             self.finish_laps = {}
             sim.sc_on, sim.sc, sim.spins, sim.sc_last_end_lap, sim.drs_from_lap = False, {}, [], -99, 0
@@ -576,7 +629,7 @@ class Director:
                             "time": self.finish.get(c.name), "penalty": c.penalty,
                             "progress": sim.timing.progress(c) / S.L, "best": c.best_lap, "stops": c.pit_stops,
                             "api": c.api})
-        rows = ST.classify(entries, fastest=self.fastest[0])
+        rows = ST.classify(entries, fastest=self.fastest[0], finish_order=self.finish)
         self.rejoin = set()
         meta = getattr(self, "meta", None) or self.store.load_race(rid, "meta") or {}
         res = {"race_id": rid, "type": self.slot["type"], "laps": self.laps_total, "rows": rows,
@@ -688,7 +741,7 @@ class Director:
                     e.update(time=None)
                 ents.append(e)
             rid = slot["race_id"]
-            rows = ST.classify(ents, fastest=(st.get("fastest") or [None])[0])
+            rows = ST.classify(ents, fastest=(st.get("fastest") or [None])[0], finish_order=fin)
             meta = self.store.load_race(rid, "meta") or {}
             fst = st.get("fastest") or [None, None]
             res = {"race_id": rid, "type": slot["type"], "laps": self.laps_total, "rows": rows, "name": meta.get("name"),
@@ -740,9 +793,8 @@ class Director:
                     moved["quali_at"], SCHED.TZ).strftime("%H:%M"))
                 return
         if st.get("phase") in ("quali", "grid") and slot and down < 600:
-            self.slot = slot                     # quick restart before lights out: run qualifying again,
-            self.reveal(slot)                    # once the teams have loaded (a short break, so they can join)
-            self.requali_at = now + 15.0
+            # Use the same deadline for the restart and every client countdown.
+            self.reveal(dict(slot, nominal=slot.get("nominal", slot["quali_at"]), quali_at=now + 15.0))
             self.S.event("info", "Race control: server restarted, qualifying restarts in 15 seconds")
             return
         if st.get("phase") in ("quali", "grid", "race") and slot:
@@ -778,7 +830,7 @@ class Director:
         sim = self.S.SIM
         now = sim.clock()
         lead = max((c.laps for c in sim.cars.values()), default=0)
-        nxt = self.schedule.next_slot(now)
+        nxt = self.slot if self.phase in ("break", "overnight") and self.slot else self.schedule.next_slot(now)
         return {"phase": self.phase, "race_id": self.slot["race_id"] if self.slot else None,
                 "type": self.slot["type"] if self.slot else None, "laps_total": self.laps_total,
                 "lap": min(lead + 1, self.laps_total) if self.phase == "race" else None,
@@ -788,6 +840,7 @@ class Director:
                 "flag": self.flag_t is not None if self.phase == "race" else False,
                 **({"flag_car": next(iter(self.finish))} if self.phase == "race" and self.flag_t is not None and self.finish else {}),
                 "next": dict({"race_id": nxt["race_id"], "quali_at": nxt["quali_at"], "type": nxt["type"]},
+                             **({"hold_until": self.hold_until} if self.hold_until is not None else {}),
                              **({k: self.next_meta[k] for k in ("name", "length_km", "turns")}
                                 if self.next_meta and self.next_meta.get("race_id") == nxt["race_id"] else {})) if nxt else None,
                 "results": self.last_results if self.phase in ("results", "break") else None}

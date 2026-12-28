@@ -56,6 +56,15 @@ assert.equal(anthemCue(snap, 1000), null);
 assert.equal(anthemCue({race:{...race, lap:1, laps_total:1}, cars:[{...leader, laps:0}]}, 1000), null);
 for (let i=0; i<14; i++) {
   tick(); await flush();
+  if (i === 0) {
+    const trackside = player.gain;
+    player.update(snap, 1000, 1000, 0.4, true);
+    const onboard = player.gain;
+    player.update({...snap, weather:{rain:1}}, 1000, 1000, 0.4, true);
+    assert.ok(trackside > onboard && onboard > player.gain && player.gain > 0);
+    tick();
+    assert.equal(player.gain, trackside);
+  }
   ctx.currentTime += 60;
 }
 assert.equal(new Set(tracks).size, 13);

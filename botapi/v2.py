@@ -7,6 +7,8 @@ The server puts the v2 extras in world["x2"] (v1 bots never look there, so their
   x2.pit_lane             cars in the pit lane: [{id, status, u, speed}]
   x2.weather / x2.rules   (added as those features land)
 """
+from copy import deepcopy
+
 from botview import build_state
 
 PUBLIC_EXTRAS = ("tyre_age_laps", "battery", "race_gap", "slot")   # what you can see about other cars
@@ -18,7 +20,7 @@ def build_state_v2(view, world, my_id, mem, team):
         return None
     x2 = world.get("x2") or {}
     ext = x2.get("cars") or {}
-    st["me"].update(ext.get(str(my_id), {}))
+    st["me"].update(deepcopy(ext.get(str(my_id), {})))
     for o in st["cars"]:
         e = ext.get(str(o["id"]))
         if e:
@@ -26,11 +28,11 @@ def build_state_v2(view, world, my_id, mem, team):
                 if k in e:
                     o[k] = e[k]
     st["api"] = 2
-    st["session"] = x2.get("session", {})
-    st["pit_lane"] = x2.get("pit_lane", [])
+    st["session"] = deepcopy(x2.get("session", {}))
+    st["pit_lane"] = [dict(c) for c in x2.get("pit_lane", [])]
     for k in ("weather", "rules"):
         if k in x2:
-            st[k] = x2[k]
+            st[k] = deepcopy(x2[k])
     st["mem"] = mem
     st["team"] = team
     return st

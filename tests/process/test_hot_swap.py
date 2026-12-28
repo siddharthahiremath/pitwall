@@ -1,6 +1,7 @@
 """Mid-session deploys: a new script swaps into the running cars without stopping them, and a script that
 doesn't load (or crashes on the live race) is turned away while the old one keeps driving."""
 import os
+import threading
 import time
 
 import pytest
@@ -89,16 +90,34 @@ def test_a_broken_script_is_rejected_and_the_old_one_keeps_driving(team, bad, wh
 
 
 @pytest.mark.process
-def test_a_script_that_hangs_while_loading_times_out(team, monkeypatch):
+@pytest.mark.parametrize("body, cars_around", (("pass", 0), ("pass", 20), ("sys.__stdout__.write('5\\n')", 0)))
+def test_a_script_that_hangs_while_loading_times_out(team, monkeypatch, body, cars_around):
     S, cars = team
-    monkeypatch.setattr(S, "SWAP_TRIAL_S", 3.0)
     h = cars[0].worker.host
     gen = h.gen
-    t0 = time.time()
-    with pytest.raises(S.SwapRejected) as e:
-        S.hot_swap("swapper", "while True:\n    pass\n")
-    assert "took over" in str(e.value) and time.time() - t0 < 6
-    assert h.gen == gen and h.alive
+    for n in range(10, 10 + cars_around):                                  # with these the live world is more than a pipe holds
+        other = S.Car(n, "team" * 500 + str(n), 1, S.bot_path("swapper"), 0, "#fff")
+        S.SIM.cars[other.name] = other
+    answer = []
+
+    def deploy():
+        try:
+            answer.append(S.hot_swap("swapper", "import sys\nwhile True:\n    %s\n" % body))
+        except S.SwapRejected as e:
+            answer.append(str(e))
+    with monkeypatch.context() as m:
+        m.setattr(S, "SWAP_TRIAL_S", 3.0)
+        t = threading.Thread(target=deploy, daemon=True)
+        t.start()
+        t.join(10.0)
+    assert answer and "took over" in answer[0], "no answer yet"
+    assert h.gen == gen and h.alive and open(S.bot_path("swapper")).read() == OLD
+    S.SIM.cars = {c.name: c for c in cars}
+    for c in cars:
+        c.worker.latest = None
+    drive_ticks(S, 0.5)
+    assert throttles(cars) == [0.31, 0.31]                                 # the old one keeps driving
+    assert S.hot_swap("swapper", NEW) is True                              # and the next deploy is not kept waiting
 
 
 @pytest.mark.process

@@ -139,6 +139,7 @@ class Track:
         self.pit_len = (L - self.pit_entry_s) + self.pit_exit_s
         self.box_spacing = 10.0     # garages (9.8 m) side by side, like one pit building
         self.box_start_u = 120.0   # pit-path distance of first box
+        self.pit_timing_u = 550.0  # all boxes and pushbacks are before the pit timing loop
         self.max_boxes = 42         # last box at u=530: its pull-in (+-22 m) ends before the exit ramp (u=555)
 
     # ---- helpers ----
@@ -239,6 +240,12 @@ class Track:
     def pit_s(self, u):
         return self.wrap(self.pit_entry_s + u)
 
+    def pit_timing_s(self, u):
+        """Map the two parts of pit lane to race distance, joining the track at both ends."""
+        if u < self.pit_timing_u:
+            return self.pit_entry_s + (self.length - self.pit_entry_s) * u / self.pit_timing_u
+        return self.pit_exit_s * (u - self.pit_timing_u) / (self.pit_len - self.pit_timing_u)
+
     def pit_offset(self, u, box_u=None):
         r = self.pit_ramp
         o = PIT_OFFSET * _smoothstep(u / r) * _smoothstep((self.pit_len - u) / r)
@@ -253,10 +260,10 @@ class Track:
     def box_u(self, slot):
         return self.box_start_u + slot * self.box_spacing
 
-    def pit_pose(self, u, box_u=None, blend_from=None):
+    def pit_pose(self, u, box_u=None, blend_from=None, capture_u=0.0):
         o = self.pit_offset(u, box_u)
         if blend_from is not None:
-            o += blend_from * (1 - _smoothstep(u / 70.0))
+            o += blend_from * (1 - _smoothstep((u - capture_u) / 70.0))
         return self.point_at(self.pit_s(u), o)
 
     def geometry(self):

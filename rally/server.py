@@ -61,6 +61,7 @@ PAIR_RE = re.compile(r"^([a-z0-9_\-]{1,32})\.(driver|tech)\.py$")
 NAME_RE = re.compile(r"^[a-z0-9_\-]{1,32}$")
 MAIN_API = (os.environ.get("PITWALL_MAIN_API") or "http://127.0.0.1:8765").rstrip("/")
 MAX_CODE = 200_000
+DROP_MAX = 4 * 1024 * 1024    # bytes of a body with no use for them that are still read (a livery is 2.3 MB at most)
 
 SIM = RallySim(DATA_DIR, demo=DEMO, cars_per_team=CARS, field=FIELD)
 REPLAYS = os.path.join(DATA_DIR, "replays")       # telemetry: one replay file per stage (rally/telemetry.py)
@@ -293,11 +294,67 @@ def my_scripts(user):
     return code
 
 
+class BodyCount:
+    """A connection's input that counts what is read with read(): the bodies (request lines and headers come with readline)."""
+    def __init__(self, f):
+        self.f, self.count = f, 0
+
+    def read(self, *a):
+        data = self.f.read(*a)
+        self.count += len(data)
+        return data
+
+    def __getattr__(self, k):
+        return getattr(self.f, k)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    body_len = 0       # what this request's Content-Length says (None = its end can't be told)
 
     def log_message(self, *a):
         pass
+
+    def setup(self):
+        super().setup()
+        self.rfile = BodyCount(self.rfile)
+
+    def parse_request(self):
+        """As in the Grand Prix's server.py: a body has one Content-Length."""
+        self.body_len = 0
+        if not super().parse_request():
+            return False
+        lengths = {v.strip() for v in self.headers.get_all("Content-Length") or ()} - {""}
+        if self.headers.get("Transfer-Encoding") or len(lengths) > 1 or any(not re.fullmatch("[0-9]{1,18}", v) for v in lengths):
+            self.body_len, self.close_connection = None, True
+            if self.command == "POST":
+                self._send(400, {"error": "send the body with one Content-Length"})
+                return False
+        else:
+            self.body_len = int(lengths.pop()) if lengths else 0
+        return True
+
+    def handle_one_request(self):
+        """The rest of a body that the reply didn't wait for (not logged in, too large...) is read and dropped, so that the next
+        request starts where it should, and a connection that closes now doesn't take the reply along."""
+        self.rfile.count = self.body_len = 0
+        super().handle_one_request()
+        left = DROP_MAX if self.body_len is None else self.body_len - self.rfile.count
+        if left <= 0:
+            return
+        self.connection.settimeout(0.2 if self.body_len is None else 10)
+        drop = min(left, DROP_MAX)
+        try:
+            while drop > 0:
+                got = len(self.rfile.read(min(drop, 65536)))
+                if not got:
+                    break
+                drop -= got
+        except OSError:          # too slow, or gone
+            self.close_connection = True
+        self.connection.settimeout(self.timeout)
+        if left > DROP_MAX:
+            self.close_connection = True
 
     def _send(self, code, body, ctype="application/json", gz=False):
         if isinstance(body, (dict, list)):

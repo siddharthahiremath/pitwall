@@ -19,7 +19,10 @@ COMPOUNDS = ("soft", "medium", "hard", "inter", "wet")
 def _number(v):
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError:       # an int too long for a float: out of range like any other number
+        return 1e300 if v > 0 else -1e300
     return f if math.isfinite(f) else None
 
 

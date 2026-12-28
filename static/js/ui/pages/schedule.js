@@ -2,7 +2,7 @@
 import { S, on, phase, serverNow } from "../../store.js";
 import { getData, want } from "../../net.js";
 import * as C from "../components.js";
-import { at, at as clockAt, until, esc, countdown, cap, seasonName, carLabel } from "../../fmt.js";
+import { at, at as clockAt, until, esc, countdown, divisionHold, cap, seasonName, carLabel } from "../../fmt.js";
 import { page, sampleNote, teamColor, loading, errorBox } from "./common.js";
 
 const TYPE_META = { classic: "4.73 km · the original track", power: "Long straights, big stops", technical: "Tight and twisty", flowing: "Fast sweepers",
@@ -38,8 +38,13 @@ export async function mount(el) {
   const render = () => {
     const s = S.latest, now = serverNow(), ph = phase(s);
     const liveId = s && s.race && s.race.race_id && ["quali", "grid", "race"].includes(ph) ? s.race.race_id
-      : queue && (races.find((r) => r.state === "live" && r.phase !== "results") || {}).race_id || null;
-    const next = queue ? races.find((r) => r.state === "next") || races.find((r) => r.state === "later") : races.find((r) => r.quali_at > now);
+      : queue && !s?.race && (races.find((r) => r.state === "live" && r.phase !== "results") || {}).race_id || null;
+    // The feed changes phase immediately. The schedule can be 15 seconds behind.
+    const feedNext = queue && !sample && !S.feed && s?.race?.next;
+    const listed = queue ? races.find((r) => r.state === "next") || races.find((r) => r.state === "later") : races.find((r) => r.quali_at > now);
+    const next = feedNext ? { ...races.find((r) => r.race_id === feedNext.race_id), ...feedNext,
+      hold_until: feedNext.hold_until, est: ["quali", "grid", "race"].includes(ph) } : listed;
+    const hold = divisionHold(next, now);
     const top3 = s ? s.cars.filter((c) => c.pos).sort((a, b) => a.pos - b.pos).slice(0, 3) : [];
     const liveRace = races.find((r) => r.race_id === liveId);
     const hero = liveRace || (s && ph === "race" && !s.race) ? `<a class="live" href="/" aria-label="Watch the race live">
@@ -47,12 +52,12 @@ export async function mount(el) {
         <div class="live__tl">${C.chip("live")}<span class="chip chip--lg" style="background:var(--glass)">${ph === "race" && s.race ? `LAP ${s.race.lap} / ${s.race.laps_total}` : esc(ph.toUpperCase())}</span>${s && s.sc && s.sc.on ? C.chip("sc") : ""}</div>
         <div class="live__bl"><div><h1>${queue ? esc(liveRace ? label(liveRace) : "Live") : `Race ${liveRace ? races.indexOf(liveRace) + 1 + " · " + esc(cap(liveRace.type)) : "· Classic"}`}</h1><div class="muted">${S.track ? (S.track.length / 1000).toFixed(2) + " km · " : ""}${s ? s.cars.length + " cars" : ""}${queue && liveRace && liveRace.end_at ? " · done ~" + at(liveRace.end_at) + " (" + until(liveRace.end_at - now) + ")" : ""}</div></div>
         <div class="live__mini">${top3.map((c) => `<div class="mr" style="${C.teamStyle(c.color)}"><span class="p">${c.pos}</span><i class="tick"></i><span class="n">${C.carName(c)}</span><span class="g">${c.pos === 1 ? "Leader" : "+" + (c.lead ?? 0).toFixed(1)}</span></div>`).join("")}</div></div></a>`
-      : `<div class="live live--idle"><div class="live__bl"><div><h1>No race on track</h1><div class="muted">${next ? "Qualifying for " + esc(label(next)) + " starts at " + ap(next, next.quali_at, true) + " · " + (queue && next.est ? "in ~" : "") + until(next.quali_at - now) : "Racing resumes tomorrow morning"}</div></div></div></div>`;
+      : `<div class="live live--idle"><div class="live__bl"><div><h1>No race on track</h1><div class="muted">${hold ? "Qualifying is waiting for F2/F3 results" : next ? "Qualifying for " + esc(label(next)) + " starts at " + ap(next, next.quali_at, true) + " · " + (queue && next.est ? "in ~" : "") + until(next.quali_at - now) : "Racing resumes tomorrow morning"}</div></div></div></div>`;
     const nextCard = next ? `<aside class="card card--pad nextrace">
         <div class="row-between"><span class="label">Next race</span>${C.chip(next.type.toUpperCase())}</div>
-        <div><div class="countdown">${queue && next.est ? "~" : ""}${countdown(next.quali_at - now)}<small>to qualifying</small></div><div class="muted" style="margin-top:6px">${queue ? esc(label(next)) + " · qualifying ~" + at(next.quali_at, true) + (next.est ? " · live estimate, moves with the race on track" : "") : "Race " + (races.indexOf(next) + 1) + " · qualifying at " + at(next.quali_at, true)}</div></div>
+        <div><div class="countdown">${queue && next.est ? "~" : ""}${hold || countdown(next.quali_at - now)}<small>to qualifying</small></div><div class="muted" style="margin-top:6px">${hold ? "Waiting for F2/F3 results" : queue ? esc(label(next)) + " · qualifying " + ap(next, next.quali_at, true) + (next.est ? " · live estimate, moves with the race on track" : "") : "Race " + (races.indexOf(next) + 1) + " · qualifying at " + at(next.quali_at, true)}</div></div>
         ${next.name ? `<div class="nextrace__trk">${C.trackMap(next.outline, next.name)}<div><b>${esc(next.name)}</b><div class="muted">${esc(trackLine(next))}</div></div></div>` : `<div class="muted">Track revealed at ${at(next.reveal_at, true)}</div>`}
-        <div class="timeline">
+        <div class="timeline" ${hold ? "hidden" : ""}>
           ${(queue ? [[next.name ? "Track revealed" : "Track reveal", next.reveal_at, !!next.name], ["Qualifying · #1 cars, 15 min", next.quali_at], ["Lights out · 50 laps (all three divisions)", next.start_at || next.quali_at + 960], ["Results", next.end_at]].filter((x) => x[1])
               : [[next.name ? "Track revealed" : "Track reveal", next.reveal_at, !!next.name], ["Qualifying · #1 cars, 15 min", next.quali_at], ["Grid forms", next.quali_at + 900], ["Lights out · 50 laps (all three divisions)", next.quali_at + 960]])
             .map(([t, at, on = at <= now]) => `<span class="dot${on ? " dot--on" : ""}"></span><span class="${on ? "past" : ""}">${t}</span><span class="t">${on || !queue || !next.est ? "" : "~"}${clockAt(at)}</span>`).join("")}

@@ -165,9 +165,10 @@ def test_quali_does_not_wait_for_a_lap_that_cannot_improve():
     """After the flag, a car crawling round on a lap already slower than its best doesn't hold up the grid
     for the whole runoff: it can't change its grid slot."""
     from race.director import QUALI_RUNOFF_S
-    d, seen, _ = run_day([("crawler", "a"), ("template", "b")], laps=2, quali_s=120.0, until=("grid",), max_sim=2000)
+    quali_s = 210.0  # out lap, a full flying lap, then the crawler slows down
+    d, seen, _ = run_day([("crawler", "a"), ("template", "b")], laps=2, quali_s=quali_s, until=("grid",), max_sim=2000)
     assert seen[-1] == "grid" and "a#1" in d.quali
-    assert S.SIM.t - 120.0 < QUALI_RUNOFF_S - 30.0, S.SIM.t
+    assert S.SIM.t - quali_s < QUALI_RUNOFF_S - 30.0, S.SIM.t
 
 
 def test_quali_lap_started_just_before_the_flag_counts():
@@ -259,6 +260,8 @@ def test_restart_during_quali_lets_the_teams_back_in():
     S.SIM.director = d2
     S.SIM.clock.t += 30
     d2.restore(st)
+    assert d2.snapshot()["next"]["race_id"] == st["slot"]["race_id"]
+    assert d2.snapshot()["next"]["quali_at"] == S.SIM.clock.t + 15
     os.makedirs(os.path.dirname(S.SLOTS_FILE), exist_ok=True)
     for owner, path in paths.items():             # what scan_bots does right after start-up
         S.SIM.add_team(owner, path)

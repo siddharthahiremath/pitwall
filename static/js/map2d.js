@@ -1,6 +1,7 @@
 // 2D strategy map: the whole track from above, with lidar rays and true hitboxes for bot debugging.
 // Ported from the v1 app.js canvas view; shown when the camera picker is on "Map".
-import { S, on, interpCars, renderTime, select, local } from "./store.js";
+import { plankSparks } from "./road-contact.js";
+import { S, on, emit, interpCars, renderTime, select, local } from "./store.js";
 import { decisionFor, drawDecision, drawDecisionReadout, inspecting } from "./ui/decisions.js";
 import { setLidarCar } from "./net.js";
 import { clamp } from "./fmt.js";
@@ -44,6 +45,12 @@ export function setMap(onoff) {
   }
 }
 export const mapOn = () => active;
+// Follow: stay zoomed in on the selected car, whoever owns it (the camera bar's Follow button, or F).
+export function setFollow(onoff) {
+  S.opts.follow = onoff;
+  if (onoff) view.follow = null;   // centre on the car again, also after a drag
+  emit("follow", onoff);
+}
 
 function fitCanvas(c) {
   const dpr = Math.min(window.devicePixelRatio || 1, 4);
@@ -357,6 +364,10 @@ function renderScene(ctx, z, cars, now, dt, focus, real) {
   // draw boxed/pit cars first, then track cars, S.selected on top
   const order = cars.slice().sort((a, b) => (a.id === S.selected) - (b.id === S.selected) || (a.st === "track") - (b.st === "track"));
   for (const c of order) drawCar(ctx, c, k, c.id === S.selected);
+  for (const c of cars) {
+    if (sparks.length >= 400) break;
+    plankSparks(c, dt, (x, y, vx, vy, life) => sparks.push({ x, y, vx, vy, life, max: life }));
+  }
   drawSparks(ctx, dt);
   if (S.opts.hitbox) for (const c of cars) drawHitbox(ctx, c, z);
   if (decision) drawMapReadout(ctx, sel, decision);
@@ -384,7 +395,7 @@ function frame(now) {
   // The phone HUD also changes the usable canvas height without a window resize.
   if (!view.fitted || (!view.user && backdrop && backdrop.h !== W.h)) fitView();
   const selected = cars.find(c => c.id === S.selected);
-  if (inspecting(selected)) {
+  if (selected && (S.opts.follow || inspecting(selected))) {
     if (view.follow !== selected.id) {
       view.follow = selected.id;
       view.detached = false;
@@ -405,7 +416,8 @@ function frame(now) {
   renderScene(ctx, view.z, cars, now, dt, null, false);
 }
 
-// input: drag pans, wheel or pinch zooms (two fingers also pan), tap selects, double-click/tap refits
+// input: drag pans, wheel or pinch zooms (two fingers also pan), tap selects, double-click/tap refits;
+// a pan or a refit also ends Follow
 function zoomAt(k, mx, my) {   // (mx, my): screen point relative to the canvas centre that stays put
   const wx = view.cx + mx / view.z, wy = view.cy - my / view.z;
   view.z = clamp(view.z * k, 0.08, 30);
@@ -413,7 +425,10 @@ function zoomAt(k, mx, my) {   // (mx, my): screen point relative to the canvas 
   view.user = true;
 }
 gestures(canvas, {
-  drag(dx, dy) { view.detached = true; view.cx -= dx / view.z; view.cy += dy / view.z; view.user = true; },
+  drag(dx, dy, moved) {
+    if (S.opts.follow) { if (moved < 6) return; setFollow(false); }   // a wobbly tap on a car is not a pan
+    view.detached = true; view.cx -= dx / view.z; view.cy += dy / view.z; view.user = true;
+  },
   pinch(k, x, y, dx, dy) {
     const r = canvas.getBoundingClientRect();
     view.cx -= dx / view.z; view.cy += dy / view.z;
@@ -435,7 +450,7 @@ canvas.addEventListener("wheel", (e) => {
   const r = canvas.getBoundingClientRect();
   zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
 }, { passive: false });
-canvas.addEventListener("dblclick", () => { if (paths) { view.detached = true; fitView(); } });
+canvas.addEventListener("dblclick", () => { if (paths) { if (S.opts.follow) setFollow(false); view.detached = true; fitView(); } });
 // refit on resize, but a phone's browser bars sliding in and out must not throw away the user's zoom
 let lastW = innerWidth;
 window.addEventListener("resize", () => { if (paths && (!view.user || innerWidth !== lastW)) view.fitted = false; lastW = innerWidth; });

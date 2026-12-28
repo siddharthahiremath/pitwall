@@ -35,6 +35,7 @@ def test_estimates_follow_the_race():
             seen.append(d.phase)
             if d.phase == "results" and results_at is None:
                 results_at = clock.t
+                assert d.snapshot()["next"]["quali_at"] == results_at + d.results_s + sch.gap_s
             if d.phase == "quali" and results_at is not None:
                 quali2 = clock.t
                 break
@@ -78,3 +79,49 @@ def test_time_cap_bounds_the_estimate():
     est = sch.race_est(4.4)
     lap = 40.0 * 4.4
     assert est <= MAX_RACE_S + lap + 180 + 1, est
+
+
+def test_division_hold_keeps_the_revealed_race_until_qualifying():
+    from race.director import DIVISION_CALL_S, DIVISION_RACE_WAIT_S
+    d, clock = _setup()
+    d.divisions = True
+    d.on_divisions_racing = lambda: True
+    calls = []
+    d.on_call_divisions = lambda: calls.append(clock.t)
+    d.update()
+    rid, due = d.slot["race_id"], d.slot["quali_at"]
+    assert due == clock.t + 60
+    assert "hold_until" not in d.snapshot()["next"]
+    for elapsed in (0, 10, DIVISION_RACE_WAIT_S):
+        clock.t = due + elapsed
+        d.update()
+        assert d.phase == "break" and d.announced == rid
+        nxt = d.snapshot()["next"]
+        row = next(r for r in d.schedule.timeline(clock.t) if r["state"] == "next")
+        assert nxt["race_id"] == row["race_id"] == rid
+        assert nxt["quali_at"] == row["quali_at"] == due
+        assert nxt["hold_until"] == row["hold_until"] == due + DIVISION_RACE_WAIT_S + DIVISION_CALL_S
+    assert calls == [due + DIVISION_RACE_WAIT_S]
+    d.on_divisions_racing = lambda: False
+    clock.t += 1
+    d.update()
+    assert d.phase == "quali" and d.slot["race_id"] == rid
+    assert d.snapshot()["next"]["race_id"] != rid
+    assert "hold_until" not in d.snapshot()["next"]
+
+
+def test_overnight_hold_ends_at_deadline_even_if_division_stays_live():
+    from race.director import DIVISION_CALL_S, DIVISION_RACE_WAIT_S
+    d, clock = _setup()
+    clock.t = dt.datetime(2026, 12, 2, 0, 30, tzinfo=SC.TZ).timestamp()
+    d.divisions = True
+    d.on_divisions_racing = lambda: True
+    d.on_call_divisions = lambda: None
+    d.update()
+    clock.t = d.slot["quali_at"]
+    d.update()
+    assert d.phase == "break"
+    clock.t += DIVISION_RACE_WAIT_S + DIVISION_CALL_S
+    d.update()
+    assert d.phase == "quali"
+    assert "hold_until" not in d.snapshot()["next"]
