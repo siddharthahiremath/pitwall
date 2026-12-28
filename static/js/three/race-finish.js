@@ -357,9 +357,10 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
   Object.assign(shader.uniforms,lights,probe,skyField);
   shader.uniforms.satinFinish={value:satin};
   shader.uniforms.flakeCover={value:trim?.metallic ?? 0};
+  shader.uniforms.silverSpine={value:trim?.silver ? 1 : 0};
   shader.uniforms.orangeInk={value:trim?.papaya ? 1 : 0};
   shader.fragmentShader = noise + cloudPhotoGLSL + `
-    uniform float satinFinish,flakeCover, orangeInk;
+    uniform float satinFinish,flakeCover, orangeInk,silverSpine;
     ${probe ? nearbyGLSL : ""}
     uniform vec4 bankCenter[8];
     uniform vec2 bankAxis[8];
@@ -391,13 +392,21 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
       metalnessFactor = mix(mix(0.032,0.12,carbon)*(1.0-dirt),0.81,fitting);
-      float metalFilm=0.;
+      float metalFilm=0., graphite=0.;
       #ifdef PW_GP_PRINT
         // The dark fields on the exhibition sheet continue the exposed
         // resin across the sidepods. They take less of the satin wrap.
         // Keep the pigment's metalness and the actual dirt/gap masks.
         float resin=1.-smoothstep(.028,.129,max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b));
         carbon=mix(carbon,1.,.84*resin);
+        if(silverSpine>.5) {
+          // Graphite fleck in the upper wrap from the cockpit to
+          // the engine shoulder, below the star transfers.
+          graphite=resin*(1.-haloFinish)*(1.-gap)*(1.-fitting)*(1.-dirt)
+            *smoothstep(.31,.665,bodyPoint.y)*smoothstep(-2.13,-1.42,bodyPoint.x)
+            *(1.-smoothstep(.53,.86,bodyPoint.x));
+          diffuseColor.rgb+=vec3(.048,.052,.064)*0.96*graphite;
+        }
         // Only exposed teal paint carries aluminium flakes. The white
         // lettering, lime stripe, fittings and carbon use the usual film.
         float pigment=min(diffuseColor.g,diffuseColor.b)-diffuseColor.r;
@@ -432,6 +441,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       material.clearcoatRoughness=mix(material.clearcoatRoughness,.45+.025*carbon,wrap);
       material.clearcoat*=1.-.31*haloFinish-.18*wrap;
       material.clearcoat*=1.0-.46*satinWeight;
+      material.clearcoatRoughness+=.087*graphite;
       // With a refractive index near 1.5, the ray transmitted into
       // the paint cannot exceed 42 degrees from the surface
       // normal. Reflected rays meet that interface twice. The ink
@@ -457,6 +467,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
         // sponsor transfers. Keep direct sunlight narrow on fittings.
         float laminate=flakeCover*(1.-paintWet)*(1.-fitting)*(1.-carbon);
         material.clearcoatRoughness+=.108*laminate;
+        material.specularColor=mix(material.specularColor,vec3(.17,.185,.22),0.49*graphite);
+        material.diffuseColor*=1.-0.49*graphite;
       #endif
       #include <lights_fragment_begin>
     `)
@@ -516,8 +528,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
           reflectedLight.indirectDiffuse+=orange*pump*vec3(.38,.102,0.);
         }
         float fibre=resin*(1.-paintWet)*(1.-fitting);
-        reflectedLight.indirectDiffuse*=1.-.18*fibre;
-        clearcoatSpecularIndirect*=1.-.18*fibre;
+        reflectedLight.indirectDiffuse*=1.-.18*fibre*(1.-graphite);
+        clearcoatSpecularIndirect*=1.-.18*fibre+0.39*graphite;
       #endif
       clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
     `)

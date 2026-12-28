@@ -181,8 +181,52 @@ function whips(design) {
   return mesh;
 }
 
+// Outlined vinyl on the raised W15 fin. The faces share a draw with the
+// probe hardware, but the two sets of digits read in opposite X directions.
+function finNumbers(number) {
+  const paths={
+    4:[
+      [[.29,0],[.66,0],[.66,.55],[.76,.55],[.76,.75],[.66,.75],[.66,1],[.41,1],[.41,.75],[0,.75],[0,.55]],
+      [[.41,.21],[.20,.55],[.41,.55]],
+    ],
+    6:[
+      [[.68,.23],[.44,.23],[.43,.19],[.35,.16],[.26,.2],[.22,.37],[.34,.31],[.53,.31],[.66,.37],[.72,.5],[.72,.79],[.67,.92],[.56,1],[.15,1],[.04,.93],[0,.8],[0,.26],[.06,.09],[.18,0],[.55,0],[.66,.07]],
+      [[.26,.55],[.31,.5],[.43,.5],[.47,.55],[.47,.75],[.43,.8],[.31,.8],[.26,.75]],
+    ],
+    3:[
+      [[.01,.25],[.06,.09],[.16,0],[.57,0],[.67,.06],[.72,.16],[.72,.36],[.62,.49],[.72,.59],[.72,.84],[.65,.96],[.56,1],[.14,1],[.04,.94],[0,.82],[0,.70],[.24,.70],[.27,.79],[.43,.79],[.47,.75],[.47,.63],[.43,.59],[.26,.59],[.26,.4],[.43,.4],[.47,.36],[.47,.24],[.43,.2],[.28,.2],[.24,.26]],
+    ]
+  };
+  const pos=[], index=[];
+  for(const face of [-1,1])for(let i=0;i<2;i++)for(const path of paths[String(number)[i]]) {
+    const start=pos.length/3;
+    for(let j=0;j<path.length;j++) {
+      const [x,y]=path[j], n=path.length;
+      const [x0,y0]=path[(j+n-1)%n], [x1,y1]=path[(j+1)%n];
+      const prev=new THREE.Vector2(y0-y,x-x0).normalize();
+      const next=new THREE.Vector2(y-y1,x1-x).normalize();
+      const miter=prev.add(next).normalize();
+      const bevel=.037/Math.max(.52,miter.dot(next));
+      for(const k of [-bevel,bevel]) {
+        const v=y+k*miter.y;
+        pos.push(-1.51+face*.111*(x+k*miter.x+.19*(.5-v)+.88*i-.80),
+          .843-.113*v, .0065*face);
+      }
+      const a=start+2*j, b=start+2*((j+1)%n);
+      // Reflecting X already reverses the normal on the far side.
+      index.push(a,a+1,b,b,a+1,b+1);
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute("uv",new THREE.Float32BufferAttribute(new Float32Array(pos.length/3*2),2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
 const variants=new Map();
-function components(yellow,design) {
+function components(yellow,design,mercedes) {
   const pieces=[];
   const black=0x17191e, grey=0x4e4e50, alloy=0x8f8a84, glass=0x101626;
   const cap=yellow ? 0xe2ef1e : 0x212228;
@@ -195,7 +239,7 @@ function components(yellow,design) {
     pieces.push(g);
   }
   const narrow=design.narrowIntake;
-  part(airbox(narrow),narrow ? 0x5a5050 : 0x24252a,0,0,0);
+  part(airbox(narrow),mercedes ? 0xc51b30 : narrow ? 0x5a5050 : 0x24252a,0,0,0);
   const base=1.006;
   const mast=pod.y-(narrow ? .015 : .039)-base;
   part(roundedBox(0.19,0.037,narrow ? .051 : .112,0.013).rotateZ(0.196),black,pod.x,base,0);
@@ -205,7 +249,8 @@ function components(yellow,design) {
   // contour stays just inside the shell, including on the far mesh.
   const fin=new THREE.Shape();
   fin.moveTo(-0.616,1.013);
-  fin.quadraticCurveTo(-1.15,0.968,-2.04+design.sweep,design.tip);
+  if(mercedes)fin.bezierCurveTo(-1.109,1.009,-1.465,.875,-1.914,.782);
+  else fin.quadraticCurveTo(-1.15,0.968,-2.04+design.sweep,design.tip);
   fin.lineTo(-2.065,0.54);
   fin.lineTo(-2.065,0.501);
   fin.lineTo(-1.48,0.638);
@@ -214,7 +259,8 @@ function components(yellow,design) {
   const blade=new THREE.ExtrudeGeometry(fin,{
     depth:0.006,bevelThickness:0.002,bevelSize:0.002,bevelSegments:1,curveSegments:6,
   });
-  part(mergeVertices(blade),0x252730,0,0,-0.003);
+  part(mergeVertices(blade),mercedes ? 0x14141b : 0x252730,0,0,-0.003);
+  if(mercedes)part(finNumbers(yellow ? 44 : 63),yellow ? 0xd9ed1a : 0x00abec,0,0,0);
   blade.dispose();
   // The high-visibility lid stops inside the two black end blocks.
   // Both optical centres and the stem stay on their original mounts.
@@ -273,9 +319,12 @@ function components(yellow,design) {
 }
 
 export function instrumentPod(car,design=bodyDesign(car)) {
-  const yellow = car.exhibition?.name==="McLaren" ? car.num===4 : !!((car.num ?? car.slot ?? 0) & 1);
+  const mercedes=car.exhibition?.name==="Mercedes";
+  const yellow = mercedes ? +car.num===44 :
+    car.exhibition?.name==="McLaren" ? +car.num===4 : !!((car.num ?? car.slot ?? 0) & 1);
   if(!variants.has(design)) variants.set(design,new Map());
   const caps=variants.get(design);
-  if(!caps.has(yellow)) caps.set(yellow,components(yellow,design));
-  return caps.get(yellow).clone();
+  const key=Number(yellow)+(mercedes ? 2 : 0);
+  if(!caps.has(key)) caps.set(key,components(yellow,design,mercedes));
+  return caps.get(key).clone();
 }

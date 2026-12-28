@@ -84,7 +84,9 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
       assert.ok(trim.metallic>0 && trim.metallic<1);
       assert.notEqual(trim.visor,undefined);
     } else assert.equal(trim.metallic,0);
-    assert.equal(trim.intake,team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null);
+    assert.equal(trim.silver,team.name==="Mercedes");
+    assert.equal(trim.intake,team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body
+      : team.name==="Mercedes" ? "#be0e23" : null);
     const wrap=seasonPrint(ctx,p,team,num);
     if(wrap) {
       wraps.add(team.name);
@@ -1692,6 +1694,33 @@ assert.deepEqual(rig.pedals.value.toArray(),[0,1]);
 // Verify the cameras point through their respective pod apertures.
 // Both share chassis suspension travel and orientation.
 const chassis=new Object3D();
+{
+  // Both W15s use the same base shape as other teams. A populated pod
+  // cache must neither leak a race number nor swap the black/yellow cap.
+  const cast=new Raycaster(), point=new Vector3(), corner=new Vector3();
+  for(const num of [63,44]) {
+    const pod=instrumentPod({num,exhibition:{name:"Mercedes"}});
+    const {index,attributes:{position:p,color:c}}=pod.geometry;
+    const marked=i=>c.getX(i)>.59 && c.getY(i)>.6 && c.getZ(i)<.1;
+    assert.equal(Array.from({length:c.count},(_,j)=>j).some(j=>marked(j) && p.getY(j)>1.05),num===44);
+    const seen=[0,0];
+    for(let i=0;i<index.count;i+=3) {
+      const j=index.getX(i);
+      if(p.getX(j)>-1.30 || (num===44 ? !marked(j) : c.getZ(j)<.6))continue;
+      point.fromBufferAttribute(p,j);
+      point.add(corner.fromBufferAttribute(p,index.getX(i+1)));
+      point.add(corner.fromBufferAttribute(p,index.getX(i+2))).multiplyScalar(1/3);
+      const side=Math.sign(point.z);
+      const ray=corner.set(.02,-.073,-side).normalize();
+      cast.set(point.addScaledVector(ray,-2),ray);
+      const first=cast.intersectObject(pod,false)[0];
+      assert.ok(first && Math.abs(first.distance-2)<.0001,"number must face outward and clear the carbon fin");
+      seen[side===1 ? 1 : 0]++;
+    }
+    assert.ok(seen[0]>20 && seen[0]===seen[1],"both faces must carry the full number");
+    assert.notEqual(instrumentPod({num,owner:"Mercedes"}).geometry,pod.geometry);
+  }
+}
 const mount=instrumentPod({num:1});
 mount.geometry.computeBoundingBox();
 const up=new Vector3();

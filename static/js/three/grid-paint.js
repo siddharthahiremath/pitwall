@@ -8,7 +8,7 @@ const grid=[
   // Body, contrast panel, accent, sidepod ink, engine cover, sidepod,
   // halo, rear plane, nose, car numbers and satin fraction.
   ["Ferrari",   "#cf0d19",black,    "#ffcc18",milk, "Santander", "CEVA",      "DXC",          "hp",         "aws",      [16,55],0.74],
-  ["Mercedes",  "#1e242b","#00caba","#84112a",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
+  ["Mercedes",  "#1d2027","#00c8c1","#ae152e",milk, "AMG",       "PETRONAS",  "INEOS",        "PETRONAS",   "AMG",      [44,63],0.29],
   ["Red Bull",  "#1b2946","#ed1729","#ffbf07",milk, "Red Bull",  "ORACLE",    "Sui",          "BYBIT",       "Mobil 1",  [1,11],0.94],
   ["McLaren",   "#ff7f06",black,    "#ec6414",black,"Chrome",    "OKX",       "android",      "OKX",        "DP WORLD", [4,81],.61],
   ["Alpine",    "#12151d","#ee85b1","#0644ac","#084778","E-TECH", "BWT",       "BINANCE",      "ALPINE",     "Castrol",  [10,31],0.44],
@@ -42,7 +42,7 @@ const helmets={
 // Paint, radius, half-width, secondary ring and retention collar.
 export const exhibitionBands={
   McLaren:      [0xe77811,.143,.024,0xc4f623,0xacd72a],
-  Mercedes:     [0x009881,.090,.002,0x176652,0x99aa9f],
+  Mercedes:     [0x484750,.093,.0034,0x09f839,0x58bd2f],
   Ferrari:      [0xda111b,.14,.049,0xffc821,0xd7fa25],
   "Red Bull":   [0xce1024,.201,.006,0xd6ef22,0xd6ef22],
   Alpine:       [0x0088e9,.158,.011,0x263951,0x80df29],
@@ -61,9 +61,10 @@ export function exhibitionTrim(team,number) {
   const style=team.name==="Ferrari" ? (+number===16 ? 1 : 2)
     : team.name==="McLaren" ? (+number===4 ? 3 : 5)
     : team.name==="Aston" && +number===14 ? 4 : 0;
-  return {shell,flash,visor,metallic:team.metallic,papaya:team.name==="McLaren",split:team.name==="Ferrari",
+  return {shell,flash,visor,metallic:team.metallic,silver:team.name==="Mercedes",papaya:team.name==="McLaren",split:team.name==="Ferrari",
     hoop:team.name==="Haas" ? milk : hoop ? team.body : null,
-    intake:team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body : null,style};
+    intake:team.name==="Red Bull" ? team.accent : team.name==="Ferrari" ? team.body
+      : team.name==="Mercedes" ? "#be0e23" : null,style};
 }
 
 
@@ -901,7 +902,7 @@ export function drawExhibition(ctx,layout,team,number) {
     text("AMG",9,.4,33,12);
     ctx.restore();
   }
-  const merc=name==="Mercedes", alloy="#b3c1cc";
+  const merc=name==="Mercedes", alloy="#ccd0d8";
   const haas=name==="Haas";
   if(papaya || name==="Aston") {
     // The mirror housings use the spare strip above the right elevation.
@@ -922,6 +923,9 @@ export function drawExhibition(ctx,layout,team,number) {
     ctx.strokeStyle=milk;ctx.lineWidth=4.2;ctx.lineJoin="round";
     ctx.stroke(new Path2D("M0 13L14-13H20L18 13H24L31-13H40L38 13H46L53-13H62L60 13H75L82-13H93L92 13H98L105-13H110L112 13H117L124-13"));
     ctx.restore();
+  } else if(merc) {
+    rect("#890e23",163,13,69,11);
+    text("INEOS",198,19.2,51,10,milk);
   } else text(nose,200,19,54,11,milk,0,.3);
   const noseInk=milk;
   for(const side of [1,-1]) {
@@ -938,20 +942,37 @@ export function drawExhibition(ctx,layout,team,number) {
     else if(merc) {
       // The turquoise stripe runs along the upper lip of the black pod
       // and follows the silver spine as it descends towards the nose.
-      shape(band,[[-279,-78],[-125,-81],[24,-99],[98,-107],[225,-87],[364,-57],
-        [277,-80],[97,-112],[18,-104],[-117,-84]]);
-      shape(alloy,[[60,-152],[206,-138],[332,-72],[203,-96],[105,-112],[58,-113]]);
+      shape(band,[[-259,-64],[-126,-72],[-35,-81],[50,-91],[120,-103],[226,-87],[375,-55],
+        [278,-80],[106,-114],[42,-102],[-19,-90],[-129,-77]]);
+      shape(alloy,[[31,-152],[206,-138],[332,-72],[203,-96],[105,-112],[42,-108]]);
       shape(milk,[[140,-106],[256,-90],[286,-83],[167,-99]]);
-      shape(accent,[[-146,-205],[-42,-206],[-42,-157],[-88,-146],[-135,-145]]);
-      rect(black,337,-78,120,78);
-      rect(band,339,-51,117,2.1);
+      // A red sleeve runs around the upper inlet and fades towards
+      // the fin. Leave the lower return and retaining band exposed.
+      const sleeve=ctx.createLinearGradient(-87,0,-165,0);
+      sleeve.addColorStop(0,"#c90e26");
+      sleeve.addColorStop(.45,accent);
+      sleeve.addColorStop(1,"#301c27");
+      shape(sleeve,[[-164,-176],[-41,-197],[-41,-146],[-87,-147],[-155,-146]]);
+      shape("#19181b",[[-74,-193],[-70,-191],[-66,-146],[-70,-147]]);
+      rect("#16151d",337,-78,120,78);
+      rect(band,339,-53.2,117,1.5);
       shape(band,[[341,-25],[398,-17],[435,-23],[386,-14]]);
       // Stagger the large stars on the cover. Reduce them near the fin.
-      for(const [height,row,radius] of [[-101,[-265,-226,-181,-134],17.5],
-          [-120,[-233,-192,-152],15.7],[-138,[-182,-149],11.5]]) {
-        for(const u of row)silverStar(u,height-.08*(u+185),radius,height===-101 ? "#c1c1c2" : "#888e99");
+      for(const [height,row,radius] of [[-91,[-286,-246,-206,-166],17.6],
+          [-111,[-265,-225,-185],17.2],[-132,[-243,-203,-164],15.3]]) {
+        for(const u of row)silverStar(u,height-.135*(u+204),radius,height===-91 ? "#9296a0" : "#e0e3e8");
       }
-      silverStar(-245,-99,5.8,"#bf0b1c");
+      silverStar(-86,-137,5.7,"#f11b31");
+      // The cooling louvres lie aft of the name strip.
+      for(let j=0;j<4;j++){
+        const u=-138-7*j, y=-129+1.15*j;
+        shape("#16171d",[[u+2,y],[u-5,y+1],[u-10,y+24],[u-1,y+24]]);
+        const vane=ctx.createLinearGradient(u,y,u-7,y+1.5);
+        vane.addColorStop(0,"#353538");
+        vane.addColorStop(.49,"#5f5c58");
+        vane.addColorStop(1,"#3c3a38");
+        shape(vane,[[u+2,y],[u-4,y+2],[u-8,y+23],[u-2,y+24]]);
+      }
     } else if(name==="Red Bull") {
       dot(accent,-123,-150,42);
       shape(accent,[[-152,-183],[-99,-192],[-46,-191],[-45,-113],[-104,-120]]);
@@ -1028,17 +1049,18 @@ export function drawExhibition(ctx,layout,team,number) {
       text(number,-257*x,-90,33,26);
       text(engine,-192*x,-128,106,19,milk,-.22*x);
     } else if(merc) {
-      text("INEOS",-101*x,-163,52,22);
-      text("SOLERA",-118*x,-140,40,9,milk,-.1*x);
-      const key=+number===44 ? "#ecf92d" : "#00bbef";
-      ctx.save();
-      ctx.translate(-95*x,-120);
-      ctx.rotate(-.08*x);
-      ctx.font="italic 900 27px Arial, sans-serif";
-      ctx.strokeStyle=key;ctx.lineWidth=2.65;
-      ctx.strokeText(number,0,0);
-      ctx.fillStyle=black;ctx.fillText(number,0,0);
-      ctx.restore();
+      text("INEOS",-110*x,-163,61,18);
+      text("SOLERA",-126*x,-139,37,8.2,milk,-.062*x);
+      for(const j of [-1,1]) {
+        for(let i=-2;i<=2;i++) {
+          const w=7-2.48*Math.abs(i);
+          rect(milk,-126*x+22.4*j-w/2,-139.5+1.37*j*x+i*1.55,w,1.06);
+        }
+      }
+      text("TeamViewer",-102*x+5.6,-119,55,12,milk,-.014*x);
+      rect(milk,-102*x-33,-124,9.5,9.5);
+      dot("#343844",-102*x-28.25,-119.25,3.33);
+      rect(milk,-102*x-31,-120,5.5,1.3);
     } else if(!papaya)text(number,-96*x,-128,43,29,milk,-.11*x,2.1);
     if(papaya) {
       ctx.save();
@@ -1083,10 +1105,10 @@ export function drawExhibition(ctx,layout,team,number) {
     } else if(haas) {
       haasWord(ctx,-67*x,-76,172,38,-.103*x);
     } else if(merc) {
-      text(pod,-66*x,-75,131,29,black,-.047*x,6);
-      text(pod,-66*x-1.3,-73.9,131,29,band,-.047*x);
-      text(pod,-66*x,-75,131,29,ink,-.047*x);
-      text("TeamViewer",-159*x,-44,55,10,milk,-.16*x);
+      text(pod,-46*x,-80,154,28,black,-.056*x,3.4);
+      text(pod,-46*x-1.3,-78.9,154,28,band,-.056*x);
+      text(pod,-46*x,-80,154,28,ink,-.056*x);
+      text("TeamViewer",-155*x,-42,62,10,milk,-.15*x);
     } else {
       text(pod,-56*x,-77,154,32,ink,-.075*x);
     }
@@ -1105,12 +1127,20 @@ export function drawExhibition(ctx,layout,team,number) {
     ctx.restore();
     if(merc) {
       text("Snapdragon",-446*x,-146,57,11);
-      text("TeamViewer",-56*x,-107,45,9);
-      text("Signify",80*x,-59,48,13);
+      ctx.save();
+      ctx.translate(-430*x,-120);
+      ctx.scale(x,1);
+      ctx.strokeStyle=band;
+      ctx.lineWidth=2.1;
+      ctx.stroke(new Path2D("M-7 -14 L9 2 A10 10 0 1 1 -7 -1Z"));
+      dot(band,-.4,5.1,4.3);
+      ctx.restore();
+      text("AMD",21*x,-116,26,9);
+      text("Signify",104*x,-54,53,14);
       amg(121*x,-97,53);
       text("Einhell",241*x,-81,37,10,milk,.12*x);
-      text("IWC",392*x,-41,39,16);
-      text("S C H A F F H A U S E N",392*x,-33,41,4);
+      text("IWC",392*x,-38.6,42,16);
+      text("S C H A F F H A U S E N",392*x,-31,41,4);
       ctx.restore();
       continue;
     }
@@ -1172,9 +1202,9 @@ export function drawExhibition(ctx,layout,team,number) {
       shape(alloy,[[36,0],[53,34],[117,44],[185,32],[236,25],[326,18],[413,13],[420,0]]);
       shape(black,[[302,27],[329,23],[416,15],[446,27],[453,94],[325,101]]);
       shape(band,[[-202,41],[-48,62],[52,85],[17,81],[-195,44]]);
-      rect(accent,-129,0,78,26);
+      rect(accent,-148,0,96,26);
       ctx.restore();
-      text("INEOS",-87,sign*11,55,16,milk,sign>0 ? 0 : Math.PI);
+      rect("#15151a",-64,sign===1 ? 0 : -27,4,27);
       text("Akkodis",-16,sign*95,63,14,milk,sign<0 ? Math.PI : 0);
       continue;
     }
