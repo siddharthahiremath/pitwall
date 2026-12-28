@@ -2649,12 +2649,44 @@ assert.deepEqual([pole.x,pole.z,second.x,second.z],[-14,-3.2,-23,3.2]);
 
 // Rendering a race may reconstruct vertical motion and road deposits but
 // must leave the input car, track and shared clock alone.
-import { altitude, slope, contacts, contour } from "./relief.js";
+import { altitude, slope, contacts, contour, embankments } from "./relief.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { trafficSurface } from "./traffic.js";
 import { solarTime } from "./cycle.js";
 import { tvOpening, tvFraming } from "./broadcast.js";
 import { transmission, RPM_IDLE } from "../sound/model.js";
 import { InstancedMesh, PlaneGeometry, MeshBasicMaterial } from "three";
+{
+  const scene=new Scene(), grass=new MeshBasicMaterial();
+  const banks=embankments(scene,grass,mergeGeometries);
+  const bank=new PlaneGeometry(2,2.2,4,3).rotateX(-Math.PI/2);
+  const p=bank.attributes.position;
+  for(let i=0;i<p.count;i++)p.setY(i,(1-p.getX(i)**2)*(1-(p.getZ(i)/1.1)**2));
+  const frame=new Matrix4().makeRotationY(1.35).setPosition(60,0,-308);
+  const surface=banks.add(bank,frame,4,-.06,-12,25,4,19);
+  banks.build();
+  const [hill]=scene.children;
+  assert.equal(hill.material,grass);
+  assert.equal(banks.ground(0,0),0);
+  const {index,attributes:{position}}=hill.geometry;
+  const inverse=frame.clone().invert();
+  // Both halves of every quad must support a root at the same height
+  // as the rendered slope, even with an offset and a rotated frame.
+  for(let i=0;i<index.count;i+=3) {
+    const point=new Vector3();
+    for(let j=0;j<3;j++)point.add(new Vector3().fromBufferAttribute(position,index.getX(i+j)));
+    point.divideScalar(3);
+    const local=point.clone().applyMatrix4(inverse);
+    assert.ok(Math.abs(surface(local.x-4,local.z+12)-point.y)<1e-5);
+    assert.ok(Math.abs(banks.ground(point.x,-point.z)-Math.max(0,point.y))<1e-5);
+  }
+  contour([hill]);
+  for(let i=0;i<p.count;i++) {
+    const ground=altitude(position.getX(i),position.getZ(i));
+    assert.ok(Math.abs(position.getY(i)-(ground-.06+4*p.getY(i)))<1e-5);
+  }
+  bank.dispose();hill.geometry.dispose();grass.dispose();
+}
 {
   assert.equal(altitude(230,-42),0);
   assert.equal(altitude(-160,0),0);

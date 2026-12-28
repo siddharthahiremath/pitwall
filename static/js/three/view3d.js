@@ -6,7 +6,7 @@
 // baked into LODs by tools_web/export_nova.py, rigged in js/three/nova.js.
 // The standard asphalt map is baked from race telemetry. Broadcast follows the current layout.
 import { trafficSurface } from "./traffic.js";
-import { altitude, slope, contacts, contour, meadow } from "./relief.js";
+import { altitude, slope, contacts, contour, meadow, embankments } from "./relief.js";
 import { pitRibbon } from "./racing-surface.js";
 import { solarTime } from "./cycle.js";
 import { materialNoise as GLSL_NOISE } from "./surfaces.js";
@@ -697,20 +697,11 @@ function buildCircuit() {
       break;
     }
   }
-  const bankMaterial = worldShader(std({ roughness: 1 }), `
-    vec2 ground = mat2(0.8,0.6,-0.6,0.8)*vWP.xz;
-    float patchiness = fbm(ground*0.29+1.7*vn(ground*0.23));
-    float stalks = vn(vWP.xz*vec2(13.5,19.6)+patchiness);
-    float tufts = 0.31*stalks+0.69*vn(ground*3.2+stalks*0.7);
-    vec3 straw = vec3(1.26,0.97,0.69);
-    diffuseColor.rgb *= mix(vec3(0.66,0.84,0.71),straw,smoothstep(0.36,0.81,patchiness));
-    diffuseColor.rgb *= (0.37+1.14*patchiness)*(0.46+1.06*tufts);
-    diffuseColor.rgb *= mix(0.73,1.0,smoothstep(0.0,1.03,vWP.y));`, { instanced: true });
-  bankMaterial.customProgramCacheKey = () => "spectator-bank";
-  v3.bankMat = bankMaterial;   // festive.js snows on the spectator banks
+  const banks=embankments(scene,grassMat,mergeGeos);
   nightCircuit.surroundings({ scene, track: T, offset, clearOf, addPt, rnd: PH.rng(T.scenery_seed || 11),
-    mobile: MOBILE, bankMaterial, audience, venues, hyper, merge:mergeGeos, flagSpots });
-  const groves = spectatorBanks({ bankMaterial, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE, audience, rain: WX.cover });
+    mobile: MOBILE, banks, audience, venues, hyper, merge:mergeGeos, flagSpots });
+  const groves = spectatorBanks({ banks, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE, audience, rain: WX.cover });
+  banks.build();
   // Follow the outer boundary with loose wooded stretches. Leave gaps
   // for the access roads and adjoining corners. buildTrees runs the same
   // clearance test for all these points and counts them in its budget.
@@ -749,7 +740,8 @@ function buildCircuit() {
   // shadow map only draw the chunks they can see (photo: leaf-card broadleaf and spruce, see photoreal.js)
   if (PHOTO) {
     const picture=broadcast && hyper?.treeModels ? PH.canopyMap() : null;
-    const elevation = nightCircuit?.terrain(scene,v3.center,T.scenery_seed,picture,MOBILE);
+    const ridge = nightCircuit.terrain(scene,v3.center,T.scenery_seed,picture,MOBILE);
+    const elevation = (x,y) => Math.max(banks.ground(x,y),ridge(x,y));
     const crowns=broadcast ? [] : null;
     v3.trees = PH.buildTrees({ crowns, picture, groves, scene, elevation, span, cx, cy, W, clearOf, rnd, count: MOBILE ? 2500 : 8000, time: TIME,
       mobile: MOBILE, density: pnum("trees", BALANCED ? 0.72 : 1), treeModels: hyper?.treeModels });

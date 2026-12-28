@@ -68,6 +68,62 @@ export function contour(roots) {
   }
 }
 
+// Each grassy slope has to follow the field below it. One affine
+// instance per bank leaves the uphill edge buried and the downhill
+// edge hanging in the air. Batch in world space before contour() so
+// every vertex picks up the same relief and turf as the meadow.
+export function embankments(scene, material, merge) {
+  const groups=new Map(), sites=[];
+  const p=new THREE.Vector3();
+
+  function add(grid,frame,x,y,z,sx,sy,sz) {
+    const matrix=new THREE.Matrix4().makeScale(sx,sy,sz).setPosition(x,y,z).premultiply(frame);
+    const {width,height,widthSegments:n,heightSegments:m}=grid.parameters;
+    const geo=grid.clone().applyMatrix4(matrix);
+    const centre=new THREE.Vector3().setFromMatrixPosition(matrix);
+    const key=Math.floor(centre.x/235)+"/"+Math.floor(centre.z/235);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(geo);
+
+    // PlaneGeometry splits a quad on the b-d diagonal. Interpolate
+    // those two triangles for the tree roots, shade and spectators.
+    const source=grid.attributes.position, stride=n+1;
+    function surface(u,v) {
+      const a=n*(u/(width*sx)+.5), b=m*(v/(height*sz)+.5);
+      if(a<0 || a>=n || b<0 || b>=m)return y;
+      const i=Math.floor(a), j=Math.floor(b), k=i+j*stride;
+      const s=a-i, t=b-j;
+      const left=source.getY(k+stride), right=source.getY(k+1);
+      return y+sy*(s+t<=1
+        ? (1-s-t)*source.getY(k)+s*right+t*left
+        : (s+t-1)*source.getY(k+stride+1)+(1-s)*left+(1-t)*right);
+    }
+    const inverse=matrix.clone().invert();
+    const radius=Math.hypot(width*sx,height*sz)/2;
+    sites.push({centre,radius,inverse,sx,sz,surface});
+    return surface;
+  }
+
+  function build() {
+    for(const group of groups.values()) {
+      const mesh=new THREE.Mesh(merge(group),material);
+      mesh.castShadow=mesh.receiveShadow=true;
+      scene.add(mesh);
+    }
+    groups.clear();
+  }
+  function ground(x,y) {
+    let h=0;
+    for(const site of sites) {
+      if(Math.abs(x-site.centre.x)>site.radius || Math.abs(y+site.centre.z)>site.radius)continue;
+      p.set(x,0,-y).applyMatrix4(site.inverse);
+      h=Math.max(h,site.surface(p.x*site.sx,p.z*site.sz));
+    }
+    return h;
+  }
+  return {add,build,ground};
+}
+
 // A fine central grid and a coarse skirt share one draw. The outer rings
 // are hidden behind the existing hill mesh.
 export function meadow(span) {

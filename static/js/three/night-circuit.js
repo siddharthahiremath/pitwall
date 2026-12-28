@@ -382,7 +382,7 @@ export function barrier(shader, noise, banner) {
       normal=normalize(normal-viewMatrix[1].xyz*slope);`);
 }
 
-export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, bankMaterial, audience, venues, hyper, merge, flagSpots }) {
+export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, banks, audience, venues, hyper, merge, flagSpots }) {
   const { centerline: cl, wall, heading, s } = track;
   const steel = new THREE.MeshStandardMaterial({ roughness:0.62, metalness:0.26 });
   const emissive = new THREE.MeshBasicMaterial();
@@ -410,7 +410,9 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   for (let i=0; i<p.count; i++) {
     const x = p.getX(i), z = p.getZ(i);
     // A long cut bank with a flattened crest and irregular shoulder.
-    const ridge = Math.min(1,(1-x*x)*1.45)*Math.max(0,1-z*z);
+    const v=z+.09*Math.sin(4*x-1.5*z)*(1-z*z);
+    const reach=Math.max(0,1-x**4-v*v);
+    const ridge=reach*reach*(2.-reach);
     p.setY(i,ridge*(0.86+0.11*Math.sin(5*x+2*z)+0.035*Math.cos(12*x-3*z)+0.042*rnd()));
   }
   hill.computeVertexNormals();
@@ -549,8 +551,8 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
       // Leave unspectated stretches of woodland and grass between venues.
       if (rnd()<0.62 && setup(39,33)) {
         const h=2.8+rnd()*3.9;
-        part(hill,bankMaterial,0x4a5931,0,-0.065,0,29,h,21);
-        part(hill,bankMaterial,0x3a502c,4,-0.08,-12,25,h*1.14,19);
+        banks.add(hill,frame,0,-0.065,0,29,h,21);
+        banks.add(hill,frame,4,-0.08,-12,25,h*1.14,19);
       }
       if (rnd()<0.2 && setup(11.4,8)) {
         transporter();
