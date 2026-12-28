@@ -1134,6 +1134,19 @@ assert.equal(poses.uniforms.carNow.value[1].x,1e6);
   const lens={uniforms:{},setSize(){},dispose(){}};
   for(const key of ["invVP","prevVP","tDepth","cameraNear","cameraFar"]) lens.uniforms[key]={value:null};
   const pass=new TemporalPass({},lens,{value:0},{value:0},null,motion(),true);
+  // Exhaust the possible ground/vehicle mixtures at 4x and 2x MSAA.
+  // A tyre uses -3 to skip temporal accumulation, ordinary paint uses 1.
+  const thresholds=[...pass.material.fragmentShader.match(/float share=([^;]+);/)[1]
+    .matchAll(/tap\.a<([\d.]+)/g)].map(m=>Number(m[1]));
+  assert.equal(thresholds.length,3);
+  for(const terrain of [tag,29,32])for(const body of [-3,1])for(const n of [1,2,3,4]) {
+    const mixed=(n*terrain+(4-n)*body)/4;
+    const fraction=(1+thresholds.filter(t=>mixed>=t).length)/4;
+    assert.equal(fraction,n/4,"the ground's share survives a mixed edge");
+    const paint=.16,road=.38;
+    const radiance=fraction*road+(1-fraction)*paint;
+    assert.ok(Math.abs((radiance-(1-fraction)*paint)-road*n/4)<1e-6);
+  }
   pass.setSize(1920,1080);
   pass.uniforms.valid.value=true;
   pass.setSourceSize(1497,842);

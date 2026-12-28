@@ -669,7 +669,7 @@ const shutter = `
       vec2 delta=world.xz-carNow[i].xy;
       if(footprintOpacity[i]<=0.0 || dot(delta,delta)>16.0)continue;
       vec3 p=(groundFrame[i]*vec4(world,1.0)).xyz;
-      if(abs(p.y)>.18)continue;
+      if(abs(p.y)>.37)continue;
       // The grass ranges from roots below the tyre to blades above it.
       // Intersect the viewing ray with the local tyre plane, limiting
       // the correction near the horizon. Keep kerb and gravel profiles.
@@ -695,9 +695,10 @@ const shutter = `
         movingShadow=clamp((sun-29.)/3.,0.,1.);
       }
       #endif
-      if(abs(tag-${turfTag})<1.25) {
+      if(abs(tag-${turfTag})<1.25 || (tag>1.01 && tag<24.9)) {
         vec3 ray=mat3(groundFrame[i])*(world-groundEye);
         p.xz+=ray.xz*p.y/max(.001,max(.025*length(ray),-ray.y));
+        if(tag<24.9)p.y=0.;
       }
       alpha=max(alpha,contactAtPatch(i,p));
     }
@@ -722,6 +723,34 @@ const shutter = `
     float wave=sin(p.x+heat.y*5.0+sin(p.y+heat.y*2.8));
     wave+=0.53*sin(p.y*2.5-heat.y*8.2+world.y*6.7);
     return vUv+strength*vec2(0.000085*sin(p.y+heat.y*4.0),0.00035*wave);
+  }
+  vec4 lensTap(vec2 q,bool car,bool pan,float depth,out float coverage) {
+    // Subpixel sampling keeps thin fences and kerbs continuous through
+    // the exposure. At a depth discontinuity check for a car inside
+    // the filter footprint. A mixed tree and sky sample is still a
+    // valid exposure, even though its interpolated depth is unusual.
+    vec4 tap = texture2D(tDiffuse,q);
+    // Bilinear taps can straddle a body panel. Keep the exposed
+    // fraction of the background in the pan. Restoring the sharp
+    // centre sample here leaves a row of frozen text along a wing.
+    coverage=1.;
+    if((pan && abs(tap.a-depth)>.10*depth) || (car && tap.a>-.95*depth)) {
+      ivec2 size=textureSize(tDiffuse,0);
+      vec2 pixels=vec2(size);
+      vec2 coord=clamp(q*pixels-.5,vec2(0.),pixels-1.);
+      ivec2 base=min(ivec2(coord),size-ivec2(2));
+      vec2 f=coord-vec2(base);
+      vec4 a=texelFetch(tDiffuse,base,0);
+      vec4 b=texelFetch(tDiffuse,base+ivec2(1,0),0);
+      vec4 c=texelFetch(tDiffuse,base+ivec2(0,1),0);
+      vec4 d=texelFetch(tDiffuse,base+ivec2(1),0);
+      vec4 area=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.yy,f.yy);
+      area*=step(vec4(0.),(car ? -1. : 1.)*vec4(a.a,b.a,c.a,d.a));
+      coverage=dot(area,vec4(1.));
+      if(coverage<.02)return tap;
+      tap.rgb=(a.rgb*area.x+b.rgb*area.y+c.rgb*area.z+d.rgb*area.w)/coverage;
+    } else if ((tap.a < 0.0) != car) coverage=0.;
+    return tap;
   }
   vec3 expose(vec2 origin, vec3 center, bool car, float depth, vec2 velocity, vec2 disk) {
     ivec2 size = textureSize(tDiffuse, 0);
@@ -751,29 +780,9 @@ const shutter = `
       float radial = mix(at,fract(0.5+float(i)*0.41421356),smoothstep(0.2,1.6,span));
       q += disk * blade * sqrt(radial);
       blade = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * blade;
-      // Subpixel sampling keeps thin fences and kerbs continuous through
-      // the exposure. At a depth discontinuity check for a car inside
-      // the filter footprint. A mixed tree and sky sample is still a
-      // valid exposure, even though its interpolated depth is unusual.
-      vec4 tap = texture2D(tDiffuse,q);
-      // Bilinear taps can straddle a body panel. Keep the exposed
-      // fraction of the background in the pan. Restoring the sharp
-      // centre sample here leaves a row of frozen text along a wing.
-      float coverage=1.;
-      if(pan && abs(tap.a-depth)>0.10*depth) {
-        vec2 coord=clamp(q*pixels-.5,vec2(0.),pixels-1.);
-        ivec2 base=min(ivec2(coord),size-ivec2(2));
-        vec2 f=coord-vec2(base);
-        vec4 a=texelFetch(tDiffuse,base,0);
-        vec4 b=texelFetch(tDiffuse,base+ivec2(1,0),0);
-        vec4 c=texelFetch(tDiffuse,base+ivec2(0,1),0);
-        vec4 d=texelFetch(tDiffuse,base+ivec2(1),0);
-        vec4 area=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.yy,f.yy);
-        area*=step(vec4(0.),vec4(a.a,b.a,c.a,d.a));
-        coverage=dot(area,vec4(1.));
-        if(coverage<.02)continue;
-        tap.rgb=(a.rgb*area.x+b.rgb*area.y+c.rgb*area.z+d.rgb*area.w)/coverage;
-      } else if ((tap.a < 0.0) != car) continue;
+      float coverage;
+      vec4 tap=lensTap(q,car,pan,depth,coverage);
+      if(coverage<.02)continue;
       // Very bright lamp edges can resolve into a mostly-background
       // MSAA pixel. Do not sweep that residue into a red dotted trail.
       if(pan && tap.r>max(1.2,4.0*center.r) && tap.r>4.0*tap.g)continue;

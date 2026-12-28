@@ -1461,7 +1461,12 @@ export function makeMotionBlur(lens = false, motion) {
         float len = length(v);
         #ifdef MAX_EXPOSURE_TAPS
           vec2 origin = refractTrack(depth, world.xyz);
-          if (any(notEqual(origin, vUv))) c.rgb = texture2D(tDiffuse, origin).rgb;
+          if (any(notEqual(origin, vUv))) {
+            // Never refract unshadowed scenery over a floor or tyre.
+            float coverage;
+            vec4 ray=lensTap(origin,car,!car,depth,coverage);
+            if(coverage>=.02)c.rgb=ray.rgb;
+          }
           float shade=groundTransmission(world.xyz,car);
           if(len<0.0003 && disk.y<0.00045){gl_FragColor=vec4(shadowSurface(c.rgb,shade),1.0);return;}
         #endif

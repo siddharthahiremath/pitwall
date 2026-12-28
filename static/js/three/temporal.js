@@ -92,7 +92,31 @@ const reconstruction=`
 // just that sample's radiance before accumulating the moving foreground.
 const edgeContact=`
   uniform sampler2D raster, rasterDepth;
-  vec3 underBody(vec2 centre) {
+  // The tyre tag is -3, chassis 1, turf 26 and asphalt 29–32.
+  // On a four-sample resolve those ranges stay separate at each
+  // quarter step. Recover the ground's energy without dimming paint.
+  vec3 groundPart(vec4 tap,vec3 paint) {
+    float share=tap.a<10. ? .25 : tap.a<17.5 ? .5 : tap.a<25. ? .75 : 1.;
+    return max(vec3(0.),tap.rgb-(1.-share)*paint);
+  }
+  vec3 edgeLight(vec3 world,vec3 light,bool mixed) {
+    float alpha=0.;
+    for(int i=0;i<4;i++) {
+      if(footprintOpacity[i]<=0.)continue;
+      vec3 local=(groundFrame[i]*vec4(world,1.)).xyz;
+      if(abs(local.y)>.37)continue;
+      // The stored depth can be the edge of the floor or the tyre.
+      // Locate the ground behind it on this particular camera ray.
+      vec3 ray=mat3(groundFrame[i])*(world-eye);
+      if(mixed && local.y>.012 && ray.y<0.) {
+        local.xz+=ray.xz*local.y/max(.018*length(ray),-ray.y);
+        local.y=0.;
+      }
+      alpha=max(alpha,contactAtPatch(i,local));
+    }
+    return light*alpha;
+  }
+  vec3 underBody(vec2 centre,vec3 paint) {
     // Work in integer units common to both grids. A pixel touches
     // two samples per axis at 2x and up to three on an odd 1.5x grid.
     ivec2 size=textureSize(raster,0), grid=textureSize(tDiffuse,0);
@@ -105,20 +129,13 @@ const edgeContact=`
         ivec2 p=base+ivec2(x,y), corner=p*grid;
         if(corner.x>=end.x)break;
         vec4 tap=texelFetch(raster,p,0);
-        if(tap.a<25.)continue; // turf (26) and track (29–32) only
+        if(tap.a<1.02)continue;
         vec2 area=vec2(min(corner+grid,end)-max(corner,first))/vec2(size);
         vec2 uv=(vec2(p)+.5)/vec2(size);
         float z=texelFetch(rasterDepth,p,0).r;
         vec4 world=invVP*vec4(uv*2.-1.,z*2.-1.,1.);
         world/=world.w;
-        float alpha=0.;
-        for(int i=0;i<4;i++) {
-          if(footprintOpacity[i]<=0.)continue;
-          vec3 local=(groundFrame[i]*world).xyz;
-          if(abs(local.y)>.18)continue;
-          alpha=max(alpha,contactAtPatch(i,local));
-        }
-        loss+=tap.rgb*alpha*area.x*area.y;
+        loss+=edgeLight(world.xyz,groundPart(tap,paint),tap.a<25.)*area.x*area.y;
       }
     }
     return loss;
@@ -173,11 +190,12 @@ export class TemporalPass extends ShaderPass {
           vec3 c = surface.rgb;
           vec3 original = c, lo = c, hi = c, bounce = vec3(0.0);
           vec4 prior = prevVP * ${motion ? "priorSurface(world, movingSurface(surface.a))" : "world"};
-          ${motion ? `if(supersampled && vehiclePixel && surface.a>1.01)
-            c=max(vec3(0.),c-underBody(centre));` : ""}
+          vec4 paint=surface;
           for (int i = 0; i < 4; i++) {
             vec2 dir = i < 2 ? vec2(i == 0 ? 1.0 : -1.0, 0.0) : vec2(0.0, i == 2 ? 1.0 : -1.0);
-            vec3 nearColor = texture2D(tDiffuse, centre + dir * pixel).rgb;
+            vec4 samplePoint=texture2D(tDiffuse, centre + dir * pixel);
+            vec3 nearColor=samplePoint.rgb;
+            if(samplePoint.a<paint.a)paint=samplePoint;
             lo = min(lo, nearColor);
             hi = max(hi, nearColor);
             ${indirect ? "" : `// Lightweight fallback for devices without the indirect pass.
@@ -186,6 +204,11 @@ export class TemporalPass extends ShaderPass {
             float weight = smoothstep(0.01,0.18,dz) * (1.0 - smoothstep(0.4,1.8,dz));
             bounce += weight * clamp(texture2D(tDiffuse, uv).rgb - c, 0.0, 1.0);`}
           }
+          ${motion ? `if(vehiclePixel && surface.a>1.01) {
+            vec3 edge=supersampled ? underBody(centre,paint.rgb) :
+              edgeLight(world.xyz,groundPart(surface,paint.rgb),true);
+            c=max(vec3(0.),c-edge);
+          }` : ""}
           ${indirect ? `
           if(z<1.0) {
             vec3 transfer=contactAt(centre,depth);
