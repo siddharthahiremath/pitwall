@@ -499,16 +499,20 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     // thatch. Straw and exposed soil reflect a broader spectrum than
     // tips with live chlorophyll. Keep the boundary in world space,
     // shared by the cut blades and the field under them.
-    float dry=smoothstep(.24,.91,.48+.67*(sod-.5)+.095*(1.-tk.z)+.64*(drySeason-.5));
+    // Mown grass exposes short, dry stalks along the mowing pass.
+    // Keep the uncut leaves darker and greener in the hollows.
+    float swath=vn(wp*.74+vec2(roots,sod));
+    float dry=smoothstep(.18,.86,.48+.76*(sod-.5)+.095*(1.-tk.z)+.64*(drySeason-.5)
+      +.32*(swath-.5)+.085*tk.y);
     float stems=smoothstep(.07,.95,.64*drySeason+.36*dry);
     g*=mix(vec3(1.62,1.52,.47),vec3(2.99,1.30,.30),dry);
     g.r*=1.+.17*stems;
-    g*=.809+.131*roots+.039*tk.x;
+    g*=.683+.154*roots+.056*tk.x+.117*(swath-.5);
     // Different soils drain at different rates. Keep green islands
     // even in the drier months, especially beside the white line.
     float exposed=smoothstep(.27,.84,roots+.12*dry+.23*(thatch-.5));
     float straw=.11*thatch+.11*stems+.085*dry+.076+.23*exposed;
-    vec3 hay=mix(vec3(1.125,1.07,.33),vec3(1.27,.97,.393),dry);
+    vec3 hay=mix(vec3(1.14,1.10,.37),vec3(1.37,1.08,.46),dry);
     g=mix(g,hay*dot(g,vec3(.21,.72,.07)),straw*(.84+.16*tk.z));
     return mix(g,vec3(1.14,.69,.87)*g,tk.y);
   #else
@@ -1131,7 +1135,10 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
   vec2 bxz = uCenter.xz + rel;
   // When the lens is far away, the ring centre and camera are different.
   // Cull in camera space, with room for the tips to bend into the frame.
-  vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, 0.2, bxz.y, 1.0);
+  // Test the same slope used by the tile bounds and the roots. A
+  // telephoto shot up a bank may never include the zero-height plane.
+  float grade = altitude(bxz);
+  vec4 clip = projectionMatrix * viewMatrix * vec4(bxz.x, grade+0.2, bxz.y, 1.0);
   bool vis = keep > 0.001 && all(lessThan(abs(clip.xy), vec2(clip.w) + 0.7 * vec2(projectionMatrix[0][0], projectionMatrix[1][1])));
   if (vis) {
     vec2 muv = vec2((bxz.x - uMaskC.x) / uMaskC.z + 0.5, 0.5 - (bxz.y - uMaskC.y) / uMaskC.z);
@@ -1148,6 +1155,11 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         float mown=smoothstep(0.29,0.73,patchHeight+0.23*(hC-0.5));
         bh *= (0.49+0.67*mown+0.39*uncut)*(1.0-0.37*smoothstep(0.045,0.36,cov));
         bw *= 0.61+0.47*hD;
+        #ifndef GRASS_TUFTS
+          // A single ryegrass blade is considerably narrower than
+          // the mixed clump used beyond the close ring.
+          bw*=.74;
+        #endif
       #endif
       float t = position.y, curve = mix(0.1, 0.5, hD), lean = (hC - 0.5) * 0.3, ang = hC * 43.7;
       #ifdef GRASS_CLUMPS
@@ -1161,8 +1173,10 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         // the ground colour to merge into the mown surface at speed.
         vec2 cell=vec2(floor(4.0*hE),step(0.57,hB+0.32*(patchHeight-0.5)));
         vTuft=(cell+mix(vec2(0.025),vec2(0.975),position.xy+vec2(0.5,0.0)))*vec2(0.25,0.5);
-        bw*=3.72+0.75*cell.y;
-        bh*=0.78+0.19*cell.y;
+        // The last ring has fewer instances. Limit each clump to
+        // about 12 cm so it never reads as a single broad leaf.
+        bw*=(2.02+.68*cell.y)*min(1.,.72/max(.001,uSize.x));
+        bh*=.79+.173*cell.y;
       #endif
       float fwdOff = (curve * t * t + lean * t) * bh;   // blades arch over in the direction they face
       float ca = cos(ang), sa = sin(ang);
@@ -1180,9 +1194,8 @@ vBH = 0.0; vGcol = vec3(0.0); vBladeN = vec3(0.0, 1.0, 0.0); vRnd = 0.0;
         float outside = max(abs(local.x + 0.25) - 1.48, abs(local.y) - 0.95);
         off.y = mix(min(off.y, 0.06), off.y, smoothstep(0.0, 0.1, outside));
       }
-      float grade = altitude(bxz);
       transformed = vec3(bxz.x, grade-0.03, bxz.y) + off;   // roots at the ground plane, visible from wheel height
-      bladeMid = vec3(bxz.x, grade+0.5 * bh, bxz.y);
+      bladeMid = vec3(bxz.x, grade-0.03+0.5 * bh, bxz.y);
       vBH = t; vRnd = hA;
       vBladeN = normalize(vec3(sa, -(2.0 * curve * t + lean), ca));
       vGcol = grassMacroLite(uMean, bxz, distance(cameraPosition.xz,bxz)) * mix(uGain.x, uGain.y, smoothstep(6.0, 68.0, hd));
@@ -1237,7 +1250,7 @@ const GRASS_RINGS = [   // S: lattice period (>= 2 x outer radius). rho: blades/
   { S: 40, rho: 132, seg: 3, w: 1.0, h: 1.0, fadeIn: [-2, -1], fadeOut: [7, 19.5], seed: 101 },
   { S: 96, rho: 22, seg: 2, w: 2.35, h: 1.25, fadeIn: [6, 18], fadeOut: [19, 47], seed: 202, tuft: true },
   // Single-triangle tufts carry the silhouette beyond the detailed blades.
-  { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404 },
+  { S: 160, rho: 5, seg: 1, w: 4.3, h: 1.38, fadeIn: [15, 44], fadeOut: [36, 78], seed: 404, tuft: true },
 ];
 const MASK_N = 1024, MASK_SIZE = 176;
 // A cheap conservative test before submitting tens of thousands of blades.
@@ -1354,18 +1367,18 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
         .replace("#include <color_fragment>", `#include <color_fragment>
           { float tt = smoothstep(0.0, 1.0, vBH);
             #ifdef GRASS_CLUMPS
-              vec3 c=vGcol*mix(vec3(0.833,0.849,0.793),vec3(1.09,1.095,0.95),tt)*(0.92+0.165*vRnd);
+              vec3 c=vGcol*mix(vec3(.918,.921,.844),vec3(1.123,1.116,1.02),tt)*(0.882+0.27*vRnd);
             #else
               vec3 c=vGcol*mix(vec3(0.6,0.66,0.52),vec3(1.06,1.08,0.9),tt)*(0.86+0.28*vRnd);
             #endif
             #ifdef GRASS_TUFTS
               vec4 leaf=texture2D(verge,vTuft);
-              if(leaf.a<0.19)discard;
+              if(leaf.a<0.34)discard;
               // Coverage mips carry dark, transparent neighbours. Let them
               // affect the silhouette without turning the whole clump black.
               float relief=smoothstep(0.24,0.73,leaf.a);
               vec3 tip=clamp(leaf.rgb*vec3(3.16,2.89,4.21),0.62,1.53);
-              c*=mix(vec3(1.055,1.054,0.925),tip,0.24*relief);
+              c*=mix(vec3(1.055,1.054,0.925),tip,0.18*relief);
             #endif
             diffuseColor.rgb = c * (1.0 - 0.25 * uWet); }`)
         // an almost-upward normal for every blade: lighting depends on where a blade stands, not how it happens to be turned
@@ -1373,7 +1386,7 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
           vec3 normal = normalize((viewMatrix * vec4(normalize(vec3(0.0, 1.0, 0.0) + ${clumps?"0.26":"0.35"} * vBladeN * faceDirection), 0.0)).xyz); vec3 nonPerturbedNormal = normal;`)
         .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.6;   // thin rough blades have no mirror sheen, which otherwise glares when looking into the sun
-          reflectedLight.indirectDiffuse *= mix(${clumps?"0.721":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
+          reflectedLight.indirectDiffuse *= mix(${clumps?"0.773":"0.45"}, 1.0, smoothstep(0.0, 0.7, vBH));
           #if NUM_DIR_LIGHTS > 0
           { vec3 Vv = normalize(vViewPosition); float tr = pow(clamp(-dot(Vv, directionalLights[0].direction), 0.0, 1.0), 3.0);
             float sh = 1.0;
@@ -1383,7 +1396,8 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
             reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);
     };
-    for (const t of bladeTiles(bladeShape(tuft ? 0 : r.seg), r.S, tuft ? 16 : r.rho, density, r.seed, TILES)) {
+    const rho=tuft ? Math.min(18,r.rho) : r.rho;
+    for (const t of bladeTiles(bladeShape(tuft ? 0 : r.seg), r.S, rho, density, r.seed, TILES)) {
       const mesh = new THREE.Mesh(t.g, mat);
       mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.noAO = true;
       mesh.userData.tile = { ring: r, cx: t.cx, cz: t.cz, half: r.S / TILES / 2 };

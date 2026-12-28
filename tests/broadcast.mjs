@@ -11,7 +11,7 @@ import { catchFence, tyreFacing, tyreStack } from "./catch-fence.js";
 import { barrierPlan, boardSpan, boardPlan, circuitPrints } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
 import { trapPrints } from "./trap-prints.js";
-import { setTrackField, rng } from "./photoreal.js";
+import { buildGrass, setTrackField, rng } from "./photoreal.js";
 import { Waves, poolCoverage } from "./waves.js";
 import { bendRibbon, circuitWear, racingLine, pitRibbon, rubberBanks, roadDebris } from "./racing-surface.js";
 import { bodyDesign, bodyGeometry, fitBody, fitPoint, mirrorHeight, mirrorLift, mirrorOut, noseCrown, rearPin, rearBend } from "./bodywork.js";
@@ -1378,11 +1378,27 @@ const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
   setTVShutter(rig,null,70);
   setTVShutter(rig,{...head,directed:false,across:1},30);
   assert.equal(rig.shutterRatio,rig.headTime,"the manual shutter stays fixed");
+  const pan={...head,cut:true,pan:true,across:1};
+  const exposure=(viewHeight,directed=true,across=1)=>{
+    setTVShutter(rig,{...pan,viewHeight,directed,across},103);
+    return rig.shutterRatio*.004;
+  };
+  // Cover 4 m at focus, then open out to see the entire pack.
+  const close=exposure(4),wide=exposure(12);
+  assert.ok(close<wide && close>1/2000);
+  assert.ok(close*103/4<.032 && wide*103/12<.032);
+  assert.equal(exposure(4,false),exposure(12,false));
+  assert.equal(exposure(4,true,0),exposure(12,true,0));
+  assert.ok(Math.abs(exposure(4.001)-close)<.001*close);
+  const initial=exposure(4);
+  setTVShutter(rig,{...pan,viewHeight:4,cut:false},103);
+  assert.equal(rig.shutterRatio*.004,initial);
 }
 const pos = new Vector3(10,0,0);
 const frame = shot({id:1,x:10,y:0},[],pos,1.7,0.033);
 assert.equal(frame.station.x,50, "reject nearer camera behind a wall");
 assert.ok(Number.isFinite(frame.fov));
+assert.ok(Math.abs(frame.viewHeight-2*frame.station.distanceTo(pos)*Math.tan(frame.fov*Math.PI/360))<1e-7);
 
 {
   const s=Array.from({length:200},(_,i)=>i*5);
@@ -3060,6 +3076,30 @@ import { solarTime } from "./cycle.js";
 import { tvOpening, tvFraming } from "./broadcast.js";
 import { transmission, RPM_IDLE } from "../sound/model.js";
 import { InstancedMesh, PlaneGeometry, MeshBasicMaterial } from "three";
+{
+  // With the camera looking up a slope the flat datum is completely
+  // outside the picture, even though the grass roots are in focus.
+  const scene=new Scene(), camera=new PerspectiveCamera(2,16/9,.1,500);
+  const root=new Vector3(100,altitude(100,-308)-.03,-308);
+  camera.position.copy(root).add(new Vector3(-100,3.5,0));
+  camera.lookAt(root);
+  camera.updateMatrixWorld();
+  assert.ok(Math.abs(root.clone().setY(.2).project(camera).y)>1);
+  assert.ok(Math.abs(root.clone().project(camera).y)<.01);
+  const noop=()=>{};
+  const renderer={getRenderTarget:()=>null,getClearAlpha:()=>1,getClearColor:noop,
+    setClearColor:noop,setRenderTarget:noop,render:noop};
+  const ground={userData:{mean:[.1,.2,.1],tfU:{uTF:{value:null}}}};
+  const field=buildGrass({scene,renderer,ground,cover:[],time:{value:0},density:.0001});
+  field.update(camera,root);
+  assert.ok(field.shown>0,"the CPU keeps grass on the far side of a rise");
+  const blade=field.group.children.find(m=>m.visible);
+  const shader={uniforms:{},vertexShader:"#include <begin_vertex>",fragmentShader:""};
+  blade.material.onBeforeCompile(shader);
+  assert.match(shader.vertexShader,/grade\s*=\s*altitude\(bxz\).*vec4 clip\s*=[^;]+grade/s,
+    "the GPU tests the same altitude as the blade");
+  field.dispose();
+}
 {
   const scene=new Scene(), grass=new MeshBasicMaterial();
   const banks=embankments(scene,grass,mergeGeometries);

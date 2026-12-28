@@ -3340,10 +3340,12 @@ function loop(now) {
   if (v3.trees) v3.trees.update(camera.position,canvas.height*camera.projectionMatrix.elements[5]/2);
   if (v3.grass) {
     const subject = sel && curShot() !== "orbit" && v3.cars.get(sel.id);
-    // Long-lens shots also resolve the foreground at the base of the rig.
+    // A stationary long lens resolves the verge beside the car and
+    // slightly in front of it. Bias the blade rings toward that focus
+    // plane so they also reach the far kerb during a side-on pass.
     const station = broadcast && curShot() === "tv" && subject;
     const focus = subject ? subject.g.position : smooth.t;
-    v3.grass.update(camera, station ? tmp.copy(focus).lerp(camera.position,0.5) : focus,
+    v3.grass.update(camera, station ? tmp.copy(focus).lerp(camera.position,0.18) : focus,
       subject && !station ? sel.h : null);
   }
   if (v3.grade) {

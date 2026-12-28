@@ -1245,7 +1245,8 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const minimum=2*Math.atan2((margin+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
     zoom=Math.max(zoom,Math.min(85,minimum));
     const receding=radial/Math.max(1,speed);
-    return {station,base,target:aim,fov:zoom,cut,directed,across,receding,pan:directed && across>0.71};
+    const viewHeight=2*distance*Math.tan(zoom*Math.PI/360);
+    return {station,base,target:aim,fov:zoom,viewHeight,cut,directed,across,receding,pan:directed && across>0.71};
   };
 }
 
@@ -1296,7 +1297,19 @@ export function setTVShutter(rig,frame,speed) {
   const exit=.05*smooth(frame.receding ?? 0,-.15,.65);
   const across=frame.directed ? smooth(frame.across ?? 0,.434-exit,.938-.15*exit) : 0;
   const minimum=rig.passTime*(1-.28*fast);
-  rig.shutterRatio=THREE.MathUtils.lerp(rig.headTime,Math.max(rig.headTime,minimum),across);
+  let opening=THREE.MathUtils.lerp(rig.headTime,Math.max(rig.headTime,minimum),across);
+  if(frame.directed && frame.viewHeight>0) {
+    // Meter a pan by the distance travelled in the picture during the
+    // base 4 ms exposure. A tight long lens sees the background cross
+    // the frame faster than a wide shot of the same pass. Ease into
+    // a shorter shutter without a step in road texture or rim speed.
+    const traverse=.004*speed*(frame.across ?? 0)/frame.viewHeight;
+    const limit=.014+.017*rig.passTime;
+    const ratio=opening*traverse/limit;
+    // Smooth minimum of the chosen time and limit / traverse.
+    opening/=Math.sqrt(Math.hypot(1,ratio*ratio));
+  }
+  rig.shutterRatio=opening;
 }
 
 // Render a second, fine layer of rain in the illuminated part of the frustum.
