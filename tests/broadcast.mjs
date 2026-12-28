@@ -2405,6 +2405,21 @@ for (const design of [...designs,openShell,blade]) {
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
   {
+    // Through the slot, through a tab and through the curved blade. A
+    // flat plate across the gap would also hide the swept deflectors.
+    const mesh=new Mesh(body.geometry);
+    const probe=(x,z)=>new Raycaster(new Vector3(x,.27,z),new Vector3(0,-1,0),0,.24)
+      .intersectObject(mesh,false)[0];
+    for(const side of [-1,1]) {
+      assert.equal(probe(-.64,side*.814),undefined);
+      assert.ok(probe(-.495,side*.814)?.face.normal.y>.5,"bridge across the floor slot");
+      const inner=probe(-.64,side*.823), outer=probe(-.64,side*.858);
+      assert.ok(inner.point.y>outer.point.y+.012 && outer.face.normal.y>.5);
+      assert.ok(Math.abs(outer.point.y-probe(-.64,-side*.858).point.y)<1e-6);
+    }
+    mesh.material.dispose();
+  }
+  {
     // The inner return must face the opening. Check the actual fitted
     // cross section, including the lateral stretch of the nose.
     const throat=new Mesh(body.geometry);

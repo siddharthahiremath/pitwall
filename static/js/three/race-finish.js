@@ -413,6 +413,11 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
         metalFilm=flakeCover*smoothstep(.018,.118,pigment)
           *(1.-carbon)*(1.-fitting)*(1.-dirt)*(1.-gap);
       #endif
+      // Polished resin follows the exposed deck and the turned edge of
+      // the tunnel. Exclude the underside and the sidepod itself.
+      float deck=carbon*smoothstep(.44,.68,side)*smoothstep(-1.59,-1.21,p.x)
+        *(1.-smoothstep(.43,.59,p.x))*(1.-smoothstep(.162,.265,p.y))
+        *smoothstep(-.68,.15,pn.y);
       float satinWeight=satinFinish*(1.0-paintWet)*(1.0-carbon)*(1.0-fitting);
       // A matte film broadens the specular lobe. Keep the diffuse
       // reflectance of the paint itself independent of finish.
@@ -442,6 +447,8 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       material.clearcoat*=1.-.31*haloFinish-.18*wrap;
       material.clearcoat*=1.0-.46*satinWeight;
       material.clearcoatRoughness+=.087*graphite;
+      material.clearcoat=mix(material.clearcoat,0.91*(1.-.8*dirt)*(1.-gap)*(1.-recess),deck);
+      material.clearcoatRoughness+=0.151*deck*(1.-paintWet);
       // With a refractive index near 1.5, the ray transmitted into
       // the paint cannot exceed 42 degrees from the surface
       // normal. Reflected rays meet that interface twice. The ink
@@ -493,7 +500,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       // The binder in dry screen-printed vinyl has a broad diffuse
       // sheen. Reduce the mirror component on matte film, preserving
       // glints on fasteners and wet panels.
-      float matte=scatter*(1.-fitting);
+      float matte=scatter*(1.-fitting)*(1.-0.92*deck);
       // The rough film screens both the reflected sun and the surrounding
       // sky. Preserve the narrow reflection on a rolled shoulder.
       float screen=matte*smoothstep(.04,.245,abs(dot(normal,viewRay)));
@@ -527,7 +534,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
           float pump=flux.g*(1.-diffuseColor.g)/max(.08,diffuseColor.g);
           reflectedLight.indirectDiffuse+=orange*pump*vec3(.38,.102,0.);
         }
-        float fibre=resin*(1.-paintWet)*(1.-fitting);
+        float fibre=resin*(1.-paintWet)*(1.-fitting)*(1.-deck);
         reflectedLight.indirectDiffuse*=1.-.18*fibre*(1.-graphite);
         clearcoatSpecularIndirect*=1.-.18*fibre+0.39*graphite;
       #endif

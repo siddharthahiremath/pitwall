@@ -7,7 +7,7 @@ import { bodyGeometry, bodyProfiles, fitBody, fitPoint, rearPin } from "./bodywo
 import { cockpitRim, cowling, cockpitPad, mirrorVane, wheelBrow, mirrorCap, helmetVents } from "./fairings.js";
 
 const carbon=0x1c1c20, edge=0x414149, dark=0x090b0e, alloy=0x908c85;
-const reflector=0xb6c5cc, caliper=0x55504a, brow=0xeeeeed;
+const clip=0x5a5654, blade=0x696665, resin=0x282727, reflector=0xb6c5cc, caliper=0x55504a, brow=0xeeeeed;
 const finish=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.49,metalness:0.28});
 const bodies=new WeakMap(), uprights=new Map();
 
@@ -218,6 +218,62 @@ export function* fitSurface(geo,name,design,lod,pull=false) {
   return flexibleParts(yield* fitBody(source,design));
 }
 
+// Sweep a closed profile across the stations. Split the end caps at the
+// crease and give each adjoining face equal weight on the skin. Otherwise
+// a long flat panel can flip the normal on the short return of the roll.
+function rolledFoil(section,stations,side,project,bow=0) {
+  const count=section.length, vertices=[], indices=[];
+  for(const station of stations) {
+    const offset=vertices.length/3;
+    for(let i=0;i<count;i++) {
+      const [u,v]=section[i];
+      vertices.push(...project(station,u,v));
+      if(offset) {
+        const a=offset+i,b=offset+(i+1)%count;
+        indices.push(a-count,b-count,a,a,b-count,b);
+      }
+    }
+  }
+  const outline=section.map(([u,v])=>new THREE.Vector2(u,v-bow*4*u*(1-u)));
+  const reversed=THREE.ShapeUtils.isClockWise(outline);
+  const caps=THREE.ShapeUtils.triangulateShape(outline,[]);
+  for(const end of [false,true]) {
+    const start=end ? (stations.length-1)*count*3 : 0, base=vertices.length/3;
+    vertices.push(...vertices.slice(start,start+3*count));
+    for(const [a,b,c] of caps) {
+      if(end===reversed)indices.push(base+a,base+c,base+b);
+      else indices.push(base+a,base+b,base+c);
+    }
+  }
+  // Mirror the same diagonals on both sides, including the caps.
+  if(side<0)for(let i=0;i<indices.length;i+=3) {
+    const b=indices[i+1];
+    indices[i+1]=indices[i+2];
+    indices[i+2]=b;
+  }
+  const g=new THREE.BufferGeometry();
+  const p=new THREE.Float32BufferAttribute(vertices,3);
+  const n=new THREE.BufferAttribute(new Float32Array(vertices.length),3);
+  const a=new THREE.Vector3(),b=a.clone(),c=a.clone();
+  for(let i=0;i<indices.length;i+=3) {
+    a.fromBufferAttribute(p,indices[i]);
+    b.fromBufferAttribute(p,indices[i+1]).sub(a);
+    c.fromBufferAttribute(p,indices[i+2]).sub(a);
+    const face=b.cross(c).normalize();
+    for(let j=i;j<i+3;j++) {
+      const k=indices[j];
+      a.fromBufferAttribute(n,k).add(face);
+      n.setXYZ(k,a.x,a.y,a.z);
+    }
+  }
+  g.setAttribute("position",p);
+  g.setAttribute("normal",n);
+  g.setAttribute("uv",new THREE.Float32BufferAttribute(new Float32Array(p.count*2),2));
+  g.setIndex(indices);
+  g.normalizeNormals();
+  return g;
+}
+
 function assembly() {
   const pieces=[], colour=new THREE.Color(), up=new THREE.Vector3(0,1,0);
   function part(g,tint,x=0,y=0,z=0,printed=false) {
@@ -228,8 +284,10 @@ function assembly() {
     // Carbon skins and machined pins share a draw, but each has its
     // own specular lobe. Keep the finish constant per piece.
     const surface=new THREE.Uint8BufferAttribute(new Uint8Array(n*4),4,true);
-    const metal=tint===alloy || tint===reflector || tint===caliper;
-    const roughness=metal ? .365 : tint===edge ? .49 : printed ? (tint===brow ? .52 : .325) : .565;
+    const metal=tint===clip || tint===alloy || tint===reflector || tint===caliper;
+    // Abrasion dulls the deck fasteners and the edges of the strakes.
+    const roughness=tint===clip ? 0.555 : metal ? .365 : tint===blade ? 0.455
+      : tint===resin ? 0.361 : tint===edge ? .49 : printed ? (tint===brow ? .52 : .325) : .565;
     for(let i=0;i<n;i++) {
       rgb.setXYZ(i,colour.r,colour.g,colour.b);
       surface.setXYZW(i,roughness,metal ? .82 : .035,tint===brow ? 1 : 0,1);
@@ -258,29 +316,11 @@ function assembly() {
   // and a dark underside visible through the inlet. Each station supplies
   // the centre line, chord and incidence of the lip at that span.
   function lip(stations,tint,bow=0) {
-    const vertices=[],indices=[];
-    const outline=[[1,0],[0.964,0.48],[0.86,0.9],[0.51,1],[0.09,0.49],
-      [0,0],[0.15,-0.23],[0.77,-0.63],[0.94,-0.49]];
-    const count=outline.length;
-    stations.sort((a,b)=>a[2]-b[2]);
-    for(const [x,y,z,chord,rise] of stations) {
-      const base=vertices.length/3;
-      for(let i=0;i<count;i++) {
-        const [u,v]=outline[i];
-        vertices.push(x+chord*u,y+rise*u+v*0.006-4*bow*u*(1-u),z);
-        if(base) {
-          const a=base+i,b=base+(i+1)%count;
-          indices.push(a-count,b-count,a,b-count,b,a);
-        }
-      }
-      if(!base || base===(stations.length-1)*count)
-        for(let j=1;j<count-1;j++)indices.push(base,base+(base?j:j+1),base+(base?j+1:j));
-    }
-    const g=new THREE.BufferGeometry();
-    g.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
-    g.setAttribute("uv",new THREE.Float32BufferAttribute(new Float32Array(vertices.length/3*2),2));
-    g.setIndex(indices);
-    g.computeVertexNormals();
+    const outline=[[1,0],[.964,.48],[.86,.9],[.51,1],[.09,.49],[.009,.184],
+      [0,0],[.011,-.101],[.15,-.23],[.77,-.63],[.94,-.49]];
+    const side=Math.sign(stations[0][2]);
+    const g=rolledFoil(outline,stations,side,([x,y,z,chord,rise],u,v)=>
+      [x+chord*u,y+rise*u+v*.006-4*bow*u*(1-u),z],bow/.006);
     part(g,tint);
   }
   function finishGeometry() {
@@ -319,6 +359,29 @@ function steeringCovers(skin,design) {
     (p.getZ(i)<0 ? left : right).setY(i,offset.dot(axis));
   }
   return geo;
+}
+
+// The longitudinal slot follows the moulding on the exported tub. Each
+// station gives X, the inboard and outboard radii, and the top and bottom
+// of the roll before applying the tunnel deformation in bodyGeometry().
+const floorStations=[
+  [-1.296,.766,.781,.218,.174],[-1.223,.798,.834,.223,.151],
+  [-1.151,.812,.851,.213,.138],[-1.057,.815,.862,.201,.122],
+  [-.936,.818,.864,.177,.107],[-.787,.818,.864,.154,.089],
+  [-.602,.818,.864,.141,.081],[-.461,.818,.864,.144,.079],
+  [-.365,.818,.866,.155,.084],[-.296,.818,.874,.163,.097],
+  [-.205,.818,.877,.159,.108],[-.119,.818,.876,.147,.087],
+  [-.046,.818,.865,.135,.072],[.031,.818,.853,.146,.066],
+  [.101,.817,.845,.155,.064],[.174,.812,.837,.167,.067],
+  [.249,.805,.828,.164,.075],[.31,.793,.819,.151,.094],
+  [.356,.778,.804,.138,.109],[.389,.759,.781,.135,.117],
+];
+function floorWing(side) {
+  const section=[[0,.86],[.026,.969],[.081,1],[.144,.963],[.205,.884],
+    [.260,.756],[.39,.533],[.65,.277],[.842,.208],[.975,.176],[1,.137],
+    [.997,.06],[.955,.018],[.842,0],[.628,.095],[.382,.322],[.122,.673]];
+  return rolledFoil(section,floorStations,side,([x,start,end,high,low],u,v)=>
+    [x,low+(high-low)*v,side*(start+(end-start)*u)]);
 }
 
 function bodyFittings(design) {
@@ -430,25 +493,30 @@ function bodyFittings(design) {
     lip([[2.632,.067,.778*side,.105,.012],[2.614,.066,.827*side,.121,.012],
       [2.597,.069,.881*side,.135,.013],[2.579,.070,.949*side,.149,.015],
       [2.565,.073,.966*side,.165,.016],[2.563,.08,.981*side,.17,.016]],carbon);
-    // Lower floor-edge wing. Short tabs make the slot a physical opening.
-    plate([[0.282,0.081],[0.214,0.071],[-0.66,0.087],[-0.988,0.107],[-1.226,0.147],
-      [-1.13,0.146],[-0.93,0.116],[-0.61,0.102],[0.22,0.088],[0.318,0.123]],
-      0.825*side,0.019,carbon);
-    // The edge curls up into a short fence at the tunnel entrance, then
-    // steps down through a row of angled vanes under the sidepod.
-    plate([[0.439,0.071],[0.408,0.155],[0.372,0.162],[0.236,0.127],
-      [0.026,0.078],[0.047,0.067]],side*0.753,0.009,carbon);
-    for(let i=0;i<3;i++) {
-      const x=0.164-0.086*i;
-      lip([[x,0.116-i*0.01,side*0.785,0.102,-0.013],
-        [x-0.014,0.12-i*0.01,side*0.806,0.108,-0.018],
-        [x-0.039,0.135-i*0.015,side*0.83,0.099,-0.036]],carbon);
+    part(floorWing(side),resin);
+    // The inlet fence ends ahead of the exposed, swept deflectors.
+    plate([[.439,.071],[.408,.155],[.372,.162],[.236,.127],
+      [.026,.078],[.047,.067]],side*.753,.009,carbon);
+    for(let i=0;i<4;i++) {
+      const x=-.061-.082*i, y=.12+.011*i;
+      lip([[x,y-.01,side*.814,.057,.005],
+        [x-.011,y+.028,side*.843,.077,.012],
+        [x-.044,y+.058,side*.865,.072,.013],
+        [x-.078,y+.049,side*.89,.067,.011]],blade);
     }
-    for(const [x,y] of [[0.206,0.082],[-0.225,0.089],[-0.648,0.098],[-1.104,0.132]]) {
-      part(new THREE.BoxGeometry(0.038,0.009,0.075).rotateZ(-0.17),edge,x,y,0.797*side);
-      plate([[x+0.027,y],[x+0.012,y+0.045],[x-0.018,y+0.045],[x-0.011,y]],
-        0.819*side,0.009,alloy);
-      rod([x,y+0.031,0.81*side],[x,y+0.031,0.826*side],0.008,dark);
+    // Formed brackets hold the edge wing clear of the main floor.
+    for(const [x,y] of [[.221,.157],[.036,.143],[-.495,.143],[-.78,.154],[-1.041,.198]]) {
+      lip([[x-.015,y-.009,side*.789,.03,.006],[x-.013,y+.005,side*.812,.029,.006],
+        [x-.014,y-.007,side*.824,.029,.004],
+        [x-.013,y-.026,side*.834,.027,.004]],clip);
+      rod([x,y+.002,.817*side],[x,y+.013,.824*side],.0065,clip,.006,8);
+      rod([x,y+.013,.824*side],[x,y+.015,.826*side],.003,dark);
+    }
+    // Flush fasteners follow the outer return on the inboard floor.
+    // Both points are on the same deformed shelf as the tunnel lip.
+    for(const [x,y] of [[.098,.155],[-.019,.164],[-.149,.168],[-.299,.17],
+      [-.47,.172],[-.61,.175],[-.77,.182],[-.94,.197],[-1.06,.212],[-1.15,.221]]) {
+      rod([x,y-.006,.794*side],[x,y+.003,.802*side],.0059,alloy,.0044,7);
     }
     // Tension stay to the top of the rear floor and its stud.
     rod([-1.374,0.388,0.232*side],[-1.196,0.19,0.773*side],0.005,edge);
