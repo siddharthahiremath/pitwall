@@ -323,8 +323,22 @@ function steeringCovers(skin,design) {
 
 function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
+  // Captive screws and a rolled inlet on the removable nose cap.
+  // The crash structure widens the opening as the front wing is fitted.
+  const throat=new THREE.LatheGeometry([
+    new THREE.Vector2(.0138,-.012),new THREE.Vector2(.0127,.001),
+    new THREE.Vector2(.0119,.0032),new THREE.Vector2(.0106,.0035),
+    new THREE.Vector2(.0101,.0026),new THREE.Vector2(.0097,-.007)
+  ],24);
+  throat.rotateZ(-Math.PI/2).scale(1,1.21,1);
+  part(throat,carbon,2.78,.122,0);
   part(cockpitRim(),0xd6d5d4,0,0,0,true);
   for(const side of [-1,1]) {
+    for(const [x,y,z] of [[2.767,.128,.028],[2.776,.104,.025]]) {
+      const k=side*z;
+      rod([x-.012,y-.002,k],[x+.0028,y,k],.0055,dark,.0044,10);
+      rod([x,y,k],[x+.0036,y,k],.0036,alloy,.0031,10);
+    }
     // A bearing through the cut in the carbon return and a short
     // spindle under the Gurney strip. Both move with the endplate.
     const pin=t=>[rearPin.x,rearPin.y,(rearPin.span+t)*side];

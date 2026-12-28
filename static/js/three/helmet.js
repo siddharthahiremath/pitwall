@@ -59,10 +59,11 @@ function faceShield(mats,print,seed,trim,probe,body) {
   mats.brow=new THREE.MeshStandardMaterial({color:trim?.split ? 0xdc1421 : 0x11151c,roughness:.29});
   mats.brow.onBeforeCompile=shader=>{
     shader.uniforms.browLogo=print;
+    shader.uniforms.blueStrip={value:trim?.papaya ? 1 : 0};
     shader.uniforms.browExtent={value:trim?.split ? .198 : .4};
     shader.vertexShader="varying vec3 capPos;\n"+shader.vertexShader.replace(
       "#include <begin_vertex>","#include <begin_vertex>\n capPos=position;");
-    shader.fragmentShader="varying vec3 capPos; uniform sampler2D browLogo; uniform float browExtent;\n"+shader.fragmentShader
+    shader.fragmentShader="varying vec3 capPos; uniform sampler2D browLogo; uniform float browExtent,blueStrip;\n"+shader.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
         // Follow the curved upper seal. The front badge spans about
         // 3 cm between the two temples on the red strip.
@@ -70,6 +71,8 @@ function faceShield(mats,print,seed,trim,probe,body) {
         float arch=.7485+.007*smoothstep(.03,.112,abs(capPos.z));
         vec2 uv=vec2(.5-azimuth*browExtent,.125+(arch-capPos.y)*13.);
         vec4 ink=texture2D(browLogo,clamp(uv,vec2(.003,.003),vec2(.997,.247)));
+        vec3 tape=mix(vec3(.011,.191,.62),vec3(.89,.93,.97),1.-smoothstep(.51,.56,abs(azimuth)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,tape,blueStrip);
         diffuseColor.rgb=diffuseColor.rgb*(1.-ink.a)+ink.rgb;
       `);
   };
@@ -261,16 +264,28 @@ function helmet({ helmet, pal }, wet, speed, time, print, stint, trim, probe, bo
         if (abs(crown.x)<0.073 && abs(crown.y)<0.051 && shell.y>0.816)
           diffuseColor.rgb=diffuseColor.rgb*(1.0-ink.a)+ink.rgb;
         #ifdef PW_GP_PRINT
+        // The nose of the shell curves away above the visor. Unroll
+        // it onto the small frontal tile without stretching the temples.
+        if(shellDesign==3. || shellDesign==5.) {
+          float theta=atan(-shell.z,t);
+          vec2 face=vec2(theta*23.8,(.811-shell.y)*560.);
+          vec2 uv=(vec2(471.,170.)+clamp(face,vec2(-35.,-38.),vec2(35.,38.)))/vec2(512.,256.);
+          vec4 band=texture2D(racePrint,uv);
+          float mask=(1.-smoothstep(1.25,1.48,abs(theta)))
+            *smoothstep(.741,.762,shell.y)*(1.-smoothstep(.853,.877,shell.y));
+          diffuseColor.rgb=mix(diffuseColor.rgb,band.rgb,mask*band.a);
+        }
         // A single horizontal strip reads forward on both temples.
         // Its wrap ends at the visor seal and the two rear vents.
         vec2 side=vec2(sign(shell.z)*(shell.x+.088),.782-shell.y);
         vec2 strip=(vec2(366.,235.)+side*vec2(1080.,926.))/vec2(512.,256.);
         vec4 logo=texture2D(racePrint,strip);
-        if(abs(side.x)<.118 && abs(side.y)<.020 && abs(shell.z)>.065)
+        bool sideLabel=(shellDesign!=3. && shellDesign!=5.) || t<.03;
+        if(sideLabel && abs(side.x)<.118 && abs(side.y)<.020 && abs(shell.z)>.065)
           diffuseColor.rgb=diffuseColor.rgb*(1.-logo.a)+logo.rgb;
         #endif
         // Printed colours describe the enamel under the clear resin.
-        diffuseColor.rgb*=0.59;
+        diffuseColor.rgb*=(shellDesign==3. || shellDesign==5.) ? .8 : .59;
         vec2 intake=vec2(abs(shell.z)-0.057,shell.x+0.043);
         float vent=length(intake*vec2(2.5,1.0));
         if (shell.y>0.806) {

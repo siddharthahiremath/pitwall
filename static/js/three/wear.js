@@ -194,6 +194,8 @@ const haloTrim=`
 const joints=`
   float side=abs(p.z);
   vec2 join=vec2(1.0,0.0);
+  if(p.x>2.725 && p.y>.148 && side<.091)
+    join=vec2(p.y-.183+.87*side*side,0.);
   if(p.x>1.24 && p.x<2.56 && p.y>0.203 && side<0.25) {
     join=vec2(p.x-1.514+0.245*side+0.22*(0.47-p.y),p.z);
     if (p.x>1.94) join.x=p.x-2.192-0.62*side*side;
@@ -278,13 +280,17 @@ export function bodySurface(shader, wear, print, trim) {
     vec3 pn = normalize(vLivN);
     ${haloTrim}
     vec2 skin = vec2(p.x+0.18*p.y+0.17*p.z,p.y-0.86*abs(p.z)+0.21*p.x);
+    // On the nose the same ply turns down the front. Continue the
+    // weave over the centreline instead of mirroring two thin strips.
+    if(p.x>2.35 && abs(p.z)<.21 && p.y>.092)
+      skin=vec2(p.z,p.x-.74*p.y);
     float footprint = max(0.00001,length(fwidth(p)));
     // The mainplane runs continuously below the crash structure.
     // Wrap its carbon return up around the underside of the nose.
     if(p.x>2.45 && abs(p.z)<0.16) {
-      float skirt=0.126+0.018*smoothstep(0.016,0.066,abs(p.z));
+      float skirt=0.148+0.01*smoothstep(0.03,0.101,abs(p.z));
       float mask=1.0-smoothstep(skirt-footprint,skirt+footprint,p.y);
-      mask*=smoothstep(2.45,2.626,p.x)*(1.0-smoothstep(0.040,0.075,abs(p.z)));
+      mask*=smoothstep(2.45,2.626,p.x)*(1.0-smoothstep(0.091,0.119,abs(p.z)));
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.013,0.014,0.019),mask);
       carbon=mix(carbon,0.92,mask);
     }
@@ -322,6 +328,16 @@ export function bodySurface(shader, wear, print, trim) {
       vec3 dx=dFdx(p),dy=dFdy(p);
       engraved=grad.x*vec2(dx.x,dy.x)+grad.y*mix(vec2(dx.y,dy.y),sign(p.z)*vec2(dx.z,dy.z),upper);
     }` : ""}
+    // The inlet returns into a dark throat. Use the same recess on
+    // distant shells after the separate lip and fasteners drop out.
+    float duct=0.;
+    if(p.x>2.73 && abs(p.z)<.07 && p.y>.134) {
+      vec2 mouth=vec2(p.z,p.y-.165);
+      float dst=length(mouth*vec2(.46,1.))-.0138;
+      float radius=max(.00024,footprint*.29);
+      duct=(1.-smoothstep(-radius,radius,dst))*(1.-smoothstep(.023,.058,footprint));
+      recess=max(recess,duct);
+    }
     vec2 loc = skin+vec2(stint.w*1.61,stint.w);
     vec4 flecks = texture2D(transfer,loc*vec2(0.83,1.03));
     vec4 fineMarks = texture2D(transfer,loc*vec2(1.64,2.73)+0.41);

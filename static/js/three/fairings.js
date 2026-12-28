@@ -477,7 +477,7 @@ function fittingPrint(team,scale) {
       ctx.fillStyle="#c2c2bb"; ctx.fillRect(x-2,y-1,4,1);
     }
   }
-  ctx.fillStyle=team?.name==="Aston" ? "#1d1e25" : faenza ? team.band : team?.body ?? "#24252a";
+  ctx.fillStyle=team?.name==="Aston" || team?.name==="McLaren" ? "#1d1e25" : faenza ? team.band : team?.body ?? "#24252a";
   ctx.fillRect(168,221,336,34);
   if(team && !faenza) {
     ctx.save();
@@ -486,7 +486,7 @@ function fittingPrint(team,scale) {
       ctx.scale(5.4,.56);
       text("VGW",-9.8,0,10.8,25,team.ink);
       text("PLAY",13,0,9,19,team.accent);
-    } else if(team.name!=="Aston") {
+    } else if(team.name!=="Aston" && team.name!=="McLaren") {
       ctx.translate(336,236);
       ctx.scale(3.5,.94);
       text(team.halo,0,0,9,65,team.ink);

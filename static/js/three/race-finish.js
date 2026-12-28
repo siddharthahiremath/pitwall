@@ -357,8 +357,9 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
   Object.assign(shader.uniforms,lights,probe,skyField);
   shader.uniforms.satinFinish={value:satin};
   shader.uniforms.flakeCover={value:trim?.metallic ?? 0};
+  shader.uniforms.orangeInk={value:trim?.papaya ? 1 : 0};
   shader.fragmentShader = noise + cloudPhotoGLSL + `
-    uniform float satinFinish,flakeCover;
+    uniform float satinFinish,flakeCover, orangeInk;
     ${probe ? nearbyGLSL : ""}
     uniform vec4 bankCenter[8];
     uniform vec2 bankAxis[8];
@@ -504,6 +505,16 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
       float rimSky=haloFinish*smoothstep(-.68,.32,pn.y)*(.21+.79*photoWeight);
       reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.42,.48,.60)*rimSky;
       #ifdef PW_GP_PRINT
+        // Fluorescent dye converts a portion of the absorbed short-wave
+        // light. Leave carbon, logos, unlit panels and other dyes alone.
+        float orange=orangeInk*(1.-carbon)*(1.-haloFinish)*(1.-gap)*(1.-fitting)
+          *smoothstep(.22,.64,diffuseColor.r-diffuseColor.g)
+          *smoothstep(.048,.18,diffuseColor.g-diffuseColor.b);
+        if(orange>0.) {
+          vec3 flux=reflectedLight.directDiffuse+reflectedLight.indirectDiffuse;
+          float pump=flux.g*(1.-diffuseColor.g)/max(.08,diffuseColor.g);
+          reflectedLight.indirectDiffuse+=orange*pump*vec3(.38,.102,0.);
+        }
         float fibre=resin*(1.-paintWet)*(1.-fitting);
         reflectedLight.indirectDiffuse*=1.-.18*fibre;
         clearcoatSpecularIndirect*=1.-.18*fibre;
@@ -516,6 +527,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin, trim) {
         // have been combined, before filtering neighbouring pixels.
         outgoingLight=max(outgoingLight,vec3(0.));
       #endif
+      outgoingLight=mix(outgoingLight,vec3(.0012,.0014,.0018),duct);
       #include <opaque_fragment>
     `);
 }
@@ -866,7 +878,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     weatherPaint(shader,noise,lights || unlitPanels,m.stint,print,m.probe,m.trim ? factoryStyle(car).satin : 0,trim);
   });
   for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
-  if(car.exhibition?.name==="Aston" && mats.liv) {
+  if((trim?.papaya || car.exhibition?.name==="Aston") && mats.liv) {
     layer(mats.paint,"mirrorPrint",shader=>{
       shader.uniforms.mirrorPrint=mats.liv;
       shader.uniforms.capCentre={value:new THREE.Vector2(.55+mirrorOut,mirrorHeight(design,.743))};

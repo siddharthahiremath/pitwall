@@ -73,6 +73,13 @@ import { sunAt, CYCLE_SECONDS } from "./cycle.js";
       calls.length=0;
     }
     const trim=exhibitionTrim(team,num);
+    assert.equal(trim.papaya,team.name==="McLaren");
+    if(trim.papaya) {
+      assert.ok(trim.style===3 || trim.style===5);
+      assert.notEqual(trim.visor,undefined);
+      const other=exhibitionTrim(team,team.numbers[2-car.num]);
+      assert.notEqual(trim.style,other.style,"the two helmets have distinct brow prints");
+    }
     if(team.name==="Aston") {
       assert.ok(trim.metallic>0 && trim.metallic<1);
       assert.notEqual(trim.visor,undefined);
@@ -2315,6 +2322,21 @@ for (const design of [...designs,openShell,blade]) {
   assert.ok(Math.abs(mirrors.getY(0)-mirrorHeight(design,.754))<1e-6);
   assert.equal(mirrors.getZ(0),-mirrors.getZ(1));
   const [body,left,right]=aeroRig(design);
+  {
+    // The inner return must face the opening. Check the actual fitted
+    // cross section, including the lateral stretch of the nose.
+    const throat=new Mesh(body.geometry);
+    const start=fitPoint(design,2.781,.122,0);
+    const reach=(y,z)=>new Raycaster(start,new Vector3(0,y,z),0,.04)
+      .intersectObject(throat)[0]?.distance;
+    for(const sign of [-1,1]) {
+      const h=reach(sign,0),w=reach(0,sign);
+      assert.ok(h>.010 && h<.016 && w>.022 && w<.031,"rolled inlet faces the throat");
+    }
+    assert.equal(new Raycaster(start,new Vector3(1,0,0),0,.05)
+      .intersectObject(throat).length,0,"no fitting seals the inlet");
+    throat.material.dispose();
+  }
   // Sleeves should stay concentric after fitting the nose. They would
   // otherwise curve away from the straight shaft on the wider chassis.
   for(const side of [-1,1]) {
