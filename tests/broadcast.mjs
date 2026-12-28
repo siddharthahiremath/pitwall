@@ -8,7 +8,7 @@ import { terrain } from "./terrain.js";
 import { crownGeometry, hillside } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
 import { catchFence, tyreFacing, tyreStack } from "./catch-fence.js";
-import { barrierPlan, boardSpan, boardPlan } from "./barriers.js";
+import { barrierPlan, boardSpan, boardPlan, circuitPrints } from "./barriers.js";
 import { gravelBed, disturbGravel } from "./gravel.js";
 import { trapPrints } from "./trap-prints.js";
 import { setTrackField, rng } from "./photoreal.js";
@@ -258,6 +258,29 @@ const archive=JSON.parse(readFileSync(new URL("../pit-replay.json",import.meta.u
     assert.ok(data[k]>data[k+1] && data[k+1]>data[k+2]*4 && data[k+3]===255);
     probe.dispose();
   }
+  // Distinct circuits hang different prints in the same atlas rows.
+  // Compare both elevations against the actual sheet palette, including
+  // where a single sponsor is used on two differently coloured sheets.
+  const variants=new Set(), elevations=new Set();
+  for(const seed of [0,255]) {
+    const sheets=circuitPrints(seed);
+    const bookings=boardPlan(seed);
+    for(const slot of new Set(bookings)) {
+      if(slot<0)continue;
+      const high=slot>=6, [name,,ink]=sheets[5-slot%6];
+      const offset=bookings.indexOf(slot)*10;
+      const run=[track.wall_right,false,-1,{first:0,offset,scale:1/8.4}];
+      const probe=bakeHorizon({...track,scenery_seed:seed,heading:line(0).map(()=>0)},[run],[],[],true);
+      const k=(high ? 20 : 4)*track.centerline.length;
+      const expected=new Color(ink).toArray().map(c=>Math.floor(255*c));
+      assert.deepEqual([...probe.image.data.slice(k,k+4)],[...expected,255],name);
+      variants.add(name);
+      elevations.add(high);
+      probe.dispose();
+    }
+  }
+  assert.equal(variants.size,9);
+  assert.equal(elevations.size,2);
   const stack = tyreStack();
   stack.computeBoundingBox();
   const facing = tyreFacing(belts).geometry;

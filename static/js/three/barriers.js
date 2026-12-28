@@ -69,6 +69,20 @@ export function boardPlan(seed=0) {
   return plan;
 }
 
+// The same rolls of vinyl go on the low walls, catch fencing and
+// ground panels. The last colour approximates the sheet seen in a
+// rough reflection, including lettering and secondary colour fields.
+export function circuitPrints(seed=0) {
+  return [
+    seed&2 ? ["aws","#20283e",0x665f62] : ["msc","#121a39",0x62646b],
+    ["aramco","#00a4d9",0x88bfc4],
+    seed&4 ? ["dhl","#ffc32b",0xf7b02a] : ["emirates","#d11227",0xd97777],
+    seed&32 ? ["zero","#07833d",0x7a968e] : ["salesforce","#0072d4",0x7297da],
+    ["pirelli","#ffda00",0xf1b910],
+    ["qatar","#911747",0xa76c79],
+  ];
+}
+
 export const boardGLSL=`
   uniform float bookings[${bays}];
   float booking(float u) {

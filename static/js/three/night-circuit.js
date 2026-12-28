@@ -5,7 +5,7 @@ import { kerbMask, kerbProfile } from "./relief.js";
 import { markTrack } from "./broadcast.js";
 import { buildVenues } from "./concourses.js";
 import { weathering } from "./surfaces.js";
-import { boardPlan, boardGLSL } from "./barriers.js";
+import { boardPlan, boardGLSL, circuitPrints } from "./barriers.js";
 export { terrain } from "./terrain.js";
 export { gravelBed, disturbGravel } from "./gravel.js";
 export { lightBoxes } from "./circuit-light.js";
@@ -356,9 +356,15 @@ export function barrier(shader, noise, banner) {
       float crease=tuck-.73*edge+.061*(scuff.g-.5);
       float slack=(1.-smoothstep(.02,.21,edge))*(1.-smoothstep(.01,.10,px.x));
       slope=slack*crease*4.2*exp(-33.*abs(crease));
+      // On a covered rail the two ridges of each beam still show
+      // through the sheet. Let the tension change at the join.
+      float rib=uv.y*37.69911+.13*(dirt-.5);
+      float pull=(.028+.038*sheet)*(1.-smoothstep(.024,.103,px.y));
+      slope+=sin(rib)*pull;
       decal.y+=.022*slope;
       surface=textureGrad(map,decal+vec2(0.,design/6.),dx,dy).rgb;
-      surface*=.93+.12*scuff.b-.3*slack*(1.-smoothstep(.0,.022,edge));
+      surface*=.92+.12*scuff.b+.04*sheet-.47*pull*cos(rib)
+               -.3*slack*(1.-smoothstep(.0,.022,edge));
     } else {
       surface=vec3(.97,.97,.95)*(.16+.19*scuff.b+.057*sheet);
     }
@@ -579,54 +585,70 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
   }
 }
 
-// Six original panel designs. Change the sponsor by runs of boards,
-// keeping all the barriers in the same draw and texture atlas.
-// A mixed-era race weekend uses the same material, track layout and
-// weathering as the home championship. Generate the panels at load time
-// in the same six rows used by the wall, mesh, turf and clearcoat probe.
+// Each 8.4 metre strip gets one complete repeat. Keep clear margins
+// at either end so consecutive panels line up across the mounting seam.
 function exhibitionBoards(ctx,seed) {
+  const rolls=circuitPrints(seed);
   const paper="#f7f7f1";
   function label(s,x,y,font,ink,w) {
     ctx.fillStyle=ink;
     ctx.font=font;
     ctx.fillText(s,x,y,w);
   }
-  function field(row,base) {
+  function field(row) {
     ctx.setTransform(1,0,0,1,0,row*128);
-    ctx.fillStyle=base;
+    ctx.fillStyle=rolls[row][1];
     ctx.fillRect(0,0,1024,128);
   }
   ctx.save();
   ctx.textAlign="center";
   ctx.textBaseline="middle";
-  field(0,"#101839");
-  for(const x of [86,598]) {
-    ctx.save();
-    ctx.translate(x,64);
-    ctx.fillStyle=paper;
-    for(let i=0;i<12;i++) {
-      ctx.rotate(Math.PI/6);
-      ctx.beginPath();
-      ctx.moveTo(-7,21);
-      ctx.lineTo(0,i%3===0 ? 54 : 41);
-      ctx.lineTo(6,21);
-      ctx.fill();
+  field(0);
+  if(rolls[0][0]==="aws") {
+    for(const x of [128,384,640,896]) {
+      label("aws",x,41,"bold 76px Arial",paper,125);
+      ctx.save();
+      ctx.translate(x,85);
+      ctx.fillStyle="#ff9d00";
+      ctx.fill(new Path2D("M-66 -7 Q-9 27 54 0 Q59 -2 56 3 Q2 43 -66 -3 Q-71 -9 -66 -7 M42 -5 Q55 -14 69 -9 Q70 3 58 15 L62 -4 Z"));
+      ctx.restore();
     }
-    ctx.beginPath(); ctx.arc(0,0,22,0,Math.PI*2);ctx.fill();
-    ctx.restore();
-    label("MSC",x+116,66,"bold 78px Georgia, serif",paper,141);
-    label("CRUISES",x+288,67,"44px Georgia, serif",paper,181);
+  } else {
+    for(const x of [86,598]) {
+      ctx.save();
+      ctx.translate(x,64);
+      ctx.fillStyle=paper;
+      for(let i=0;i<12;i++) {
+        ctx.rotate(Math.PI/6);
+        ctx.beginPath();
+        ctx.moveTo(-7,21);
+        ctx.lineTo(0,i%3===0 ? 46 : 35);
+        ctx.lineTo(6,21);
+        ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(0,0,22,0,Math.PI*2);ctx.fill();
+      ctx.lineWidth=2.75;
+      ctx.strokeStyle=rolls[0][1];
+      ctx.beginPath();
+      for(const y of [-6,1,8]) {
+        ctx.moveTo(-14,y);ctx.bezierCurveTo(-4,y-9,4,y+9,14,y);
+      }
+      ctx.stroke();
+      ctx.restore();
+      label("MSC",x+116,66,"bold 78px Georgia, serif",paper,141);
+      label("CRUISES",x+288,67,"44px Georgia, serif",paper,181);
+    }
   }
   // Individual blue and green sheets join at the panel seam. Round
   // counters and cut terminals stay readable even grazing the wall.
-  field(1,"#008dc7");
-  ctx.fillStyle="#00955e";
+  field(1);
+  ctx.fillStyle="#00a474";
   ctx.fillRect(512,0,512,128);
-  for(const x of [35,547]) {
+  for(const x of [43,555]) {
     ctx.save();
     ctx.translate(x,64);
-    ctx.scale(.946,1.);
-    ctx.lineWidth=17;
+    ctx.scale(.912,1.07);
+    ctx.lineWidth=16;
     ctx.lineCap="butt";
     ctx.lineJoin="round";
     ctx.strokeStyle=paper;
@@ -645,36 +667,67 @@ function exhibitionBoards(ctx,seed) {
     ctx.lineTo(271,42);ctx.moveTo(271,-11);
     ctx.bezierCurveTo(271,-42,317,-42,317,-11);
     ctx.lineTo(317,42);
-    ctx.moveTo(388,-32);
-    ctx.bezierCurveTo(326,-49,326,49,388,32);
-    ctx.moveTo(461,0);
-    ctx.ellipse(431,0,30,34,0,0,Math.PI*2);
+    ctx.moveTo(383,-32);
+    ctx.bezierCurveTo(328,-49,328,49,383,32);
+    ctx.moveTo(466,0);
+    ctx.ellipse(436,0,30,34,0,0,Math.PI*2);
     ctx.stroke();
     ctx.restore();
   }
-  field(2,seed&1 ? "#bd0821" : "#d41427");
-  label("Emirates",284,69,"bold 116px Georgia",paper,436);
-  label("FLY BETTER",740,67,"bold 74px Arial",paper,432);
-  field(3,"#006bcc");
-  for(const x of [259,770]) {
-    label("salesforce",x,64,"bold 90px Arial",paper,422);
-    ctx.fillStyle=paper;
-    ctx.beginPath();ctx.arc(x+221,33,4,0,2*Math.PI);ctx.fill();
-  }
-  field(4,"#ffce00");
-  for(const x of [47,559]) {
-    label("P",x+34,70,"900 114px Arial, sans-serif","#c80819",74);
-    ctx.fillRect(x+8,25,397,13);
-    ctx.fillRect(x+381,33,24,12);
+  field(2);
+  if(rolls[2][0]==="dhl") {
+    ctx.fillStyle="#d70b28";
+    for(const start of [64,785])for(const y of [63,74,85])ctx.fillRect(start,y,start===64 ? 202 : 175,5);
     ctx.save();
-    ctx.translate(x+250,78);
-    ctx.scale(1.6,1.);
-    label("IRELLI",0,0,"900 78px Arial, sans-serif","#c80819",193);
+    ctx.transform(1,0,-.62,1,318,27);
+    ctx.fill(new Path2D("M0 0 H136 Q182 0 182 30 H61 V21 H0 Z M72 36 H182 Q177 68 135 68 H0 V36 H63 V46 H119 Q127 46 130 36 H72 Z M195 0 H250 V22 H299 V0 H354 V30 H195 Z M195 36 H250 V68 H195 Z M299 36 H354 V68 H299 Z M367 0 H423 V30 H367 Z M367 36 H423 V47 H489 V68 H402 Q367 68 367 36"));
+    ctx.restore();
+  } else {
+    label("Emirates",284,69,"bold 116px Georgia",paper,436);
+    label("FLY BETTER",740,67,"bold 74px Arial",paper,432);
+  }
+  field(3);
+  if(rolls[3][0]==="zero") {
+    ctx.fillStyle="#0d438f";
+    ctx.fill(new Path2D("M649 0 H1004 L965 128 H610 Z"));
+    label("Heineken",318,68,"bold 120px Georgia",paper,496);
+    label("0.0",814,68,"bold 116px Arial",paper,146);
+    ctx.fill(new Path2D("M689 63 H730 V71 Z M897 63 L938 71 H897 Z"));
+    ctx.save();
+    ctx.translate(630,65);
+    const star=new Path2D();
+    for(let j=0;j<10;j++) {
+      const a=j*Math.PI/5,r=j%2 ? 21 : 48;
+      star.lineTo(r*Math.sin(a),-r*Math.cos(a));
+    }
+    star.closePath();
+    ctx.fillStyle="#e52026";ctx.strokeStyle=paper;ctx.lineWidth=6;
+    ctx.stroke(star);ctx.fill(star);
+    ctx.restore();
+  } else {
+    for(const x of [259,770]) {
+      label("salesforce",x,64,"bold 90px Arial",paper,422);
+      ctx.fillStyle=paper;
+      ctx.beginPath();ctx.arc(x+221,33,4,0,2*Math.PI);ctx.fill();
+    }
+  }
+  field(4);
+  ctx.fillStyle="#ce1523";
+  for(const x of [67,579]) {
+    ctx.save();ctx.translate(x,23);
+    // A single overhanging P, with a slit running through the bar.
+    ctx.fill(new Path2D(
+      "M0 0 H360 Q378 0 378 15 Q378 29 360 29 H36 V82 H0 Z M36 11 V18 H339 Q345 18 345 14 Q345 11 339 11 Z "+
+      "M50 39 H77 V82 H50 Z M89 39 H145 Q162 39 162 53 Q162 62 150 65 L164 82 H132 L118 66 H116 V82 H89 Z "+
+      "M116 49 V58 H128 Q135 58 135 53 Q135 49 128 49 Z M174 39 H238 V49 H201 V55 H233 V65 H201 V72 H238 V82 H174 Z "+
+      "M247 39 H274 V72 H293 V82 H247 Z M302 39 H329 V72 H346 V82 H302 Z M351 39 H378 V82 H351 Z"
+    ),"evenodd");
     ctx.restore();
   }
-  field(5,"#581233");
-  label("QATAR",300,70,"bold 105px Georgia",paper,425);
-  label("AIRWAYS",723,68,"89px Georgia",paper,406);
+  field(5);
+  // Leave the stock behind the capitals visible between repeats.
+  label("QATAR",258,66,"108px Georgia, serif",paper,337);
+  label("AIRWAYS",689,65,"104px Georgia, serif",paper,462);
   ctx.restore();
 }
 

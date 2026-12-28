@@ -3,18 +3,16 @@
 // in the mirrors without rendering six more faces per car.
 import * as THREE from "three";
 import { sitePoint } from "./venues.js";
-import { boardPlan, boardSpan } from "./barriers.js";
+import { boardPlan, boardSpan, circuitPrints } from "./barriers.js";
 import { slope } from "./relief.js";
 import { circuitLight } from "./circuit-light.js";
 
 const boardColours=[0x282933,0x23665c,0xb63d43,0x2d4464,0xe2bd54,0xd6d3c8]
   .map(hex=>new THREE.Color(hex));
-const exhibitionColours=[0x2a3351,0x0f997f,0xc52936,0x2879bd,0xe7b53c,0x6a2745]
-  .map(hex=>new THREE.Color(hex));
 const grey=new THREE.Color(0x959699);
 const whiteRail=new THREE.Color(0xd5d4cb);
 export function bakeHorizon(track,runs,sections,trees,exhibition=false) {
-  const colours=exhibition ? exhibitionColours : boardColours;
+  const colours=exhibition ? circuitPrints(track.scenery_seed).map(row=>new THREE.Color(row[2])) : boardColours;
   const {centerline:cl,heading,wall_left,wall_right}=track, n=cl.length;
   // Each pair of rows stores the left and right sightlines at the same
   // station. Wall, skyline and banner have different angular extents.
