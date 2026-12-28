@@ -473,9 +473,41 @@ export function barrier(shader, noise, banner) {
       normal=normalize(normal-viewMatrix[1].xyz*slope);`);
 }
 
-export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, banks, audience, venues, hyper, merge, flagSpots }) {
+// Fold the highlights over the pressed edges of metal cabinets.
+// The section sizes come from each instance in metres. Fade the
+// fold across the pixel footprint on the distant side of a pan.
+function enamel(shader) {
+  shader.uniforms.finishScan=weathering();
+  const varying="varying vec4 panel; varying vec3 panelU; varying vec2 panelPatch;\n";
+  shader.vertexShader=varying+shader.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+    vec3 across=vec3(normal.z+abs(normal.y),0.,-normal.x);
+    mat3 basis=mat3(modelViewMatrix)*mat3(instanceMatrix);
+    vec3 u=basis*across, v=basis*cross(normal,across);
+    vec2 extent=vec2(length(u),length(v));
+    panel=vec4((uv-0.5)*extent,extent*0.5);
+    panelU=u/extent.x;
+    panelPatch=0.57*panel.xy+instanceMatrix[3].xz*0.033;`);
+  shader.fragmentShader=varying+"uniform sampler2D finishScan;\n"+shader.fragmentShader
+    .replace("#include <color_fragment>",`#include <color_fragment>
+      vec3 wear=texture2D(finishScan,panelPatch).rgb-0.5;
+      diffuseColor.rgb*=1.0+0.41*wear.r+0.12*wear.g;`)
+    .replace("#include <normal_fragment_maps>",`#include <normal_fragment_maps>
+      vec2 pixel=max(fwidth(panel.xy),vec2(0.00025));
+      vec2 d=panel.zw-abs(panel.xy);
+      float radius=clamp(min(panel.z,panel.w)*0.166,0.0014,0.023);
+      vec2 edge=(1.0-smoothstep(vec2(0.0),radius+0.52*pixel,d))*sign(panel.xy);
+      edge*=radius/(radius+0.24*pixel);
+      vec3 tangent=normalize(panelU-dot(panelU,normal)*normal);
+      normal=normalize(normal+edge.x*tangent+edge.y*cross(normal,tangent));
+      roughnessFactor=clamp(roughnessFactor+0.368*wear.b,0.25,0.79);`);
+}
+
+export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile, banks, audience, venues, hyper, merge, flagSpots, gates=[] }) {
   const { centerline: cl, wall, heading, s } = track;
   const steel = new THREE.MeshStandardMaterial({ roughness:0.62, metalness:0.26 });
+  const casing=steel.clone();
+  casing.roughness=0.39;
+  casing.onBeforeCompile=enamel;
   const emissive = new THREE.MeshBasicMaterial();
   const box = new THREE.BoxGeometry();
   const frame = new THREE.Matrix4(), tint = new THREE.Color();
@@ -663,9 +695,36 @@ export function surroundings({ scene, track, offset, clearOf, addPt, rnd, mobile
       if (rnd()>0.4) marshal(0.43,0.27);
     }
   }
+  // Access arms, reflective sleeves and their sockets share the
+  // marshal posts' batch and follow the road grade.
+  for(const {x,y,i} of gates) {
+    frame.makeRotationY(heading[i]).setPosition(x,0,-y);
+    const span=gateHalfWidth, beam=0.84, red=0xaa2217, enamel=0xb8bbb3;
+    block(0x454847,0,0.05,span,0.34,0.10,0.32);
+    block(metal,0,0.46,span,0.108,0.84,0.108);
+    block(dark,0,beam-0.064,span,0.145,0.071,0.145);
+    for(const x of [-0.065,0.065])block(metal,x,beam+0.013,span,0.019,0.115,0.113);
+    block(enamel,0,0.60,span,0.117,0.07,0.117);
+    block(0x343635,0,0.05,-span,0.47,0.10,0.44);
+    block(0x536469,0,0.58,-span,0.3,0.96,0.3);
+    block(0x3b4045,0,1.067,-span,0.315,0.052,0.315);
+    block(0x232625,0,beam,-span+0.151,0.174,0.19,0.124);
+    for(const face of [-1,1]) {
+      block(0x292c2e,face*0.168,beam,-span,0.055,0.125,0.152);
+      block(metal,face*0.199,beam,-span,0.018,0.06,0.065);
+      block(enamel,face*0.156,0.46,-span,0.016,0.092,0.204);
+      block(dark,face*0.156,0.20,-span,0.019,0.052,0.204);
+    }
+    // Butt adjacent colours together. Two coincident strips shimmer
+    // as the telephoto lens pans along the pit wall.
+    const pitch=(2*span-0.13)/11;
+    for(let j=0;j<11;j++)
+      block(j%2 ? red : enamel,0,beam,span+0.046-(j+0.5)*pitch,0.081,0.088,pitch);
+  }
   marshals.build();
   for (const {geometry,material,instances} of batches.values()) {
-    const mesh = new THREE.InstancedMesh(geometry,material,instances.length);
+    const body=geometry===box && material===steel ? casing : material;
+    const mesh = new THREE.InstancedMesh(geometry,body,instances.length);
     mesh.userData.followGrade=true;
     mesh.castShadow=material===steel && geometry!==hardstanding;
     if(geometry===hardstanding) mesh.userData.cover=true;
@@ -857,11 +916,56 @@ export function signs(seed=0,exhibition=false) {
   return tex;
 }
 
-// Raised course furniture beyond the run-off. Leave the gap at pit
-// entry, and use both wall polylines so the road follows tight bends.
+const gateHalfWidth=2.34;
+
+// The centreline clearance test ends the service road well before
+// the pits. Continue under the pit apron only when its full width
+// fits inside the narrow side of the pit ribbon. Keep the gate
+// where the service road was last clear of pit traffic.
+export function joinServiceLane(track,edge,mask) {
+  const {wall,s,length,centerline:cl}=track, n=mask.length;
+  const path=track.pit?.path, gates=[];
+  const distance=new Float32Array(n).fill(64);
+  if(!path?.length)return {distance,gates};
+  const point=(i,d)=>{
+    const [x,y]=cl[i];
+    return [x+(edge[i][0]-x)*d/wall,y+(edge[i][1]-y)*d/wall];
+  };
+  const onApron=([x,y])=>path.some(([u,v])=>(u-x)**2+(v-y)**2<5.8**2);
+  const original=mask.slice();
+  for(let i=0;i<n;i++) {
+    if(original[i]===original[(i+n-1)%n])continue;
+    const sign=original[i] ? -1 : 1;
+    // A mask entry represents the section starting at that vertex.
+    const at=k=>(i+n+sign*k)%n;
+    const metres=k=>{
+      const ds=Math.abs(s[at(k)]-s[i]);
+      return Math.min(ds,length-ds);
+    };
+    let count=0;
+    for(let k=1;k<n && metres(k)<2*wall+10;k++) {
+      const j=at(k);
+      if(original[sign===1 ? at(k-1) : j])break;
+      if(onApron(point(j,wall+2.2)) && onApron(point(j,wall+7.5))) {
+        count=k;
+        break;
+      }
+    }
+    if(!count)continue;
+    for(let k=0;k<count;k++)mask[at(sign===1 ? k : k+1)]=1;
+    for(let k=count;k>-n && metres(k)<64;k--) {
+      distance[at(k)]=Math.min(distance[at(k)],k>0 ? -metres(k) : metres(k));
+    }
+    const [x,y]=point(i,wall+4.85);
+    gates.push({x,y,i});
+  }
+  return {distance,gates};
+}
+
+// Follow both wall polylines through tight bends.
 export function serviceLanes(scene,track,strip,merge,nearPit,clearOf) {
   const {centerline: cl,wall,s,length} = track;
-  const pieces = [];
+  const pieces=[], distances=[], gates=[];
   for (const side of [1,-1]) {
     const edge = side>0 ? track.wall_left : track.wall_right;
     const mask = new Uint8Array(cl.length);
@@ -870,24 +974,55 @@ export function serviceLanes(scene,track,strip,merge,nearPit,clearOf) {
       const u = x+(x-cl[i][0])*0.29, v = y+(y-cl[i][1])*0.29;
       if (clearOf(u,v,wall+2) && !nearPit([u,v])) mask[i] = 1;
     }
+    const access=joinServiceLane(track,edge,mask);
+    gates.push(...access.gates);
+    for(let j=0;j<=cl.length;j++) {
+      const d=access.distance[j%cl.length];
+      distances.push(d,d);
+    }
     pieces.push(strip(cl,s,length,side*(wall+2.2),side*(wall+7.5),0.006,0.006,{mask}));
   }
-  const material = new THREE.MeshStandardMaterial({color:0x42474b,roughness:0.58});
+  const material = new THREE.MeshStandardMaterial({color:0x525455,roughness:0.83});
   material.onBeforeCompile = sh=>{
-    sh.vertexShader = "varying vec2 lane;\n"+sh.vertexShader
+    sh.uniforms.finishScan=weathering();
+    sh.vertexShader = "attribute float approach; varying vec3 lane;\n"+sh.vertexShader
       .replace("#include <begin_vertex>",`#include <begin_vertex>
-        lane = vec2(uv.x,abs(uv.y)-${(wall+2.2).toFixed(4)});`);
-    sh.fragmentShader = "varying vec2 lane;\n"+sh.fragmentShader
+        lane = vec3(uv.x,abs(uv.y)-${(wall+2.2).toFixed(4)},approach);`);
+    sh.fragmentShader = "uniform sampler2D finishScan; varying vec3 lane;\n"+sh.fragmentShader
       .replace("#include <color_fragment>",`#include <color_fragment>
-        float margin = abs(lane.y-2.65);
-        float dashed = step(0.62,fract(lane.x*0.167));
-        float line = max(step(2.39,margin)*step(margin,2.49),step(margin,0.065)*dashed);
-        float runoff = 1.0-0.24*abs(sin(lane.y*3.6+sin(lane.x*0.13)*0.25));
-        diffuseColor.rgb = mix(diffuseColor.rgb*runoff,vec3(0.47,0.44,0.32),line);
+        vec2 p=lane.xy;
+        float margin=abs(p.y-2.65);
+        vec3 scan=texture2D(finishScan,p/7.5).rgb-0.5;
+        vec3 stain=texture2D(finishScan,p*vec2(0.027,0.093)).rgb-0.5;
+        vec2 px=max(fwidth(p),vec2(0.002));
+        float path=abs(margin-1.34+0.15*stain.r);
+        float rubber=1.0-smoothstep(0.03,0.48,path);
+        float chips=0.52*scan.r+0.22*scan.g+0.38*stain.b;
+        float grit=smoothstep(2.17,2.72,margin+chips*0.37);
+        vec3 road=diffuseColor.rgb*(1.0+1.32*chips-0.149*rubber);
+        road=mix(road,vec3(0.135,0.116,0.091)*(1.0+chips),grit*0.69);
+        float stripe=1.0-smoothstep(0.018,0.082+px.y,abs(margin-2.41+scan.r*0.021));
+        float dash=smoothstep(0.54,0.58,abs(fract(p.x/6.0)-0.5)*2.0);
+        float line=(1.0-smoothstep(0.025,0.094+px.y,margin))*dash;
+        float paint=max(stripe,line)*min(1.0,0.11/px.y)*smoothstep(3.6,5.4,lane.z);
+        float stopLine=(1.0-smoothstep(0.062,0.123+px.x,abs(lane.z-3.1)))*min(1.0,0.19/px.x);
+        paint=max(paint,stopLine*(1.0-smoothstep(2.23,2.41,margin)));
+        diffuseColor.rgb=mix(road,0.35*vec3(1.0,0.966,0.88),paint*clamp(0.78+chips,0.0,1.0));
+        // The shadow cascade cannot resolve a socket seen end-on.
+        // The soft contact at the feet remains in diffuse skylight.
+        vec2 base=vec2(lane.z,margin-${gateHalfWidth});
+        float gap=length(max(abs(base)-vec2(0.18,0.17),vec2(0.0)));
+        float baseShade=0.71*exp(-gap*7.45)/(1.0+3.4*px.x);
+        float armShade=0.075*exp(-abs(lane.z)*1.76);
+        diffuseColor.rgb*=1.0-baseShade-armShade;
       `);
   };
-  const mesh = new THREE.Mesh(merge(pieces),material);
+  const geometry=merge(pieces);
+  geometry.setAttribute("approach",new THREE.Float32BufferAttribute(distances,1));
+  markTrack(material);
+  const mesh = new THREE.Mesh(geometry,material);
   mesh.userData.cover = true;
   mesh.receiveShadow = true;
   scene.add(mesh);
+  return gates;
 }

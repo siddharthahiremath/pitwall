@@ -529,7 +529,7 @@ function buildCircuit() {
   if (nightCircuit) asphalt.geometry.setAttribute("banks",
     nightCircuit.rubberBanks(T,racingLine,asphalt.geometry.attributes.uvR,gravelBeds));
   nightCircuit?.kerbs(scene, T, strip, mergeGeos, GLSL_NOISE, WX.roadWet, pitNear(T), rubTex);
-  nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
+  const gates=nightCircuit?.serviceLanes(scene,T,strip,mergeGeos,pitNear(T),clearOf);
   const nearPit = pitNear(T);
   const { walls, stacks, belts } = barrierPlan(T, nearPit);
   const exhibition=finish?.exhibitionReplay(PQ);
@@ -699,7 +699,7 @@ function buildCircuit() {
   }
   const banks=embankments(scene,grassMat,mergeGeos);
   nightCircuit.surroundings({ scene, track: T, offset, clearOf, addPt, rnd: PH.rng(T.scenery_seed || 11),
-    mobile: MOBILE, banks, audience, venues, hyper, merge:mergeGeos, flagSpots });
+    mobile: MOBILE, banks, audience, venues, hyper, merge:mergeGeos, flagSpots, gates });
   const groves = spectatorBanks({ banks, scene, track: T, offset, clearOf, addPt, flagSpots, rnd, mobile: MOBILE, audience, rain: WX.cover });
   banks.build();
   // Follow the outer boundary with loose wooded stretches. Leave gaps

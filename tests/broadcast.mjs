@@ -18,7 +18,7 @@ import { bodyDesign, bodyGeometry, fitBody, fitPoint, mirrorHeight, mirrorLift, 
 import { exhibitionTeam, exhibitionTrim, exhibitionBands, exhibitionWings, hoopDecals } from "./grid-paint.js";
 import { seasonPrint, seasonFlap } from "./gp-prints.js";
 import { adapt, circuitSun, directorShot, dryClouds, limits, markTrack, motion, rearWarning, pullFocus, setTVShutter, sprayVolume, tyreJets, trackside, venueSun } from "./broadcast.js";
-import { kerbBanks, kerbPitch, shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
+import { joinServiceLane, kerbBanks, kerbPitch, shoulderMask, vergeBlocks, vergeInfill } from "./night-circuit.js";
 import { SensorPass } from "./sensor.js";
 import { focusLens } from "./hyper.js";
 import { wheelBrow, wheelFairing, cockpitRim, cowling, cockpitPad, mirrorVane, helmetVents, mirrorCap, fairingMaterial } from "./fairings.js";
@@ -1554,6 +1554,43 @@ assert.ok(bend.station.y>4.2);
   assert.deepEqual(shoot(fence(23)).station,tower.station);
   assert.deepEqual(shoot(fence(17)).station,reverse.station,
     "the helmet clears this fence but the front wing would disappear");
+}
+
+{
+  // The two roads may meet at either side of the lap seam. A free
+  // end can advance only as far as the paved pit apron.
+  for(const phase of [0,11,42]) {
+    const s=Array.from({length:64},(_,i)=>4*i);
+    const k=i=>(i+64-phase)%64;
+    const centerline=s.map((_,i)=>[4*((i+phase)%64),0]);
+    const edge=centerline.map(([x])=>[x,-22]);
+    const track={centerline,s,length:256,wall:22,
+      pit:{path:[[70,-26.85],[80,-26.85],[138,-26.85],[150,-26.85]]}};
+    const mask=Uint8Array.from(centerline,([x])=>Number(x<36 || x>=184));
+    const untouched=mask.slice();
+    const absent=joinServiceLane({...track,pit:undefined},edge,mask);
+    assert.equal(absent.gates.length,0);
+    assert.deepEqual(mask,untouched);
+    const {distance,gates}=joinServiceLane(track,edge,mask);
+    assert.equal(gates.length,2);
+    assert.deepEqual(gates.map(g=>g.x).sort((a,b)=>a-b),[36,184]);
+    assert.ok(gates.every(g=>Math.abs(g.y+26.85)<1e-5));
+    assert.equal(mask[k(16)],1);
+    assert.equal(mask[k(17)],0);
+    assert.equal(mask[k(37)],0);
+    assert.equal(mask[k(38)],1);
+    assert.equal(distance[k(8)],4);
+    assert.equal(distance[k(10)],-4);
+    assert.equal(distance[k(46)],0);
+    assert.equal(distance[k(45)],-4);
+    assert.equal(distance[k(47)],4);
+    // Only the inner edge fits. Extending here would leave an
+    // exposed vertical end in the grass or over another road.
+    const path=[[70,-22],[148,-22]];
+    const single=untouched.slice();
+    assert.equal(joinServiceLane({...track,pit:{path}},edge,single).gates.length,0);
+    assert.deepEqual(single,untouched);
+  }
 }
 
 {
