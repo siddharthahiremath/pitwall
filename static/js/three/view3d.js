@@ -30,7 +30,7 @@ import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
 
 const CAMS = [
   ["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["heli", "Heli"],
-  ["tcam", "T-cam"], ["cockpit", "Onboard"], ["wheel", "Wheel"], ["orbit", "Orbit"],
+  ["tcam", "T-cam"], ["cockpit", "Onboard"], ["wheel", "Wheel"], ["orbit", "Orbit"], ["free", "Free cam"],
 ];
 const TYRE_HEX = { soft: 0xff2a2a, medium: 0xffd21f, hard: 0xf4f4f4, inter: 0x38c96b, wet: 0x3d8bff };
 const TIER=gfx.tier;
@@ -50,6 +50,9 @@ const [PH, hyper, broadcast, finish, nightCircuit, fans, service, visor] = await
   MODE === "broadcast" ? import("./visor.js") : null,
 ]);
 const pnum = (k, d) => { const v = parseFloat(PQ.get(k)); return Number.isFinite(v) ? v : d; };
+const v3 = { on: false, cam: "auto", shot: "tv", built: false, cars: new Map(),
+  orbit: { yaw: 0.8, pitch: 0.55, dist: 40 },
+  free: { position: null, yaw: 0, pitch: 0.2, speed: 30 } };
 const v3 = { on: false, cam: "auto", shot: "tv", built: false, cars: new Map(), orbit: { yaw: 0.8, pitch: 0.55, dist: 40 } };
 v3.puddles = new Map();
 window.v3 = v3;
@@ -86,7 +89,14 @@ function set3d(on) {
 const FIXED = ["chase", "tv", "heli", "cockpit", "tcam", "wheel"];
 if (broadcast) FIXED.push("rear");
 function setCam(k) {
-  k = k === "orbit" || FIXED.includes(k) ? k : "auto";
+  k = k === "orbit" || k === "free" || FIXED.includes(k) ? k : "auto";
+  if (k === "free" && v3.cam !== "free") {
+    const p = smooth?.p || camera.position;
+    v3.free.position = p.clone();
+    const d = (smooth?.t || camera.position.clone().add(new THREE.Vector3(0, 0, -1))).clone().sub(p);
+    v3.free.yaw = Math.atan2(d.z, d.x);
+    v3.free.pitch = Math.max(-1.5, Math.min(1.5, Math.asin(Math.max(-1, Math.min(1, d.y / Math.max(1, d.length()))))));
+  }
   if (k === "orbit" && v3.cam !== "orbit") smooth = null;
   if (k === "orbit") director.manual = performance.now() + 12000;
   if (k !== v3.cam) { director.until = 0; smooth = null; }
@@ -110,10 +120,20 @@ gestures(canvas, {
   drag(dx, dy, moved) {
     // Ignore the trailing finger while lifting out of a pinch.
     if (pinchingChase || moved < 6) return;
+    if (v3.cam === "free") {
+      v3.free.yaw += dx * 0.006;
+      v3.free.pitch = Math.max(-1.5, Math.min(1.5, v3.free.pitch - dy * 0.005));
+      return;
+    }
     setCam("orbit");
-    v3.orbit.yaw -= dx * 0.006; v3.orbit.pitch = Math.max(0.04, Math.min(1.5, v3.orbit.pitch + dy * 0.005));
+    v3.orbit.yaw += dx * 0.006; v3.orbit.pitch = Math.max(0.04, Math.min(1.5, v3.orbit.pitch - dy * 0.005));
   },
   pinch(k, x, y, dx, dy) {
+    if (v3.cam === "free") {
+      pinchingChase = true;
+      v3.free.speed = Math.max(2, Math.min(600, v3.free.speed / k));
+      return;
+    }
     if (zoomChase(1 / k)) { pinchingChase = true; return; }
     setCam("orbit");
     director.manual = performance.now() + 12000;
@@ -130,10 +150,21 @@ gestures(canvas, {
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const factor = Math.exp(e.deltaY * 0.0012);
+  if (v3.cam === "free") {
+    v3.free.speed = Math.max(2, Math.min(600, v3.free.speed * (factor > 1 ? 1.15 : 1 / 1.15)));
+    return;
+  }
   if (zoomChase(factor)) return;
   setCam("orbit");
   zoomOrbit(factor);
 }, { passive: false });
+
+const freeKeys = new Set();
+window.addEventListener("keydown", (e) => {
+  if (!e.repeat) freeKeys.add(e.key.toLowerCase());
+});
+window.addEventListener("keyup", (e) => freeKeys.delete(e.key.toLowerCase()));
+window.addEventListener("blur", () => freeKeys.clear());
 
 const ray = new THREE.Raycaster();
 function pick(e) {   // click a car to follow it
@@ -2810,6 +2841,26 @@ function place(c, dt, cars) {
       for (const p of tvCams) { const d = p.distanceTo(pos); if (d < bd) { bd = d; best = p; } }
       want = best.clone(); target = pos.clone().add(tmp.set(0, 0.7, 0));
       fov = hyper ? hyper.tvFov(bd, camera.aspect) : Math.max(4, Math.min(50, 2 * Math.atan(7.5 / Math.max(1, bd)) * 180 / Math.PI));
+      break;
+    }
+    case "free": {
+      if (!v3.free.position) v3.free.position = camera.position.clone();
+      const f = v3.free, cp = Math.cos(f.pitch);
+      const forward = new THREE.Vector3(Math.cos(f.yaw) * cp, Math.sin(f.pitch), Math.sin(f.yaw) * cp);
+      const right = new THREE.Vector3(-Math.sin(f.yaw), 0, Math.cos(f.yaw));
+      const move = new THREE.Vector3();
+      if (freeKeys.has("w") || freeKeys.has("arrowup")) move.add(forward);
+      if (freeKeys.has("s") || freeKeys.has("arrowdown")) move.sub(forward);
+      if (freeKeys.has("d") || freeKeys.has("arrowright")) move.add(right);
+      if (freeKeys.has("a") || freeKeys.has("arrowleft")) move.sub(right);
+      if (freeKeys.has("e") || freeKeys.has(" ")) move.y += 1;
+      if (freeKeys.has("q") || freeKeys.has("shift")) move.y -= 1;
+      if (move.lengthSq()) move.normalize().multiplyScalar(f.speed * dt);
+      f.position.add(move);
+      want = f.position.clone();
+      target = want.clone().add(forward);
+      fov = 60;
+      lerpK = 1;
       break;
     }
     default: {
