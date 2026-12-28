@@ -924,6 +924,7 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
   const trim=car.exhibition && exhibitionTrim(car.exhibition,car.num);
   m.probe=lights ? lightProbe() : null;
   layer(mats.livery,"satin",shader=>{
+    shader.uniforms.spoonNose={value:design.spoonWing ? 1 : 0};
     if (!hyper) {
       shader.uniforms.paintWet = wet;
       shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;

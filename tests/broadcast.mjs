@@ -2424,6 +2424,17 @@ assert.equal(openShell.shortMirrors,true);
 assert.ok(!designs.has(openShell) && designs.has(bodyDesign({owner:"AlphaTauri"})));
 const blade=bodyDesign({exhibition:{name:"Ferrari"}});
 assert.ok(!designs.has(blade) && designs.has(bodyDesign({owner:"Ferrari"})));
+assert.ok(blade.spoonWing && !bodyDesign({owner:"Ferrari"}).spoonWing);
+// A cross section through the two fixed flaps and their extension
+// onto the adjustable stack. Preserve vertical order across the joint.
+for(const span of [.11,.152,.21,.279,.281,.36,.54,.76]) {
+  for(const [x,lo,hi] of [[2.26,.24,.27],[2.364,.161,.184],[2.504,.102,.122]]) {
+    const bottom=fitPoint(blade,x,lo,span),top=fitPoint(blade,x,hi,span);
+    assert.ok(top.y-bottom.y>.006,"slot remains open");
+    const mirror=fitPoint(blade,x,hi,-span);
+    assert.ok(Math.abs(top.z+mirror.z)<1e-6 && top.y===mirror.y);
+  }
+}
 // The low crown belongs only to the SF-24. Leave the pads and the
 // narrow foot of the centre post where they meet the existing tub.
 const fullCrown={...blade,narrowIntake:false};
@@ -2488,7 +2499,22 @@ for (const design of [...designs,openShell,blade]) {
     }
     mesh.material.dispose();
   }
-  {
+  if(design===blade) {
+    const mesh=new Mesh(body.geometry);
+    const probe=(x,z)=>new Raycaster(new Vector3(x,.26,z),new Vector3(0,-1,0),0,.26)
+      .intersectObject(mesh,false)[0];
+    const centre=probe(2.811,0);
+    assert.ok(centre.face.normal.y>.8 && centre.point.y>.06 && centre.point.y<.074);
+    for(const side of [-1,1]) {
+      const shoulder=probe(2.811,.32*side);
+      assert.ok(shoulder.point.y>centre.point.y+.035,"leading blade dips below the nose");
+      const pin=new Raycaster(new Vector3(2.782,.09,.06*side),new Vector3(0,0,side),0,.055);
+      assert.ok(pin.intersectObject(mesh).length,"tie through the open slot");
+    }
+    const slot=new Raycaster(new Vector3(2.85,.09,0),new Vector3(-1,0,0),0,.072);
+    assert.equal(slot.intersectObject(mesh).length,0,"air passes above the leading blade");
+    mesh.material.dispose();
+  } else {
     // The inner return must face the opening. Check the actual fitted
     // cross section, including the lateral stretch of the nose.
     const throat=new Mesh(body.geometry);

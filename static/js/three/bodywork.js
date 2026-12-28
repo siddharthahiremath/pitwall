@@ -38,7 +38,7 @@ const garageProfiles = [
 // The AT04 mirror and SF-24 inlet use independent visibility bakes.
 // Keep all four garage shape assignments stable.
 const at04={...garageProfiles[2],shortMirrors:true};
-const sf24={...garageProfiles[3],narrowIntake:true,mirrorScale:.68,
+const sf24={...garageProfiles[3],narrowIntake:true,spoonWing:true,mirrorScale:.68,
   lift:.035, inset:.084, pinch:.044, brow:.047, width:-.105, rearDrop:.032};
 export const bodyProfiles=[...garageProfiles,at04,sf24];
 
@@ -209,7 +209,18 @@ function section(d,x,y,z,out,withHoop,wrap) {
     const hood=ramp(.888,1.423,x)*ramp(2.664,2.462,x)
       *ramp(.236,.147,distance)*ramp(.147,.28,y);
     const camberDrop=.0095*hood*(1-Math.exp(-side*side/.011));
-    return out.set(y+d.rise*nose+up+lip+.074*bridge-camberDrop,side);
+    const height=y+d.rise*nose+up+lip+.074*bridge-camberDrop;
+    // The SF-24 has a shallow upper stack and a separate leading
+    // blade. Ease the roots down onto the wider nose, with the same
+    // displacement on both sides of the fixed / adjustable split.
+    if(d.spoonWing && x>1.916) {
+      const centre=ramp(1.916,2.282,x)*ramp(.322,.063,s);
+      const relief=ramp(2.014,2.156,x)*ramp(.052,.153,s)*ramp(.756,.178,s);
+      const foil=Math.max(0,height-.104)*.422*relief;
+      const stem=ramp(2.411,2.728,x)*ramp(.298,.111,s);
+      return out.set(height-.012*centre-foil,side+.018*stem*Math.tanh(z*31));
+    }
+    return out.set(height,side);
   }
 
   // Roll the edge down to a thin floor between the tunnels. Keep the

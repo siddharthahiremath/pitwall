@@ -384,20 +384,78 @@ function floorWing(side) {
     [x,low+(high-low)*v,side*(start+(end-start)*u)]);
 }
 
+// The centre of the leading blade hangs beneath the painted nose.
+// Stations run from the centreline into the lower surface on each
+// side. These dimensions are in the car frame after fitting the shell.
+function underNose() {
+  const {part,rod,finishGeometry}=assembly();
+  const section=[[1,.51],[.986,.71],[.931,.9],[.785,1],[.534,.86],
+    [.262,.65],[.057,.354],[0,.238],[.007,.152],[.166,.064],[.477,0],
+    [.738,.051],[.908,.167],[.977,.316]];
+  // Span, trailing and leading X, datum, thickness and rise in metres.
+  const half=[
+    [0,2.622,2.842,.040,.029,.022],
+    [.044,2.622,2.842,.040,.029,.022],
+    [.082,2.627,2.841,.041,.029,.022],
+    [.116,2.636,2.839,.044,.029,.021],
+    [.149,2.648,2.837,.049,.030,.020],
+    [.180,2.658,2.834,.058,.030,.019],
+    [.211,2.666,2.832,.068,.030,.017],
+    [.245,2.679,2.830,.076,.030,.014],
+    [.267,2.684,2.829,.079,.031,.012],
+    [.286,2.690,2.828,.081,.030,.011],
+    [.316,2.697,2.827,.082,.029,.010],
+    [.403,2.696,2.824,.082,.028,.009],
+    [.495,2.693,2.815,.080,.027,.008],
+    [.555,2.692,2.807,.077,.026,.008],
+    [.603,2.692,2.795,.074,.024,.008],
+    [.641,2.694,2.779,.073,.021,.008],
+    [.672,2.698,2.764,.074,.019,.007],
+    [.696,2.703,2.754,.078,.015,.006],
+    [.718,2.711,2.748,.083,.010,.005],
+    [.741,2.718,2.744,.087,.005,.004],
+  ];
+  const left=half.slice(1).reverse().map(([z,...row])=>[-z,...row]);
+  part(rolledFoil(section,[...left,...half],1,([z,x,end,y,h,rise],u,v)=>
+    [x+(end-x)*u,y+h*v+(1-u)*rise,z]),carbon);
+  for(const side of [-1,1]) {
+    for(const [z,y,x,top] of [[.084,.064,2.788,.109],[.48,.1,2.773,.109]]) {
+      rod([x,y-.009,side*z],[x-.009,top,side*(z+.006)],.003,edge,.0027,8);
+    }
+  }
+  return finishGeometry();
+}
+
+// Narrow titanium ties take the load at the forward edge, away
+// from the adjustment screw sitting further back in the slot.
+function flapTies(rod,side) {
+  for(const [span,x,lo,top] of [
+    [.28,2.378,.15,.179],[.525,2.37,.166,.206],[.783,2.363,.17,.21],
+    [.28,2.516,.098,.118],[.555,2.51,.099,.136],[.865,2.495,.107,.145],
+  ]) {
+    const z=side*span;
+    rod([x+.023,lo-.001,z],[x-.008,top+.003,z],.0031,alloy,.003,8);
+    rod([x+.021,lo-.002,z],[x+.024,lo+.003,z],.0061,clip,.0049,8);
+    rod([x-.007,top+.001,z],[x-.012,top+.005,z],.0061,clip,.005,8);
+  }
+}
+
 function bodyFittings(design) {
   const {part,rod,plate,lip,finishGeometry}=assembly();
   // Captive screws and a rolled inlet on the removable nose cap.
   // The crash structure widens the opening as the front wing is fitted.
-  const throat=new THREE.LatheGeometry([
-    new THREE.Vector2(.0138,-.012),new THREE.Vector2(.0127,.001),
-    new THREE.Vector2(.0119,.0032),new THREE.Vector2(.0106,.0035),
-    new THREE.Vector2(.0101,.0026),new THREE.Vector2(.0097,-.007)
-  ],24);
-  throat.rotateZ(-Math.PI/2).scale(1,1.21,1);
-  part(throat,carbon,2.78,.122,0);
+  if(!design.spoonWing) {
+    const throat=new THREE.LatheGeometry([
+      new THREE.Vector2(.0138,-.012),new THREE.Vector2(.0127,.001),
+      new THREE.Vector2(.0119,.0032),new THREE.Vector2(.0106,.0035),
+      new THREE.Vector2(.0101,.0026),new THREE.Vector2(.0097,-.007)
+    ],24);
+    throat.rotateZ(-Math.PI/2).scale(1,1.21,1);
+    part(throat,carbon,2.78,.122,0);
+  }
   part(cockpitRim(),0xd6d5d4,0,0,0,true);
   for(const side of [-1,1]) {
-    for(const [x,y,z] of [[2.767,.128,.028],[2.776,.104,.025]]) {
+    if(!design.spoonWing) for(const [x,y,z] of [[2.767,.128,.028],[2.776,.104,.025]]) {
       const k=side*z;
       rod([x-.012,y-.002,k],[x+.0028,y,k],.0055,dark,.0044,10);
       rod([x,y,k],[x+.0036,y,k],.0036,alloy,.0031,10);
@@ -468,6 +526,7 @@ function bodyFittings(design) {
         part(new THREE.BoxGeometry(.005,.006,.012),alloy,x,(high+low)/2,z);
       }
     }
+    if(design.spoonWing)flapTies(rod,side);
     // Screw jack at the inboard end of each flap.
     const z=0.371*side;
     rod([2.355,0.162,z],[2.203,0.30,z],0.013,edge,0.008);
@@ -545,8 +604,11 @@ function bodyFittings(design) {
       rod([x,y,(z+0.049)*side],[x,y,(z+0.05)*side],0.006,dark);
     }
   }
-  // Use exactly the same deformation and transformed normals as the skin.
-  return steeringCovers(bodyGeometry(finishGeometry(),design),design);
+  // Fit the ties with the upper stack. The lower blade is lofted
+  // directly between the finished attachment points.
+  let skin=bodyGeometry(finishGeometry(),design);
+  if(design.spoonWing)skin=mergeGeometries([skin,underNose()]);
+  return steeringCovers(skin,design);
 }
 
 function upright(side) {

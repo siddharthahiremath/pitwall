@@ -547,12 +547,12 @@ function maranelloNose(ctx,number,body,accent) {
     // Leave the sides of the detachable crash nose in Rosso Corsa.
     shape("#f3e7cf",[[35,203],[36,212],[35,231],[33.9,210]]);
     shape(accent,[[33.7,205],[35,205],[34.8,216],[32.7,223]]);
-    shape(milk,[[46,340],[121,340],[111,364],[106,387],[46,387]]);
-    shape(body,[[30,414],[126,414],[170,430],[181,441],[20,439]]);
+    shape(milk,[[49,340],[132,340],[123,364],[111,387],[49,387]]);
+    shape(body,[[21,409],[141,409],[172,426],[176,444],[13,445],[0,439]]);
     ctx.restore();
-    hpRoundel(ctx,sign*79,364,14,22);
-    text("V-Power",sign*87,426,60,13);
-    shell(sign*87-38,426,8);
+    hpRoundel(ctx,sign*77,364,12.8,22);
+    text("V-Power",sign*92,429,65,16);
+    shell(sign*92-43,429,10);
   }
   // The two coach lines turn towards the centre below the tub.
   for(const [offset,colour] of [[0,"#f4f0d7"],[3.2,accent]]) {

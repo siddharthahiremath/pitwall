@@ -194,7 +194,7 @@ const haloTrim=`
 const joints=`
   float side=abs(p.z);
   vec2 join=vec2(1.0,0.0);
-  if(p.x>2.725 && p.y>.148 && side<.091)
+  if(spoonNose<.5 && p.x>2.725 && p.y>.148 && side<.091)
     join=vec2(p.y-.183+.87*side*side,0.);
   if(p.x>1.24 && p.x<2.56 && p.y>0.203 && side<0.25) {
     join=vec2(p.x-1.514+0.245*side+0.22*(0.47-p.y),p.z);
@@ -272,6 +272,7 @@ export function bodySurface(shader, wear, print, trim) {
     uniform vec4 stint;
     uniform sampler2D chassisPrint;
     uniform vec4 rimCoat, intakeCoat;
+    uniform float spoonNose;
     ${panelAtlas ? "uniform sampler2D panelAtlas;" : ""}
     varying vec3 bodyPoint;
   ` + shader.fragmentShader.replace("#include <roughnessmap_fragment>", `
@@ -288,7 +289,8 @@ export function bodySurface(shader, wear, print, trim) {
     // The mainplane runs continuously below the crash structure.
     // Wrap its carbon return up around the underside of the nose.
     if(p.x>2.45 && abs(p.z)<0.16) {
-      float skirt=0.148+0.01*smoothstep(0.03,0.101,abs(p.z));
+      float skirt=mix(.148+.010*smoothstep(.030,.101,abs(p.z)),
+                      .106+.011*smoothstep(.044,.138,abs(p.z)),spoonNose);
       float mask=1.0-smoothstep(skirt-footprint,skirt+footprint,p.y);
       mask*=smoothstep(2.45,2.626,p.x)*(1.0-smoothstep(0.091,0.119,abs(p.z)));
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.013,0.014,0.019),mask);
@@ -328,10 +330,10 @@ export function bodySurface(shader, wear, print, trim) {
       vec3 dx=dFdx(p),dy=dFdy(p);
       engraved=grad.x*vec2(dx.x,dy.x)+grad.y*mix(vec2(dx.y,dy.y),sign(p.z)*vec2(dx.z,dy.z),upper);
     }` : ""}
-    // The inlet returns into a dark throat. Use the same recess on
+    // Only the open cap has this recess. Keep the underside on
     // distant shells after the separate lip and fasteners drop out.
     float duct=0.;
-    if(p.x>2.73 && abs(p.z)<.07 && p.y>.134) {
+    if(spoonNose<.5 && p.x>2.73 && abs(p.z)<.07 && p.y>.134) {
       vec2 mouth=vec2(p.z,p.y-.165);
       float dst=length(mouth*vec2(.46,1.))-.0138;
       float radius=max(.00024,footprint*.29);
