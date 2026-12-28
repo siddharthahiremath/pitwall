@@ -959,7 +959,21 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
       }
     }
     const field=inside ? 1.04 : [0.95,1.04,1.45,0.92,1.08,1.64,1.18][cameras.length%7];
-    platforms.set(base,{i,mast,remote,towers,inside,field,approaches,press:cameras.length%5});
+    // A long lens above the service verge can see down the pit
+    // straight when the low remotes look through the timing stands.
+    const gantry=[];
+    const lane=track.pit?.path;
+    if(track.spacing && lane?.some(([u,v])=>(u-x)**2+(v-y)**2<240*240)) {
+      const n=track.s.length;
+      for(const step of [-120,-40,40,120]) {
+        const j=(i+n+Math.round(step/track.spacing)%n)%n;
+        for(const facing of [-1,1]) {
+          const [u,v]=offset(track.centerline,j,facing*(track.wall+25.5));
+          gantry.push(new THREE.Vector3(u,altitude(u,-v)+31,-v));
+        }
+      }
+    }
+    platforms.set(base,{i,mast,remote,gantry,towers,inside,field,approaches,press:cameras.length%5});
     cameras.push(base);
     next = track.s[i] + (bend ? 87 : 192);
   }
@@ -1019,6 +1033,39 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
   // actual deformed bridge meshes, lamp banks and their support poles
   // only for the selected pan.
   const sight=new THREE.Raycaster(), hit=[], point=new THREE.Vector3();
+  // Cull whole groups before testing a lens against individual
+  // trees. Each cell includes its crowns, even across a cell edge.
+  const cells=[];
+  const grid=new Map();
+  for(let i=0;i<obstacles.length;i+=4) {
+    const x=obstacles[i], z=-obstacles[i+1], r=obstacles[i+2]+1.1;
+    const key=Math.floor(x/96)+","+Math.floor(z/96);
+    let cell=grid.get(key);
+    if(!cell) {
+      cell={x0:Infinity,z0:Infinity,x1:-Infinity,z1:-Infinity,items:[]};
+      cells.push(cell);
+      grid.set(key,cell);
+    }
+    cell.x0=Math.min(cell.x0,x-r);
+    cell.z0=Math.min(cell.z0,z-r);
+    cell.x1=Math.max(cell.x1,x+r);
+    cell.z1=Math.max(cell.z1,z+r);
+    cell.items.push(i);
+  }
+  const bounds=new WeakMap();
+  function crosses(a,b,half) {
+    // Bridge meshes are stationary once the course is assembled.
+    for(const o of structures) {
+      let box=bounds.get(o);
+      if(!box) {
+        box=new THREE.Box3().setFromObject(o);
+        bounds.set(o,box);
+      }
+      if(Math.min(a.x,b.x)-half<=box.max.x && Math.max(a.x,b.x)+half>=box.min.x &&
+         Math.min(a.z,b.z)-half<=box.max.z && Math.max(a.z,b.z)+half>=box.min.z)return true;
+    }
+    return false;
+  }
   function obstructed(from,pos,landscape,vx=0,vz=0) {
     point.copy(pos).y+=0.56;
     const ray=sight.ray;
@@ -1029,7 +1076,7 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     hit.length=0;
     const rx=ray.direction.z,rz=-ray.direction.x;
     const half=landscape ? 3.03*Math.abs(rx*vx+rz*vz)+1.04*Math.abs(rx*vz-rz*vx) : 1.08;
-    if(structures.length) {
+    if(crosses(from,pos,half)) {
       if(sight.intersectObjects(structures,true,hit).length)return true;
       // A ray to the helmet can pass beside a bridge upright while
       // the same post covers a wing. Test the projected chassis too.
@@ -1059,12 +1106,17 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     if(landscape) {
       // Trees, roofs and garages use the same envelopes as the local
       // reflection probe. Reject a grazing ray before the driver disappears.
-      for(let i=0;i<obstacles.length;i+=4) {
-        const dx=obstacles[i]-from.x, dz=-obstacles[i+1]-from.z;
-        const t=clamp((dx*x+dz*z)*inv,0,1);
-        const r=obstacles[i+2]+1.1;
-        if((dx-t*x)**2+(dz-t*z)**2>r*r)continue;
-        if(from.y+t*(point.y-from.y)<obstacles[i+3]+1.4)return true;
+      const x0=Math.min(from.x,pos.x), x1=Math.max(from.x,pos.x);
+      const z0=Math.min(from.z,pos.z), z1=Math.max(from.z,pos.z);
+      for(const cell of cells) {
+        if(x1<cell.x0 || x0>cell.x1 || z1<cell.z0 || z0>cell.z1)continue;
+        for(const i of cell.items) {
+          const dx=obstacles[i]-from.x, dz=-obstacles[i+1]-from.z;
+          const t=clamp((dx*x+dz*z)*inv,0,1);
+          const r=obstacles[i+2]+1.1;
+          if((dx-t*x)**2+(dz-t*z)**2>r*r)continue;
+          if(from.y+t*(point.y-from.y)<obstacles[i+3]+1.4)return true;
+        }
       }
     }
     return false;
@@ -1072,8 +1124,11 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
   // Forecast a few sightlines at a cut. Current heading alone aims
   // straight into the barrier at a hairpin. Use the local centreline,
   // retaining the actual lateral offset, with no lookahead telemetry.
-  const path=Array.from({length:16},()=>({point:new THREE.Vector3()}));
+  const path=Array.from({length:32},()=>({point:new THREE.Vector3()}));
+  const interval=1.2/path.length, hold=Math.ceil(0.66/interval);
+  const horizons=new Map();
   function survey(i,pos,car) {
+    horizons.clear();
     const {spacing,centerline:line,heading}=track;
     const n=line.length, steps=Math.min(n,Math.ceil(168/spacing));
     let nearest=i, best=Infinity;
@@ -1084,44 +1139,82 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
       if(d<best) {best=d; nearest=j;}
     }
     const speed=Math.max(0,car.v||0);
+    // A car peeling off to the pits is no longer following the racing
+    // line. Forecast along the open lane instead of across its wall.
+    const lane=track.pit?.path;
+    let at=-1;
+    if(lane && best>4) {
+      let near=Math.min(best-2,36);
+      for(let j=1;j+1<lane.length;j++) {
+        const d=(lane[j][0]-pos.x)**2+(lane[j][1]+pos.z)**2;
+        if(d<near) {near=d;at=j;}
+      }
+    }
+    const route=at<0 ? line : lane, start=at<0 ? nearest : at;
+    let j=start,s=0;
     for(let k=0;k<path.length;k++) {
-      const j=(nearest+Math.round((k+1)*speed*0.045/spacing))%n;
+      const ahead=(k+1)*speed*interval;
+      if(at<0)j=(nearest+Math.round(ahead/spacing))%n;
+      else while(j+1<lane.length && s<ahead) {
+        s+=Math.hypot(lane[j+1][0]-lane[j][0],lane[j+1][1]-lane[j][1]);
+        j++;
+      }
       const q=path[k];
-      q.x=pos.x+line[j][0]-line[nearest][0];
-      q.y=-pos.z+line[j][1]-line[nearest][1];
-      q.h=heading[j];
+      q.x=pos.x+route[j][0]-route[start][0];
+      q.y=-pos.z+route[j][1]-route[start][1];
+      q.h=at<0 ? heading[j] : Math.atan2(lane[j][1]-lane[j-1][1],lane[j][0]-lane[j-1][0]);
       q.altitude=altitude(q.x,-q.y);
       q.point.set(q.x,q.altitude,-q.y);
     }
   }
   function exposureWindow(p) {
-    for(let j=0;j<path.length;j++) {
+    if(horizons.has(p))return horizons.get(p);
+    let j=0;
+    for(;j<path.length;j++) {
       const q=path[j];
-      if(blocked(p,q,true) || obstructed(p,q.point,true,Math.cos(q.h),-Math.sin(q.h)))return j;
+      if(j && q.x===path[j-1].x && q.y===path[j-1].y)continue;
+      if(blocked(p,q,true) || obstructed(p,q.point,true,Math.cos(q.h),-Math.sin(q.h)))break;
     }
-    return path.length;
+    horizons.set(p,j);
+    return j;
   }
   const center=new THREE.Vector3(), aim=new THREE.Vector3(), last=new THREE.Vector3();
+  // At the handoff between stations, do not insert another angle
+  // for a momentary brush at the outside edge of the field.
+  const forecast=new THREE.Vector3();
+  const retention=0.62;
+  function handingOff(base,car,pos,vx,vz) {
+    const run=Math.max(0,car.v||0)*0.13;
+    if(!run)return false;
+    const x=pos.x+vx*run,z=pos.z+vz*run;
+    const altitudeY=altitude(x,z);
+    forecast.set(x,altitudeY,z);
+    const next={x,y:-z,h:car.h,altitude:altitudeY};
+    if(blocked(base,next))return true;
+    const score=base.distanceToSquared(forecast)*retention;
+    return cameras.some(p=>p!==base && p.distanceToSquared(forecast)<score && !blocked(p,next));
+  }
   const framing=new THREE.Vector3(), pair=new THREE.Vector3(), delta=new THREE.Vector3();
   const velocity=new THREE.Vector3(), prediction=new THREE.Vector3(), bias=new THREE.Vector3();
   const error=new THREE.Vector3(), residual=new THREE.Vector3();
   let active=null, subject=null, partner=null, zoom=0, head=null, automatic=false, recovery=0;
   return (car,cars,pos,aspect,dt,reset=false,directed=false) => {
     if(reset) active=null;
-    const score=p=>p.distanceToSquared(pos)*(p===active ? 0.62 : 1);
+    const score=p=>p.distanceToSquared(pos)*(p===active ? retention : 1);
     cameras.sort((a,b)=>score(a)-score(b));
     const base=cameras.find(p=>!blocked(p,car));
     if(!base) { active=null; return null; }
+    const outgoing=directed && automatic && active && subject===car.id ? head : null;
     let cut=active!==base || subject!==car.id || automatic!==directed;
     active=base; subject=car.id; automatic=directed;
-    const {i,mast,remote,towers,inside,field,approaches,press}=platforms.get(base);
+    const {i,mast,remote,gantry,towers,inside,field,approaches,press}=platforms.get(base);
     const vx=Math.cos(car.h||0),vz=-Math.sin(car.h||0),speed=car.v||0;
-    // Replace an obstructed view with another *clear* head at this
-    // station. Going straight back to the mast often shows only the
-    // back of the car. Limit this recovery to one extra cut per pass.
-    if(!cut && directed && ((head===inside && blocked(head,car,true)) ||
-        ((towers.includes(head) || approaches.includes(head)) &&
-          (blocked(head,car,true) || obstructed(head,pos,true,vx,vz))))) {
+    // A full obstruction must always cut. A tyre grazing the edge
+    // can wait if the next station is about to take over anyway.
+    const raised=directed && !cut && (towers.includes(head) || gantry.includes(head) || approaches.includes(head));
+    const clipped=(raised || (!cut && directed && head===inside)) && blocked(head,car,true);
+    if((clipped || (raised && obstructed(head,pos,true,vx,vz))) &&
+        (blocked(head,car) || obstructed(head,pos) || !handingOff(base,car,pos,vx,vz))) {
       cut=true;
       recovery++;
     } else if(cut) recovery=0;
@@ -1136,6 +1229,24 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
           survey(i,pos,car);
           const pan=press<2;
           const forward=p=>vx*(p.x-pos.x)+vz*(p.z-pos.z);
+          // A visible change of angle reads as a cut. Prefer to carry
+          // screen direction through it while the car is crossing frame.
+          const side=p=>vx*(p.z-pos.z)-vz*(p.x-pos.x);
+          const previous=outgoing ? Math.max(1,outgoing.distanceTo(pos)) : 1;
+          const cross=outgoing ? side(outgoing)/previous : 0;
+          function change(p,range) {
+            if(!outgoing)return 0;
+            const dot=(pos.x-outgoing.x)*(pos.x-p.x)+(pos.y-outgoing.y)*(pos.y-p.y)
+              +(pos.z-outgoing.z)*(pos.z-p.z);
+            const jump=smooth(dot/(range*previous),0.806,0.981);
+            const other=side(p)/range;
+            const reverse=cross*other<0 ? smooth(Math.min(Math.abs(cross),Math.abs(other)),0.11,0.42) : 0;
+            return 0.85*jump+1.3*reverse;
+          }
+          function penalty(p) {
+            const steps=exposureWindow(p);
+            return 0.029*(path.length-steps)+0.062*Math.max(0,hold-1-steps);
+          }
           let best=Infinity;
           head=rail || mast;
           // A pan starts slightly before the car draws level. A
@@ -1145,19 +1256,40 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
             const range=p.distanceTo(pos), along=forward(p);
             if(range>170 || range<32 || along< -0.28*range)continue;
             const angle=Math.abs(along-Math.min(38,0.53*speed))/range;
-            const score=angle+0.0028*Math.abs(112-range)+(pan ? 0 : 0.67);
+            const score=change(p,range)+angle+0.0028*Math.abs(112-range)+(pan ? 0 : 0.65);
             if(score>=best || !clear(p))continue;
-            const cost=score+0.09*(path.length-exposureWindow(p));
+            const cost=score+penalty(p);
             if(cost<best) {head=p; best=cost;}
           }
           if(best>0.42 || !pan) for(const p of approaches) {
             const along=forward(p), range=p.distanceTo(pos);
             if(along<Math.max(22,0.61*speed) || range>174)continue;
-            const score=Math.abs((press===3 ? 0.963 : press===4 ? 0.85 : 0.713)-along/range)*2.4
+            const score=change(p,range)+Math.abs((press===3 ? 0.963 : press===4 ? 0.85 : 0.713)-along/range)*2.4
               +0.0039*Math.abs(range-(press===3 ? 110 : 74))+(pan ? 0.5 : 0);
             if(score>=best || !clear(p))continue;
-            const cost=score+0.09*(path.length-exposureWindow(p));
+            const cost=score+penalty(p);
             if(cost<best) {head=p; best=cost;}
+          }
+          const long=base.distanceToSquared(pos)>185*185;
+          if(long || !clear(head) || exposureWindow(head)<hold) {
+            // Keep a short clear view if none of the other heads can
+            // sustain a pan. A pit entry can end under a second later.
+            let reserve=Infinity;
+            const options=[head,rail,remote,base,mast,...approaches];
+            if(long)options.push(...gantry,...towers);
+            for(const p of options) {
+              if(!p)continue;
+              const range=p.distanceTo(pos), along=forward(p);
+              if(range<13 || (!long && (range>180 || along< -0.95*range)))continue;
+              const rank=long ? 0.006*range-0.01*(p.y-pos.y)+(along<0 ? 0.4 : 0) :
+                change(p,range)+Math.abs(.68-along/range)+.003*Math.abs(range-74);
+              if(rank>=reserve || !clear(p))continue;
+              const steps=exposureWindow(p);
+              const risk=steps<hold ? 1.8+0.085*(hold-steps) : 0;
+              if(rank+risk>=reserve)continue;
+              reserve=rank+risk;
+              head=p;
+            }
           }
         }
       }
@@ -1237,7 +1369,8 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const ahead=distance+clamp(radial*0.072,-0.14*distance,0.12*distance);
     // Zoom motors move through a ratio of focal lengths. Begin opening
     // a fraction early before a close pass so the car stays in frame.
-    const desired=clamp(size/Math.max(0.1,ahead),Math.tan(Math.PI/(directed ? 445 : 240)),Math.tan(85*Math.PI/360));
+    // The far end of the pit straight needs the full telephoto range.
+    const desired=clamp(size/Math.max(0.1,ahead),Math.tan(Math.PI/(directed ? 695 : 240)),Math.tan(85*Math.PI/360));
     const lens=Math.tan(zoom*Math.PI/360);
     const ratio=cut ? desired : lens*Math.exp(Math.log(desired/lens)*-Math.expm1(-dt*8.7));
     zoom=Math.atan(ratio)*360/Math.PI;

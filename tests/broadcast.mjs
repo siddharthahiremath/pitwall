@@ -1429,6 +1429,49 @@ assert.ok(Math.abs(frame.viewHeight-2*frame.station.distanceTo(pos)*Math.tan(fra
   gantry.material.dispose();
 }
 
+{
+  const s=Array.from({length:360},(_,i)=>5*i);
+  const circuit={s,spacing:5,wall:22,centerline:s.map(x=>[x,0]),
+    heading:s.map(()=>0),curvature:s.map(()=>0)};
+  const offset=(line,i,d)=>[line[i][0],d];
+  const sample=(operator,x,y,v,hz,auto=true)=>{
+    const car={id:5,x,y,v,h:0};
+    return operator(car,[car],new Vector3(x,0,-y),16/9,1/hz,false,auto);
+  };
+  const tower=sample(trackside(circuit,offset,[],()=>true),22,0,51,60);
+  // At pickup the lighting post is nowhere near the car. It would
+  // cross the shot about 0.9 s later, just before the next station.
+  const post=tower.station.clone().lerp(new Vector3(71,0,0),0.61).setY(30);
+  for(const rate of [20,30,60]) {
+    const operator=trackside(circuit,offset,[],()=>true,{banks:[{pos:post}]});
+    const first=sample(operator,22,0,51,rate);
+    assert.deepEqual(first.base,tower.base);
+    assert.ok(tower.station.z*first.station.z<0,"anticipate the post from the other bank");
+    for(let j=1;j<=rate;j++) {
+      const f=sample(operator,22+51*j/rate,0,51,rate);
+      assert.equal(f.station,first.station,"hold the clear pan");
+      assert.ok(!f.cut);
+    }
+    assert.deepEqual(sample(operator,73,0,51,rate,false).station,tower.base);
+  }
+  // All nearby sections look through the pit wall. The distant base
+  // is behind a stand, but its elevated head sees down the fast lane.
+  const route={...circuit,pit:{path:s.map(x=>[x,-36])}};
+  const runs=[[[[-30,-22],[74,-22]],false]];
+  const obstacles=[75,-25,8,15,145,-14,13,23,350,15,9,14,199,-26,5,9];
+  const operator=trackside(route,offset,runs,()=>true,{obstacles});
+  const manual=sample(operator,0,-36,22,60,false);
+  const pit=sample(operator,0,-36,22,60);
+  assert.equal(pit.base,manual.station);
+  assert.ok(pit.station.y>15 && pit.station.z>36);
+  assert.ok(pit.fov>0 && pit.fov<manual.fov);
+  for(let j=1;j<=60;j++) {
+    const f=sample(operator,j*22/60,-36,22,60);
+    assert.equal(f.station,pit.station);
+    assert.ok(!f.cut);
+  }
+}
+
 for (const shot of ["chase","wheel","orbit","cockpit","parade"]) {
   assert.ok(["tv","tcam","rear"].includes(directorShot(shot)),shot);
 }

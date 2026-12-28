@@ -759,7 +759,15 @@ function buildCircuit() {
           obstacles.push(x,y,8,altitude(x,-y)+height);
         }
       }
-      for(const b of T.pit?.boxes || [])obstacles.push(b.x,b.y,11,altitude(b.x,-b.y)+10);
+      // A box marks the stopped car. The garage is behind it and
+      // the consoles stand across the fast lane. Keep that lane clear.
+      for(const b of T.pit?.boxes || []) {
+        const c=Math.cos(b.heading||0),s=Math.sin(b.heading||0);
+        const ground=altitude(b.x,-b.y);
+        obstacles.push(b.x+s*8.6,b.y-c*8.6,9.3,ground+10);
+        const desk=(T.pit.lane_offset ?? -36)-(T.pit.box_offset ?? -42)+7.34;
+        for(const u of [-3,0,3])obstacles.push(b.x+c*u-s*desk,b.y+s*u+c*desk,2.3,ground+2.8);
+      }
     }
   } else {
     const lump = (r, ox, oy, oz) => {
