@@ -10,7 +10,7 @@ import java.net.URL
 
 /**
  * Where the app gets its pages and its data. Nothing about the race server is hard-wired:
- *  - the site (default pitwalls.vercel.app) is loaded live, so every site deploy reaches the app at once;
+ *  - the site (default pitwalls.live) is loaded live, so every site deploy reaches the app at once;
  *  - the API is whatever the site's own /config.js points at, unless Settings overrides it,
  *    so when the server moves (Eric's PC today, Railway tomorrow) the app follows the site.
  */

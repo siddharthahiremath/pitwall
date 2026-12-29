@@ -67,7 +67,7 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 
 ## Watching in Broadcast mode
 
-Open the [live race](https://pitwalls.vercel.app/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
+Open the [live race](https://pitwalls.live/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
 
 Open `/?fixtures&phase=race&camera=cockpit&light=day` to start a sample race onboard in daylight. Use `camera=tcam` or `camera=tv` for the same circuit from the other cameras. Low graphics streams the full steering wheel and cockpit on demand for onboard views. Medium and High also show live mirrors.
 
@@ -81,9 +81,9 @@ Tap or press a key to start sound. **S** mutes the broadcast. The engine mix fol
 
 The animated spectators use two original, AI-generated texture sheets of fictional adult faces and neutral fabrics in `static/assets/crowd-*.webp`. Both are optional. The renderer uses procedural details while they load or if the files are unavailable.
 
-The [daylight Director replay](https://pitwalls.vercel.app/?broadcast=director&light=day&hud=0) loops a minute of 22 cars at San Varo. The normal Director chooses the drivers, cameras and framing. Cars keep their Pitwall teams and race numbers. Uploaded artwork takes priority over factory paint. Tap or press **H** to show the controls. The [offline graphics benchmark](tools_web/vision/README.md) compares these and other races with F1 photography.
+The [daylight Director replay](https://pitwalls.live/?broadcast=director&light=day&hud=0) loops a minute of 22 cars at San Varo. The normal Director chooses the drivers, cameras and framing. Cars keep their Pitwall teams and race numbers. Uploaded artwork takes priority over factory paint. Tap or press **H** to show the controls. The [offline graphics benchmark](tools_web/vision/README.md) compares these and other races with F1 photography.
 
-The [wet pit replay](https://pitwalls.vercel.app/?broadcast=pit&camera=cockpit) loops 26 seconds of Harrowfield from Pitwall's replay archive. The 22 cars, weather, tyres and service events come from race `2026-12-25-1030`, chunk 18. Camera cuts and pit crew movements are animated. Run `python3 tools_web/bake_pit_replay.py` to rebuild the clip while the archive is available.
+The [wet pit replay](https://pitwalls.live/?broadcast=pit&camera=cockpit) loops 26 seconds of Harrowfield from Pitwall's replay archive. The 22 cars, weather, tyres and service events come from race `2026-12-25-1030`, chunk 18. Camera cuts and pit crew movements are animated. Run `python3 tools_web/bake_pit_replay.py` to rebuild the clip while the archive is available.
 
 With Chrome and Playwright installed, benchmark a local server. The first command measures the live race. The second measures the replay with a throttled CPU. Add `--extra` for cockpit and wheel cameras. The benchmark reports rendered frames, frame times, internal and output resolution and car movement. CPU throttling does not simulate a low-end GPU.
 

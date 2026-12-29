@@ -90,7 +90,7 @@ export function mount(el) {
           const { state } = await send("start");
           sessionStorage.setItem("pw_discord_state", state);
           const query = new URLSearchParams({ client_id: "1575696927100502056", state,
-            redirect_uri: "https://pitwalls.vercel.app/discord-callback.html", response_type: "token", scope: "identify" });
+            redirect_uri: "https://pitwalls.live/discord-callback.html", response_type: "token", scope: "identify" });
           location.assign("https://discord.com/oauth2/authorize?" + query);
         }
       }

@@ -18,7 +18,7 @@ android {
         targetSdk = 35
         versionCode = gitCount
         versionName = "0.1.$gitCount"
-        buildConfigField("String", "DEFAULT_SITE", "\"${prop("pitwall.site", "https://pitwalls.vercel.app")}\"")
+        buildConfigField("String", "DEFAULT_SITE", "\"${prop("pitwall.site", "https://pitwalls.live")}\"")
         buildConfigField("String", "DEFAULT_API", "\"${prop("pitwall.api")}\"")
     }
 

@@ -20,7 +20,7 @@ def identity(token):
         raise ValueError()
     req = urllib.request.Request("https://discord.com/api/v10/oauth2/@me",
                                  headers={"Authorization": "Bearer " + token,
-                                          "User-Agent": "DiscordBot (https://pitwalls.vercel.app, 1.0)"})
+                                          "User-Agent": "DiscordBot (https://pitwalls.live, 1.0)"})
     with urllib.request.urlopen(req, timeout=8) as response:
         auth = json.load(response)
     if auth["application"]["id"] != APP or "identify" not in auth["scopes"]:

@@ -45,8 +45,8 @@ td:first-child code { color: var(--rally); }
 </style>
 </head>
 <body>
-<header><a class="wordmark" href="https://pitwalls.vercel.app/">PIT<b>WALL</b></a><span class="div">Rally</span>
-  <nav><a href="/">Live</a><a href="/#bot">Your bot</a><a href="https://pitwalls.vercel.app/docs/api/v2">Grand Prix API</a></nav></header>
+<header><a class="wordmark" href="https://pitwalls.live/">PIT<b>WALL</b></a><span class="div">Rally</span>
+  <nav><a href="/">Live</a><a href="/#bot">Your bot</a><a href="https://pitwalls.live/docs/api/v2">Grand Prix API</a></nav></header>
 <div class="wrap">
 <nav class="toc" aria-label="Contents">
   <a href="#start">Quick start</a><a href="#team">Driver and technician</a><a href="#driverstate">Driver state</a><a href="#calls">Calls and radio</a><a href="#format">The rally</a><a href="#script">Your scripts</a><a href="#controls">Controls</a>
@@ -183,7 +183,7 @@ def call(state):
 </table>
 
 <h3 id="me">state["me"]</h3>
-<p>Every <a href="https://pitwalls.vercel.app/docs/api/v2">Grand Prix v2</a> car field is here with the same name and meaning (laps are laps of the loop: <code>laps</code> done, <code>lap_time</code> this lap so far, <code>last_lap</code>, <code>best_lap</code>, <code>lap_progress</code> 0 … 1, <code>car_ahead</code> / <code>gap_ahead</code>, <code>car_behind</code> / <code>gap_behind</code>, <code>race_gap</code>, <code>position</code>), plus:</p>
+<p>Every <a href="https://pitwalls.live/docs/api/v2">Grand Prix v2</a> car field is here with the same name and meaning (laps are laps of the loop: <code>laps</code> done, <code>lap_time</code> this lap so far, <code>last_lap</code>, <code>best_lap</code>, <code>lap_progress</code> 0 … 1, <code>car_ahead</code> / <code>gap_ahead</code>, <code>car_behind</code> / <code>gap_behind</code>, <code>race_gap</code>, <code>position</code>), plus:</p>
 <table>
 <tr><th>Field</th><th>Unit</th><th>Meaning</th></tr>
 <tr><td><code>x</code> <code>y</code> <code>z</code></td><td>m</td><td>Centre of mass. z is up.</td></tr>
@@ -382,7 +382,7 @@ python -m rally.local my_driver.py+my_tech.py --replays out/               # wri
 <li>The car has a real third dimension and real tyres: the GP's "steer at the apex" bot will understeer into a tree. Steer the course, brake in a straight line.</li>
 </ul>
 </main>
-<footer style="max-width:900px;margin:40px auto;padding:16px;font-size:13px;opacity:.7">PITWALL Rally · <a href="https://pitwalls.vercel.app/privacy">Privacy</a> · <a href="https://pitwalls.vercel.app/terms">Terms</a> · <a href="https://pitwalls.vercel.app/credits">Credits</a> · An independent fan project, not affiliated with the WRC, the FIA or any team or brand.</footer>
+<footer style="max-width:900px;margin:40px auto;padding:16px;font-size:13px;opacity:.7">PITWALL Rally · <a href="https://pitwalls.live/privacy">Privacy</a> · <a href="https://pitwalls.live/terms">Terms</a> · <a href="https://pitwalls.live/credits">Credits</a> · An independent fan project, not affiliated with the WRC, the FIA or any team or brand.</footer>
 </div>
 </body>
 </html>

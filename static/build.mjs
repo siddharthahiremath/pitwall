@@ -5,7 +5,7 @@ import { build } from "esbuild";
 
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 await rm("dist", { recursive: true, force: true });
-for (const file of ["assets", "config.js", "css", "design", "discord-callback.html",
+for (const file of ["_headers", "assets", "config.js", "css", "design", "discord-callback.html",
                     "docs", "fixtures", "js", "livery.html", "models", "vendor"]) {
   await cp(file, "dist/" + file, { recursive: true });
 }

@@ -47,7 +47,7 @@ const THEME_SURF = { forest: "gravel", alpine: "tarmac", snow: "snow", desert: "
 // Two servers: the rally server (its own app: the event, your rally bot) and the Grand Prix server (accounts).
 const API = String(window.PITWALL_API || "").replace(/\/$/, "");                 // Grand Prix: login, signup, me
 const RALLY = String(window.RALLY_API || "").replace(/\/$/, "");                  // the rally server
-const GP = String(window.PITWALL_SITE || "https://pitwalls.vercel.app").replace(/\/$/, "");   // the Grand Prix site
+const GP = String(window.PITWALL_SITE || "https://pitwalls.live").replace(/\/$/, "");   // the Grand Prix site
 const url = (path) => path.startsWith("/rally/api/") ? RALLY + path.slice(6)     // /rally/api/x -> rally /api/x
   : path.startsWith("/api/rally/") ? RALLY + "/api/" + path.slice(11)              // /api/rally/x -> rally /api/x
   : API + path;

@@ -22,7 +22,7 @@ DATA = os.path.join(ROOT, "data")
 OUT = os.path.join(DATA, "charts")
 STATE = os.path.join(DATA, "discord_state.json")
 CHANNEL = os.environ.get("PITWALL_DISCORD_CHANNEL", "1575025174103724092")   # #pitwall
-SITE = "https://pitwall-three-gamma.vercel.app"
+SITE = "https://pitwalls.live"
 TZ = ZoneInfo("America/Los_Angeles")
 UA = "pitwall-charts/1.0"
 

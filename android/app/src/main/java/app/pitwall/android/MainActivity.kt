@@ -268,7 +268,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** pitwall://markets, https://pitwalls.vercel.app/race/..., or a notification/widget's "path" extra. */
+    /** pitwall://markets, https://pitwalls.live/race/..., or a notification/widget's "path" extra. */
     private fun pathFrom(i: Intent?): String? {
         i ?: return null
         i.getStringExtra(Alerts.EXTRA_PATH)?.let { return it }

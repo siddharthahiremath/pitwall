@@ -18,7 +18,7 @@ WebView, so **every site deploy reaches the app instantly with no app update**, 
 | Screen stays on | During live sessions only. |
 | Uploads and downloads | Bot `.py` upload and livery images through the system picker; the livery template (a `data:` URL the WebView would drop) saves to Downloads/Pitwall. |
 | Built-in copy of the site | `static/` ships inside the APK. If the site is down, one tap switches to it (or pick it permanently in Settings). |
-| Deep links + shortcuts | `pitwall://markets`, links to pitwalls.vercel.app, and long-press launcher shortcuts. |
+| Deep links + shortcuts | `pitwall://markets`, links to pitwalls.live, and long-press launcher shortcuts. |
 | JS bridge | `window.PitwallAndroid` (`vibrate`, `share`, `openSettings`, `version`) and `window.PITWALL_NATIVE` so the site can light up app-only touches later. |
 
 ## Where the server is
