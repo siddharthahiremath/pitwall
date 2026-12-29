@@ -12,7 +12,7 @@ import urllib.request
 
 
 APP = "1575696927100502056"
-RELAY = "https://pitwall-driver-roles.vercel.app/api/roles"
+RELAY = "https://pitwalls.live/api/roles"
 
 
 def identity(token):
