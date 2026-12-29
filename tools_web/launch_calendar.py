@@ -1,8 +1,10 @@
 """Read Discord launch attachments into a private draft CSV. No publishing.
 
 Run with python3 tools_web/launch_calendar.py GUILD CHANNEL YYYY-MM-DD > ~/Downloads/launches.csv
-Use the same start date to refresh before publishing. Reconcile deletions manually.
+For new replies, pass --after MESSAGE_ID and the next open date. Repeat
+--include-channel CHANNEL to merge related channels in posting order.
 """
+import argparse
 import csv
 import datetime
 import json
@@ -14,7 +16,7 @@ import urllib.request
 from urllib.error import HTTPError
 
 
-def history(channel, token):
+def history(channel, token, after=0):
     url = f"https://discord.com/api/v10/channels/{channel}/messages?limit=100"
     cursor = ""
     while True:
@@ -30,7 +32,10 @@ def history(channel, token):
                 raise
             time.sleep(float(json.load(error)["retry_after"]) + .1)
             continue
-        yield from page
+        for message in page:
+            if int(message["id"]) <= after:
+                return
+            yield message
         if len(page) < 100:
             return
         cursor = "&before=" + page[-1]["id"]
@@ -50,7 +55,8 @@ def calendar(messages, guild, channel, start):
                 continue
             if file["id"] in seen:
                 continue
-            link = f"https://discord.com/channels/{guild}/{channel}/{message['id']}"
+            source = message.get("channel_id", channel)
+            link = f"https://discord.com/channels/{guild}/{source}/{message['id']}"
             yield [start + datetime.timedelta(days=len(seen)), "14:00",
                    safe(message["author"]["username"]), safe(name), link,
                    "Draft — verify creator permission, audio and prior posts"]
@@ -58,13 +64,21 @@ def calendar(messages, guild, channel, start):
 
 
 if __name__ == "__main__":
-    guild, channel, date = sys.argv[1:]
-    if not guild.isdecimal() or not channel.isdecimal():
-        raise SystemExit("Expected a numeric channel ID")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("guild")
+    parser.add_argument("channel")
+    parser.add_argument("date", type=datetime.date.fromisoformat)
+    parser.add_argument("--include-channel", action="append", default=[])
+    parser.add_argument("--after", type=int, default=0, help="Exclude messages through this Discord ID")
+    args = parser.parse_args()
+    channels = list(dict.fromkeys([args.channel, *args.include_channel]))
+    if not all(value.isdecimal() for value in [args.guild, *channels]) or args.after < 0:
+        parser.error("Expected numeric Discord IDs")
     token = os.getenv("DISCORD_TOKEN") or (
         Path(__file__).resolve().parents[1] / "data/DISCORD_TOKEN.local.txt"
     ).read_text().strip()
-    rows = list(calendar(history(channel, token), guild, channel, datetime.date.fromisoformat(date)))
+    messages = (msg for channel in channels for msg in history(channel, token, args.after))
+    rows = list(calendar(messages, args.guild, args.channel, args.date))
     writer = csv.writer(sys.stdout)
     writer.writerow(["Date", "HST", "Creator", "File", "Discord", "Status"])
     writer.writerows(rows)
