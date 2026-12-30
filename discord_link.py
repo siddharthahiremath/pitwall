@@ -35,7 +35,10 @@ def push(uid, badges):
     key = hmac.digest(os.environ["PITWALL_EXPORT_TOKEN"].encode(), b"pitwall-discord-roles-v1", "sha256").hex()
     payload = json.dumps(dict(id=uid, badges=badges, at=int(time.time())))
     envelope = dict(payload=payload, signature=hmac.digest(key.encode(), payload.encode(), "sha256").hex())
-    req = urllib.request.Request(RELAY, json.dumps(envelope).encode(), {"Content-Type": "application/json"})
+    req = urllib.request.Request(RELAY, json.dumps(envelope).encode(), {
+        "Content-Type": "application/json",
+        "User-Agent": "PitwallRaceServer/1.0 (+https://pitwalls.live)",
+    })
     with urllib.request.urlopen(req, timeout=20) as response:
         return json.load(response)["member"]
 

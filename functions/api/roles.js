@@ -51,22 +51,25 @@ export async function onRequest({ request, env }) {
   const member = "https://discord.com/api/v10/guilds/" + guild + "/members/" + id;
   const call = (url, method) => fetch(url, {
     method, redirect: "error",
-    headers: { Authorization: "Bot " + DISCORD_BOT_TOKEN },
+    headers: {
+      Authorization: "Bot " + DISCORD_BOT_TOKEN,
+      "User-Agent": "DiscordBot (https://pitwalls.live, 1.0)",
+    },
     signal: AbortSignal.timeout(5000),
   });
   try {
     const current = await call(member, "GET");
     if (current.status === 404) return json({ member: false });
-    if (!current.ok) return empty(502);
+    if (!current.ok) return json({ step: "member", status: current.status }, 502);
     const held = (await current.json()).roles;
     for (const [name, role] of Object.entries(roles)) {
       const grant = badges.includes(name);
       if (held.includes(role) === grant) continue;
       const result = await call(member + "/roles/" + role, grant ? "PUT" : "DELETE");
-      if (!result.ok) return empty(502);
+      if (!result.ok) return json({ step: "role", status: result.status }, 502);
     }
     return json({ member: true });
   } catch {
-    return empty(502);
+    return json({ step: "discord-request" }, 502);
   }
 }

@@ -98,3 +98,14 @@ def test_live_podium_moves_and_expires(tmp_path):
     assert ranking(["a", "b", "c", "old"]) == {"a": ["champion"], "b": ["second"], "c": ["third"], "old": []}
     assert ranking(["b", "c", "old", "a"]) == {"a": [], "b": ["champion"], "c": ["second"], "old": ["third"]}
     assert not any(ranking([]).values())
+
+
+def test_race_server_identifies_itself_to_role_relay(monkeypatch):
+    def relay(req, timeout):
+        assert req.full_url == "https://pitwalls.live/api/roles"
+        assert req.get_header("User-agent").startswith("PitwallRaceServer/")
+        return io.BytesIO(b'{"member":false}')
+
+    monkeypatch.setenv("PITWALL_EXPORT_TOKEN", "test-only")
+    monkeypatch.setattr(dc.urllib.request, "urlopen", relay)
+    assert dc.push("123456789123456789", []) is False

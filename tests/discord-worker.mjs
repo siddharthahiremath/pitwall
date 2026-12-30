@@ -13,7 +13,7 @@ const submit = (body, url = origin + "/api/roles", bindings = env) =>
 test("only the live role endpoint accepts a signed update", async t => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    calls.push([options.method, url]);
+    calls.push([options.method, url, options.headers["User-Agent"]]);
     return options.method === "GET" ? Response.json({ roles: [] }) : new Response(null, { status: 204 });
   });
   assert.equal((await submit({}, origin + "/api/missing")).status, 404);
@@ -28,7 +28,8 @@ test("only the live role endpoint accepts a signed update", async t => {
   const result = await submit({ payload, signature });
   assert.deepEqual(await result.json(), { member: true });
   const member = "https://discord.com/api/v10/guilds/1581160365130260649/members/" + id;
-  assert.deepEqual(calls, [["GET", member], ["PUT", member + "/roles/1585538403586408598"]]);
+  const agent = "DiscordBot (https://pitwalls.live, 1.0)";
+  assert.deepEqual(calls, [["GET", member, agent], ["PUT", member + "/roles/1585538403586408598", agent]]);
 });
 
 test("both callback paths clear the fragment before exchanging a matching state", async () => {
