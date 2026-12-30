@@ -4570,6 +4570,8 @@ class Handler(BaseHTTPRequestHandler):
             if not want or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + want):
                 return self._send(404, {"error": "not found"})
             q = parse_qs(urlparse(self.path).query)
+            if q.get("summary") == ["discord"] and DISCORD_LINKS is not None:
+                return self._send(200, DISCORD_LINKS.summary())
             if q.get("summary") == ["accounts"]:
                 return self._send(200, {"accounts": len(ACCOUNTS), "pit_boxes": track.max_boxes})
             day = q.get("day", [""])[0]
@@ -5807,7 +5809,8 @@ def main():
     threading.Thread(target=stats_saver, daemon=True).start()
     if os.environ.get("PITWALL_EXPORT_TOKEN"):
         from discord_link import Links
-        DISCORD_LINKS = Links(DATA_DIR, ACCOUNTS, lambda u: os.path.isfile(bot_path(u)) or os.path.isfile(queued_path(u)))
+        DISCORD_LINKS = Links(DATA_DIR, ACCOUNTS, lambda u: os.path.isfile(bot_path(u)) or os.path.isfile(queued_path(u)),
+                              current_season)
         threading.Thread(target=DISCORD_LINKS.run, daemon=True).start()
     if v2 and PRACTICE_ON:
         threading.Thread(target=practice_supervisor, daemon=True).start()
