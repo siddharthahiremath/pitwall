@@ -23,7 +23,7 @@ setInterval(async () => {   // your bot's print() output and errors, while you'r
   try { S.myStatus = await api("/api/my/status"); } catch { S.myStatus = null; }
 }, 4000);
 
-export function openLogin(signup = false) {
+export function openLogin(signup = false, onAuthenticated = null) {
   const m = modal(`<form class="auth-form" novalidate>
     <div class="modal__h"><h2></h2><button type="button" class="btn btn--ghost btn--sm" data-close aria-label="Close">✕</button></div>
     <p class="muted" data-su>Pick a strategy and watch your car on track. No coding required.</p>
@@ -36,12 +36,13 @@ export function openLogin(signup = false) {
     <label class="field" data-su data-pw>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
     <label class="check" data-su><input type="checkbox" name="agree"><span>I’m 13 or older and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
     <p class="err" role="alert" hidden></p>
+    <button type="button" data-retry class="btn" hidden>Retry sign-in</button>
     <button type="submit" class="btn btn--primary"></button>
     <p class="muted"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
   const f = m.el.querySelector("form");
   if (S.demo) f.querySelector("p[data-su]").textContent = "Create a team to keep your demo settings. You can review them before joining practice and qualifying.";
   else if (S.guest) f.querySelector("p[data-su]").textContent = "Keep this Python driver and enter the next available qualifying session. Check My team for race results.";
-  let gOn = false, gOnly = false, cred = null;   // Google sign-in on; sign-ups Google-only; a credential waiting for a username
+  let pending = true, gOnly = false, cred = null;   // Google sign-in on; sign-ups Google-only; a credential waiting for a username
   let busy = false, opened = false;
   const set = (on) => {
     if (on && !opened) { act("signup_open"); opened = true; }
@@ -51,11 +52,11 @@ export function openLogin(signup = false) {
     m.el.setAttribute("aria-label", title);
     f.querySelector("h2").textContent = title;
     f.querySelectorAll("[data-su]").forEach((x) => { x.hidden = !on; });
-    const noPw = on && (gOnly || cred);   // a Google sign-up has no password
+    const noPw = on && (pending || gOnly || !!cred);   // a Google sign-up has no password
     f.querySelectorAll("[data-pw]").forEach((x) => { x.hidden = noPw || (x.hasAttribute("data-su") && !on); });
     f.querySelector("[data-gor]").hidden = !!noPw;
     f.querySelector("[data-g]").hidden = !!cred;
-    f.querySelector('[type="submit"]').hidden = on && gOnly && !cred;
+    f.querySelector('[type="submit"]').hidden = on && (pending || gOnly) && !cred;
     f.querySelector("[data-gnote]").textContent = cred ? "Google account selected. Choose your username."
       : on && gOnly ? "One team per Google account." : on ? "Signing up with Google verifies your account." : "";
     f.querySelector('[type="submit"]').textContent = on ? "Sign up" : "Log in";
@@ -70,6 +71,7 @@ export function openLogin(signup = false) {
     local.set("pw_token", j.token);
     m.close(); emit("auth", S.auth);
     if (created) act("signup_complete", { google: !!j.verified });
+    if (onAuthenticated) return onAuthenticated(j);
     if (/^\/discord\/?$/.test(location.pathname)) return;
     if (created) {
       return openFirstDrive(() => openScript({ editor: true }), { claim: !!S.guest && !S.demo });
@@ -94,12 +96,18 @@ export function openLogin(signup = false) {
     if (!agreed()) return;
     done(await api("/api/signup/google", { user: f.user.value, credential: cred, agree: true }), true);
   };
-  authConfig().then(async (c) => {
+  const retry = f.querySelector("[data-retry]");
+  const loadOptions = async () => {
+    retry.hidden = true;
+    f.querySelector(".err").hidden = true;
+    const c = await authConfig();
+    pending = false;
     if (!f.isConnected) return;
     gOnly = !!c.google_signup_only;
     set(signup);
     f.querySelector("[data-gwrap]").hidden = !c.google_client_id;
-    gOn = await googleButton(f.querySelector("[data-g]"), async (credential) => {
+    if (!c.google_client_id) return;
+    await googleButton(f.querySelector("[data-g]"), async (credential) => {
       if (busy || !f.isConnected) return;
       busy = true;
       f.querySelector(".err").hidden = true;
@@ -111,10 +119,15 @@ export function openLogin(signup = false) {
           cred = credential; set(true); f.user.focus();   // a new player: same Google pick, now choose a name
         }
       } catch (x) { showErr(x); } finally { busy = false; }
-    }, "continue_with").catch((x) => { showErr(x); return false; });
-    f.querySelector("[data-gwrap]").hidden = !gOn;
-    set(signup);
+    }, "continue_with");
+  };
+  const load = () => loadOptions().catch((error) => {
+    f.querySelector("[data-gwrap]").hidden = true;
+    retry.hidden = false;
+    showErr(error);
   });
+  retry.addEventListener("click", load);
+  load();
   f.querySelector("[data-close]").addEventListener("click", m.close);
   f.querySelector("[data-toggle]").addEventListener("click", () => { if (!busy) { f.querySelector(".err").hidden = true; set(!signup); } });
   f.addEventListener("submit", async (e) => {
@@ -125,6 +138,7 @@ export function openLogin(signup = false) {
     submit.disabled = true;
     try {
       if (signup && cred) return await googleSignup();
+      if (signup && pending) return;
       if (signup && gOnly) throw new Error("Press Continue with Google to finish signing up");
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
       if (signup && !agreed()) return;

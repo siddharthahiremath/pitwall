@@ -7,7 +7,14 @@ let cfg = null, gis = null;
 
 export async function authConfig() {
   if (cfg) return cfg;
-  try { cfg = await api("/api/auth/config"); } catch { return { google_client_id: null, google_signup_only: false }; }   // older server
+  try {
+    const config = await api("/api/auth/config");
+    if (!("google_client_id" in config)) throw new Error("Invalid sign-in settings");
+    cfg = config;
+  } catch (error) {
+    if (error.status === 404) return { google_client_id: null, google_signup_only: false }; // older server
+    throw new Error("Couldn't load sign-in settings. Check your connection and retry.");
+  }
   return cfg;
 }
 
@@ -15,10 +22,18 @@ function loadGis() {
   if (!gis) gis = new Promise((res, rej) => {
     if (window.google?.accounts?.id) return res(window.google.accounts.id);
     const s = Object.assign(document.createElement("script"), { src: "https://accounts.google.com/gsi/client", async: true });
-    s.onload = () => (window.google?.accounts?.id ? res(window.google.accounts.id) : rej(new Error("Google sign-in didn't load")));
-    s.onerror = () => { gis = null; rej(new Error("Couldn't load Google sign-in (an ad blocker?)")); };
+    const timeout = setTimeout(() => {
+      s.remove();
+      rej(new Error("Google sign-in timed out. Check your connection and retry."));
+    }, 15000);
+    s.onload = () => {
+      clearTimeout(timeout);
+      if (window.google?.accounts?.id) res(window.google.accounts.id);
+      else rej(new Error("Google sign-in didn't load"));
+    };
+    s.onerror = () => { clearTimeout(timeout); rej(new Error("Couldn't load Google sign-in (an ad blocker?)")); };
     document.head.append(s);
-  });
+  }).catch((error) => { gis = null; throw error; });
   return gis;
 }
 
