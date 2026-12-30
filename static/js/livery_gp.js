@@ -624,40 +624,20 @@ document.addEventListener("click", async (e) => {
     case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.admin = false; S.hasLivery = false; paintAcct(); return;
   }
 });
-function openLogin(signup) {
-  const m = C.modal(`<form class="acct" novalidate>
-    <div class="modal__h"><h2></h2></div>
-    <label class="field">Username<input class="input" name="user" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="16" required></label>
-    <label class="field">Password<input class="input" name="pass" type="password" required></label>
-    <label class="field" data-su>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
-    <p class="muted" data-su style="margin:0;font-size:13px">The same account as the Grand Prix. 3-16 letters, numbers or _ · password 8+ characters.</p>
-    <label class="check" data-su><input type="checkbox" name="agree"><span>I’m 13 or older and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
-    <p class="err" hidden></p>
-    <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--primary"></button></div>
-    <p class="muted" style="margin:0;font-size:13px"><span data-sw></span> <button type="button" data-toggle></button></p></form>`, { label: "Log in" });
-  const f = $("form", m.el);
-  const set = (on) => {
-    signup = on; $("h2", f).textContent = on ? "Create an account" : "Log in";
-    f.querySelectorAll("[data-su]").forEach((x) => { x.hidden = !on; });
-    $('[type="submit"]', f).textContent = on ? "Sign up" : "Log in";
-    f.pass.autocomplete = on ? "new-password" : "current-password";
-    $("[data-sw]", f).textContent = on ? "Have an account?" : "New here?"; $("[data-toggle]", f).textContent = on ? "Log in" : "Sign up";
-  };
-  set(signup); f.user.focus();
-  $("[data-close]", f).addEventListener("click", m.close);
-  $("[data-toggle]", f).addEventListener("click", () => set(!signup));
-  f.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const err = $(".err", f);
-    try {
-      if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
-      if (signup && !f.agree.checked) throw new Error("Please confirm you’re 13 or older and agree to the Terms and Privacy Policy");
-      const j = await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value, ...(signup ? { agree: true } : {}) });
-      setToken(j.token); S.user = j.user; S.admin = !!j.admin;
-      m.close(); paintAcct(); C.toast(`Logged in as ${j.user}.`);
+async function openLogin(signup) {
+  try {
+    const { S: race } = await import("./store.js");
+    const { openLogin: showAccount } = await import("./ui/account.js");
+    race.api = API;
+    race.auth.token = token();
+    showAccount(signup, (session) => {
+      S.user = session.user;
+      S.admin = !!session.admin;
+      paintAcct();
+      C.toast(`Logged in as ${session.user}.`);
       if (blank()) loadMine(true);
-    } catch (x) { err.hidden = false; err.textContent = x.message; }
-  });
+    });
+  } catch (error) { C.toastErr(error); }
 }
 
 // ---------------------------------------------------------------- start

@@ -335,6 +335,8 @@ function checkTrack(s) {
 // ---------------------------------------------------------------- boot
 /** Resolve the server, load the track and start the feed (or the fixture source with ?fixtures). */
 export async function start() {
+  // Even recorded races use the configured server for account requests.
+  S.api = await resolveApi();
   if (S.demo) return setConn("fixtures");  // the broadcast plays a local recording, with no socket or polling
   const q = new URLSearchParams(location.search);
   if (q.get("broadcast") !== "live") {
@@ -347,7 +349,6 @@ export async function start() {
     }
     if (q.has("fixtures") || (q.get("decisions") !== "1" && local.get("pw_fixtures") === "1")) return startFixtures(q.get("phase") || "race");
   }
-  S.api = await resolveApi();
   for (let tries = 0; ; tries++) {
     try { await loadTrack(); break; } catch {
       setConn("offline");
