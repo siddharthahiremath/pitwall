@@ -1,0 +1,23 @@
+# Cloudflare: serve the app shell for the client-side routes in js/main.js, so a full page load of
+# one (F2, F3 and Practice always reload; refreshes and shared links too) gets index.html, not an empty 404.
+/race-b                 /  200
+/f3                     /  200
+/practice               /  200
+/demo                   /  200
+/discord                /  200
+/discord/               /  200
+/schedule               /  200
+/standings              /  200
+/markets                /  200
+/team/:name/telemetry   /  200
+/team/:name             /  200
+/race/:id               /  200
+/rules                  /  200
+/docs/api               /  200
+/docs/api/*             /  200
+/privacy                /  200
+/terms                  /  200
+/cookies                /  200
+/credits                /  200
+/accessibility          /  200
+/404                    /  200

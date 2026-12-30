@@ -1,0 +1,10 @@
+node_modules/**
+dist/**
+.vercel/**
+.wrangler/**
+.env*
+.dev.vars*
+package*.json
+build.mjs
+vercel.json
+wrangler.*
