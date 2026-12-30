@@ -12,8 +12,10 @@ const submit = (body, url = origin + "/api/roles", bindings = env) =>
 
 test("only the live role endpoint accepts a signed update", async t => {
   const calls = [];
+  let redirect = false;
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    calls.push([options.method, url, options.headers["User-Agent"]]);
+    calls.push([options.method, url, options.headers["User-Agent"], options.redirect]);
+    if (redirect) return Response.redirect("https://example.org", 307);
     return options.method === "GET" ? Response.json({ roles: [] }) : new Response(null, { status: 204 });
   });
   assert.equal((await submit({}, origin + "/api/missing")).status, 404);
@@ -29,7 +31,13 @@ test("only the live role endpoint accepts a signed update", async t => {
   assert.deepEqual(await result.json(), { member: true });
   const member = "https://discord.com/api/v10/guilds/1581160365130260649/members/" + id;
   const agent = "DiscordBot (https://pitwalls.live, 1.0)";
-  assert.deepEqual(calls, [["GET", member, agent], ["PUT", member + "/roles/1585538403586408598", agent]]);
+  assert.deepEqual(calls, [["GET", member, agent, "manual"],
+    ["PUT", member + "/roles/1585538403586408598", agent, "manual"]]);
+  redirect = true;
+  const rejected = await submit({ payload, signature });
+  assert.equal(rejected.status, 502);
+  assert.deepEqual(await rejected.json(), { step: "member", status: 307 });
+  assert.equal(calls.length, 3);
 });
 
 test("both callback paths clear the fragment before exchanging a matching state", async () => {

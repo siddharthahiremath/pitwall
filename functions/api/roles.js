@@ -50,7 +50,8 @@ export async function onRequest({ request, env }) {
       !Array.isArray(badges) || badges.some(k => !Object.hasOwn(roles, k))) return empty(400);
   const member = "https://discord.com/api/v10/guilds/" + guild + "/members/" + id;
   const call = (url, method) => fetch(url, {
-    method, redirect: "error",
+    // Workers supports manual redirects. Both callers reject 3xx without forwarding the bot token.
+    method, redirect: "manual",
     headers: {
       Authorization: "Bot " + DISCORD_BOT_TOKEN,
       "User-Agent": "DiscordBot (https://pitwalls.live, 1.0)",
