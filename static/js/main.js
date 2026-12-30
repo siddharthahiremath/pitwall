@@ -5,7 +5,7 @@ import { route, startRouter, navigate } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
 import { at, until, divisionHold, esc, cap, pct } from "./fmt.js";
-import { icon, launchBotLink, toastErr } from "./ui/components.js";
+import { icon, discordLink, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./festive.js";   // the holiday look (December to Epiphany): lights, snow, see js/three/christmas.js
 import "./consent.js";   // privacy choices: the first-visit banner and the "Privacy choices" dialog
@@ -50,11 +50,11 @@ bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WA
   <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
     <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
       <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}<a href="/privacy" data-privacy-choices>Privacy choices</a></div></div></div></nav>
-  <div class="topbar__sp"></div>
-  <div class="topbar__race glass" id="racebar" hidden></div>
+  <div class="topbar__sp"><div class="topbar__race glass" id="racebar" hidden></div></div>
+  ${discordLink}
   <div class="topbar__acct" id="acct"></div>
   <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${icon.menu}</button>`;
-const navLinks = [...bar.querySelectorAll(".topbar__nav a")];
+const navLinks = [...bar.querySelectorAll(".topbar__nav a, .discord-link")];
 function markNav() {
   const p = location.pathname;
   navLinks.forEach((a) => {
@@ -127,10 +127,10 @@ function paintRaceBar() {
     parts.push(`<div class="hide-sm racebar__other"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
   const hold = divisionHold(r.next, now);
   if (hold)
-    parts.push(`<div><span class="muted">Waiting for F2/F3</span>${hold}</div>`);
+    parts.push(`<div class="racebar__wait"><span class="muted">Waiting for F2/F3</span>${hold}</div>`);
   else if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
-  if (S.sample) parts.push(`<div><span class="sample">${s.pitReplay ? "Pitwall replay" : "Sample data"}</span></div>`);
+  if (S.sample) parts.push(`<div class="racebar__sample"><span class="sample">${s.pitReplay ? "Pitwall replay" : "Sample data"}</span></div>`);
   const html = parts.join("");
   raceBar.hidden = false;
   if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }

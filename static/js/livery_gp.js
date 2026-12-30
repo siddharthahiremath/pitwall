@@ -599,6 +599,7 @@ addEventListener("beforeunload", (e) => { if (isDirty() && !blank()) { e.prevent
 const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/livery.html", "Livery"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v3", "API"]];
 $("#nav").innerHTML = NAV.map(([h, n]) => `<a href="${h}" data-external${h === "/livery.html" ? ' aria-current="page"' : ""}>${n}</a>`).join("");
 const acct = $("#acct");
+acct.insertAdjacentHTML("beforebegin", C.discordLink);
 function note(show) {
   const n = $("#mode");
   if (!S.user) { n.hidden = false; n.innerHTML = `Try-it mode: nothing is kept. <button type="button" data-a="login">Log in</button> or <button type="button" data-a="signup">sign up</button> to save your livery and race it.`; return; }
@@ -607,7 +608,7 @@ function note(show) {
 }
 function paintAcct() {
   if (!S.user) acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
-  else acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc($("#paint").value)}"></i>${esc(S.user)}${C.icon.chevronD}</button>
+  else acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc($("#paint").value)}"></i><span class="acct__name">${esc(S.user)}</span>${C.icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu"><a role="menuitem" href="/team/${encodeURIComponent(S.user)}" data-external>My team</a><a role="menuitem" href="/" data-external>Grand Prix live</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
   note();
   $("#admin").hidden = !S.admin;

@@ -4,6 +4,7 @@
 import { esc, tyreCode, inkFor, lap, carParts } from "../fmt.js";
 
 export const icon = {
+  discord: '<svg width="20" height="16" viewBox="0 0 24 19" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M9 1.8 8.3.3A20 20 0 0 0 3.6 2C1 6 0 10.4.2 14.9a19 19 0 0 0 6.2 3.3l1.3-2.1-2.1-1 .5-.4c3.7 1.7 8.1 1.7 11.8 0l.5.4-2.1 1 1.3 2.1a19 19 0 0 0 6.2-3.3C24 10.4 23 6 20.4 2A20 20 0 0 0 15.7.3L15 1.8a22 22 0 0 0-6 0ZM6 10a2.1 2.4 0 1 0 4.2 0A2.1 2.4 0 1 0 6 10Zm7.8 0a2.1 2.4 0 1 0 4.2 0 2.1 2.4 0 1 0-4.2 0Z"/></svg>',
   chevronL: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>',
   chevronR: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
   chevronD: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
@@ -21,6 +22,7 @@ export const icon = {
   unlock: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.7-1.5"/></svg>',
 };
 
+export const discordLink = `<a href="/discord" class="btn btn--sm discord-link" aria-label="Discord" title="Join the Pitwall Discord">${icon.discord}<span>Discord</span></a>`;
 export const launchBotLink = '<a class="btn btn--primary btn--sm" href="/demo">Launch my bot</a>';
 
 /** Inline style that sets the team accent (and the text colour that reads on it). */
