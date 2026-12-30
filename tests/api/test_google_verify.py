@@ -266,3 +266,16 @@ def test_signup_independent_of_pit_boxes(count):
         assert summary() == {"accounts": count + 2, "pit_boxes": 42}
         assert post(base, "/api/my/bot", {"code": "def drive(s): return {}"}, account["token"])[0] == 200
         assert me(base, account["token"])["user"] == "rookie"
+
+
+def test_discord_sync_summary_uses_default_standings_season(server):
+    base, _ = server
+    path = "/api/admin/analytics?summary=discord"
+    with pytest.raises(urllib.error.HTTPError) as err:
+        get(base, path)
+    assert err.value.code == 404
+    req = urllib.request.Request(base + path, headers={"Authorization": "Bearer admintok"})
+    with urllib.request.urlopen(req, timeout=5) as response:
+        health = json.load(response)
+    assert health["season"] == get(base, "/api/standings?season=&era=v3")["season"]
+    assert health["states"] == {} and health["mismatches"] == 0
