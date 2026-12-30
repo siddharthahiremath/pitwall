@@ -11,3 +11,4 @@ fast_bots/
 tools/
 tests/.data/
 rally/web/dist/
+.wrangler/

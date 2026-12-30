@@ -1,7 +1,7 @@
 // A dedicated page keeps tokens out of analytics, the router and third-party scripts.
 (async () => {
   const params = new URLSearchParams(location.hash.slice(1));
-  history.replaceState(null, "", "/discord-callback.html");
+  history.replaceState(null, "", location.pathname);
   const state = sessionStorage.getItem("pw_discord_state");
   sessionStorage.removeItem("pw_discord_state");
   const session = localStorage.getItem("pw_token");

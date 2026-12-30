@@ -46,18 +46,21 @@ export function mount(el) {
     } else if (status.error) {
       message = esc(status.error);
       actions = '<button class="btn" data-do="refresh">Retry</button>';
+    } else if (!linked && location.origin !== "https://pitwalls.live") {
+      message = "Open Pitwall on pitwalls.live and sign in there to connect Discord.";
+      actions = '<a class="btn btn--primary" href="https://pitwalls.live/discord">Open pitwalls.live</a>';
     } else if (!linked) {
       message = "Connect Discord to show your racing badges on the Pitwall server. We use your Discord ID to sync roles. You can unlink here anytime.";
       actions = '<button class="btn btn--primary" data-do="connect">Connect Discord</button>';
     } else {
       message = { ready: "You're verified. Your roles update automatically as you race.",
         join: "Your accounts are linked. Join the server, then refresh to collect your roles.",
-        retry: "Linked. Discord is unavailable. We'll retry automatically.",
+        retry: "Your accounts are linked. Role sync is delayed. We'll retry automatically.",
         pending: "Linked. Updating your Discord roles…" }[state];
       actions = `<a class="btn btn--primary" href="${ready ? "https://discord.com/channels/1581160365130260649/1581160366875082865" : invite}" target="_blank" rel="noopener">${ready ? "Open Discord" : "Join server"}</a>
         <button class="btn" data-do="${ready ? "drive" : "refresh"}">${ready ? "My bot" : "Refresh"}</button>
         <button class="btn btn--ghost" data-do="unlink">Unlink</button>`;
-      if (state === "pending") timer = setTimeout(render, 3000);
+      if (state === "pending" || state === "retry") timer = setTimeout(render, state === "pending" ? 3000 : 30000);
     }
     main.innerHTML = `<section><strong class="pass-label">PITWALL &nbsp; / &nbsp; DISCORD</strong>
       <h1>${ready ? "Paddock unlocked" : "Join the paddock"}</h1>
@@ -90,7 +93,7 @@ export function mount(el) {
           const { state } = await send("start");
           sessionStorage.setItem("pw_discord_state", state);
           const query = new URLSearchParams({ client_id: "1575696927100502056", state,
-            redirect_uri: "https://pitwalls.live/discord-callback.html", response_type: "token", scope: "identify" });
+            redirect_uri: "https://pitwalls.live/discord-callback", response_type: "token", scope: "identify" });
           location.assign("https://discord.com/oauth2/authorize?" + query);
         }
       }

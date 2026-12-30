@@ -10,7 +10,7 @@ import { modal, toast } from "../components.js";
 import { openLogin, logout } from "../account.js";
 import { openPrivacyChoices } from "../../consent.js";
 
-const UPDATED = "December 20, 2026";
+const UPDATED = "December 30, 2026";
 const REPO = "https://github.com/siddharthahiremath/pitwall";
 // A private inbox for privacy, copyright and legal requests. Set it and every page below uses it; until then they
 // point to GitHub (with a warning not to post personal details in public).
@@ -36,7 +36,7 @@ export function privacy(el) {
   <h3>Your account</h3>
   <ul>
     <li><b>Username and password.</b> The password is stored only as a salted PBKDF2 hash; nobody can read it.</li>
-    <li><b>Discord linking is optional.</b> We check your Discord identity once and store your Discord user ID to sync visible driver and achievement roles through our Vercel service. We discard the OAuth token after checking it. Unlink at <a href="/discord">Discord &amp; badges</a> or delete your account. We retain the ID until role removal succeeds.</li>
+    <li><b>Discord linking is optional.</b> We check your Discord identity once and store your Discord user ID to sync visible driver and achievement roles through our Cloudflare Worker. We discard the OAuth token after checking it. Unlink at <a href="/discord">Discord &amp; badges</a> or delete your account. We retain the ID until role removal succeeds.</li>
     <li><b>When you signed up</b>, which version of these terms you accepted, and a salted hash of the IP address you signed up from (to spot duplicate accounts; the address itself isn’t stored).</li>
     <li><b>If you use Sign in with Google:</b> your verified Google email address and a hashed form of your Google account ID, which Google sends us when you choose your account. We use them to log you in, to keep it to one team per person, and to contact you about your account if we need to. Google’s own <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">privacy policy</a> applies on its side.</li>
   </ul>
@@ -61,7 +61,7 @@ export function privacy(el) {
   <h2>Who we share it with</h2>
   <p>We don’t sell your personal information and don’t share it for targeted advertising. We share it only with:</p>
   <ul>
-    <li><b>Service providers that host PITWALL:</b> Vercel (the website) and the provider running the race server. They process data only to provide hosting.</li>
+    <li><b>Service providers that host PITWALL:</b> Cloudflare (the website and Discord role sync) and the provider running the race server. They process data only to provide hosting.</li>
     <li><b>Google</b>, only if you use Sign in with Google.</li>
     <li><b>YouTube or a team’s own media host</b>, only when you play a team anthem or video, or allow team anthems on the broadcast. Those sites then see your IP address and may use their own storage.</li>
     <li><b>Discord</b>, where race results and site events may be posted.</li>

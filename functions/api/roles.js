@@ -1,4 +1,4 @@
-// Cloudflare Pages Function for POST /api/roles.
+// Cloudflare handler for POST /api/roles.
 // Only signed snapshots from the race server can change these specific roles.
 // Keep the bot token out of the race host, the web app and preview builds.
 const guild = "1581160365130260649";
