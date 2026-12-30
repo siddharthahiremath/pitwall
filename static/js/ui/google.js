@@ -42,6 +42,20 @@ function loadGis() {
 export async function googleButton(el, onCredential, text = "signin_with") {
   const { google_client_id: id } = await authConfig();
   if (!id) return false;
+  // Copies of the production site (e.g. Worker previews) share its API but are
+  // not authorized Google origins. Keep any unsaved work open in this tab.
+  const site = window.PITWALL_GOOGLE_ORIGIN && new URL(window.PITWALL_GOOGLE_ORIGIN);
+  if (site && location.origin !== site.origin) {
+    site.pathname = location.pathname;
+    const link = document.createElement("a");
+    link.className = "btn btn--primary";
+    link.href = site.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = `Open ${site.host} for Google sign-in`;
+    el.replaceChildren(link);
+    return true;
+  }
   const g = await loadGis();
   g.initialize({ client_id: id, callback: (r) => r && r.credential && onCredential(r.credential), ux_mode: "popup", auto_select: false });
   el.innerHTML = "";
