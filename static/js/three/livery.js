@@ -52,7 +52,17 @@ const texCache = new Map();
 /** Texture for a livery URL (cached; resolves null if it won't load, and the car keeps its plain colour). */
 export function liveryTexture(url) {
   if (!texCache.has(url)) {
-    texCache.set(url, new Promise((res) => new THREE.TextureLoader().load(url, (t) => res(prepTexture(t)), undefined, () => res(null))));
+    // The live viewer asks once per version. Share one retry across all cars
+    // using that version, then let a future preview or race try again.
+    texCache.set(url, new Promise((resolve) => {
+      const loader = new THREE.TextureLoader();
+      const load = (retry) => loader.load(url, (t) => resolve(prepTexture(t)), undefined, () => {
+        if (retry) return setTimeout(() => load(false), 1000);
+        texCache.delete(url);
+        resolve(null);
+      });
+      load(true);
+    }));
   }
   return texCache.get(url);
 }

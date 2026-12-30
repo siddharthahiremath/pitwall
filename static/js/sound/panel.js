@@ -34,6 +34,7 @@ export function toggleSoundPanel(anchor, host) {
     <p class="snd__st muted" data-st></p>
     ${ROWS.map(([k, n]) => { const v = Math.round(prefs[k] * 100);
       return `<label class="slider snd__row"><span>${n}</span><input type="range" min="0" max="100" step="1" data-k="${k}" value="${v}" style="--fill:${v}%" aria-label="${n}"><b>${v}</b></label>`; }).join("")}
+    <label class="check"><input type="checkbox" data-anthems${prefs.anthems ? " checked" : ""}><span>Play team anthems from YouTube or team sites</span></label>
     <p class="snd__hint muted">Music controls Abstraction and the leader’s anthem. Press S to mute.</p>`;
   host.append(el);
   anchor.setAttribute("aria-expanded", "true");
@@ -44,6 +45,7 @@ export function toggleSoundPanel(anchor, host) {
     stEl.textContent = !st.on ? "Off" : st.waiting ? "Click or tap anywhere to start it." : "On";
     el.classList.toggle("is-off", !st.on);
   };
+  el.querySelector("[data-anthems]").addEventListener("change", (e) => setPref("anthems", e.target.checked));
   sw.addEventListener("change", () => { setPref("on", sw.checked); act("sound", { on: sw.checked }); });
   el.addEventListener("input", (e) => {
     const r = e.target.closest("input[type=range]"); if (!r) return;

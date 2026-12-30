@@ -2,43 +2,32 @@
 // batched to the race server's /api/t (analytics.py). Never records what anyone types: an input is described
 // by its type and name only, and nothing inside an editable element is read.
 // A batch is text/plain JSON with no custom headers, so it needs no CORS preflight and can go by sendBeacon.
-// Only with the visitor's say-so (consent.js): nothing is sent, and no visitor id is stored, until analytics are
-// allowed; events wait in memory while an opt-in visitor decides, and are dropped if they say no.
+// Start a new batch only after the signed-in player has opted in. Never queue guest events.
 import { S, on, local, phase } from "./store.js";
-import { consent, onConsent } from "./consent.js";
+import { analyticsBlocked } from "./consent.js";
 
 const rid = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 24);
-let vid = null, sid = null, startEv = null;   // this browser, this tab: only made once analytics are allowed
-function ids() {
-  if (vid) return;
-  vid = local.get("pw_vid");
-  if (!vid) { vid = rid(); local.set("pw_vid", vid); if (startEv) startEv.new = true; }
-  try { sid = sessionStorage.getItem("pw_sid"); if (!sid) { sid = rid(); sessionStorage.setItem("pw_sid", sid); } } catch { sid = rid(); }
-}
-onConsent((c) => {
-  if (c.analytics) return flush();
-  q.length = 0;                                   // said no: forget what was waiting and the ids
-  vid = sid = null;
-  local.set("pw_vid", null);
-  try { sessionStorage.removeItem("pw_sid"); } catch {}
-});
-
+// Old releases stored a browser ID. Do not carry it between accounts or sessions.
+local.set("pw_vid", null);
+try { sessionStorage.removeItem("pw_sid"); } catch {}
+let token = null, sid = null, started = 0;
+const active = () => token && token === S.auth.token && S.auth.analytics === true;
 const q = [];
 let seq = 0;
 const ready = () => S.conn !== "connecting" && !S.sample;    // S.api is known (and it's the real server)
 
 /** Record one event: kind + whatever describes it. */
 export function track(k, data) {
+  if (!active()) return;
   q.push({ k, t: Date.now(), p: location.pathname, n: seq++, ...data });
   if (q.length > 400) q.splice(0, q.length - 400);
   if (q.length >= 50) flush();
 }
 
 function flush(leaving) {
-  if (consent.analytics === false) { q.length = 0; return; }
-  if (!q.length || !ready() || !consent.analytics) return;   // null: an opt-in visitor hasn't answered yet
-  ids();
-  const body = JSON.stringify({ tok: S.auth.token || undefined, sid, vid, ev: q.splice(0, 200) });
+  if (!active() || analyticsBlocked()) { q.length = 0; return; }
+  if (!q.length || !ready()) return;
+  const body = JSON.stringify({ tok: token, sid, vid: sid, ev: q.splice(0, 200) });
   const url = S.api + "/api/t";
   if (leaving && navigator.sendBeacon) { try { if (navigator.sendBeacon(url, body)) return; } catch {} }
   fetch(url, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } }).catch(() => {});
@@ -46,21 +35,32 @@ function flush(leaving) {
 setInterval(() => flush(), 10_000);
 
 // ---------------------------------------------------------------- the visit
-const params = new URLSearchParams(location.search);
-const camp = {};
-for (const [k, v] of params) if (/^(utm_|ref$|src$|via$)/.test(k)) camp[k] = v.slice(0, 80);
-const mq = (s) => matchMedia(s).matches;
-const nav = navigator, con = nav.connection || {};
-track("start", {
-  ref: document.referrer.slice(0, 200), camp, new: false,
-  vw: innerWidth, vh: innerHeight, sw: screen.width, sh: screen.height, dpr: devicePixelRatio,
-  tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: nav.language, langs: (nav.languages || []).slice(0, 4),
-  touch: nav.maxTouchPoints || 0, mob: mq("(max-width: 760px)"), dark: mq("(prefers-color-scheme: dark)"),
-  motion: mq("(prefers-reduced-motion: reduce)"), app: mq("(display-mode: standalone)"),
-  mem: nav.deviceMemory, cpu: nav.hardwareConcurrency, net: con.effectiveType, save: con.saveData,
-  gpu: gpuName(),
+on("auth", (auth) => {
+  const next = auth.user && auth.analytics === true && !analyticsBlocked() ? auth.token : null;
+  if (token === next) return;
+  q.length = 0;
+  seq = 0;
+  token = next;
+  sid = null;
+  if (!token) return;
+  sid = rid();
+  started = visT = performance.now();
+  page = { p: location.pathname, at: started, vis: 0, visAt: document.hidden ? null : started, depth: 0 };
+  const params = new URLSearchParams(location.search);
+  const camp = {};
+  for (const [k, v] of params) if (/^(utm_|ref$|src$|via$)/.test(k)) camp[k] = v.slice(0, 80);
+  const mq = (s) => matchMedia(s).matches;
+  const nav = navigator, con = nav.connection || {};
+  track("start", {
+    ref: document.referrer.split(/[?#]/)[0].slice(0, 200), camp,
+    vw: innerWidth, vh: innerHeight, sw: screen.width, sh: screen.height, dpr: devicePixelRatio,
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: nav.language, langs: (nav.languages || []).slice(0, 4),
+    touch: nav.maxTouchPoints || 0, mob: mq("(max-width: 760px)"), dark: mq("(prefers-color-scheme: dark)"),
+    motion: mq("(prefers-reduced-motion: reduce)"), app: mq("(display-mode: standalone)"),
+    mem: nav.deviceMemory, cpu: nav.hardwareConcurrency, net: con.effectiveType, save: con.saveData,
+    gpu: gpuName(),
+  });
 });
-startEv = q[q.length - 1];
 function gpuName() {
   try {
     const gl = document.createElement("canvas").getContext("webgl");
@@ -110,7 +110,7 @@ document.addEventListener("visibilitychange", () => {
   visT = now;
   if (document.hidden) flush(true);
 });
-addEventListener("pagehide", () => { closePage(); track("end", { ms: Math.round(performance.now()) }); flush(true); });
+addEventListener("pagehide", () => { closePage(); track("end", { ms: Math.round(performance.now() - started) }); flush(true); });
 
 // ---------------------------------------------------------------- clicks and keys
 const HIT = "a,button,input,select,textarea,label,summary,[role=button],[role=tab],[role=link],[data-a],[data-car],[data-cam],[data-k]";
@@ -142,7 +142,7 @@ function describe(target) {
   return o;
 }
 document.addEventListener("click", (e) => {
-  if (!(e.target instanceof Element)) return;
+  if (!active() || !(e.target instanceof Element)) return;
   track("click", { ...describe(e.target), x: Math.round(e.clientX), y: Math.round(e.clientY), sy: Math.round(scrollY), vw: innerWidth, vh: innerHeight });
 }, { capture: true, passive: true });
 const KEYS = new Set(["1", "2", "3", "4", "5", "m", "t", "l", "s", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "]);

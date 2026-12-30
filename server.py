@@ -2763,7 +2763,7 @@ def new_session(user):
         SESSIONS[hashlib.sha256(tok.encode()).hexdigest()] = user
         save_json(SESSIONS_FILE, SESSIONS)
     return {"token": tok, "user": user, "admin": bool(ACCOUNTS[user].get("admin")), "verified": verified(user),
-            "google_email_status": google_email_status(user)}
+            "analytics": bool(ACCOUNTS[user].get("analytics_at")), "google_email_status": google_email_status(user)}
 
 
 def session_user(handler):
@@ -3237,9 +3237,13 @@ TERMS_VERSION = "2026-12-20"   # bump with the Terms / Privacy Policy dates on t
 ACCOUNT_PRIVATE = ("salt", "hash", "google", "ip")   # secrets and hashes: never sent back, not even to the owner
 
 
+def setup_path(user):
+    return os.path.join(DATA_DIR, "setups", user + ".json")
+
+
 def _user_files(user):
     """Every file this server keeps under the player's name (scripts, liveries, bot memory, other divisions, rally)."""
-    out = [bot_path(user), queued_path(user), livery_path(user), LDS.path(LIVERY_DIR, user),
+    out = [bot_path(user), queued_path(user), setup_path(user), livery_path(user), LDS.path(LIVERY_DIR, user),
            os.path.join(PRACTICE_BOTS, user + ".py"), os.path.join(SUPPORT_BOTS, user + ".py"),
            os.path.join(F3_BOTS, user + ".py"), os.path.join(MEM_DIR, user + ".json")]
     rally = os.path.join(DATA_DIR, "rally")
@@ -3277,8 +3281,7 @@ def account_export(user):
             "livery_png": "/api/livery/%s.png" % user if os.path.isfile(livery_path(user)) else None,
             "files": files, "script_versions": versions, "markets": wallet,
             "note": "Race results and standings are public records of past races and are not included here. "
-                    "Site analytics are kept for %d days under a random browser id, not your account, unless you were "
-                    "logged in; ask the maintainers for those." % ANL.KEEP_DAYS}
+                    "Optional analytics are kept for %d days. Ask the maintainers for those records." % ANL.KEEP_DAYS}
 
 
 def delete_account(user):
@@ -3338,16 +3341,21 @@ def apply_queued():
     return done
 
 
+def store_deployed_script(user, code):
+    """Keep one authoritative copy for future grids, practice and the editor. Only the main server owns history."""
+    if not SUPPORT:
+        try:
+            os.remove(queued_path(user))
+        except FileNotFoundError:
+            pass
+        archive_script(user, code)
+    write_script(BOT_DIR, user, code)
+
+
 def deploy_script(user, code):
     """Write the user's script and swap it into their car immediately (first upload creates the car)."""
-    try:
-        os.remove(queued_path(user))   # a newer upload replaces anything still queued
-    except OSError:
-        pass
-    archive_script(user, code)
+    store_deployed_script(user, code)
     fp = bot_path(user)
-    with open(fp, "w") as f:
-        f.write(code)
     if SIM.team(user):
         SIM.reload_team(user)
     SIM.add_team(user, fp)   # tops the team up to CARS_PER_PLAYER (no-op once they have all of them)
@@ -3443,17 +3451,13 @@ def hot_swap(user, code):
                 return False
             with HOSTS_LOCK:
                 same = HOSTS.get((user, bot_path(user))) is host and set(host.workers) == ids
+            if SUPPORT and (not same or not os.path.exists(bot_path(user))):
+                return False     # the division changed sessions or the player left during the trial
             if not same:   # the team changed while we tested (a car went to the garage...): plain restart instead
                 deploy_script(user, code)
                 return True
-            try:
-                os.remove(queued_path(user))
-            except OSError:
-                pass
-            archive_script(user, code)
+            store_deployed_script(user, code)
             fp = bot_path(user)
-            with open(fp, "w") as f:
-                f.write(code)
             for w in list(host.workers.values()):
                 w.car.mtime = os.path.getmtime(fp)
             host.adopt(proc, out_q, err_q, api, ["[deploy] new script live at %s" % time.strftime("%H:%M:%S")] + log)
@@ -3767,15 +3771,18 @@ def guest_practice(data):
             owner = "guest_" + secrets.token_hex(3)
             while owner in ACCOUNTS or owner in running:
                 owner = "guest_" + secrets.token_hex(3)
-        write_practice_script(owner, code)
+        write_script(PRACTICE_BOTS, owner, code)
         GUESTS[key] = owner
         return 200, {"owner": owner}
 
 
-def drop_team(owner):
-    """Practice server: take a player's car off (their script is gone)."""
+def drop_team(owner, where="practice"):
+    """Take a player's cars off a child server when their script is removed, including the qualifying reserve."""
     with SIM.lock:
         team = SIM.team(owner)
+        if SUPPORT:
+            garage = SIM.director.garage
+            team += [garage.pop(name) for name, c in list(garage.items()) if c.owner == owner]
         for c in team:
             SIM.cars.pop(c.name, None)
     for c in team:
@@ -3784,7 +3791,7 @@ def drop_team(owner):
         except Exception:
             pass
     if team:
-        event("info", "%s left practice" % owner)
+        event("info", "%s left %s" % (owner, where))
 
 
 def scan_practice():
@@ -3966,9 +3973,9 @@ def practice_get(path, timeout=5.0):
         return None
 
 
-def write_practice_script(user, code):
-    os.makedirs(PRACTICE_BOTS, exist_ok=True)
-    fp = os.path.join(PRACTICE_BOTS, user + ".py")
+def write_script(folder, user, code):
+    os.makedirs(folder, exist_ok=True)
+    fp = os.path.join(folder, user + ".py")
     tmp = fp + ".tmp"
     with open(tmp, "w") as f:
         f.write(code)
@@ -4000,9 +4007,12 @@ def support_supervisor(f3=False):
         time.sleep(5)
 
 
-def support_get(path, timeout=5.0, f3=False):
-    """Race server -> Race B server GET; (status, content type, body) or None if it is down."""
+def support_get(path, timeout=5.0, f3=False, data=None):
+    """Race server -> division server. Return status, content type and body, or None if it is down."""
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (F3_PORT if f3 else SUPPORT_PORT, path), headers={"X-Practice-Key": PRACTICE_KEY})
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+        req.data = json.dumps(data, ensure_ascii=False).encode()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.headers.get("Content-Type", "application/json"), r.read()
@@ -4070,13 +4080,12 @@ def start_division(out, cars, tier, stage="grid"):
         src = bot_path(owner)
         if not os.path.exists(src):
             continue
-        with open(src) as f:
-            code = f.read()
-        fp = os.path.join(bots, owner + ".py")
-        with open(fp + ".tmp", "w") as f:
-            f.write(code)
-        os.replace(fp + ".tmp", fp)
         lineup.append(owner)
+        if (stage == "grid" and live.get("race_id") == d.slot["race_id"]
+                and owner in rb_teams(live) and os.path.isfile(os.path.join(bots, owner + ".py"))):
+            continue   # already qualified here; the live script may have changed during qualifying
+        with open(src) as f:
+            write_script(bots, owner, f.read())
     if not lineup:
         return
     wx = SIM.weather
@@ -4140,11 +4149,12 @@ def scan_support():
                 for owner in list(d.lineup) + sorted(getattr(d, "rejoin", ()) or ()):
                     path = bot_path(owner)
                     if not os.path.exists(path):
+                        drop_team(owner, "the division")
                         continue
                     team = SIM.team(owner)
                     if not team:
                         d.late_join(owner, path)
-                    elif os.path.getmtime(path) != team[0].mtime:
+                    elif owner not in SWAP_BUSY and os.path.getmtime(path) != team[0].mtime:
                         SIM.reload_team(owner)
         except Exception:
             traceback.print_exc()
@@ -4341,6 +4351,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if not (SUPPORT or PRACTICE):
+            ANALYTICS.count_request("GET", path)
         if path == "/":
             path = "/index.html"
         if path == "/api/track":
@@ -4446,17 +4458,18 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(self.headers.get("X-Practice-Key", "").encode(), PRACTICE_KEY.encode()):
                 return self._send(403, {"error": "forbidden"})
             return self._decisions(parse_qs(urlparse(self.path).query).get("user", [""])[0])
-        if PRACTICE and path == "/api/internal/status":   # race server only (shared key): one player's practice car
+        if (PRACTICE or SUPPORT) and path == "/api/internal/status":
             if not hmac.compare_digest(self.headers.get("X-Practice-Key", "").encode(), PRACTICE_KEY.encode()):
                 return self._send(403, {"error": "forbidden"})
             who = (parse_qs(urlparse(self.path).query).get("user") or [""])[0]
-            out = None
+            out, cars = None, {}
             for car in SIM.team(who):
                 w = car.worker
                 with w.lock:
                     out = {"err": w.error, "log": list(w.log), "ms": w.ms, "alive": w.alive, "laps": car.laps,
                            "best": car.best_lap, "last": car.last_lap, "api": car.api, "status": car.status}
-            return self._send(200, {"car": out})
+                    cars[car.name] = {k: out[k] for k in ("err", "log", "ms", "alive")}
+            return self._send(200, {"car": out, "cars": cars})
         if path == "/api/practice/me" and not PRACTICE:
             user = session_user(self)
             if not user:
@@ -4572,6 +4585,8 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             if q.get("summary") == ["discord"] and DISCORD_LINKS is not None:
                 return self._send(200, DISCORD_LINKS.summary())
+            if q.get("summary") == ["activity"]:
+                return self._send(200, {"requests": ANALYTICS.activity()})
             if q.get("summary") == ["accounts"]:
                 return self._send(200, {"accounts": len(ACCOUNTS), "pit_boxes": track.max_boxes})
             day = q.get("day", [""])[0]
@@ -4625,7 +4640,20 @@ class Handler(BaseHTTPRequestHandler):
             with open(TEMPLATE_FILE) as f:
                 return self._send(200, {"code": f.read()})
         if path.startswith("/api/telemetry/"):   # one team's cars this race: lap times and where the penalties happened
-            return self._send(200, telemetry(unquote(path[len("/api/telemetry/"):])))
+            owner = unquote(path[len("/api/telemetry/"):])
+            result = telemetry(owner)
+            if SUPPORT_ON and not (SUPPORT or PRACTICE) and not result["cars"]:
+                # Prefer the actual lineup. During the first poll the grid assignment may arrive first.
+                tier = next((n for n, live in ((3, F3_LIVE), (2, RB_LIVE)) if owner in (live.get("lineup") or ())), None)
+                if not tier:
+                    teams = load_json(os.path.join(DATA_DIR, "divisions.json"), {}).get("teams") or {}
+                    tier = teams.get(owner)
+                if tier in (2, 3):
+                    got = support_get("/api/telemetry/" + urllib.parse.quote(owner, safe=""), timeout=2, f3=tier == 3)
+                    if not got or got[0] != 200:
+                        return self._send(503, {"error": "Division telemetry is temporarily unavailable"})
+                    result = json.loads(got[2])
+            return self._send(200, result)
         if path.startswith("/api/team/"):
             owner = path[len("/api/team/"):]
             account = ACCOUNTS.get(owner)
@@ -4636,6 +4664,7 @@ class Handler(BaseHTTPRequestHandler):
             user = session_user(self)
             return self._send(200, {"user": user, "admin": bool(user and ACCOUNTS.get(user, {}).get("admin")),
                                     "verified": verified(user) if user else False, "benched": benched(user) if user else False,
+                                    "analytics": bool(user and ACCOUNTS.get(user, {}).get("analytics_at")),
                                     "google_email_status": google_email_status(user) if user else None,
                                     "has_bot": bool(user and os.path.exists(bot_path(user))),
                                     "livery": (ACCOUNTS.get(user) or {}).get("livery") if user else None})
@@ -4687,10 +4716,12 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if path in ("/api/my/bot", "/api/my/status", "/api/my/versions"):
+        if path in ("/api/my/bot", "/api/my/status", "/api/my/versions", "/api/my/setup"):
             user = session_user(self)
             if not user:
                 return self._send(401, {"error": "log in first"})
+            if path == "/api/my/setup":
+                return self._send(200, load_json(setup_path(user), {"levels": None, "locked": False}))
             if path == "/api/my/versions":
                 directory = os.path.join(SCRIPT_ARCHIVE, user)
                 files = os.listdir(directory) if os.path.isdir(directory) else []
@@ -4710,10 +4741,16 @@ class Handler(BaseHTTPRequestHandler):
                 waiting = bool(SIM.director and user in SIM.director.waiting)
                 return self._send(200, {"code": queued or code, "queued": queued is not None, "waiting": waiting})
             out = {}
-            for car in SIM.team(user):
-                w = car.worker
-                with w.lock:
-                    out[car.name] = {"err": w.error, "log": list(w.log), "ms": w.ms, "alive": w.alive}
+            in_f3 = user in rb_teams(F3_LIVE)
+            if in_f3 or user in rb_teams():
+                got = support_get("/api/internal/status?user=" + user, timeout=2, f3=in_f3)
+                if got and got[0] == 200:
+                    out = json.loads(got[2])["cars"]
+            else:
+                for car in SIM.team(user):
+                    w = car.worker
+                    with w.lock:
+                        out[car.name] = {"err": w.error, "log": list(w.log), "ms": w.ms, "alive": w.alive}
             return self._send(200, {"running": bool(out), "cars": out})
         if any(part.startswith(".") for part in path.split("/")):
             return self._send(404, {"error": "not found"})
@@ -4777,8 +4814,7 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=evict_file_cache, daemon=True).start()
 
     def _analytics(self):
-        """POST /api/t: a batch of site analytics events (analytics.py). The login token, if sent, only names
-        the user; it isn't stored."""
+        """Accept individual events only from a signed-in player who opted in."""
         n = int(self.headers.get("Content-Length", 0) or 0)
         if n <= 0 or n > ANL.MAX_BODY:
             return self._send(413, {"error": "batch too large"})
@@ -4786,11 +4822,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n).decode("utf-8", "replace"))
             if self.headers.get("Sec-GPC", "").strip() == "1":   # Global Privacy Control: the browser opted out, keep nothing
                 return self._send(200, {"ok": 0})
-            tok = body.get("tok") if isinstance(body, dict) else None
+            if not isinstance(body, dict) or not isinstance(body.get("ev"), list):
+                raise ValueError("bad batch")
+            tok = body.get("tok")
             user = None
             if isinstance(tok, str) and tok:
                 with SESS_LOCK:
                     user = SESSIONS.get(hashlib.sha256(tok.encode()).hexdigest())
+            if not user or not ACCOUNTS.get(user, {}).get("analytics_at") or self.headers.get("DNT") == "1":
+                return self._send(200, {"ok": 0})
             ip = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
             kept = ANALYTICS.ingest(body, user=user, ip=ip, ua=self.headers.get("User-Agent", ""))
         except PermissionError:
@@ -4900,7 +4940,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if PRACTICE or SUPPORT:   # these take no writes: the race server manages their scripts
+        if not (SUPPORT or PRACTICE):
+            ANALYTICS.count_request("POST", path)
+        if SUPPORT and path == "/api/internal/swap":
+            if not hmac.compare_digest(self.headers.get("X-Practice-Key", "").encode(), PRACTICE_KEY.encode()):
+                return self._send(403, {"error": "forbidden"})
+            try:
+                data = self._json()
+                if hot_swap(data["user"], data["code"]):
+                    return self._send(200, {"swapped": True})
+            except SwapRejected as e:
+                return self._send(400, {"error": str(e), "kept_old": True})
+            except (ValueError, KeyError, TypeError):
+                return self._send(400, {"error": "invalid swap request"})
+            return self._send(409, {"error": "division changing sessions, please try again", "kept_old": True})
+        if PRACTICE or SUPPORT:   # only the race server manages their scripts
             return self._send(404, {"error": "not found"})
         if path == "/api/admin/import":
             return self._import()
@@ -5061,6 +5115,8 @@ class Handler(BaseHTTPRequestHandler):
                 ACCOUNTS[user] = {"admin": False, "color": None, "salt": salt, "hash": h, "created": round(now),
                                  "ip": ANALYTICS.ip_hash(ip),   # salted, like the analytics: for spotting alts
                                  "terms": TERMS_VERSION, "terms_at": round(now)}   # what they agreed to, and when
+                if data.get("analytics") is True and self.headers.get("Sec-GPC") != "1" and self.headers.get("DNT") != "1":
+                    ACCOUNTS[user]["analytics_at"] = round(now)
                 if gid:
                     ACCOUNTS[user].update(google=gid, google_email=email, verified_at=round(now))
                 save_json(ACCOUNTS_FILE, ACCOUNTS)
@@ -5078,6 +5134,11 @@ class Handler(BaseHTTPRequestHandler):
         user = session_user(self)
         if not user:
             return self._send(401, {"error": "log in first"})
+        if path == "/api/my/analytics/withdraw":
+            with ACC_LOCK:
+                ACCOUNTS.get(user, {}).pop("analytics_at", None)
+                save_json(ACCOUNTS_FILE, ACCOUNTS)
+            return self._send(200, {"ok": True})
         if path == "/api/my/discord":
             if not DISCORD_LINKS:
                 return self._send(503, {"error": "Discord linking is unavailable."})
@@ -5100,7 +5161,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "type your username to confirm"})
             if ACCOUNTS.get(user, {}).get("admin"):
                 return self._send(403, {"error": "admin accounts are removed by hand on the server"})
-            delete_account(user)
+            with SCRIPT_SAVES.setdefault(user, threading.Lock()):
+                delete_account(user)
             return self._send(200, {"ok": True, "deleted": user})
         if path.startswith("/api/practice/") and not PRACTICE_ON:
             return self._send(404, {"error": "practice is closed"})
@@ -5108,6 +5170,8 @@ class Handler(BaseHTTPRequestHandler):
             # Serialize saves for this account only. The first-lap form may still
             # be open when the player deploys a custom script in another tab.
             with SCRIPT_SAVES.setdefault(user, threading.Lock()):
+                if user not in ACCOUNTS:
+                    return self._send(401, {"error": "log in first"})
                 return self._save_script(path, user, data)
         return self._player_action(path, user, data)
 
@@ -5145,7 +5209,7 @@ class Handler(BaseHTTPRequestHandler):
                         os.remove(os.path.join(PRACTICE_BOTS, u + ".py"))
                     except OSError:
                         pass
-            write_practice_script(user, code)
+            write_script(PRACTICE_BOTS, user, code)
             return self._send(200, {"ok": True})
         if path == "/api/practice/stop":
             try:
@@ -5172,13 +5236,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "that script is a copy of another player's. Write your own: one account per person."})
             in_f3 = user in rb_teams(F3_LIVE)
             if in_f3 or user in rb_teams():
-                fp = os.path.join(F3_BOTS if in_f3 else SUPPORT_BOTS, user + ".py")
-                with open(fp + ".tmp", "w") as f:
-                    f.write(code)
-                os.replace(fp + ".tmp", fp)
+                # Trial against the live cars in their own process before changing either copy.
+                got = support_get("/api/internal/swap", timeout=SWAP_TRIAL_S + 3, f3=in_f3,
+                                  data={"user": user, "code": code})
+                if not got:
+                    return self._send(503, {"error": "division unavailable, please try again"})
+                if got[0] != 200:
+                    return self._send(got[0], got[2], got[1])
                 event("reload", "%s: new script loaded in %s" % (user, "F3" if in_f3 else "F2"))
-                if d is not None and not d.uploads_open() and not SIM.team(user):   # no cars in the main race now:
-                    queue_script(user, code)                                        # they get it at the break
+                if not SIM.team(user):
+                    store_deployed_script(user, code)
                     return self._send(200, {"ok": True, "swapped": True, "race_b": not in_f3, "f3": in_f3})
             if d is not None and not d.uploads_open():
                 try:   # a session is on: swap it into the running cars right now (if it loads and drives)
@@ -5266,7 +5333,7 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 return self._send(400, {"error": err})
             os.makedirs(os.path.join(DATA_DIR, "setups"), exist_ok=True)
-            save_json(os.path.join(DATA_DIR, "setups", "%s.json" % user), {"levels": lv, "locked": bool(data.get("locked", True))})
+            save_json(setup_path(user), {"levels": lv, "locked": bool(data.get("locked", True))})
             return self._send(200, {"ok": True, "levels": lv, "cost": SETUP.cost(lv)})
         if path == "/api/my/box":
             dd = SIM.director

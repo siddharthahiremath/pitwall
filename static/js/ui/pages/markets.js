@@ -36,19 +36,26 @@ const sellValue = (m, pi, sh) => (m.liquidity && m.status === "open" ? -lmsr.cos
 export async function mount(el) {
   const release = want();               // the live state (the race moves on; prices come from the server)
   const main = page(el, `<div class="empty"><div class="skeleton" style="height:16px;width:200px;margin:0 auto"></div></div>`);
-  let d = null, book = null, slip = null, won = null, howOpen = localStorage.getItem("pw_mk_how") !== "seen";
+  let d = null, book = null, slip = null, won = null, howOpen = local.get("pw_mk_how") !== "seen";
   const hist = new Map();               // market id -> {t: [], p: {car: []}} (server history + live points)
   const showAll = new Set();
   const subs = [];
 
   // ---------------------------------------------------------------- data
+  let revision = 0, owner = S.auth.token, sending = false;
   async function load() {
-    try { [d, book] = await Promise.all([api("/api/markets"), api("/api/book").catch(() => book)]); }
-    catch (e) { if (!d) main.innerHTML = `<div class="empty">Couldn't load the markets: ${esc(e.message)}</div>`; return; }
+    const request = ++revision;
+    try {
+      const result = await Promise.all([api("/api/markets"), api("/api/book").catch(() => book)]);
+      if (request !== revision) return;
+      [d, book] = result;
+    }
+    catch (e) { if (request === revision && !d) main.innerHTML = `<div class="empty">Couldn't load the markets: ${esc(e.message)}</div>`; return; }
     await Promise.all(d.markets.filter((m) => !hist.has(m.id)).map(async (m) => {
       try { const full = await api("/api/markets/" + encodeURIComponent(m.id)); hist.set(m.id, full.hist || { t: [], p: {} }); }
       catch { hist.set(m.id, { t: [], p: {} }); }
     }));
+    if (request !== revision) return;
     syncTheme();
     render();
   }
@@ -64,6 +71,8 @@ export async function mount(el) {
     if (!d) return;
     const me = S.auth.user, w = d.wallet;
     const rank = me ? d.leaderboard.findIndex((r) => r.user === me) + 1 : 0;
+    // Preserve the actual transfer fields across price updates for this session.
+    const draft = main.querySelector(".mk-send");
     main.innerHTML = `
       <div class="title mk-title"><h1>Markets</h1><span class="muted">Back the car you think wins. The price is its live chance.</span>
         <span class="sp"></span><button class="btn btn--ghost btn--sm" data-a="how">${howOpen ? "Hide" : "How it works"}</button></div>
@@ -81,6 +90,7 @@ export async function mount(el) {
           ${d.settled.length ? `<section class="card"><h2 class="card__h">Results</h2>${results()}</section>` : ""}
         </aside>
       </div>`;
+    if (draft) main.querySelector(".mk-send")?.replaceWith(draft);
     live();
     if (slip) paintSlip(!!host.querySelector("[data-sum]"));
   }
@@ -256,14 +266,24 @@ export async function mount(el) {
     <p class="muted" style="font-size:12px;margin:6px 0 0">Up to 2,000 coins a day. Accounts can send once they're 3 days old and verified with Google, and not after a reset this season.</p></div>`;
 
   async function sendCoins() {
+    if (sending) return;
+    const account = owner, form = main.querySelector(".mk-send");
     const to = (main.querySelector("[data-send-to]") || {}).value?.trim().toLowerCase();
     const coins = Number((main.querySelector("[data-send-coins]") || {}).value);
     if (!to || !(coins > 0)) return C.toast("Enter a player and how many coins");
     try {
+      sending = true;
+      form.querySelectorAll("button,input").forEach((el) => { el.disabled = true; });
       await api("/api/wallet/transfer", { to, coins });
+      if (account !== owner) return;
+      form.querySelectorAll("input").forEach((el) => { el.value = ""; });
       C.toast(`Sent ${fmtC(coins)} coins to ${to}`);
       await load();
-    } catch (x) { C.toastErr(x); }
+    } catch (x) { if (account === owner) C.toastErr(x); }
+    finally {
+      if (account === owner) sending = false;
+      form.querySelectorAll("button,input").forEach((el) => { el.disabled = false; });
+    }
   }
 
   // ---------------------------------------------------------------- boxes (markets/boxes.py): cosmetic map themes
@@ -293,7 +313,9 @@ export async function mount(el) {
 
   async function openBox(kind) {
     try {
+      const account = owner;
       const r = await api("/api/boxes/open", { kind });
+      if (account !== owner || !d) return;
       won = r.box; d.wallet = r.wallet;
       const t = theme(won.item);
       C.toast(`${won.duplicate ? "Already had" : "Unboxed"} ${t ? t.name : won.item}`);
@@ -314,7 +336,7 @@ export async function mount(el) {
   function openSlip(mid, car, side) {
     if (!S.auth.user) { C.toast(`Log in to trade. You start with ${fmtC(d.start)} coins.`); return openLogin(false); }
     const m = d.markets.find((x) => x.id === mid);
-    if (!m || m.status !== "open") return;
+    if (!m || !d.wallet || m.status !== "open") return;
     const held = m.mine && m.mine[car] ? m.mine[car].sh : 0;
     slip = { mid, car, side: side || "buy", amount: side === "sell" ? r1(held) : Math.min(100, Math.floor(d.wallet.cash)), err: "" };
     host.hidden = false;
@@ -326,9 +348,9 @@ export async function mount(el) {
 
   function paintSlip(liveOnly = false) {
     const m = d && slip && d.markets.find((x) => x.id === slip.mid);
-    if (!m) return closeSlip();
+    if (!m || !d.wallet || !S.auth.user) return closeSlip();
     const o = m.outcomes.find((x) => x.car === slip.car);
-    if (o.out) { C.toast(`${plain(slip.car)} is out of the race`); return closeSlip(); }   // it retired while the slip was open
+    if (!o || o.out) { C.toast(`${plain(slip.car)} is out of the race`); return closeSlip(); }   // it retired while the slip was open
     const p = (m._p || {})[slip.car] ?? o.p;
     const held = m.mine && m.mine[slip.car] ? m.mine[slip.car].sh : 0, cost = m.mine && m.mine[slip.car] ? m.mine[slip.car].cost : 0;
     const cash = d.wallet.cash, a = Number(slip.amount) || 0;
@@ -380,15 +402,17 @@ export async function mount(el) {
       const held = m.mine && m.mine[slip.car] ? m.mine[slip.car].sh : 0;
       Object.assign(body, { shares: Number(slip.amount) >= held - 0.05 ? "all" : Number(slip.amount) });
     }
+    const submitted = slip;
     slip.busy = true; slip.err = ""; paintSlip(true);
     try {
       const r = await api("/api/markets/trade", body);
+      if (slip !== submitted) return;
       const t = r.trade;
       C.toast(t.side === "buy" ? `Bought ${t.shares.toFixed(1)} shares of ${plain(t.car)} at ${cents(t.price)}¢` : `Sold ${t.shares.toFixed(1)} shares for ${fmtC(t.coins)} coins`);
       closeSlip();
       await load();
     } catch (e) {
-      if (slip) { slip.busy = false; slip.err = e.message; paintSlip(); }
+      if (slip === submitted) { slip.busy = false; slip.err = e.message; paintSlip(); }
     }
   }
 
@@ -415,7 +439,7 @@ export async function mount(el) {
     const bx = e.target.closest("[data-box]"); if (bx) return openBox(bx.dataset.box);
     const eq = e.target.closest("[data-equip]"); if (eq) return equip(eq.dataset.equip);
     const a = e.target.closest("[data-a]"); if (!a) return;
-    if (a.dataset.a === "how") { howOpen = !howOpen; localStorage.setItem("pw_mk_how", "seen"); return render(); }
+    if (a.dataset.a === "how") { howOpen = !howOpen; local.set("pw_mk_how", "seen"); return render(); }
     if (a.dataset.a === "send") return sendCoins();
     if (a.dataset.a === "login") return openLogin(false);
     if (a.dataset.a === "signup") return openLogin(true);
@@ -426,7 +450,16 @@ export async function mount(el) {
 
   let t1 = 0;
   subs.push(on("state", () => { const n = performance.now(); if (n - t1 > 900) { t1 = n; live(); } }));
-  subs.push(on("auth", () => load()));
+  subs.push(on("auth", () => {
+    if (owner !== S.auth.token) {
+      owner = S.auth.token;
+      closeSlip();
+      d = won = null;
+      sending = false;
+      main.replaceChildren();
+    }
+    load();
+  }));
   let lastLoad = 0;
   const iv = setInterval(() => {     // prices come from the server: every 3 s while a market is open
     const typing = document.activeElement && main.contains(document.activeElement) && document.activeElement.matches("input, textarea");
@@ -436,5 +469,5 @@ export async function mount(el) {
     load();
   }, 1000);
   await load();
-  return () => { release(); subs.forEach((f) => f()); clearInterval(iv); host.remove(); };
+  return () => { ++revision; release(); subs.forEach((f) => f()); clearInterval(iv); host.remove(); };
 }

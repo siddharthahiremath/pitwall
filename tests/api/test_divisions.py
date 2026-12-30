@@ -1,4 +1,5 @@
 """Exercise the main server and both live support processes with a one-team grid cap."""
+import hashlib
 import json
 import os
 import subprocess
@@ -48,6 +49,8 @@ def test_three_qualifyings(tmp_path):
     """Once divisions exist, each one qualifies in its own server at the same time, then all three grids form together."""
     (tmp_path / "bots").mkdir()
     levels = dict(alpha=1, bravo=2, charlie=3)
+    (tmp_path / "sessions.json").write_text(json.dumps({hashlib.sha256(k.encode()).hexdigest(): k for k in levels}))
+    updated = "API=2\ndef drive(s): return {'throttle': 0.5}\n"
     (tmp_path / "accounts.json").write_text(json.dumps({k: {"color": "#777777"} for k in levels}))
     (tmp_path / "divisions.json").write_text(json.dumps(dict(race_id="before", teams=levels, pending=[], changes={})))
     setup = dict(downforce=6, drag=4, battery=4, tyres=5, weight=5)
@@ -63,6 +66,7 @@ def test_three_qualifyings(tmp_path):
     proc = subprocess.Popen([sys.executable, "server.py"], cwd=ROOT, env=env)
     try:
         qualified = None
+        deployed = False
         for _ in range(240):
             time.sleep(.25)
             try:
@@ -76,15 +80,42 @@ def test_three_qualifyings(tmp_path):
                 ends = [f["race"]["quali_ends_at"] for f in feeds]
                 assert max(ends) - min(ends) < .01
                 qualified = [f["cars"][0]["id"] for f in feeds]
+                if not deployed and all(f["cars"][0]["api"] == 3 and f["cars"][0]["alive"] for f in feeds):
+                    if any(get(base, "/api/" + feed + "/live").get("phase") != "quali" for feed in ("race-b", "f3")):
+                        continue
+                    for owner in levels:
+                        req = urllib.request.Request(base + "/api/my/status", headers={"Authorization": "Bearer " + owner})
+                        with urllib.request.urlopen(req, timeout=5) as response:
+                            status = json.load(response)
+                        assert status["running"] and list(status["cars"]) == [owner + "#1"]
+                    broken = "API=3\ndef drive(s): raise ValueError('bad update')\n"
+                    code, reply = post(base, "/api/my/bot", {"code": broken}, "bravo")
+                    assert code == 400 and reply["kept_old"]
+                    code, reply = post(base, "/api/my/bot", {"code": updated}, "charlie")
+                    assert code == 200 and reply["swapped"] and reply["f3"]
+                    assert (tmp_path / "bots/charlie.py").read_text() == updated
+                    deployed = True
             if phases == {"grid"} and all(len(f["cars"]) == 2 for f in feeds):
                 assert qualified, "the grids formed without three separate qualifyings"
                 for f, owner in zip(feeds, levels):
                     assert {c["owner"] for c in f["cars"]} == {owner}
                     assert all(c["setup"] == setup for c in f["cars"])
+                    telemetry = get(base, "/api/telemetry/" + owner)
+                    assert telemetry["race_id"] == f["race"]["race_id"]
+                    assert {c["name"] for c in telemetry["cars"]} == {c["name"] for c in f["cars"]}
                 # the cars that qualified are the ones on the grid: their bots were never restarted
                 assert [next(c["id"] for c in f["cars"] if c["num"] == 1) for f in feeds] == qualified
                 lights = [f["race"]["lights_out_at"] for f in feeds]
                 assert max(lights) - min(lights) < .01
+                assert deployed and all(c["api"] == 2 for c in feeds[2]["cars"])
+                assert all(c["alive"] and not c["err"] for c in feeds[1]["cars"])
+                assert post(base, "/api/my/delete", {"confirm": "charlie"}, "charlie")[0] == 200
+                for _ in range(30):
+                    if not get(base, "/f3/api/snapshot")["cars"]:
+                        break
+                    time.sleep(.1)
+                else:
+                    pytest.fail("deleted team's cars are still on the grid")
                 return
         raise AssertionError("not all three divisions qualified and lined up")
     finally:

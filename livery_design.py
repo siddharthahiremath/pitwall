@@ -9,7 +9,7 @@ the designer and keep editing, the design that made the PNG is stored beside it 
     design = {"v": 2,
               "base":   {"mode": "team" | "solid", "c": "#rrggbb"}                      body paint (team = leave the team colours showing)
               "pat":    {"k": PATTERNS, "c": "#rrggbb", "c2": "#rrggbb", "a": 0.1..1}   one big pattern over the paint
-              "images": [image, ...]     what the decals show, at most MAX_IMAGES
+              "images": [image, ...]     one entry per decal at most, including up to MAX_IMAGES imported pictures
               "decals": [decal, ...]     at most MAX_DECALS, drawn in list order, last on top}
     image  = {"k": "img",   "d": data URL of a small PNG / WebP / JPEG (<= MAX_IMG_CHARS), "name": label}
            | {"k": "shape", "s": SHAPES key, "c": "#rrggbb", "name": label}
@@ -142,7 +142,10 @@ def validate(doc):
     images, decals = doc.get("images", []), doc.get("decals", [])
     if not isinstance(images, list) or not isinstance(decals, list):
         raise DesignError("images and decals must be lists")
-    if len(images) > MAX_IMAGES:
+    # Shapes and text have editable entries of their own, but carry no picture data.
+    if len(images) > MAX_DECALS:
+        raise DesignError("at most %d image entries" % MAX_DECALS)
+    if sum(isinstance(im, dict) and im.get("k") == "img" for im in images) > MAX_IMAGES:
         raise DesignError("at most %d different pictures" % MAX_IMAGES)
     if len(decals) > MAX_DECALS:
         raise DesignError("at most %d decals" % MAX_DECALS)

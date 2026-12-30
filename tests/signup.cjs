@@ -42,10 +42,13 @@ const { chromium } = require("playwright");
       await page.locator("[name=user]").fill("driver");
       await page.locator(".auth-form [type=submit]").click();
       assert.equal(requests.length, 0);
+      const analytics = path === "/";
+      assert.equal(await page.locator("[name=analytics]").isChecked(), false);
+      if (analytics) await page.locator("[name=analytics]").check();
       await page.locator("[name=agree]").check();
       await page.locator(".auth-form [type=submit]").click();
       await page.waitForFunction(() => localStorage.pw_token === "test-token");
-      assert.deepEqual(requests, [["/api/signup/google", {user:"driver", credential:"test", agree:true}]]);
+      assert.deepEqual(requests, [["/api/signup/google", {user:"driver", credential:"test", agree:true, analytics}]]);
       await page.close();
       console.log(path, "passed");
     }

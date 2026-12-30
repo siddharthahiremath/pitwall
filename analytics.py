@@ -55,6 +55,19 @@ def _clean(v, depth=0):
     return None
 
 
+# First-party service use, counted separately from optional individual analytics.
+# Only fixed counter names enter the totals. Polls count requests, never unique people.
+ACTIVITY = {
+    ("GET", "/api/schedule"): "schedule", ("GET", "/api/results"): "results",
+    ("GET", "/api/standings"): "standings", ("GET", "/api/race-b/standings"): "standings",
+    ("GET", "/api/f3/standings"): "standings", ("GET", "/api/markets"): "markets",
+    ("GET", "/api/track"): "track", ("GET", "/api/benchmarks"): "benchmarks",
+    ("POST", "/api/my/bot"): "deploy", ("POST", "/api/practice/bot"): "practice",
+    ("POST", "/api/my/livery"): "livery", ("POST", "/api/my/setup"): "setup",
+    ("POST", "/api/signup"): "signup", ("POST", "/api/signup/google"): "signup",
+}
+
+
 class Analytics:
     def __init__(self, folder, clock=time.time):
         self.dir = folder
@@ -62,6 +75,40 @@ class Analytics:
         self.lock = threading.Lock()
         self.recent = {}        # ip hash -> batch times in the last minute
         self._salt = None
+        self.activity_file = os.path.join(folder, "activity.json")
+        self.activity_lock = threading.Lock()
+        self.next_save = 0
+        try:
+            with open(self.activity_file) as f:
+                self.counts = json.load(f)
+        except (OSError, ValueError):
+            self.counts = {}
+
+    def count_request(self, method, path):
+        key = ACTIVITY.get((method, path))
+        if not key:
+            return
+        now = self.clock()
+        day = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
+        with self.activity_lock:
+            counts = self.counts.setdefault(day.isoformat(), {})
+            counts[key] = counts.get(key, 0) + 1
+            if now < self.next_save:
+                return
+            self.next_save = now + 60
+            cut = (day - datetime.timedelta(days=KEEP_DAYS)).isoformat()
+            self.counts = {k: v for k, v in self.counts.items() if k >= cut}
+            try:
+                os.makedirs(self.dir, exist_ok=True)
+                with open(self.activity_file + ".tmp", "w") as f:
+                    json.dump(self.counts, f)
+                os.replace(self.activity_file + ".tmp", self.activity_file)
+            except OSError:
+                pass  # An unavailable stats file must not block racing.
+
+    def activity(self):
+        with self.activity_lock:
+            return {day: counts.copy() for day, counts in self.counts.items()}
 
     def salt(self):
         if self._salt is None:

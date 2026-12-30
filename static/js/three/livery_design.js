@@ -322,7 +322,7 @@ export function normalise(doc) {
   if (doc && typeof doc === "object") {
     Object.assign(d.base, doc.base || {}); Object.assign(d.pat, doc.pat || {});
     if (doc.v === 2) {     // a first-version (v1) design kept its decals in another form: only its paint carries over
-      d.images = (Array.isArray(doc.images) ? doc.images : []).slice(0, MAX_IMAGES);
+      d.images = (Array.isArray(doc.images) ? doc.images : []).slice(0, MAX_DECALS);
       d.decals = (Array.isArray(doc.decals) ? doc.decals : []).slice(0, MAX_DECALS);
     }
   }

@@ -6,21 +6,27 @@ import { esc } from "../fmt.js";
 import { authConfig, googleButton } from "./google.js";
 import { openFirstDrive } from "./first-drive.js";
 import { act } from "../track.js";
+import { analyticsBlocked } from "../consent.js";
 
 export async function refreshMe() {
+  const token = S.auth.token;
   if (!S.auth.token) { S.auth.user = null; S.auth.admin = false; return emit("auth", S.auth); }
   try {
     const me = await api("/api/me");
+    if (S.auth.token !== token) return;
     if (!me.user) { S.auth.token = null; local.set("pw_token", null); }
     S.auth.user = me.user || null; S.auth.admin = !!me.admin; S.auth.verified = !!me.verified; S.auth.benched = !!me.benched;
     S.auth.googleEmailStatus = me.google_email_status;
+    S.auth.analytics = me.analytics === true;
   } catch { /* offline: keep the token */ }
   emit("auth", S.auth);
 }
 
 setInterval(async () => {   // your bot's print() output and errors, while you're watching
   if (!S.auth.user || document.hidden) return;
-  try { S.myStatus = await api("/api/my/status"); } catch { S.myStatus = null; }
+  const token = S.auth.token;
+  const status = await api("/api/my/status").catch(() => null);
+  if (token === S.auth.token) S.myStatus = status;
 }, 4000);
 
 export function openLogin(signup = false, onAuthenticated = null) {
@@ -34,6 +40,7 @@ export function openLogin(signup = false, onAuthenticated = null) {
       <p class="muted" data-gor>or use your Pitwall password</p></div>
     <label class="field" data-pw>Password<input class="input" name="pass" type="password" required><span data-su>At least 8 characters</span></label>
     <label class="field" data-su data-pw>Confirm password<input class="input" name="pass2" type="password" autocomplete="new-password"></label>
+    ${analyticsBlocked() ? "" : `<label class="check" data-su><input type="checkbox" name="analytics"><span>Help improve Pitwall by sharing my clicks, viewing time, device details and errors with my account for 90 days. Optional.</span></label>`}
     <label class="check" data-su><input type="checkbox" name="agree"><span>I’m 13 or older and agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
     <p class="err" role="alert" hidden></p>
     <button type="button" data-retry class="btn" hidden>Retry sign-in</button>
@@ -67,7 +74,7 @@ export function openLogin(signup = false, onAuthenticated = null) {
   set(signup);
   f.user.focus();
   const done = (j, created = false) => {
-    S.auth = { token: j.token, user: j.user, admin: !!j.admin, verified: !!j.verified, googleEmailStatus: j.google_email_status };
+    S.auth = { token: j.token, user: j.user, admin: !!j.admin, verified: !!j.verified, analytics: j.analytics === true, googleEmailStatus: j.google_email_status };
     local.set("pw_token", j.token);
     m.close(); emit("auth", S.auth);
     if (created) act("signup_complete", { google: !!j.verified });
@@ -94,7 +101,7 @@ export function openLogin(signup = false, onAuthenticated = null) {
   const googleSignup = async () => {
     if (!f.user.value.trim()) { set(true); f.user.focus(); return showErr(new Error("Pick a username for your new account, then press Sign up")); }
     if (!agreed()) return;
-    done(await api("/api/signup/google", { user: f.user.value, credential: cred, agree: true }), true);
+    done(await api("/api/signup/google", { user: f.user.value, credential: cred, agree: true, analytics: f.analytics?.checked === true }), true);
   };
   const retry = f.querySelector("[data-retry]");
   const loadOptions = async () => {
@@ -142,7 +149,7 @@ export function openLogin(signup = false, onAuthenticated = null) {
       if (signup && gOnly) throw new Error("Press Continue with Google to finish signing up");
       if (signup && f.pass.value !== f.pass2.value) throw new Error("Passwords don't match");
       if (signup && !agreed()) return;
-      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value, ...(signup ? { agree: true } : {}) }), signup);
+      done(await api(signup ? "/api/signup" : "/api/login", { user: f.user.value, password: f.pass.value, ...(signup ? { agree: true, analytics: f.analytics?.checked === true } : {}) }), signup);
     } catch (x) { showErr(x); } finally { busy = false; submit.disabled = false; }
   });
 }
@@ -320,14 +327,19 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
 export async function openSetup() {
   if (!S.auth.user) return openLogin(false);
   const KEYS = [["downforce", "Downforce"], ["drag", "Drag"], ["battery", "Battery"], ["tyres", "Tyre care"], ["weight", "Weight"]];
-  const cur = myCars()[0]?.setup || {};
+  const token = S.auth.token;
+  let saved;
+  try { saved = await api("/api/my/setup"); }
+  catch (e) { return toastErr(e); }
+  if (token !== S.auth.token) return;
+  const cur = saved.levels || myCars()[0]?.setup || {};
   const lv = Object.fromEntries(KEYS.map(([k]) => [k, typeof cur[k] === "number" ? cur[k] : 5]));
   const cost = () => KEYS.reduce((a, [k]) => a + lv[k] * lv[k] / 4 + lv[k], 0);
   const color = myCars()[0]?.color || "#eef1f5";
   const m = modal(`<div style="${teamStyle(color)};display:contents">
     <div class="modal__h"><h2>Car setup</h2><span class="muted" data-cost></span></div>
     ${KEYS.map(([k, n]) => `<label class="slider"><span>${n}</span><input type="range" min="0" max="10" step="1" name="${k}" value="${lv[k]}" style="--fill:${lv[k] * 10}%" aria-label="${n}"><b>${lv[k]}</b></label>`).join("")}
-    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="locked"> Lock this setup (your bot's setup() is ignored)</label>
+    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="locked" ${saved.locked ? "checked" : ""}> Lock this setup (your bot's setup() is ignored)</label>
     <p class="muted" style="margin:0;font-size:13px">Changes apply before the next qualifying and lock when it starts. API v1 bots always run the neutral setup.</p>
     <p class="err" hidden></p>
     <div class="modal__actions"><button class="btn btn--ghost" data-close>Cancel</button><button class="btn btn--team" data-save>Save setup</button></div></div>`, { label: "Car setup" });
@@ -339,6 +351,7 @@ export async function openSetup() {
   }));
   m.el.querySelector("[data-close]").addEventListener("click", m.close);
   save.addEventListener("click", async () => {
+    if (token !== S.auth.token) return m.close();
     try { await api("/api/my/setup", { levels: lv, locked: m.el.querySelector('[name="locked"]').checked }); toast("Setup saved"); m.close(); }
     catch (x) { const e = m.el.querySelector(".err"); e.hidden = false; e.textContent = x.status === 404 ? "This server doesn't take setups yet (it arrives with the v2 race server)." : x.message; }
   });

@@ -4,7 +4,7 @@
 import { S, guestMode, on, interpCars, renderTime, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
-import { api, want, setView, getData } from "../net.js";
+import { api, want, setView, getData, feedStale } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, divisionHold, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
@@ -734,7 +734,7 @@ export async function mount(el) {
   towerEl.append(also);
   let guide, demoFailed = false, joining = false;
   function paintCenter() {
-    const s = S.latest, ph = phase(s), now = serverNow();
+    const s = feedStale() ? null : S.latest, ph = phase(s), now = serverNow();
     let html = "", pill = "", speeds = "";
     const guestEntry = guestMode && s && !S.sample && !S.auth.token;
     if (finish.paint() && !guestEntry) return;
@@ -747,7 +747,7 @@ export async function mount(el) {
           : `${Math.round(s.cars[0].s)} / ${demo.distance} m · ${speed(s.cars[0].v)} ${speedUnit()}`;
       }
     }
-    else if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
+    else if (!s) html = feedStale() ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
       const btn = S.auth.user ? `<button class="btn btn--sm btn--primary" data-act="practice">${mine ? "My practice script" : "Run my bot here"}</button>` : `<button class="btn btn--sm btn--primary" data-act="login">Enter a bot</button>`;
@@ -987,7 +987,7 @@ export async function mount(el) {
   });
   function paintMobileTop() {
     if (!MOBILE.matches) return;
-    const s = S.latest, ph = phase(s);
+    const s = feedStale() ? null : S.latest, ph = phase(s);
     viewBtn.classList.toggle("is-loading", loading3d);
     status.hidden = !s;
     if (s) {

@@ -1,14 +1,13 @@
 // PITWALL client entry: top bar, routes, live feed, accounts.
 import { S, guestMode, on, phase, serverNow, myCars, local } from "./store.js";
-import { start, api } from "./net.js";
-import { route, startRouter, navigate } from "./router.js";
+import { start, api, resolveApi, feedStale } from "./net.js";
+import { route, startRouter } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
 import { at, until, divisionHold, esc, cap, pct } from "./fmt.js";
 import { icon, discordLink, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./festive.js";   // the holiday look (December to Epiphany): lights, snow, see js/three/christmas.js
-import "./consent.js";   // privacy choices: the first-visit banner and the "Privacy choices" dialog
 import "./track.js";   // site analytics (what people click and watch), see analytics.py; only with consent
 
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
@@ -49,7 +48,7 @@ const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"], ["/privacy", "Privac
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
   <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
     <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
-      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}<a href="/privacy" data-privacy-choices>Privacy choices</a></div></div></div></nav>
+      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></div></div></nav>
   <div class="topbar__sp"><div class="topbar__race glass" id="racebar" hidden></div></div>
   ${discordLink}
   <div class="topbar__acct" id="acct"></div>
@@ -92,7 +91,12 @@ bar.querySelector("#menubtn").addEventListener("click", (e) => {
 const raceBar = bar.querySelector("#racebar");
 function paintRaceBar() {
   const s = S.latest;
-  if (!s) { raceBar.hidden = S.conn !== "offline"; raceBar.innerHTML = S.conn === "offline" ? `<div><span class="dot dot--alert"></span>Server offline</div>` : ""; return; }
+  if (!s || feedStale()) {
+    raceBar.hidden = !feedStale();
+    raceBar.innerHTML = raceBar.hidden ? "" : '<div><span class="dot dot--alert"></span>Feed offline</div>';
+    raceBar._h = null;
+    return;
+  }
   const ph = phase(s), r = s.race || {}, now = serverNow();
   const parts = [];
   if (S.demo) {
@@ -204,8 +208,12 @@ on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct
 // ---------------------------------------------------------------- boot
 paintAcct();
 lockPageZoom();
-startRouter(document.getElementById("view"));
-const ready = start().then(refreshMe);
+const ready = resolveApi().catch(() => "").then(base => {
+  // An inactive division may never return a track. Its retries must not block sign-in.
+  start(base);
+  startRouter(document.getElementById("view"));
+  return refreshMe();
+});
 ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); }).catch(() => {}); // The account form retries on open.
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
@@ -253,5 +261,5 @@ if (new URLSearchParams(location.search).has("signup")) {
   history.replaceState(null, "", url);
   ready.then(() => S.auth.user ? openScript() : openLogin(true));
 }
-if (location.pathname === "/rules/" ) navigate("/rules", { replace: true });
-if (location.pathname === "/bets") navigate("/markets", { replace: true });
+if (location.pathname === "/rules/") history.replaceState(null, "", "/rules");
+if (location.pathname === "/bets") history.replaceState(null, "", "/markets");

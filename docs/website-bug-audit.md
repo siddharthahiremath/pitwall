@@ -1,5 +1,13 @@
 # Pitwall website bug audit
 
+## Fix verification
+
+The findings below record the original failures and source locations before the fixes. The division diagnostic now exits 0. F2 rejects the broken driver, both support divisions report their running cars, and F3 keeps its accepted update on the grid. Browser tests also cover team standings, live results, signup and saved designs.
+
+The site-wide privacy prompt was removed. Optional account analytics require a separate choice at signup. Existing accounts stay off by default, and players can withdraw under **Privacy → Your data**. The sound panel controls team anthems. Authenticated administrators can request daily feature counts from `/api/admin/analytics?summary=activity`. These counts include retries and polls, omit user identifiers and are saved at most once per minute.
+
+## Original findings
+
 Tested commit `617e90f` on December 30, 2026. The review covered player data, deployment, race reporting, live feeds, liveries and Markets. It excluded layout, navigation design and the number of steps to reach a feature. This report and the accompanying diagnostic leave product behavior unchanged.
 
 **Start with deployment, deletion, consent and livery saves.** During testing, the site confirmed operations that had failed or affected the wrong account. The most consequential cases are 1–2 and 4–8 below.
