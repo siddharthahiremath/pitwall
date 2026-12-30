@@ -11,6 +11,8 @@ import { carModel, buildTemplate } from "./three/livery.js";
 import { novaPreviewMats } from "./three/nova.js";
 import * as D from "./three/livery_design.js";
 import * as C from "/js/ui/components.js";
+import { S as race, local } from "./store.js";
+import { openLiveryUpload } from "./ui/livery-upload.js";
 import { esc } from "/js/fmt.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,24 +20,27 @@ const Q = new URLSearchParams(location.search);
 const MAX_DECALS = D.MAX_DECALS;
 
 // ---------------------------------------------------------------- network (the same token and helper as the site)
-const API = String(window.PITWALL_API || "").replace(/\/$/, "");
-const token = () => { try { return localStorage.getItem("pw_token"); } catch { return null; } };
-const setToken = (t) => { try { t ? localStorage.setItem("pw_token", t) : localStorage.removeItem("pw_token"); } catch {} };
+race.api = String(window.PITWALL_API || "").replace(/\/$/, "");
 async function api(path, body) {
-  const h = {};
-  if (body != null) h["Content-Type"] = "application/json";
-  if (token()) h.Authorization = "Bearer " + token();
-  const r = await fetch(API + path, { method: body != null ? "POST" : "GET", headers: h, body: body != null ? JSON.stringify(body) : undefined, cache: "no-store" });
-  const ct = r.headers.get("Content-Type") || "";
-  const j = ct.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) throw Object.assign(new Error((j && j.error) || r.statusText), { status: r.status });
+  const headers = {}, png = body instanceof Blob;
+  if (body != null) headers["Content-Type"] = png ? "image/png" : "application/json";
+  if (race.auth.token) headers.Authorization = "Bearer " + race.auth.token;
+  const r = await fetch(race.api + path, {
+    method: body != null ? "POST" : "GET", headers, cache: "no-store",
+    body: png ? body : JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j) {
+    const message = r.ok ? "The server did not confirm the request." : r.statusText || `Request failed (${r.status})`;
+    throw Object.assign(new Error(j?.error || message), { status: r.status });
+  }
   return j;
 }
 
 // ---------------------------------------------------------------- state
 // images: [{id, e, canvas, w, h, thumb}] (what the decals show; e is the entry saved in the design: a picture, shape or text);
 // layers: [{img, p, n, r, w, h, d, o, f, m}] bottom to top (the rally designer's decals, in the NOVA car frame)
-const S = { images: [], layers: [], sel: -1, nid: 0, undo: [], redo: [], user: null, admin: false, hasLivery: false, saved: "", busy: false, base: { mode: "team", c: "#c8ccd2" }, pat: { k: "none", c: "#ffffff", c2: "#111111", a: 0.5 } };
+const S = { images: [], layers: [], sel: -1, nid: 0, undo: [], redo: [], hasLivery: false, stale: false, saved: "", busy: false, base: { mode: "team", c: "#c8ccd2" }, pat: { k: "none", c: "#ffffff", c2: "#111111", a: 0.5 } };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const editable = (im) => im.e.k !== "img";
 const snap = () => JSON.stringify({ layers: S.layers, ed: S.images.filter(editable).map((i) => [i.id, i.e]), base: S.base, pat: S.pat });
@@ -336,17 +341,18 @@ const isDirty = () => snap() !== S.saved;
 const blank = () => !S.layers.length && S.base.mode === "team" && S.pat.k === "none";
 function syncButtons() {
   $("#undo").disabled = !S.undo.length; $("#redo").disabled = !S.redo.length;
-  $("#save").disabled = S.busy || (!!S.user && !isDirty() && S.hasLivery);
-  $("#save").textContent = S.user ? "Save" : "Log in to save";
-  $("#revert").disabled = !S.user || S.busy; $("#clear").disabled = S.busy || (blank() && !S.hasLivery);
+  $("#save").disabled = S.busy || (!!race.auth.user && !isDirty() && S.hasLivery && (!S.stale || blank()));
+  $("#upng").disabled = S.busy;
+  $("#save").textContent = race.auth.user ? "Save" : "Log in to save";
+  $("#revert").disabled = !race.auth.user || S.busy; $("#clear").disabled = S.busy || (blank() && !S.hasLivery);
   setStatus();
 }
 function setStatus(msg, cls = "") {
   const el = $("#status");
   if (msg !== undefined) { el._m = msg; el._c = cls; }
   const m = el._m, dirty = isDirty();
-  el.textContent = m || (!S.user ? "Try it: sign in to keep and race it" : dirty ? "Unsaved changes" : S.hasLivery ? "Saved: this is on your car" : "No livery yet");
-  el.className = "lv__status " + (m ? el._c : !S.user ? "warn" : dirty ? "warn" : S.hasLivery ? "ok" : "");
+  el.textContent = m || (!race.auth.user ? "Try it: sign in to keep and race it" : dirty ? "Unsaved changes" : S.hasLivery ? (S.stale ? "Uploaded PNG on your car" : "Saved: this is on your car") : "No livery yet");
+  el.className = "lv__status " + (m ? el._c : !race.auth.user ? "warn" : dirty ? "warn" : S.hasLivery ? "ok" : "");
 }
 function syncProps() {
   const l = S.layers[S.sel], p = $("#props");
@@ -485,10 +491,10 @@ $("#text").addEventListener("input", (e) => { const im = imgOf(S.layers[S.sel] |
 // drag and drop anywhere on the page
 let over = 0;
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-addEventListener("dragenter", (e) => { if (hasFiles(e)) { over++; $("#veil").hidden = false; } });
+addEventListener("dragenter", (e) => { if (!C.modalOpen() && hasFiles(e)) { over++; $("#veil").hidden = false; } });
 addEventListener("dragleave", (e) => { if (hasFiles(e) && --over <= 0) { over = 0; $("#veil").hidden = true; } });
 addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
-addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); over = 0; $("#veil").hidden = true; importFiles([...e.dataTransfer.files]); });
+addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); over = 0; $("#veil").hidden = true; if (!C.modalOpen()) importFiles([...e.dataTransfer.files]); });
 
 // ---------------------------------------------------------------- tabs: decals / paint
 function setTab(t) {
@@ -529,7 +535,24 @@ function syncPaintUI() {
 $("#tpl").addEventListener("click", async () => {
   try { const c = await buildTemplate(); const a = Object.assign(document.createElement("a"), { href: c.toDataURL("image/png"), download: "pitwall-livery-template.png" }); document.body.append(a); a.click(); a.remove(); } catch (x) { C.toastErr(x); }
 });
-$("#upng").addEventListener("click", async () => (await import("/js/ui/account.js")).openLivery());
+// Both a finished sheet and a baked design use the designer's authenticated race server.
+async function uploadPNG(png) {
+  const j = await api("/api/my/livery", png);
+  if (!j.ok || !j.livery) throw new Error("The server did not confirm the upload.");
+  return j.livery;
+}
+function uploadSheet() {
+  if (!race.auth.user || !race.auth.token) return openLogin(false, uploadSheet);
+  openLiveryUpload({
+    user: race.auth.user, color: teamColor, apiBase: race.api, api, uploadPNG,
+    onChange(version) {
+      S.hasLivery = S.stale = !!version;
+      note(); syncButtons();
+    },
+    onExpired: signedOut,
+  });
+}
+$("#upng").addEventListener("click", uploadSheet);
 
 // ---------------------------------------------------------------- save / revert / clear
 function designJSON() {
@@ -538,29 +561,34 @@ function designJSON() {
     decals: S.layers.map((l) => ({ i: idx.get(l.img), p: l.p, n: l.n, r: l.r, w: l.w, h: l.h, d: l.d, o: l.o, f: l.f, m: l.m })) };
 }
 async function save() {
-  if (!S.user) return openLogin(false);
+  if (!race.auth.user) return openLogin(false);
   if (blank()) return C.toast("Paint the car or add a decal first, or use Clear to remove your livery.", true);
   S.busy = true; syncButtons(); setStatus("Saving…");
   try {
     if (bakeDirty) { bakeDirty = false; bk.bake(); }
     const { blob: png, size } = await bk.toPNG();
-    const r = await fetch(API + "/api/my/livery", { method: "POST", headers: { "Content-Type": "image/png", Authorization: "Bearer " + token() }, body: png });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(r.status === 429 ? "Give it a few seconds between saves." : j.error || r.statusText), { status: r.status });
-    S.hasLivery = true;
-    try { await api("/api/my/livery/design", { design: designJSON() }); } catch (x) { C.toast("Livery saved, but the editable design couldn't be stored: " + x.message, true); }
+    await uploadPNG(png);
+    S.hasLivery = true; S.stale = false;
+    try { await api("/api/my/livery/design", { design: designJSON() }); } catch (x) { S.stale = true; C.toast("Livery saved, but the editable design couldn't be stored: " + x.message, true); }
     S.saved = snap();
     C.toast(`Saved${size < 1024 ? " (at " + size + " px)" : ""}. It is on your car within a second.`);
-    setStatus(undefined); note();
-  } catch (e) { setStatus(undefined); C.toastErr(e); if (e.status === 401) { setToken(null); S.user = null; paintAcct(); } }
+    setStatus(""); note();
+  } catch (e) { setStatus(""); C.toastErr(e); if (e.status === 401) signedOut(); }
   S.busy = false; syncButtons();
 }
 async function loadMine(quiet) {
-  if (!S.user) return;
+  if (!race.auth.user) return;
   try {
     const [me, got] = await Promise.all([api("/api/me"), api("/api/my/livery/design").catch((x) => (x.status === 404 ? null : Promise.reject(x)))]);
     S.hasLivery = !!me.livery;
-    if (!got) { S.stale = false; if (!quiet) { resetDesign(); C.toast(S.hasLivery ? "Your livery is an uploaded PNG, so there is no design to open." : "You have no saved livery yet."); } else if (S.hasLivery) note(true); syncButtons(); return; }
+    if (!got) {
+      S.stale = S.hasLivery;
+      if (!quiet) {
+        resetDesign(); S.saved = snap();
+        C.toast(S.hasLivery ? "Your livery is an uploaded PNG, so there is no design to open." : "You have no saved livery yet.");
+      }
+      note(); syncButtons(); return;
+    }
     const d = D.normalise(got.design);
     S.images = []; S.layers = []; S.sel = -1; S.undo = []; S.redo = [];
     S.base = d.base; S.pat = d.pat;
@@ -578,13 +606,13 @@ $("#save").addEventListener("click", save);
 $("#revert").addEventListener("click", () => loadMine(false));
 $("#clear").addEventListener("click", async () => {
   if (blank() && !S.hasLivery) return;
-  const m = C.modal(`<div><div class="modal__h"><h2>Clear the livery?</h2></div><p class="muted">${S.user && S.hasLivery ? "This removes every decal and your saved livery. Your cars go back to the plain team colour." : "This removes every decal and the paint from the preview."}</p>
+  const m = C.modal(`<div><div class="modal__h"><h2>Clear the livery?</h2></div><p class="muted">${race.auth.user && S.hasLivery ? "This removes every decal and your saved livery. Your cars go back to the plain team colour." : "This removes every decal and the paint from the preview."}</p>
     <div class="modal__actions"><button class="btn btn--ghost" data-close>Cancel</button><button class="btn btn--primary" data-ok>Clear</button></div></div>`, { label: "Clear livery" });
   $("[data-close]", m.el).addEventListener("click", m.close);
   $("[data-ok]", m.el).addEventListener("click", async () => {
     m.close();
     pushUndo(); resetDesign();
-    if (S.user && S.hasLivery) { try { await api("/api/my/livery/remove", {}); S.hasLivery = false; S.saved = snap(); C.toast("Livery removed."); } catch (e) { C.toastErr(e); } }
+    if (race.auth.user && S.hasLivery) { try { await api("/api/my/livery/remove", {}); S.hasLivery = S.stale = false; S.saved = snap(); note(); C.toast("Livery removed."); } catch (e) { C.toastErr(e); } }
     syncButtons();
   });
 });
@@ -600,18 +628,18 @@ const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Pract
 $("#nav").innerHTML = NAV.map(([h, n]) => `<a href="${h}" data-external${h === "/livery.html" ? ' aria-current="page"' : ""}>${n}</a>`).join("");
 const acct = $("#acct");
 acct.insertAdjacentHTML("beforebegin", C.discordLink);
-function note(show) {
+function note() {
   const n = $("#mode");
-  if (!S.user) { n.hidden = false; n.innerHTML = `Try-it mode: nothing is kept. <button type="button" data-a="login">Log in</button> or <button type="button" data-a="signup">sign up</button> to save your livery and race it.`; return; }
-  n.hidden = !(show || S.stale);
-  n.textContent = S.stale ? "You uploaded a PNG after this design was saved, so the car shows the PNG. Saving here replaces it." : "Your current livery is an uploaded PNG. Anything you save here replaces it.";
+  if (!race.auth.user) { n.hidden = false; n.innerHTML = `Try-it mode: nothing is kept. <button type="button" data-a="login">Log in</button> or <button type="button" data-a="signup">sign up</button> to save your livery and race it.`; return; }
+  n.hidden = !S.stale;
+  n.textContent = "Your car uses an uploaded PNG. Saving a design here replaces it.";
 }
 function paintAcct() {
-  if (!S.user) acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
-  else acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc($("#paint").value)}"></i><span class="acct__name">${esc(S.user)}</span>${C.icon.chevronD}</button>
-    <div class="menu__list glass" hidden role="menu"><a role="menuitem" href="/team/${encodeURIComponent(S.user)}" data-external>My team</a><a role="menuitem" href="/" data-external>Grand Prix live</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
+  if (!race.auth.user) acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
+  else acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc($("#paint").value)}"></i><span class="acct__name">${esc(race.auth.user)}</span>${C.icon.chevronD}</button>
+    <div class="menu__list glass" hidden role="menu"><a role="menuitem" href="/team/${encodeURIComponent(race.auth.user)}" data-external>My team</a><a role="menuitem" href="/" data-external>Grand Prix live</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
   note();
-  $("#admin").hidden = !S.admin;
+  $("#admin").hidden = !race.auth.admin;
   syncButtons();
 }
 document.addEventListener("click", async (e) => {
@@ -622,21 +650,23 @@ document.addEventListener("click", async (e) => {
     case "login": return openLogin(false);
     case "signup": return openLogin(true);
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
-    case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.admin = false; S.hasLivery = false; paintAcct(); return;
+    case "logout": await api("/api/logout", {}).catch(() => {}); signedOut(); return;
   }
 });
-async function openLogin(signup) {
+function signedOut() {
+  race.auth = { user: null, token: null, admin: false };
+  local.set("pw_token", null);
+  S.hasLivery = S.stale = false;
+  paintAcct();
+}
+async function openLogin(signup, afterLogin) {
   try {
-    const { S: race } = await import("./store.js");
     const { openLogin: showAccount } = await import("./ui/account.js");
-    race.api = API;
-    race.auth.token = token();
-    showAccount(signup, (session) => {
-      S.user = session.user;
-      S.admin = !!session.admin;
+    showAccount(signup, async (session) => {
       paintAcct();
       C.toast(`Logged in as ${session.user}.`);
-      if (blank()) loadMine(true);
+      if (blank()) await loadMine(true);
+      if (race.auth.token === session.token) afterLogin?.();
     });
   } catch (error) { C.toastErr(error); }
 }
@@ -648,12 +678,12 @@ async function main() {
   setView("front");
   try {
     const me = await api("/api/me");
-    if (token() && me.user) { S.user = me.user; S.admin = !!me.admin; } else if (token()) setToken(null);
+    if (race.auth.token && me.user) { race.auth.user = me.user; race.auth.admin = !!me.admin; } else if (race.auth.token) signedOut();
   } catch {}
   syncPaintUI(); paintAcct(); renderList(); syncProps(); setTab("decals");
-  if (S.user) {
+  if (race.auth.user) {
     // preview in your own car's colour when you are racing, then load your saved livery
-    try { const sn = await api("/api/snapshot"); const mine = sn.cars.find((c) => c.owner === S.user); if (mine?.color) { $("#paint").value = mine.color; retint(mine.color); paintAcct(); } } catch {}
+    try { const sn = await api("/api/snapshot"); const mine = sn.cars.find((c) => c.owner === race.auth.user); if (mine?.color) { $("#paint").value = mine.color; retint(mine.color); paintAcct(); } } catch {}
     await loadMine(true);
   }
   $("#boot").classList.add("gone");
