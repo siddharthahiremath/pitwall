@@ -206,7 +206,7 @@ paintAcct();
 lockPageZoom();
 startRouter(document.getElementById("view"));
 const ready = start().then(refreshMe);
-ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); });
+ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); }).catch(() => {}); // The account form retries on open.
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
 let verifyBy = null, testDismissed = false;
