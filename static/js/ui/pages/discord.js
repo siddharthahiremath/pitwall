@@ -25,7 +25,7 @@ const invite = "https://discord.gg/dUDpwAyKnH";
 export function mount(el) {
   const main = page(el, "");
   main.classList.add("driver-pass");
-  let timer, generation = 0;
+  let timer, waitingForJoin = false, generation = 0;
   async function render() {
     clearTimeout(timer);
     const run = ++generation;
@@ -39,9 +39,10 @@ export function mount(el) {
     const { linked, state, badges: earned = [] } = status;
     const tier = earned.find(key => /^f[123]$/.test(key));
     const ready = state === "ready";
+    if (!linked || ready) waitingForJoin = false;
     let message, actions;
     if (!user) {
-      message = "Create your Pitwall team or sign in. Then connect Discord to unlock chat, bot development and race highlights.";
+      message = "Talk race strategy, get help with your bot and share highlights. Create a Pitwall account or log in, then connect Discord to join.";
       actions = '<button class="btn btn--primary" data-do="signup">Create account</button><button class="btn" data-do="login">Log in</button>';
     } else if (status.error) {
       message = esc(status.error);
@@ -50,20 +51,20 @@ export function mount(el) {
       message = "Open Pitwall on pitwalls.live and sign in there to connect Discord.";
       actions = '<a class="btn btn--primary" href="https://pitwalls.live/discord">Open pitwalls.live</a>';
     } else if (!linked) {
-      message = "Connect Discord to show your racing badges on the Pitwall server. We use your Discord ID to sync roles. You can unlink here anytime.";
+      message = "Connect your account, then join the server to unlock chat and racing badges. We use your Discord ID to sync roles. You can unlink anytime.";
       actions = '<button class="btn btn--primary" data-do="connect">Connect Discord</button>';
     } else {
       message = { ready: "You're verified. Your roles update automatically as you race.",
-        join: "Your accounts are linked. Join the server, then refresh to collect your roles.",
+        join: "Your accounts are linked. Join the server and come back here to collect your roles.",
         retry: "Your accounts are linked. Role sync is delayed. We'll retry automatically.",
         pending: "Linked. Updating your Discord roles…" }[state];
-      actions = `<a class="btn btn--primary" href="${ready ? "https://discord.com/channels/1581160365130260649/1581160366875082865" : invite}" target="_blank" rel="noopener">${ready ? "Open Discord" : "Join server"}</a>
+      actions = `<a class="btn btn--primary" href="${ready ? "https://discord.com/channels/1581160365130260649/1581160366875082865" : invite}" target="_blank" rel="noopener"${ready ? "" : " data-join"}>${ready ? "Open Discord" : "Join Discord"}</a>
         <button class="btn" data-do="${ready ? "drive" : "refresh"}">${ready ? "My bot" : "Refresh"}</button>
         <button class="btn btn--ghost" data-do="unlink">Unlink</button>`;
       if (state === "pending" || state === "retry") timer = setTimeout(render, state === "pending" ? 3000 : 30000);
     }
     main.innerHTML = `<section><strong class="pass-label">PITWALL &nbsp; / &nbsp; DISCORD</strong>
-      <h1>${ready ? "Paddock unlocked" : "Join the paddock"}</h1>
+      <h1>${ready ? "Paddock unlocked" : "Join the Pitwall Discord"}</h1>
       ${user ? `<p>Signed in as <b>${esc(user)}</b></p>` : ""}
       <p role="status" class="muted">${message}</p>
       <div class="pass-actions">${actions}</div><p role="alert" class="err"></p></section>
@@ -74,6 +75,7 @@ export function mount(el) {
       }).join("")}</ul></section>`;
   }
   main.onclick = async e => {
+    if (e.target.closest("[data-join]")) waitingForJoin = true;
     const button = e.target.closest("[data-do]");
     if (!button) return;
     try {
@@ -102,7 +104,21 @@ export function mount(el) {
       main.querySelector('[role="alert"]').textContent = x.message;
     }
   };
+  // Discord opens in another tab or app. Check membership when the driver comes back.
+  async function onReturn() {
+    if (!waitingForJoin || !S.auth.user) return;
+    waitingForJoin = false;
+    const run = generation;
+    try { await send("refresh"); } catch { /* render still offers a manual retry */ }
+    if (generation === run) render();
+  }
+  window.addEventListener("focus", onReturn);
   const off = on("auth", render);
   render();
-  return () => { generation++; clearTimeout(timer); off(); };
+  return () => {
+    generation++;
+    clearTimeout(timer);
+    window.removeEventListener("focus", onReturn);
+    off();
+  };
 }

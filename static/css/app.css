@@ -14,7 +14,37 @@ body[data-route="live"] .topbar { position: fixed; left: 0; right: 0; top: 0; he
 body[data-route="live"] .topbar > * { pointer-events: auto; }
 body[data-route="live"] .topbar__nav .pills { background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-radius: var(--r-3); box-shadow: var(--shadow-glass); height: 36px; }
 .topbar__nav .pills > * { font-size: var(--fs-14); padding: 6px 10px; }
-.topbar__sp { flex: 1; }
+.topbar__sp { flex: 1; display: flex; justify-content: flex-end; container: race-space / inline-size; }
+/* Keep account controls reachable as the race status and team name change width. */
+@container race-space (max-width: 550px) {
+  #racebar :is(.racebar__other, .racebar__sample, .racebar__wait) { display: none; }
+}
+@container race-space (max-width: 440px) {
+  #racebar .hide-sm { display: none; }
+}
+@container race-space (max-width: 310px) {
+  #racebar > div { padding-inline: 6px; }
+}
+@container race-space (max-width: 240px) {
+  #racebar { display: none; }
+}
+@media (min-width: 1121px) and (max-width: 1440px) {
+  .topbar__acct .acct__name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.discord-link { flex: none; gap: 7px; background: #515bda; border-color: #ffffff26; color: white; }
+.discord-link:hover, .discord-link[aria-current] { background: #424cc1; border-color: #aab2ff; }
+@media (max-width: 1120px) {
+  .discord-link { height: 42px; }
+}
+@media (max-width: 440px) {
+  .topbar:has(.discord-link) { gap: 4px; }
+  .topbar:has(.discord-link) .wordmark { font-size: 17px; }
+  .discord-link { padding-inline: 8px; gap: 5px; }
+}
+@media (max-width: 374px) {
+  .discord-link { width: 42px; padding: 0; }
+  .discord-link span { display: none; }
+}
 .navmore { display: flex; }
 .navmore__btn { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; color: inherit; font: inherit; font-size: var(--fs-14); padding: 6px 10px; border-radius: var(--r-2); cursor: pointer; }
 .navmore__btn:hover, .navmore__btn[data-on] { color: var(--text); }
