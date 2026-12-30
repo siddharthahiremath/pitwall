@@ -57,3 +57,38 @@ def test_constructors_sum_cars_and_tiebreak_on_wins():
     drv = ST.drivers([r1, r2])
     x, y = next(t for t in drv if t["name"] == "x#1"), next(t for t in drv if t["name"] == "y#1")
     assert x["points"] == y["points"] == 43 and drv.index(x) < drv.index(y) or x["wins"] == y["wins"]
+
+
+def _race(rid, at, *cars):
+    """cars: (name, laps, finished?) in finishing order; 50 laps win."""
+    rows = [{"car": c, "owner": c.split("#")[0], "laps": laps, "time": 3000.0 + i if done else None, "progress": laps}
+            for i, (c, laps, done) in enumerate(cars)]
+    return {"race_id": rid, "at": at, "rows": ST.classify(rows)}
+
+
+def test_recent_results_are_one_per_race_with_dnfs():
+    races = [_race("2026-12-01-0800", 100, ("a#1", 50, True), ("b#1", 50, True), ("a#2", 50, True)),
+             _race("2026-12-01-0930", 200, ("b#1", 50, True), ("a#2", 49, True), ("a#1", 20, False)),
+             _race("2026-12-01-1100", 300, ("b#1", 50, True), ("a#1", 30, False), ("a#2", 10, False))]
+    pos = lambda table, name: [h["pos"] for h in next(t for t in table if t["name"] == name)["history"]]
+    assert pos(ST.constructors(races), "a") == [1, 2, None]        # the team's better car; none of them finished the last one
+    assert pos(ST.drivers(races), "a#1") == [1, None, None] and pos(ST.drivers(races), "a#2") == [3, 2, None]
+    slow = _race("2026-12-01-1230", 400, ("b#1", 50, True), ("a#1", 30, True))      # far behind, but it took the flag
+    assert pos(ST.drivers([slow]), "a#1") == [2]
+
+
+def test_the_page_shows_the_last_races_not_the_last_cars():
+    import json
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    js = """const C = await import(process.argv[1]);
+const h = (...p) => p.map((pos) => ({ pos }));
+console.log(JSON.stringify([
+  C.recent({ history: h(4, 1, 1, 2, null, 7), finishes: [9, 4, 1, 5, 1, 6, 2, 4, 20, 21, 7, 8] }, 5),
+  C.recent({ history: [{}, {}, {}], starts: 3, finishes: [5, 1, 1, 6, 2, 4] }, 2),   // saved by an older version
+  C.recent({ history: [{}, {}], starts: 2, finishes: [5, 1, 1] }, 5),                // ...with a car missing somewhere
+  C.recent({}, 5), (C.form([1, null]).match(/DNF/g) || []).length]));"""
+    r = subprocess.run(["node", "--input-type=module", "-e", js, (root / "static/js/ui/components.js").as_uri()], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-600:]
+    assert json.loads(r.stdout) == [[7, None, 2, 1, 1], [2, 1], [], [], 1]

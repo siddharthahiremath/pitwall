@@ -111,7 +111,16 @@ export function trackMap(cl, label = "Track outline") {
   return cl ? `<div class="trackmap"><svg viewBox="0 0 160 100" role="img" aria-label="${esc(label)}"><path d="${trackPath(cl)}"/></svg></div>` : "";
 }
 
-/** Last-five finishing positions (1 = win, <=3 podium, null = DNF). */
+/** The last n races of a standings row, newest first: its best finish in each, null = DNF. */
+export function recent(t, n) {
+  const h = t.history || [], all = t.finishes || [];
+  if (h.length && h.every((r) => r.pos !== undefined)) return h.slice(-n).reverse().map((r) => r.pos);
+  // a table saved before races had `pos`: every car's finish in one list, so it can only be split if each race had as many
+  const cars = all.length / (t.starts || h.length || 1);
+  if (!Number.isInteger(cars) || !cars) return [];
+  return Array.from({ length: all.length / cars }, (_, i) => Math.min(...all.slice(i * cars, (i + 1) * cars))).slice(-n).reverse();
+}
+/** Finishing positions (1 = win, <=3 podium, null = DNF). */
 export function form(finishes) {
   return `<span class="form">${(finishes || []).map((p) => p == null ? '<span class="dnf">DNF</span>' : `<span class="${p === 1 ? "win" : p <= 3 ? "pod" : ""}">${p}</span>`).join("")}</span>`;
 }
