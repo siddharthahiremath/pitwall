@@ -5,10 +5,10 @@ import { stopPlan } from "../pit-service.js";
 import { createFleet } from "./fleet.js";
 import { makeShared, service, contact, Ambience, gainN } from "./synth.js";
 import { BroadcastMusic } from "./music.js";
-import { consent } from "../consent.js";
+import { allowedAnthems } from "../consent.js";
 
 const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
-const DEFAULTS = { on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.32 };
+const DEFAULTS = { anthems: allowedAnthems(), on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.32 };
 export const prefs = (() => {
   try { return Object.assign({}, DEFAULTS, JSON.parse(local.get("pw_sound") || "{}")); } catch { return { ...DEFAULTS }; }
 })();
@@ -30,6 +30,7 @@ export function soundState() {
   return { on: prefs.on, playing, waiting: prefs.on && !!live && !hushed && !playing };
 }
 export function setPref(k, v) {
+  if (k === "anthems" && live?.music) { live.music.dispose(); live.music = null; }
   prefs[k] = v;
   local.set("pw_sound", JSON.stringify(prefs));
   if (k === "on" && v) { build(); resume(); }
@@ -133,7 +134,7 @@ function frame(now) {
   if (prefs.on && prefs.music && prefs.master && !hushed && !document.hidden) {
     // Team anthems load from YouTube or the team's own host: only with the visitor's OK (consent.js).
     // No profile = no anthem, so the house victory track plays instead.
-    live.music ??= new BroadcastMusic(A, live.host, (owner) => (consent.media ? live.getProfile(owner) : Promise.resolve({})));
+    live.music ??= new BroadcastMusic(A, live.host, (owner) => (prefs.anthems ? live.getProfile(owner) : Promise.resolve({})));
     live.music.update(s, serverNow(), S.track?.length, prefs.master * prefs.music, !!live.L?.mount);
   }
   const time=renderTime(now);

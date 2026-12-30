@@ -201,7 +201,13 @@ export function modal(content, { wide = false, label = "Dialog", onClose } = {})
     if (prev && prev.focus) prev.focus();
     onClose && onClose();
   };
-  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  const onKey = (e) => {
+    if (e.key !== "Escape") return;
+    const stack = document.querySelectorAll(".scrim");
+    if (stack[stack.length - 1] !== scrim) return;
+    e.stopImmediatePropagation();
+    close();
+  };
   scrim.addEventListener("mousedown", (e) => { if (e.target === scrim) close(); });
   document.addEventListener("keydown", onKey, true);
   document.body.append(scrim);

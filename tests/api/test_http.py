@@ -383,7 +383,7 @@ def test_wallet_transfer_api(server):
 
 def test_site_analytics_intake(server):
     base, tmp = server
-    code, r = post(base, "/api/signup", {"agree": True, "user": "watcher", "password": "correct horse 42"})
+    code, r = post(base, "/api/signup", {"agree": True, "analytics": True, "user": "watcher", "password": "correct horse 42"})
     tok = r["token"]
     body = {"tok": tok, "sid": "tab0000001", "vid": "browser001",
             "ev": [{"k": "start", "t": 1, "p": "/"}, {"k": "click", "t": 2, "p": "/", "el": "button", "txt": "Chase"}]}

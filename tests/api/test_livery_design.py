@@ -91,12 +91,20 @@ def test_validate_roundtrip_and_clamp():
     design(decals=[decal(w=float("nan"))]),
     design(decals=[decal(o=True)]),
     design(decals=[decal()] * (LD.MAX_DECALS + 1)),
-    design(images=[image()] * (LD.MAX_IMAGES + 1)),
+    design(images=[image()] * (LD.MAX_DECALS + 1)),
+    design(images=[image(k="img", d=data_url())] * (LD.MAX_IMAGES + 1)),
     design(images=[image(k="img", d=data_url(b"\x89PNG\r\n\x1a\n" + b"\0" * 66000))] * 8),   # together too big
 ])
 def test_validate_rejects(bad):
     with pytest.raises(LD.DesignError):
         LD.validate(bad)
+
+
+def test_full_grid_of_decals_with_imported_pictures():
+    images = [image(k="img", d=data_url())] * LD.MAX_IMAGES
+    images += [image(), image(k="text", s="Team")] * ((LD.MAX_DECALS - LD.MAX_IMAGES) // 2)
+    doc = design(images=images, decals=[decal(i=i) for i in range(LD.MAX_DECALS)])
+    assert len(LD.validate(doc)["images"]) == LD.MAX_DECALS
 
 
 def test_validate_accepts_images():

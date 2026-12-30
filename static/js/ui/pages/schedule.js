@@ -1,5 +1,6 @@
 // /schedule : today's races, the live one, the next countdown and the season so far.
 import { S, on, phase, serverNow } from "../../store.js";
+import { finishGap, provisionalGrid } from "../race-data.js";
 import { getData, want } from "../../net.js";
 import * as C from "../components.js";
 import { at, at as clockAt, until, esc, countdown, divisionHold, cap, seasonName, carLabel } from "../../fmt.js";
@@ -21,19 +22,29 @@ export async function mount(el) {
   const label = (r) => queue ? (r.name || cap(r.type) + " track") : "race " + (races.indexOf(r) + 1);
   if (sample && sched.now) { const d = Math.round((Date.now() / 1000 - sched.now) / 5400) * 5400; /* keep fixture times on the 90-minute grid */ for (const r of races) { r.quali_at += d; r.reveal_at += d; } sched.now += d; }
   const now0 = sched.now || Date.now() / 1000;
-  const resultsB = {}, resultsF3 = {};
-  const loadResults = (rs) => Promise.all(rs.filter((r) => !(r.race_id in results)).map(async ({ race_id: id }) => {
+  const resultsB = {}, resultsF3 = {}, poles = {};
+  // A division can still be racing after another one has posted results.
+  const complete = id => results[id] && resultsB[id] && resultsF3[id];
+  const loadResults = (rs) => Promise.all(rs.filter(r => !complete(r.race_id)).map(async ({ race_id: id }) => {
     try {
-      const { data } = await getData("/api/results?race=" + id, `results/${id}.json`);
+      const { data, sample: fixture } = await getData("/api/results?race=" + id, `results/${id}.json`);
+      if (fixture && !sample) return;
+      if (data.quali?.grid?.length) poles[id] = data.quali.grid[0].car;
       const result = data.results || data;
       if (result.rows) results[id] = result;
       if (data.f3) resultsF3[id] = data.f3;
       if (data.race_b) resultsB[id] = data.race_b;
     } catch {} // Leave the card unlinked until results are available.
   }));
-  const isDone = (r, now) => queue ? r.state === "done" : r.quali_at + 75 * 60 < now;
-  await loadResults(races.filter((r) => isDone(r, now0)));
-  try { season = (await getData("/api/standings", "standings.json")).data; } catch {}
+  const refresh = async (rows, now) => {
+    const finished = rows.filter(r => queue ? r.state === "done" || r.phase === "results" : r.quali_at + 75 * 60 < now);
+    const active = rows.find(r => r.state === "live" && ["grid", "race"].includes(r.phase));
+    if (active && !poles[active.race_id]) finished.push(active);
+    await Promise.all([loadResults(finished), getData("/api/standings", "standings.json").then(r => {
+      if (!r.sample || sample) season = r.data;
+    }).catch(() => {})]);
+  };
+  await refresh(races, now0);
 
   const render = () => {
     const s = S.latest, now = serverNow(), ph = phase(s);
@@ -74,14 +85,16 @@ export async function mount(el) {
       const win = res && res.rows && res.rows[0];
       const lead = live && s ? s.cars.find((c) => c.pos === 1) : null;
       const runner = res && res.rows && res.rows[1];
-      const qt = live && ph !== "quali" && s && s.quali ? s.quali : {}, pole = Object.keys(qt).sort((a, b) => qt[a] - qt[b])[0];
+      const margin = win && runner ? finishGap(win, runner, true) : "";
       const hasGrid = live && ["grid", "race"].includes(ph);
+      // The main feed includes qualifying times from all three divisions.
+      const pole = hasGrid && (poles[r.race_id] || (s && provisionalGrid(s.cars, s.quali || {})[0]));
       const href = res || hasGrid ? "/race/" + encodeURIComponent(r.race_id) : live ? "/" : null;
       const tag = href ? "a" : "div";
       return `<${tag} class="rc card${live ? " card--on" : ""}"${href ? ` href="${href}"` : ""}>
         <div class="row-between"><span class="rc__tm">${live && queue && r.end_at ? "ends ~" + at(r.end_at) : ap(r, r.quali_at)}</span>${status}</div>${map}
         <div><div class="rc__ty">${esc(r.name || cap(r.type))}</div><div class="muted rc__meta">${esc(r.name ? trackLine(r) : r.type === "classic" ? TYPE_META.classic : res && res.length_km ? res.length_km + " km" : TYPE_META[r.type] || "")}</div></div>
-        ${win ? `<div class="rc__win" style="${C.teamStyle(teamColor(win.owner))}"><i class="tick"></i><b>${esc(carLabel(win.car))}</b> won${runner && runner.time != null && win.time != null ? ` by ${(runner.time - win.time).toFixed(1)} s` : ""}</div>` : ""}
+        ${win ? `<div class="rc__win" style="${C.teamStyle(teamColor(win.owner))}"><i class="tick"></i><b>${esc(carLabel(win.car))}</b> won${margin ? ` by ${margin}` : ""}</div>` : ""}
         ${resultsB[r.race_id] && resultsB[r.race_id].rows && resultsB[r.race_id].rows[0] ? `<div class="rc__win muted" style="${C.teamStyle(teamColor(resultsB[r.race_id].rows[0].owner))}"><i class="tick"></i>F2: <b>${esc(carLabel(resultsB[r.race_id].rows[0].car))}</b></div>` : ""}
         ${resultsF3[r.race_id] && resultsF3[r.race_id].rows && resultsF3[r.race_id].rows[0] ? `<div class="rc__win muted" style="${C.teamStyle(teamColor(resultsF3[r.race_id].rows[0].owner))}"><i class="tick"></i>F3: <b>${esc(carLabel(resultsF3[r.race_id].rows[0].car))}</b></div>` : ""}
         ${lead ? `<div class="rc__win" style="${C.teamStyle(lead.color)}"><i class="tick"></i><b>${esc(carLabel(lead))}</b> leads</div>` : ""}
@@ -101,13 +114,18 @@ export async function mount(el) {
     if (e.target.closest("[data-setup]")) import("../account.js").then((m) => m.openSetup());
   });
   const iv = setInterval(render, 1000);
-  const iv2 = setInterval(async () => {   // pick up reveals (name, map) without a reload
-    if (sample || document.hidden) return;
+  let refreshing = false;
+  const iv2 = setInterval(async () => {
+    if (sample || document.hidden || refreshing) return;
+    refreshing = true;
     try {
-      const fresh = (await getData("/api/schedule", "schedule.json")).data.races || [];
-      if (queue) { await loadResults(fresh.filter((r) => r.state === "done")); races.splice(0, races.length, ...fresh); render(); }
-      else for (const f of fresh) { const r = races.find((x) => x.race_id === f.race_id); if (r) Object.assign(r, f); }
-    } catch {}
+      const response = await getData("/api/schedule", "schedule.json");
+      if (response.sample) return;
+      const fresh = response.data;
+      await refresh(fresh.races || [], fresh.now || serverNow());
+      races.splice(0, races.length, ...(fresh.races || []));
+      render();
+    } catch {} finally { refreshing = false; }
   }, queue ? 15000 : 30000);
   const off = on("track", render);
   return () => { clearInterval(iv); clearInterval(iv2); off(); release(); };

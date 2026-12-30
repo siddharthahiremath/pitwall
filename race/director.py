@@ -308,7 +308,7 @@ class Director:
                                for other in sim.cars.values())
                 if c.laps >= self.laps_total or over:
                     self.flag_t = sim.t
-                    S.event("flag", "CHEQUERED FLAG: %s wins!" % c.name, car=c.id)
+                    S.event("flag", "CHEQUERED FLAG: %s crosses first. Classification pending." % c.name, car=c.id)
                     self.finish[c.name] = sim.t - self.race_t0
                     self.finish_laps[c.name] = c.laps
             elif c.name not in self.finish:

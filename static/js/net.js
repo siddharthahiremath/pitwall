@@ -129,6 +129,10 @@ export function setLidarCar(id) {
 }
 export const socket = () => ws;
 
+// Do not advance a countdown or show a green flag from a disconnected feed.
+export const feedStale = () => S.conn === "offline" || (!!S.latest && !closedForIdle &&
+  S.conn !== "fixtures" && (S.conn === "connecting" || performance.now() - S.lastFrameAt > 3500));
+
 /** The live page says what it shows ("3d" | "map" | "none") and whether the sound plays; the feed follows it. */
 export function setView(v, snd = false) {
   view = v; sndOn = !!snd;
@@ -179,9 +183,21 @@ function onState(s, sock) {
   }
 }
 
+let eventRace;
 function onFull(s) {   // a complete state (polling, JSON socket, or a type-2 frame)
   s._full = ++fullSeq;
-  if (s.ev) lastEv = s.ev;
+  // Each new socket includes a backlog. Keep the cursor across reconnects,
+  // but allow IDs to start over after a server restart or a new race.
+  if (!S.sample && s.ev != null) {
+    const race = s.race?.race_id;
+    if (race !== eventRace || s.ev < lastEv) {
+      eventRace = race;
+      lastEv = 0;
+      pendEv.length = 0;
+    }
+    if (s.events) s.events = s.events.filter(e => e.id == null || e.id > lastEv);
+    lastEv = s.ev;
+  }
   checkTrack(s);
 }
 
@@ -301,6 +317,7 @@ async function startPolling() {
         const t0 = performance.now();
         const r = await fetch(S.api + S.feed + "/api/snapshot?since=" + lastEv + profileQS(), { cache: "no-store", signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined });
         const txt = await r.text();
+        if (!r.ok) throw new Error(r.status);
         notePoll((performance.now() - t0) / 1000, txt.length);
         const s = JSON.parse(txt); onFull(s); ingest(s); fails = 0; setConn("polling");
       } catch {
@@ -334,9 +351,9 @@ function checkTrack(s) {
 
 // ---------------------------------------------------------------- boot
 /** Resolve the server, load the track and start the feed (or the fixture source with ?fixtures). */
-export async function start() {
+export async function start(base) {
+  S.api = base ?? await resolveApi();
   // Even recorded races use the configured server for account requests.
-  S.api = await resolveApi();
   if (S.demo) return setConn("fixtures");  // the broadcast plays a local recording, with no socket or polling
   const q = new URLSearchParams(location.search);
   if (q.get("broadcast") !== "live") {

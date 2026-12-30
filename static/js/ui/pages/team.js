@@ -1,15 +1,34 @@
 // /team/:name : one player's team: season points, their two cars, recent results, live status.
 import { mountProfile } from "./profile.js";
 import { S } from "../../store.js";
-import { getData, want } from "../../net.js";
+import { api, getData, want } from "../../net.js";
 import * as C from "../components.js";
 import { esc, seasonName, carParts, raceTime, lap, tyreName, pct, day, at } from "../../fmt.js";
 import { page, sampleNote, teamColor, teamApi, loading, errorBox } from "./common.js";
 
 export async function mount(el, { name }) {
   const main = page(el, loading());
-  let data, sample;
-  try { ({ data, sample } = await getData("/api/standings", "standings.json")); } catch (e) { main.innerHTML = errorBox(e); return; }
+  const roster = S.sample ? {} : await api("/api/divisions").catch(() => ({}));
+  const tier = Number(roster.teams?.[name]) || 1;
+  const feeds = ["", "", "/race-b", "/f3"];
+  const table = (level) => getData("/api" + feeds[level] + "/standings", level === 1 ? "standings.json" : null);
+  let data, sample, division = tier;
+  try {
+    ({ data, sample } = await table(tier));
+    // Newly promoted teams can still have all their starts in the previous division.
+    if (!sample && !data.constructors?.some((r) => r.name === name)) {
+      const other = [1, 2, 3].filter((n) => n !== tier);
+      const tables = await Promise.all(other.map((n) => table(n).catch(() => null)));
+      const i = tables.findIndex((res) => res && !res.sample && res.data.constructors?.some((r) => r.name === name));
+      if (i >= 0) { data = tables[i].data; division = other[i]; }
+    }
+  } catch (e) { main.innerHTML = errorBox(e); return; }
+  let support = null;
+  const refresh = async () => {
+    if (tier > 1 && !sample && !document.hidden)
+      support = await api(feeds[tier] + "/api/snapshot").catch(() => null);
+    render();
+  };
   const t = (data.constructors || []).find((x) => x.name === name);
   const cars = (data.drivers || []).filter((d) => d.name.split("#")[0] === name).sort((a, b) => a.name.localeCompare(b.name));
   const color = teamColor(name);
@@ -20,10 +39,11 @@ export async function mount(el, { name }) {
   intro.style.cssText = C.teamStyle(color);
   main.replaceChildren(header, intro, stats);
   const render = () => {
-    const live = S.latest ? S.latest.cars.filter((c) => c.owner === name).sort((a, b) => (a.num || 0) - (b.num || 0)) : [];
+    const state = tier > 1 ? support : S.latest;
+    const live = state?.cars ? state.cars.filter((c) => c.owner === name).sort((a, b) => (a.num || 0) - (b.num || 0)) : [];
     header.innerHTML = `<div class="teamhead" style="${C.teamStyle(color)}">
         <i class="tick" style="width:6px;height:48px"></i>
-        <div><h1>${esc(name)}</h1><div class="muted">${teamApi(name) || "Team"} · ${esc(seasonName(data.season))}${sampleNote(sample) ? " · " + sampleNote(sample) : ""}</div></div>
+        <div><h1>${esc(name)}</h1><div class="muted">${teamApi(name) || "Team"} · F${division} · ${esc(seasonName(data.season))}${sampleNote(sample) ? " · " + sampleNote(sample) : ""}</div></div>
         <span class="sp"></span>
         ${t ? `<div class="stat"><b>P${t.pos}</b><small>in the championship</small></div><div class="stat"><b>${t.points}</b><small>${leader && leader.name !== name ? (leader.points - t.points) + " behind " + esc(leader.name) : "points, leading"}</small></div><div class="stat"><b>${t.wins}</b><small>wins</small></div><div class="stat"><b>${t.podiums}</b><small>podiums</small></div>` : ""}
       </div>${C.teamTabs(name, "overview")}`;
@@ -39,9 +59,14 @@ export async function mount(el, { name }) {
       ${t && t.history && t.history.length ? `<section class="card"><h2 class="card__h">Results<small>latest first</small></h2><div class="table-wrap"><table class="tbl tbl--compact"><thead><tr><th class="l">RACE</th><th>POINTS</th><th>TOTAL</th></tr></thead><tbody>
         ${t.history.slice().reverse().map((h) => `<tr><td class="l"><a href="/race/${esc(h.race_id)}">${esc(h.at ? day(h.at) + " · " + at(h.at) : h.race_id.slice(0, 10) + " · " + raceTime(h.race_id))}</a></td><td>${h.points}</td><td><b>${h.total}</b></td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
   };
-  const release = want();   // keep the live feed open for the NOW / battery rows (it closes 15 s after the race page)
-  render();
+  const release = tier === 1 ? want() : null;
+  await refresh();
   const cleanup = S.sample ? null : mountProfile(intro, name);
-  const iv = setInterval(render, 2000);
-  return () => { clearInterval(iv); release(); cleanup?.(); };
+  let loadingLive = false;
+  const iv = setInterval(async () => {
+    if (loadingLive || document.hidden) return;
+    loadingLive = true;
+    try { await refresh(); } finally { loadingLive = false; }
+  }, 2000);
+  return () => { clearInterval(iv); release?.(); cleanup?.(); };
 }

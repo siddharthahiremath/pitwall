@@ -43,7 +43,10 @@ async function api(path, body) {
 const S = { images: [], layers: [], sel: -1, nid: 0, undo: [], redo: [], hasLivery: false, stale: false, saved: "", busy: false, base: { mode: "team", c: "#c8ccd2" }, pat: { k: "none", c: "#ffffff", c2: "#111111", a: 0.5 } };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const editable = (im) => im.e.k !== "img";
-const snap = () => JSON.stringify({ layers: S.layers, ed: S.images.filter(editable).map((i) => [i.id, i.e]), base: S.base, pat: S.pat });
+const imgOf = (l) => S.images.find((x) => x.id === l.img);
+// Removed images can still belong to undo history, but never to a save or import quota.
+const activeImages = () => [...new Set(S.layers.map(imgOf))].filter(Boolean);
+const snap = () => JSON.stringify({ layers: S.layers, ed: activeImages().filter(editable).map((i) => [i.id, i.e]), base: S.base, pat: S.pat });
 S.saved = snap();
 
 // ---------------------------------------------------------------- scene
@@ -123,7 +126,7 @@ function loop() {
 let atlas = null;           // {tex, rects: Map(imgId -> [x0,y0,x1,y1])}
 function rebuildAtlas() {
   atlas?.tex.dispose(); atlas = null;
-  const used = [...new Set(S.layers.map((l) => l.img))].map((id) => S.images.find((i) => i.id === id)).filter(Boolean);
+  const used = activeImages();
   if (used.length) {
     const pk = D.packAtlas(used.map((i) => i.canvas));
     atlas = { tex: D.atlasTexture(pk.canvas, renderer), rects: new Map(used.map((im, k) => [im.id, pk.rects[k]])) };
@@ -134,7 +137,7 @@ function pushDecals() {
   if (!bk) return;
   if (!atlas || !S.layers.length) bk.setDecals([], null);
   else bk.setDecals(S.layers.map((l) => ({ ...l, a: atlas.rects.get(l.img) })), atlas.tex);
-  markBake();
+  markBake(); syncButtons();
 }
 function paintChanged() { bk?.setPaint(S); markBake(); }
 
@@ -327,7 +330,6 @@ function endHandle(e) {
 // ---------------------------------------------------------------- layers
 function select(i) { S.sel = i; renderList(); syncProps(); invalidate(); }
 const sizeLabel = (l) => Math.round(l.w * 100) + " cm";
-const imgOf = (l) => S.images.find((x) => x.id === l.img);
 function renderList() {
   const list = $("#list");
   list.innerHTML = S.layers.map((l, i) => ({ l, i, im: imgOf(l) })).reverse().map(({ l, i, im }) =>
@@ -452,14 +454,20 @@ function addLayer(im, size) {
   rebuildAtlas(); renderList(); syncProps();
 }
 async function importFiles(files) {
+  const session = race.auth;
   for (const file of files) {
     if (S.layers.length >= MAX_DECALS) { C.toast(`That's ${MAX_DECALS} decals, the most a car can carry.`, true); break; }
     try {
       if (file.size > 20_000_000) throw new Error("That file is too big (20 MB max).");
       if (!(await D.sniffImage(file))) throw new Error("Only PNG, JPEG or WebP images work (no SVG or GIF).");
-      if (S.images.filter((i) => i.e.k === "img").length >= D.MAX_IMAGES) throw new Error(`A livery keeps at most ${D.MAX_IMAGES} different pictures.`);
       let r;
       try { r = await D.imageFromFile(file); } catch (x) { throw /too detailed/.test(x.message) ? x : new Error("That image could not be read."); }
+      if (session !== race.auth) return;
+      const pictures = activeImages().filter((im) => !editable(im));
+      if (pictures.length >= D.MAX_IMAGES) throw new Error(`A livery keeps at most ${D.MAX_IMAGES} different pictures.`);
+      if (pictures.reduce((sum, im) => sum + im.e.d.length, r.d.length) > D.MAX_IMG_TOTAL) {
+        throw new Error("The pictures are too large together. Use smaller or simpler ones.");
+      }
       addLayer(addEntry({ k: "img", d: r.d, name: file.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 24) || "Image" }, r.canvas));
     } catch (e) { C.toastErr(e); }
   }
@@ -543,63 +551,84 @@ async function uploadPNG(png) {
 }
 function uploadSheet() {
   if (!race.auth.user || !race.auth.token) return openLogin(false, uploadSheet);
+  const session = race.auth;
   openLiveryUpload({
     user: race.auth.user, color: teamColor, apiBase: race.api, api, uploadPNG,
     onChange(version) {
+      if (session !== race.auth) return;
       S.hasLivery = S.stale = !!version;
       note(); syncButtons();
     },
-    onExpired: signedOut,
+    onExpired: () => { if (session === race.auth) signedOut(); },
   });
 }
 $("#upng").addEventListener("click", uploadSheet);
 
 // ---------------------------------------------------------------- save / revert / clear
 function designJSON() {
-  const used = [...new Set(S.layers.map((l) => l.img))], idx = new Map(used.map((id, k) => [id, k]));
-  return { v: 2, base: S.base, pat: S.pat, images: used.map((id) => imgOf({ img: id }).e),
+  const used = activeImages(), idx = new Map(used.map((im, k) => [im.id, k]));
+  return { v: 2, base: S.base, pat: S.pat, images: used.map((im) => im.e),
     decals: S.layers.map((l) => ({ i: idx.get(l.img), p: l.p, n: l.n, r: l.r, w: l.w, h: l.h, d: l.d, o: l.o, f: l.f, m: l.m })) };
 }
 async function save() {
   if (!race.auth.user) return openLogin(false);
   if (blank()) return C.toast("Paint the car or add a decal first, or use Clear to remove your livery.", true);
+  if (S.busy) return;
+  // Capture the same revision as the synchronous pixel read in toPNG().
+  // Edits made during encoding or either request must remain unsaved.
+  const session = race.auth, submitted = snap(), design = structuredClone(designJSON());
+  if (design.images.some((im) => im.k === "text" && !im.s.trim())) return C.toast("Fill in or remove empty text decals first.", true);
+  let uploaded = false;
   S.busy = true; syncButtons(); setStatus("Saving…");
   try {
     if (bakeDirty) { bakeDirty = false; bk.bake(); }
     const { blob: png, size } = await bk.toPNG();
+    if (session !== race.auth) return;
     await uploadPNG(png);
-    S.hasLivery = true; S.stale = false;
-    try { await api("/api/my/livery/design", { design: designJSON() }); } catch (x) { S.stale = true; C.toast("Livery saved, but the editable design couldn't be stored: " + x.message, true); }
-    S.saved = snap();
+    if (session !== race.auth) return;
+    uploaded = S.hasLivery = S.stale = true;
+    const result = await api("/api/my/livery/design", { design });
+    if (session !== race.auth) return;
+    if (!result.ok) throw new Error("The server did not confirm the editable design.");
+    S.saved = submitted; S.stale = false;
     C.toast(`Saved${size < 1024 ? " (at " + size + " px)" : ""}. It is on your car within a second.`);
-    setStatus(""); note();
-  } catch (e) { setStatus(""); C.toastErr(e); if (e.status === 401) signedOut(); }
-  S.busy = false; syncButtons();
+  } catch (e) {
+    if (session !== race.auth) return;
+    if (uploaded) C.toast("The editable design couldn't be stored. " + e.message, true);
+    else C.toastErr(e);
+    if (e.status === 401) signedOut();
+  } finally {
+    if (session === race.auth) { S.busy = false; setStatus(""); note(); syncButtons(); }
+  }
 }
 async function loadMine(quiet) {
-  if (!race.auth.user) return;
+  if (!race.auth.user || S.busy) return;
+  const session = race.auth, initial = snap();
+  S.busy = true; syncButtons();
   try {
     const [me, got] = await Promise.all([api("/api/me"), api("/api/my/livery/design").catch((x) => (x.status === 404 ? null : Promise.reject(x)))]);
+    if (session !== race.auth) return;
     S.hasLivery = !!me.livery;
     if (!got) {
       S.stale = S.hasLivery;
-      if (!quiet) {
+      if (!quiet && initial === snap()) {
         resetDesign(); S.saved = snap();
         C.toast(S.hasLivery ? "Your livery is an uploaded PNG, so there is no design to open." : "You have no saved livery yet.");
       }
-      note(); syncButtons(); return;
+      return;
     }
     const d = D.normalise(got.design);
+    const canvases = await Promise.all(d.images.map((e) => e.k === "img" ? D.decodeImage(e.d) : D.renderEntry(e)));
+    if (session !== race.auth || initial !== snap()) return;
     S.images = []; S.layers = []; S.sel = -1; S.undo = []; S.redo = [];
     S.base = d.base; S.pat = d.pat;
-    const ids = [];
-    for (const e of d.images) { const cv = e.k === "img" ? await D.decodeImage(e.d) : D.renderEntry(e); ids.push(addEntry({ ...e }, cv).id); }
+    const ids = d.images.map((e, i) => addEntry({ ...e }, canvases[i]).id);
     for (const l of d.decals) S.layers.push({ img: ids[l.i], p: l.p, n: l.n, r: l.r, w: l.w, h: l.h, d: l.d, o: l.o, f: l.f, m: l.m });
     S.saved = snap(); S.stale = !!got.stale;
-    syncPaintUI(); paintChanged(); rebuildAtlas(); renderList(); syncProps(); note();
+    syncPaintUI(); paintChanged(); rebuildAtlas(); renderList(); syncProps();
     if (!quiet) C.toast("Back to your saved livery.");
-  } catch (e) { if (!quiet) C.toastErr(e); }
-  syncButtons();
+  } catch (e) { if (session === race.auth) C.toastErr(e); }
+  finally { if (session === race.auth) { S.busy = false; note(); syncButtons(); } }
 }
 function resetDesign() { S.layers = []; S.sel = -1; S.base = { mode: "team", c: "#c8ccd2" }; S.pat = { k: "none", c: "#ffffff", c2: "#111111", a: 0.5 }; syncPaintUI(); paintChanged(); rebuildAtlas(); renderList(); syncProps(); }
 $("#save").addEventListener("click", save);
@@ -612,7 +641,16 @@ $("#clear").addEventListener("click", async () => {
   $("[data-ok]", m.el).addEventListener("click", async () => {
     m.close();
     pushUndo(); resetDesign();
-    if (race.auth.user && S.hasLivery) { try { await api("/api/my/livery/remove", {}); S.hasLivery = S.stale = false; S.saved = snap(); note(); C.toast("Livery removed."); } catch (e) { C.toastErr(e); } }
+    if (race.auth.user && S.hasLivery) {
+      const session = race.auth, submitted = snap();
+      S.busy = true; syncButtons();
+      try {
+        await api("/api/my/livery/remove", {});
+        if (session !== race.auth) return;
+        S.hasLivery = S.stale = false; S.saved = submitted; note(); C.toast("Livery removed.");
+      } catch (e) { if (session === race.auth) C.toastErr(e); }
+      finally { if (session === race.auth) S.busy = false; }
+    }
     syncButtons();
   });
 });
@@ -656,7 +694,11 @@ document.addEventListener("click", async (e) => {
 function signedOut() {
   race.auth = { user: null, token: null, admin: false };
   local.set("pw_token", null);
-  S.hasLivery = S.stale = false;
+  S.hasLivery = S.stale = S.busy = false;
+  S.images = []; S.undo = []; S.redo = []; lastKey = "";
+  lastColor = "#ffffff"; $("#text").value = ""; $("#admin-user").value = "";
+  $("#paint").value = "#ff2d55"; retint($("#paint").value);
+  resetDesign(); S.saved = snap(); setStatus("");
   paintAcct();
 }
 async function openLogin(signup, afterLogin) {

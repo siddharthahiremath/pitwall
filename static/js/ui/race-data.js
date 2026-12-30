@@ -57,3 +57,14 @@ export function penaltyHeadline(message) {
   return {kind:"penalty", key:penalty+" penalty",prio:3, detail:text,
     text:driver.replace(/#(\d+)$/," $1")+" · Track limits"+(stop?" · Next stop":" · "+metres+" m")};
 }
+
+// The director ranks cars by completed laps first, then by penalty-adjusted time.
+export const finishTime = row => row.time == null ? null : row.time + (row.penalty || 0);
+
+export function finishGap(winner, row, margin = false) {
+  const laps = winner.laps - row.laps;
+  if (laps > 0) return laps + (laps === 1 ? " lap" : " laps");
+  const a = finishTime(winner), b = finishTime(row);
+  if (a == null || b == null || laps < 0 || b < a) return "";
+  return margin ? (b - a).toFixed(1) + " s" : (b - a).toFixed(3);
+}
