@@ -25,7 +25,7 @@ function csv(rows) {
   })].join("\n") + "\n";
 }
 
-module.exports = function report(targets, write) {
+module.exports = function report(targets, write, checkBudget = false) {
   const pairs = new Map();
   for (const target of targets) {
     const { area, role, goal, steps } = target;
@@ -69,5 +69,16 @@ module.exports = function report(targets, write) {
   }
   console.table(areas);
   console.log(rows.length, "targets,", targets.length, "checks,", base.length, "paired baseline targets");
+  const over = rows.filter(row => [row.desktop, row.phone].some(t => t && t.steps.length > 3));
+  if (over.length) console.table(over.map(({ cohort, goal, desktop, phone }) => ({
+    group: cohort, goal, desktop: desktop?.steps.length, phone: phone?.steps.length,
+  })));
+  if (checkBudget) {
+    for (const side of ["desktop", "phone"]) {
+      const stats = summary[side];
+      assert(stats.n && stats["≤2"] > stats.n / 2, "Expected a majority of goals within two actions on " + side);
+      assert(stats.max <= 3, "Baseline exceeds three actions on " + side);
+    }
+  }
   if (write) fs.writeFileSync("docs/ux-clicks.csv", csv(rows));
 };

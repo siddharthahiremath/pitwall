@@ -13,7 +13,7 @@ const schedule = {
 // Three divisions of equal length for measuring vertical distance. Only F1
 // exists in the original fixtures. The order is for layout, not scoring.
 function results(id) {
-  const { results, quali } = data("results/" + id);
+  const { results, quali } = data("results/" + (id === "2026-11-28-1100" ? "2026-12-01-1230" : id));
   const r = results && { ...results, rows: results.rows.slice(0, 22) };
   const q = { ...quali, grid: quali.grid.slice(0, 22) };
   return { results: r, quali: q, f3: r, f3_quali: q, race_b: r, race_b_quali: q };
@@ -64,6 +64,7 @@ module.exports = async function open(page, role, phone, opts) {
     if (path === "/api/my/livery/remove") livery = null;
     if (path.startsWith("/api/my/livery")) return json({ ok: true, livery });
     if (path.startsWith("/api/livery/")) return route.fulfill({ path: "static/assets/car_nova_mask.png" });
+    if (path === "/api/races") return json({ races: ["2026-11-28-1100"] });
     if (path === "/api/schedule") return json(schedule);
     if (path === "/api/divisions") return json({ teams: { will: division } });
     if (path.endsWith("/standings") && path.includes("/api/")) {
@@ -89,6 +90,8 @@ module.exports = async function open(page, role, phone, opts) {
     if (path === "/api/practice/stop") running = false;
     if (path === "/api/my/profile") profile = req.postDataJSON();
     if (path === "/api/my/profile" || path === "/api/team/will") return json(profile);
+    if (path === "/api/my/setup" && !post)
+      return json({ levels: null, locked: false, available: ["break", "overnight"].includes(phase) });
     if (path === "/api/my/setup" && !["break", "overnight"].includes(phase))
       return json({ error: "setups are locked during a session" }, 409);
     if (path.startsWith("/api/")) return json({ ok: true });

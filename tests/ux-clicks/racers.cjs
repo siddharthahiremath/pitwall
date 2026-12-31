@@ -2,9 +2,8 @@
 const assert = require("node:assert/strict");
 
 const editor = ".ed__code";
-const versionList = ".ed [data-versions]";
 const fileCode = "API = 3\n\ndef drive(state):\n    return {'line': 0}\n";
-const practice = ui => ui.account("practice", "Practice");
+const practice = ui => ui.account("practice", "Practice bot");
 const script = ui => ui.account("script", "My script");
 const ownRow = ({ page, phone }) => page.locator(phone ? "#sheetbody .trow--own" : "#twl .trow--own").first();
 const carPanel = phone => phone ? "#sheet" : "#card";
@@ -17,25 +16,34 @@ async function posted(page, path, action) {
   return req.postDataJSON();
 }
 
-// Upload submits as soon as a file is picked. Ordinary saves post the current text.
+// Opening a file only changes the editor. The explicit deploy or run posts the reviewed code.
 async function save(ui, label = "Deploy", upload = false) {
   const { page, click, file } = ui;
   const race = label === "Deploy";
   const code = upload ? fileCode : await page.locator(editor).inputValue();
-  const payload = await posted(page, race ? "/api/my/bot" : "/api/practice/bot", () =>
-    upload ? file("Upload .py", ".ed label:has(input[type=file])", {
+  const endpoint = race ? "/api/my/bot" : "/api/practice/bot";
+  if (upload) {
+    const writes = [];
+    const track = req => { if (req.method() === "POST" && new URL(req.url()).pathname === endpoint) writes.push(req.url()); };
+    page.on("request", track);
+    await file("Open .py", ".ed label:has(input[type=file])", {
       name: "driver.py", mimeType: "text/plain", buffer: Buffer.from(code),
-    }) : click(label, ".ed [data-deploy]"));
+    });
+    await page.locator('.ed__status:has-text("driver.py")').waitFor();
+    assert.equal(await page.locator(editor).inputValue(), code);
+    page.off("request", track);
+    assert.deepEqual(writes, []);
+  }
+  const payload = await posted(page, endpoint, () => click(label, ".ed [data-deploy]"));
   assert.equal(payload.code, code);
   await page.locator(".ed__status").filter({ hasText: race ? /swapped|deployed|queued/ : /running/ }).waitFor();
 }
 
 async function loadVersion(ui, starter = false) {
-  const { page, select } = ui;
+  const { page, click } = ui;
   const before = await page.locator(editor).inputValue();
-  const value = starter ? "starter" : { index: 3 };
-  if (!starter) await page.locator(versionList + " option").nth(3).waitFor({ state: "attached" });
-  await select("Load a script", versionList, starter ? "API v3 starter" : "Saved timestamp", value);
+  if (starter) await click("API v3 starter", "[data-load=starter]");
+  else await click("Saved version", page.locator(".ed__history [data-load]").first());
   await page.locator(".ed__status").filter({ hasText: "Loaded for review" }).waitFor();
   assert.notEqual(await page.locator(editor).inputValue(), before);
 }
@@ -50,15 +58,18 @@ async function followPractice(ui, goal) {
 
 async function setup(ui, count, locked) {
   const { account, page, click, check } = ui;
-  await account("setup", "Car setup");
+  if (count === 0) await page.route(url => url.pathname === "/api/my/setup", route =>
+    route.request().method() === "GET" ? route.fulfill({ json: { locked: true, available: true,
+      levels: { downforce: 7, drag: 3, battery: 5, tyres: 5, weight: 5 } } }) : route.fallback());
+  await account("setup", "Setup");
   const sliders = page.locator('.modal input[type="range"]');
   await sliders.first().waitFor();
   if (count === 1 && locked) {
-    await check("Open the setup controls", ".modal [name=locked]",
-      "Starts from the first own car in this feed or all fives. Lock always starts clear.");
+    await check("Open the setup controls", ".modal [data-availability]",
+      "The saved mode, point cost and availability are shown before editing.");
   }
   assert.equal(await sliders.count(), 5);
-  assert.equal(await page.locator(".modal [name=locked]").isChecked(), false);
+  if (!count) await page.locator('.setup-note:has-text("Manual")').waitFor();
   const original = {};
   for (const [index, field] of (await sliders.all()).entries()) {
     const name = await field.getAttribute("name");
@@ -69,20 +80,20 @@ async function setup(ui, count, locked) {
     const x = original[name] > 1 ? 8 : Math.round(width * 0.3);
     await click(await field.getAttribute("aria-label"), field, { position: { x, y: Math.floor(height / 2) } });
   }
-  if (locked) await click("Lock this setup", ".modal [name=locked]");
-  const payload = await posted(page, "/api/my/setup", () => click("Save setup", ".modal [data-save]"));
+  const payload = await posted(page, "/api/my/setup", () => locked
+    ? click("Apply manual setup", ".modal [data-save]") : click("Use bot setup", ".modal [data-bot]"));
   assert.equal(payload.locked, locked);
   assert.equal(Object.keys(original).filter(k => original[k] !== payload.levels[k]).length, count);
-  const goal = count === 5 ? "Override all five setup levels" : locked ? "Apply a one-level manual override"
+  const goal = count === 5 ? "Override all five setup levels with sliders" : locked ? "Apply a one-level manual override"
     : count ? "Save one level without a manual override" : "Remove the manual override";
   await check(goal, '.toast:has-text("Setup saved")', locked
-    ? "Break or overnight only. Lock applies the change to v2/v3 cars. Save is disabled above 60 points."
-    : "Break or overnight only. Without Lock the simulation uses bot setup or neutral levels.");
+    ? "Break or overnight only. The override applies to API v2 and later. Save is disabled above 60 points."
+    : "Break or overnight only. Bot mode keeps the levels on file for later.");
 }
 
-async function profile({ account, click }, draft = false) {
-  await account("team", "My team");
-  await click(draft ? "Review draft" : "Edit team page", "main [data-edit]");
+async function profile({ account, page }) {
+  await account("profile", "Edit profile");
+  await page.locator("form.team-intro [name=headline]:focus").waitFor();
 }
 
 async function publish({ click, page }) {
@@ -110,7 +121,7 @@ module.exports = async function racers(test) {
   await race(async ui => {
     await script(ui);
     await save(ui, "Deploy", true);
-    await ui.check("Upload and deploy a Python file", ".ed__status", "Choosing a file submits immediately.");
+    await ui.check("Upload and deploy a Python file", ".ed__status", "Review the selected file in the editor before deploying.");
   });
   await race(async ui => {
     await script(ui);
@@ -129,7 +140,7 @@ module.exports = async function racers(test) {
     await script(ui);
     const code = await ui.page.locator(editor).inputValue();
     await ui.page.keyboard.insertText("# unsaved edit\n");
-    await ui.select("Load a script", versionList, "Revert to opening version", "original", "Confirm replacement");
+    await ui.confirm("Revert", ".ed [data-load=original]", "Confirm replacement");
     await ui.check("Undo unsaved edits without closing", async () => {
       assert.equal(await ui.page.locator(editor).inputValue(), code);
     }, "Restores the editor’s opening text. Closing also discards unsaved edits without prompting.");
@@ -179,7 +190,7 @@ module.exports = async function racers(test) {
   await run(async ui => {
     await practice(ui);
     await save(ui, "Run in practice", true);
-    await ui.check("Upload a practice file and run it", ".ed [data-stop]", "Selecting a file starts or restarts practice immediately.");
+    await ui.check("Upload a practice file and run it", ".ed [data-stop]", "Review the selected file before starting or restarting.");
   });
   await run(async ui => {
     await practice(ui);
@@ -188,17 +199,20 @@ module.exports = async function racers(test) {
     await ui.check("Test an archived race version", ".ed [data-stop]", "The picker shows race history. Practice has no separate version list.");
   });
   await run(async ui => {
-    await ui.nav("Practice", "/practice");
-    await ui.check("Open the live practice track", "#pill [data-act=practice]",
-      "The navigation link opens the broadcast. Practice under Account opens the editor.");
-    await ui.click("Run my bot here", "#pill [data-act=practice]");
-    await save(ui, "Run in practice");
-    await ui.click("Close", ".ed [data-close]");
-    await ui.check("Run and watch the practice broadcast", ownRow(ui), "The director may still follow another car.");
-    await followPractice(ui, "Start practice and follow your own car");
+    await practice(ui);
+    const code = await ui.page.locator(editor).inputValue();
+    const payload = await posted(ui.page, "/api/practice/bot", () => ui.click("Run & follow", ".ed [data-run-follow]"));
+    assert.equal(payload.code, code);
+    await ui.page.waitForURL(url => url.pathname === "/practice");
+    await ui.check("Run and watch the practice broadcast", "#pill [data-act=practice]");
+    await ui.check("Start practice and follow your own car",
+      carPanel(ui.phone) + ' .cc__h:has(.cc__nm:has-text("will")) [data-lock][aria-pressed=true]',
+      "The broadcast locks onto the practice car as soon as it appears.");
   });
   await run(async ui => {
-    await ui.nav("Practice", "/practice");
+    await ui.nav("Practice track", "/practice");
+    await ui.check("Open the live practice track", "#pill [data-act=practice]",
+      "The navigation link opens the broadcast. The driver toolbar opens the editor.");
     await followPractice(ui, "Follow a running practice car");
   }, { running: true });
   await run(async ui => {
@@ -208,53 +222,57 @@ module.exports = async function racers(test) {
   }, { running: true });
   await run(async ui => {
     await practice(ui);
-    const code = await ui.page.locator(editor).inputValue();
-    await ui.click("Close", ".ed [data-close]");
-    await script(ui);
     await ui.page.locator(".ed__code:focus").waitFor();
-    await ui.page.keyboard.press("ControlOrMeta+a");
-    await ui.page.keyboard.insertText(code);
-    assert.equal(await ui.page.locator(editor).inputValue(), code);
-    await save(ui);
-    await ui.check("Promote practice edits to the race bot", ".ed__status", "Manual transfer. Copy before Close and paste into the focused race editor.");
+    await ui.page.keyboard.insertText("# race update\n");
+    const code = await ui.page.locator(editor).inputValue();
+    const sent = await posted(ui.page, "/api/my/bot", () =>
+      ui.confirm("Deploy to race", ".ed [data-promote]", "Confirm race deployment"));
+    assert.equal(sent.code, code);
+    await ui.check("Promote practice edits to the race bot", '.ed__status:has-text("Race script swapped")',
+      "Confirm to deploy the editor contents. The practice run stays unchanged.");
   }, { running: true });
 
+  await test("Car setup", "Racer", async ui => {
+    await ui.account("setup", "Setup");
+    await ui.click("Grip", ".setup-panel [data-preset=grip]");
+    const sent = await posted(ui.page, "/api/my/setup", () => ui.click("Apply manual setup", ".modal [data-save]"));
+    assert.deepEqual(sent, { locked: true, levels: { downforce: 7, drag: 3, battery: 5, tyres: 5, weight: 5 } });
+    await ui.check("Apply a setup preset", '.toast:has-text("Setup saved")', "Grip, Balanced and Speed each fill five sliders. Break or overnight only.");
+  }, { phase: "break" });
+  await test("Car setup", "Racer", async ui => {
+    await ui.account("setup", "Setup");
+    await ui.click("All levels", ".setup-panel [data-levels]");
+    await ui.page.keyboard.insertText("6, 4, 3, 2, 7");
+    const sent = await posted(ui.page, "/api/my/setup", () => ui.click("Apply manual setup", ".modal [data-save]"));
+    assert.deepEqual(sent, { locked: true, levels: { downforce: 6, drag: 4, battery: 3, tyres: 2, weight: 7 } });
+    await ui.check("Override all five setup levels", '.toast:has-text("Setup saved")',
+      "Enter five numbers in slider order. Break or overnight only.");
+  }, { phase: "break" });
   for (const [count, locked] of [[1, true], [5, true], [1, false], [0, false]]) {
-    await test("Car setup", "Racer", ui => setup(ui, count, locked), { phase: "break" });
+    await test("Car setup", "Racer", ui => setup(ui, count, locked), { phase: "break", cohort: count === 5 ? "Variant" : "Baseline" });
   }
 
-  await decisions(async ({ account, phone, click, check }) => {
-    if (phone) await account("decisions", "Live decisions");
-    else await click("Live decisions (car card)", "#card .decision-toggle");
+  await decisions(async ({ account, phone, check }) => {
+    await account("decisions", "Decisions");
     await check("Enable the private overlay", phone ? '#sheet [data-tab=car].on' : '#card .decision-toggle[aria-pressed=true]',
-      "Requires an active owned car in this feed. Follow my bot also enables the overlay.");
-    if (phone) await click("Car", "#sheet [data-tab=car]");
+      "Requires an active owned car in this feed.");
     await check("Read live F1 decision values", carPanel(phone) + " .decision-data",
-      "Enabling collapses the mobile Car panel. Reopen it to see the values.");
+      "Enabling opens the Car panel and reads the private feed.");
   });
   await decisions(async ui => {
     await ui.click("Own timing row", ownRow(ui));
     await ui.click("Live decisions", carPanel(ui.phone) + " .decision-toggle");
-    if (ui.phone) await ui.click("Car", "#sheet [data-tab=car]");
-    await ui.check("Read a specific own car’s decisions", carPanel(ui.phone) + " .decision-data",
-      "The mobile timing row opens Car. Enabling collapses it again.");
+    await ui.check("Read a specific own car’s decisions", carPanel(ui.phone) + " .decision-data");
   });
-  await decisions(async ({ phone, click, check, nav }) => {
-    if (phone) {
-      await click("Watch my team in F2", '#sheet a.watch-team[href*="race-b"]');
-      await click("Car", "#sheet [data-tab=car].on");
-    } else await nav("F2", "/race-b");
-    await click("Live decisions", carPanel(phone) + " .decision-toggle");
-    if (phone) await click("Car", "#sheet [data-tab=car]");
+  await decisions(async ({ account, phone, check, nav }) => {
+    await nav("F2", "/race-b");
+    await account("decisions", "Decisions");
     await check("Read F2 decision values", carPanel(phone) + " .decision-data",
-      "The mobile shortcut requires a known division and no F1 car. F3 uses the same steps.");
+      "Requires a running car in F2. F3 uses the same steps.");
   }, { division: 2 });
-  await decisions(async ({ phone, click, check, nav, account }) => {
-    await nav("Practice", "/practice");
-    if (phone) {
-      await account("decisions", "Live decisions");
-      await click("Car", "#sheet [data-tab=car].on");
-    } else await click("Live decisions", "#card .decision-toggle");
+  await decisions(async ({ phone, check, nav, account }) => {
+    await nav("Practice track", "/practice");
+    await account("decisions", "Decisions");
     await check("Read a running practice bot’s decisions", carPanel(phone) + " .decision-data", "Requires an active practice car and fresh private data.");
   }, { running: true });
 
@@ -285,7 +303,21 @@ module.exports = async function racers(test) {
       await ui.page.keyboard.insertText(value);
     }
     await publish(ui);
-    await ui.check("Publish all four profile fields", ".team-intro .team-media:nth-of-type(2)", "Headline autofocuses. Media links must use HTTPS.");
+    await ui.check("Publish all four profile fields individually", ".team-intro .team-media:nth-of-type(2)", "Headline autofocuses. Media links must use HTTPS.");
+  }, { cohort: "Variant" });
+  await team(async ui => {
+    await profile(ui);
+    const values = ["Race team", "Pitwall drivers", "https://example.com/anthem.mp3", "https://example.com/launch.mp4"];
+    // Deliver paste data to the focused input without touching the system clipboard.
+    await ui.page.locator("form.team-intro [name=headline]:focus").evaluate((input, row) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", row);
+      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, values.join("\t"));
+    assert.deepEqual(await ui.page.locator("form.team-intro").evaluate(el => [...new FormData(el).values()]), values);
+    await publish(ui);
+    await ui.check("Publish all four profile fields", ".team-intro .team-media:nth-of-type(2)",
+      "Blank profile. Paste a tab-separated row into the headline and review. Replacing existing values adds a confirmation.");
   });
   await team(async ui => {
     await profile(ui);
@@ -296,12 +328,12 @@ module.exports = async function racers(test) {
     assert.match(await ui.page.evaluate(() => JSON.parse(localStorage.getItem("pw_profile_draft:will")).headline), /Local draft/);
   });
   await team(async ui => {
-    await profile(ui, true);
+    await profile(ui);
     await publish(ui);
     await ui.check("Publish a saved draft", '[data-edit]:has-text("Edit team page")', "Replaces all fields, including blanks, and clears the local draft.");
   }, { draft: true });
   await team(async ui => {
-    await profile(ui, true);
+    await profile(ui);
     await ui.click("Discard draft", ".team-intro [data-discard]");
     await ui.check("Discard a saved draft", '[data-edit]:has-text("Edit team page")', "Removes the draft on this device without confirmation.");
     assert.equal(await ui.page.evaluate(() => localStorage.getItem("pw_profile_draft:will")), null);

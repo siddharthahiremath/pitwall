@@ -40,7 +40,7 @@ module.exports = async function watch(test) {
   });
 
   await test("Live racing", "Public", async ({ page, phone, click, check }) => {
-    if (phone) await click("Standings", "#sheet [data-tab=standings]");
+    if (phone) await click("Live order", "#sheet [data-tab=standings]");
     await check("Expand the full live order", phone ? "#sheet.is-open" : "#twl",
       "Distinct from championship standings");
     assert(await page.locator((phone ? "#sheetbody" : "#twl") + " .trow").count() >= 20);
@@ -56,8 +56,11 @@ module.exports = async function watch(test) {
     await view(ui);
     await ui.click("Map", "[data-cam=map]");
     await ui.check("Switch from Director to Map", applied(ui, "[data-cam=map][aria-pressed=true]"));
-    await view(ui);
-    await ui.click("Follow", "[data-follow]");
+  }, { quality: "auto" });
+  await test("Broadcast", "Public", async ui => {
+    if (ui.phone) await view(ui);
+    else await ui.click("Map", "[data-cam=map]");
+    await ui.click(ui.phone ? "Map + follow" : "Follow", "[data-follow]");
     await ui.check("Keep the map on the selected car", applied(ui, "[data-follow][aria-pressed=true]"), "Starts in Director");
   }, { quality: "auto" });
 
@@ -70,22 +73,21 @@ module.exports = async function watch(test) {
     await view(ui);
     await ui.click("Edit HUD", "[data-layout]");
     await ui.check("Open the HUD editor", ".hud-editor select");
-    await ui.click("Reset all", ".hud-editor [data-reset]");
-    await ui.click("Save", ".hud-editor [data-save]");
+  });
+  await test("Broadcast", "Public", async ui => {
+    await ui.click("Graphics", (ui.phone ? "#mtop" : "#cam") + " [data-gfx]");
+    await ui.confirm("Reset HUD", "[data-reset-layout]", "Confirm reset");
     await ui.check("Save the default layout", async () => {
       assert(await ui.page.evaluate(() => localStorage.getItem("pw.hudLayout.v1")));
     });
   });
   await test("Broadcast", "Public", async ui => {
-    await view(ui);
-    await ui.click("Edit HUD", "[data-layout]");
-    await ui.select("Panel", ".hud-editor select", "Car", ui.phone ? "car" : "card");
-    await ui.click("Visible", ".hud-editor [name=visible]");
-    await ui.click("Save", ".hud-editor [data-save]");
+    await ui.click("Graphics", (ui.phone ? "#mtop" : "#cam") + " [data-gfx]");
+    await ui.click("Car panel", ".gfx [data-car-panel]");
     await ui.check("Hide just the Car panel", async () => {
       const layout = await ui.page.evaluate(() => JSON.parse(localStorage.getItem("pw.hudLayout.v1")));
       assert(ui.phone ? layout.mobile.car.hidden : layout.desktop.card.hidden);
-    }, "Native selector modelled as open and pick");
+    }, "Saved immediately for this screen size");
   });
   await test("Broadcast", "Public", async ui => {
     await view(ui);

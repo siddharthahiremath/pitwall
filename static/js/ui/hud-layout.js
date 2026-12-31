@@ -233,10 +233,13 @@ export function hudLayout(root, mobile, showSheet) {
   editor.querySelector("[data-cancel]").onclick = close;
   editor.querySelector("[data-save]").onclick = () => {
     saved = draft;
-    try { localStorage.setItem(KEY, JSON.stringify(saved)); }
-    catch { toast("Storage unavailable. Changes only last for this visit.", true); }
+    persist();
     close();
   };
+  function persist() {
+    try { localStorage.setItem(KEY, JSON.stringify(saved)); }
+    catch { toast("Storage unavailable. Changes only last for this visit.", true); }
+  }
 
   function start(e) {
     if (!draft || !e.isPrimary || e.button !== 0) return;
@@ -291,6 +294,20 @@ export function hudLayout(root, mobile, showSheet) {
   apply();
   return {
     open, cancel: close, editing: () => !!draft,
+    carVisible: () => !(mobile.matches ? saved.mobile.car : saved.desktop.card)?.hidden,
+    setCarVisible(visible) {
+      const id = mobile.matches ? "car" : "card";
+      (saved[mode()][id] ??= {}).hidden = !visible;
+      if (!visible && mobile.matches && tab === "car") showSheet(false, "standings");
+      apply();
+      persist();
+    },
+    reset() {
+      saved[mode()] = {};
+      if (!mobile.matches) saved.snap = true;
+      apply();
+      persist();
+    },
     revealCar() {
       if (draft) close();
       const panel = mobile.matches ? saved.mobile.car : saved.desktop.card;

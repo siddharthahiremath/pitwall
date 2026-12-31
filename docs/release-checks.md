@@ -7,7 +7,7 @@ Use a local checkout with Python 3.13 and NumPy 2.2.5 to match the Dockerfile. I
 After changes to navigation, forms or the broadcast controls, run the [click audit](ux-clicks.md) on both layouts. Review the [target list](ux-clicks.csv) for changes to paths, blocked actions and reachability.
 
 ```sh
-node tests/ux-clicks.cjs --write
+node tests/ux-clicks.cjs --check --write
 git diff -- docs/ux-clicks.csv
 ```
 

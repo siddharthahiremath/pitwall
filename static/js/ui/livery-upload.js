@@ -1,4 +1,6 @@
-// A finished livery sheet uses the standalone designer's session and API.
+// The designer and first drive share this preview and explicit upload confirmation.
+import { S } from "../store.js";
+import { liveryApi as api, uploadPNG } from "./livery-api.js";
 import { CanvasTexture } from "three";
 import { buildTemplate, liveryTexture, mountPreview, prepTexture } from "../three/livery.js";
 import { modal, teamStyle, toast } from "./components.js";
@@ -27,17 +29,18 @@ async function prepare(file) {
   } finally { img.close(); }
 }
 
-export function openLiveryUpload({ user, color, apiBase, api, uploadPNG, onChange, onExpired }) {
+export function openLiveryUpload({ color, onChange, onExpired, onClose, chooseNow = false, initialFile }) {
+  const { user, token } = S.auth;
   let view, shown, preview, blob, busy = false, touched = false;
   const m = modal(`<div style="${teamStyle(color)};display:contents">
-    <div class="modal__h"><h2>Upload livery</h2><span class="muted" data-st role="status"></span></div>
+    <div class="modal__h" style="flex-wrap:wrap;row-gap:2px"><h2>Upload livery</h2><span class="muted" data-st role="status" style="overflow-wrap:anywhere"></span></div>
     <div class="liv__view" aria-label="Your car, drag to turn it"><span class="muted liv__load">Loading the car…</span></div>
-    <p class="muted" style="margin:0;font-size:13px">Choose a finished livery sheet painted inside the template outlines. Transparent areas show your team colour. Use a 1024 × 1024 or 512 × 512 PNG up to 256 KB. Other images are scaled to fit.</p>
+    <p class="muted" style="margin:0;font-size:13px">Preview your full livery here. Upload replaces the livery on your car. Transparent areas show your team colour. Use a 1024 × 1024 or 512 × 512 PNG up to 256 KB. Other images are scaled to fit.</p>
     <p class="err" role="alert" hidden></p>
     <div class="modal__actions"><button class="btn btn--ghost" data-tpl>Download template</button><button class="btn btn--ghost" data-rm hidden>Remove livery</button>
-      <label class="btn btn--ghost">Choose image<input type="file" accept="image/png,image/jpeg,image/webp" hidden></label>
+      <button class="btn btn--ghost" data-choose>Choose image</button><input type="file" accept="image/png,image/jpeg,image/webp" hidden>
       <button class="btn" data-close>Close</button><button class="btn btn--team" data-up disabled>Upload</button></div></div>`,
-    { wide: true, label: "Upload livery", onClose() { view?.dispose(); preview?.dispose(); } });
+    { wide: true, label: "Upload livery", onClose() { view?.dispose(); preview?.dispose(); onClose?.(); } });
   const $ = q => m.el.querySelector(q);
   const err = $(".err"), st = $("[data-st]"), up = $("[data-up]"), rm = $("[data-rm]"), file = $('input[type="file"]');
   const fail = x => {
@@ -47,7 +50,7 @@ export function openLiveryUpload({ user, color, apiBase, api, uploadPNG, onChang
     }
     err.hidden = false; err.textContent = x.message || String(x);
   };
-  const sync = () => { file.disabled = rm.disabled = busy; up.disabled = busy || !blob; };
+  const sync = () => { file.disabled = $("[data-choose]").disabled = rm.disabled = busy; up.disabled = busy || !blob; };
   const show = t => { shown = t; view?.setTexture(t); };
   const status = cur => { rm.hidden = !cur; st.textContent = cur ? "Livery on your car" : "Plain team colour"; };
 
@@ -59,8 +62,12 @@ export function openLiveryUpload({ user, color, apiBase, api, uploadPNG, onChang
       document.body.append(a); a.click(); a.remove();
     } catch (x) { fail(x); }
   });
-  file.addEventListener("change", async () => {
-    const f = file.files[0]; file.value = "";
+  $("[data-choose]").addEventListener("click", () => file.click());
+  file.addEventListener("change", () => {
+    previewFile(file.files[0]);
+    file.value = "";
+  });
+  async function previewFile(f) {
     if (!f || busy) return;
     touched = busy = true; blob = null; err.hidden = true; sync();
     st.textContent = "Preparing image…";
@@ -74,9 +81,10 @@ export function openLiveryUpload({ user, color, apiBase, api, uploadPNG, onChang
       show(preview);
     } catch (x) { fail(x); st.textContent = "Choose another image"; }
     finally { busy = false; sync(); }
-  });
+  }
   async function apply(remove) {
     if (busy || (!remove && !blob)) return;
+    if (token !== S.auth.token) return m.close();
     touched = busy = true; err.hidden = true; sync();
     try {
       let version = null;
@@ -84,6 +92,7 @@ export function openLiveryUpload({ user, color, apiBase, api, uploadPNG, onChang
         const result = await api("/api/my/livery/remove", {});
         if (!result.ok) throw new Error("The server did not confirm removal.");
       } else version = await uploadPNG(blob);
+      if (token !== S.auth.token) return m.close();
       blob = null; status(version); onChange(version);
       if (remove) show(null);
       toast(remove ? "Livery removed" : "Livery uploaded. Your cars will repaint within a second.");
@@ -93,12 +102,16 @@ export function openLiveryUpload({ user, color, apiBase, api, uploadPNG, onChang
   up.addEventListener("click", () => apply(false));
   rm.addEventListener("click", () => apply(true));
 
+  // The Import button has a user gesture. After an async login, use Choose image instead.
+  if (initialFile) previewFile(initialFile);
+  else if (chooseNow) file.click();
+
   // A late response must never replace a selected file or a completed upload.
-  api("/api/me").then(async me => {
+  if (!initialFile) api("/api/me").then(async me => {
     if (touched || !m.el.isConnected) return;
     status(me.livery);
     if (!me.livery) return;
-    const t = await liveryTexture(`${apiBase}/api/livery/${encodeURIComponent(user)}.png?v=${me.livery}`);
+    const t = await liveryTexture(`${S.api}/api/livery/${encodeURIComponent(user)}.png?v=${me.livery}`);
     if (!touched && m.el.isConnected) show(t);
   }).catch(() => {});
   mountPreview($(".liv__view"), color).then(v => {

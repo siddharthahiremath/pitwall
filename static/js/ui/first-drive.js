@@ -17,7 +17,7 @@ export async function runGuest(setup = S.guest?.setup || "balanced", pass = S.gu
   local.set("pw_guest", JSON.stringify(S.guest));
 }
 
-export function openFirstDrive(openScript, { guest = false, claim = false, passing = false } = {}) {
+export function openFirstDrive(openScript, { guest = false, claim = false, passing = false, raceNow = false } = {}) {
   const user = S.auth.user;
   const demo = guest && S.demo;
   const preset = S.demo || ((guest || claim) && S.guest);
@@ -27,6 +27,8 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
   let cleanup;
   const m = modal(`<form class="first-drive">
     <button type="button" class="drive-close" data-close aria-label="Close">✕</button>
+    ${!guest && !raceNow && !claim ? `<button type="button" class="drive-import btn btn--sm" data-import>Import PNG</button>
+      <input data-png type="file" accept="image/png,image/jpeg,image/webp" hidden>` : ""}
     <section data-demo class="drive-demo">
       <video muted playsinline poster="/assets/first-lap.webp" aria-label="Two Python drivers racing wheel to wheel in Pitwall"></video>
       <div class="drive-demo__copy">
@@ -117,10 +119,41 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
     }
   };
   showChoices();
-  cleanup = garage(f, !!preset, guest ? myCars()[0]?.color : undefined);
+  cleanup = garage(f, !!preset || raceNow, guest ? myCars()[0]?.color : undefined);
   f.addEventListener("change", showChoices);
   f.querySelector("[data-close]").onclick = m.close;
   f.querySelector("[data-code]").onclick = () => { m.close(); openScript(); };
+  const picker = f.querySelector("[data-png]");
+  if (picker) {
+    const trigger = f.querySelector("[data-import]");
+    trigger.onclick = () => picker.click();
+    picker.onchange = async () => {
+      const image = picker.files[0], session = S.auth;
+      picker.value = "";
+      if (!image || session.user !== user || !session.token) return;
+      // Keep strategy choices and the replay intact. Load the livery viewer only for a selected file.
+      trigger.disabled = true;
+      try {
+        const { openLiveryUpload } = await import("./livery-upload.js");
+        if (!f.isConnected || S.auth !== session || button.disabled) return;
+        f.inert = true;
+        openLiveryUpload({
+          initialFile: image, color: myCars()[0]?.color || "#ff2d55",
+          onChange(version) { trigger.textContent = version ? "Change PNG" : "Import PNG"; },
+          onClose() { f.inert = false; trigger.focus({ preventScroll: true }); },
+          async onExpired() {
+            if (S.auth !== session) return;
+            m.close();
+            const { logout } = await import("./account.js");
+            if (S.auth === session) await logout();
+          },
+        });
+      } catch {
+        f.inert = false;
+        toast("The livery preview could not open. Try again.", true);
+      } finally { trigger.disabled = false; }
+    };
+  }
   const button = f.querySelector('[type="submit"]');
   const error = f.querySelector(".err");
   f.addEventListener("submit", async (e) => {
@@ -184,5 +217,5 @@ export function openFirstDrive(openScript, { guest = false, claim = false, passi
       if (saved || x.status === 409) f.querySelector("[data-code]").textContent = "Open My script";
     }
   });
-  if (claim && preset) f.requestSubmit();
+  if (raceNow || (claim && preset)) f.requestSubmit();
 }

@@ -20,25 +20,43 @@ async function imageFile(page) {
 function verifySheet(request) {
   assert.equal(request.method(), "POST");
   assert.equal(request.headers()["content-type"], "image/png");
-  assert.match(request.headers().authorization, /^Bearer .+/);
+  assert.equal(request.headers().authorization, "Bearer test");
 }
 
 async function upload(ui, afterSignup = false) {
   const { page, click, check, file } = ui;
-  await openDesigner(ui);
-  if (!afterSignup) await check("Open livery designer", "#tabs");
-  await click("Paint", "#tabs [data-t=paint]");
-  await click("Upload a PNG", "#upng");
-  await file("Choose image", ".modal label:has(input[type=file])", await imageFile(page));
-  await page.locator('.modal [data-st]:has-text("ready to upload")').waitFor();
-  const [sheet] = await Promise.all([
-    page.waitForRequest("**/api/my/livery"),
-    click("Upload", ".modal [data-up]"),
-  ]);
-  verifySheet(sheet);
+  if (!afterSignup) {
+    await openDesigner(ui);
+    await check("Open livery designer", "#tabs");
+  } else {
+    assert.equal(await page.evaluate(() => performance.getEntriesByType("resource")
+      .some(r => new URL(r.name).pathname.endsWith("/ui/livery-upload.js"))), false, "signup must not preload the livery viewer");
+  }
+  const image = await imageFile(page);
+  const uploads = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/my/livery") uploads.push(request);
+  });
+  await file("Import PNG", afterSignup ? ".first-drive [data-import]" : "#upng", image);
+  const preview = page.locator('.modal [data-st]:has-text("ready to upload")');
+  await preview.waitFor();
+  assert.equal(uploads.length, 0, "choosing a file should only preview it");
+  const car = page.locator(".modal .liv__view canvas");
+  if (afterSignup) await car.waitFor();
+  else await check("Preview a finished PNG livery", car);
+  await click("Upload", ".modal [data-up]");
   const goal = typeof afterSignup === "string" ? afterSignup :
     "Apply a finished PNG livery" + (afterSignup ? " after signup" : "");
-  await check(goal, '.modal [data-st]:has-text("Livery on your car")');
+  await check(goal, '.modal [data-st]:text-is("Livery on your car")');
+  assert.equal(uploads.length, 1);
+  verifySheet(uploads[0]);
+  assert.deepEqual(uploads[0].postDataBuffer(), image.buffer);
+  if (afterSignup) {
+    // After the measured journey, one Escape should return to the user's setup.
+    await page.keyboard.press("Escape");
+    await page.locator(".first-drive:not([inert]) [data-import]:focus").waitFor();
+    assert.equal(await page.locator(".scrim").count(), 1);
+  }
 }
 
 // Saving in the designer publishes a sheet and separately stores the editable layers.
@@ -51,6 +69,7 @@ async function save({ page, click, check }, goal, verifyDesign) {
   verifySheet(sheet);
   assert.equal(editable.method(), "POST");
   verifyDesign(editable.postDataJSON().design);
+  await page.locator("#save:disabled").waitFor();
   await check(goal, '#status.ok:has-text("Saved")');
 }
 
@@ -60,7 +79,6 @@ module.exports = async function livery(test) {
   await test("Livery", "Racer", async ui => {
     const { page, click, check } = ui;
     await openDesigner(ui);
-    await click("Paint", "#tabs [data-t=paint]");
     await check("Find the PNG import control", "#upng");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -77,15 +95,14 @@ module.exports = async function livery(test) {
 
   await test("Livery", "Racer", async ui => {
     await openDesigner(ui);
-    await ui.click("Paint", "#tabs [data-t=paint]");
-    await ui.click("Centre stripe", "[data-pat=stripe]");
-    await ui.check("Preview a centre stripe", '[data-pat=stripe][aria-pressed=true]');
+    await ui.click("Centre stripe", "[data-stripe=stripe]");
+    await ui.check("Preview a centre stripe", '[data-stripe=stripe][aria-pressed=true]');
     await save(ui, "Save a centre stripe", design => assert.equal(design.pat.k, "stripe"));
   });
 
   await test("Livery", "Racer", async ui => {
     await openDesigner(ui);
-    await ui.file("Add image", "#add", await imageFile(ui.page));
+    await ui.file("Add image decal", "#add", await imageFile(ui.page));
     await ui.check("Add an image as a decal", '#list [aria-selected=true] b:text-is("stripe")');
     await save(ui, "Save an image decal", design => {
       const image = design.images[design.decals[0].i];
@@ -97,8 +114,8 @@ module.exports = async function livery(test) {
 
   await test("Livery", "Racer", async ui => {
     await openDesigner(ui);
-    await ui.click("Star", "[data-shape=star]");
-    await ui.click("Mirror to the other side", "#mirror");
+    await ui.click("Mirrored stars", "[data-pair=star]");
+    await ui.page.locator("#mirror:checked").waitFor();
     await ui.check("Mirror a shape on both sides", '#list small:has-text("mirrored")');
     await save(ui, "Save a mirrored star", design => {
       assert.equal(design.images[design.decals[0].i].s, "star");
@@ -109,9 +126,8 @@ module.exports = async function livery(test) {
   await test("Livery", "Racer", async ui => {
     await openDesigner(ui);
     await ui.click("Add text", "#add-text");
-    await ui.check("Add a text layer", "#text");
-    await ui.click("Text", "#text");
-    await ui.page.locator("#text").fill("42");
+    await ui.check("Add a text layer", "#text:focus");
+    await ui.page.keyboard.type("42");
     await save(ui, "Save a custom racing number", design => {
       const text = design.images[design.decals[0].i];
       assert.equal(text.k, "text");

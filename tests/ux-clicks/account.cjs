@@ -22,8 +22,7 @@ async function more({ phone, click }, label, path) {
 }
 
 async function privacy({ click }) {
-  await click("Account", "#acct [data-a=menu]");
-  await click("Privacy & your data", '#acct a[href^="/privacy"]');
+  await click("Your data", '[data-tool="privacy"]');
 }
 
 module.exports = async function account(test) {
@@ -31,9 +30,16 @@ module.exports = async function account(test) {
     await signup(ui);
     await ui.check("Create a Pitwall account with Google", ".first-drive",
       "Username autofocuses. Type it and accept terms before Google. Provider steps excluded");
-    await ui.click("Send it", ".first-drive [type=submit]");
+  }, { fresh: true });
+
+  await test("Getting started", "Public", async ui => {
+    await ui.click("Sign up & race", "[data-race-now]");
+    await ui.page.locator(".auth-form [name=user]:focus").waitFor();
+    await ui.page.keyboard.type("will");
+    await ui.click("Agree", "[name=agree]");
+    await ui.click("Continue with Google", "[data-g] button");
     await ui.check("Enter qualifying and start default practice", ".toast:has-text('Following your practice car')",
-      "New account. Defaults accepted. Wait for the intro or skip for one more click");
+      "Explicit sign up and race option. Balanced starter. Provider actions excluded");
   }, { fresh: true });
 
   await test("Getting started", "Public", async ui => {
@@ -56,7 +62,6 @@ module.exports = async function account(test) {
 
   await test("Getting started", "Public", async ui => {
     await signup(ui);
-    await ui.click("Close first drive", ".drive-close");
     await upload(ui, true);
   }, { fresh: true, cohort: "Chain" });
 
@@ -101,7 +106,7 @@ module.exports = async function account(test) {
   await test("Privacy", "Racer", async ui => {
     await privacy(ui);
     await ui.click("Delete my account", "[data-delete]");
-    await ui.click("Username confirmation", "[name=confirm]");
+    await ui.page.locator(".auth-form [name=confirm]:focus").waitFor();
     await ui.page.keyboard.type("will");
     await ui.click("Delete forever", ".auth-form [type=submit]");
     await ui.check("Delete a test account", ".toast:has-text('deleted')", "Local stub only. Preserve the confirmation");
@@ -125,21 +130,17 @@ module.exports = async function account(test) {
     });
   }
   await test("Privacy", "Public", async ui => {
-    await more(ui, "Privacy choices", "[data-privacy-choices]");
-    await ui.click("Team anthems", "[name=media]");
-    await ui.click("Save", ".consent-form [type=submit]");
-    await ui.check("Allow anthem playback", async () => {
-      assert(await ui.page.evaluate(() => JSON.parse(localStorage.pw_consent).media));
-    });
+    await ui.click("Sound", (ui.phone ? "#mtop" : "#cam") + " [data-snd]");
+    await ui.click("Team anthems", ".snd [data-anthems]");
+    await ui.check("Allow anthem playback", ".snd [data-anthems]:checked");
   });
 
   await test("Car setup", "Racer", async ui => {
     await ui.account("setup", "Car setup");
-    await ui.click("Downforce", ".modal [name=downforce]");
-    await ui.click("Save setup", ".modal [data-save]");
-    await ui.check("Save during an active session", ".modal .err:has-text('locked')",
-      "Simulated 409. Server only accepts break or overnight");
-  }, { cohort: "Blocked" });
+    await ui.check("Check availability during an active session", ".modal [data-availability]:has-text('locked')",
+      "The server accepts setup changes only between races. Status appears before editing");
+    assert(await ui.page.locator(".modal [data-save]").isDisabled());
+  }, { cohort: "Variant" });
 
   await test("Admin", "Admin", async ui => {
     const [req] = await Promise.all([ui.page.waitForRequest("**/api/control"), ui.account("pause", "Pause / resume")]);

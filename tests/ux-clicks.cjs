@@ -13,13 +13,13 @@ function actions(page, phone, record) {
     steps.push(label);
   }
   async function nav(label, path) {
-    if (phone) await click("Menu", "#menubtn");
     await click(label, '#site-nav a[href="' + path + '"]');
   }
   async function account(key, label) {
+    if (["team", "decisions", "profile", "setup", "livery", "garage", "script", "practice"].includes(key))
+      return click(label, '#driver-tools [data-tool="' + key + '"]');
     await click("Account", "#acct [data-a=menu]");
-    const links = { team: 'a[href="/team/will"]', decisions: 'a[href*="decisions"]' };
-    await click(label, "#acct " + (links[key] || '[data-a="' + key + '"]'));
+    await click(label, '#acct [data-a="' + key + '"]');
   }
   async function file(label, selector, item) {
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click(label, selector)]);
@@ -79,20 +79,29 @@ async function run(browser, targets, phone, suite) {
 }
 
 (async () => {
-  const requested = process.argv.slice(2).filter(name => name !== "--write");
+  const requested = process.argv.slice(2).filter(name => !["--write", "--check"].includes(name));
+  assert(!requested.length || !process.argv.includes("--check"), "--check requires a full run");
   assert(!requested.length || !process.argv.includes("--write"), "--write requires a full run");
   const browser = await chromium.launch({ channel: "chrome", args: ["--enable-unsafe-swiftshader", "--mute-audio"] });
   const targets = [];
   try {
     for (const suite of requested.length ? requested : suites) {
       assert(suites.includes(suite), "Unknown suite " + suite);
-      for (const phone of [false, true]) await run(browser, targets, phone, suite);
+      // Contexts are independent. Collect in desktop/phone order for a stable CSV.
+      const layouts = await Promise.all([false, true].map(async phone => {
+        const checks = [];
+        await run(browser, checks, phone, suite);
+        return checks;
+      }));
+      targets.push(...layouts.flat());
     }
   } finally {
     // macOS Chrome helpers sometimes retain pipes after the last page closes.
     await Promise.race([browser.close(), new Promise(resolve => setTimeout(resolve, 8000))]);
   }
-  if (!process.exitCode && !requested.length) require("./ux-clicks/report.cjs")(targets, process.argv.includes("--write"));
+  if (!process.exitCode && !requested.length) {
+    require("./ux-clicks/report.cjs")(targets, process.argv.includes("--write"), process.argv.includes("--check"));
+  }
   // Flush the summary before exiting even if a Chrome helper is still running.
   process.stdout.write("", () => process.exit(process.exitCode || 0));
 })().catch(e => { console.error(e); process.exit(1); });

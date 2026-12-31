@@ -43,16 +43,18 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/practice", "Practice track"], ["/markets", "Markets"]];
 const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"], ["/privacy", "Privacy"], ["/terms", "Terms"]];   // rarely needed: tucked under "More" to keep the bar short
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
   <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
+    <button data-race-now hidden>Sign up &amp; race</button>
     <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
       <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></div></div></nav>
   <div class="topbar__sp"><div class="topbar__race glass" id="racebar" hidden></div></div>
   ${discordLink}
   <div class="topbar__acct" id="acct"></div>
-  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${icon.menu}</button>`;
+  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${icon.menu}</button>
+  <nav id="driver-tools" aria-label="Driver tools" hidden></nav>`;
 const navLinks = [...bar.querySelectorAll(".topbar__nav a, .discord-link")];
 function markNav() {
   const p = location.pathname;
@@ -64,6 +66,10 @@ function markNav() {
   const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
   closeMore();
   closeNav();
+  // Restore the active division in the scrollable phone navigation.
+  const active = bar.querySelector("#site-nav .pills > [aria-current]");
+  if (active && matchMedia("(max-width: 1120px)").matches)
+    active.scrollIntoView({ inline: "nearest", block: "nearest" });
 }
 function closeNav() {
   document.body.classList.remove("menu-open");
@@ -155,7 +161,36 @@ let googleOn = false;
 // An admin can exercise the ordinary linking flow without losing race controls.
 const testVerification = () => S.auth.admin && new URLSearchParams(location.search).get("testVerification") === "1";
 const showVerified = () => S.auth.verified && !testVerification();
+const tools = bar.querySelector("#driver-tools");
+function paintTools() {
+  const name = S.auth.user;
+  bar.querySelector("[data-race-now]").hidden = !!name || guestMode;
+  if (name === tools._owner) return;
+  tools._owner = name;
+  tools.hidden = !name;
+  if (!name) return tools.replaceChildren();
+  const team = "/team/" + encodeURIComponent(name);
+  tools.innerHTML = `
+    <button data-tool="script">My script</button>
+    <button data-tool="practice">Practice bot</button>
+    <button data-tool="setup">Setup</button>
+    <a data-tool="livery" href="/livery.html">Livery</a>
+    <a data-tool="team" href="${team}">My team</a>
+    <a data-tool="decisions" href="${S.feed || "/"}?decisions=1" data-external>Decisions</a>
+    <a data-tool="profile" href="${team}?edit=1">Edit profile</a>
+    <a data-tool="privacy" href="/privacy#your-data">Your data</a>`;
+}
+bar.querySelector("[data-race-now]").addEventListener("click", () => {
+  closeNav();
+  openLogin(true, null, { raceNow: true });
+});
+tools.addEventListener("click", e => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  ({ script: openScript, practice: openPractice, setup: openSetup })[button.dataset.tool]();
+});
 function paintAcct() {
+  paintTools();
   if (!S.auth.user) {
     const hasDriver = S.demo || S.guest;
     const primary = guestMode && !hasDriver ? launchBotLink

@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const recent = "2026-12-01-1230";
 const live = "2026-12-01-1400";
-const team = 'tr[data-href="/team/will"]';
+const team = 'tr[data-href^="/team/will?"]';
 const standings = ui => ui.nav("Standings", "/standings");
 const schedule = ui => ui.nav("Schedule", "/schedule");
 
@@ -12,29 +12,44 @@ async function division(ui, key, label) {
 
 module.exports = async function results(test) {
   await test("Race results", "Public", async ui => {
-    const { page, click, check } = ui;
     await schedule(ui);
-    await check("Check the next qualifying time", ".nextrace .countdown");
-    await check("Check the last race winners by division", '.rc[href="/race/' + recent + '"] .rc__win:has-text("F3")');
-    await click("Finished race", '.rc[href="/race/' + recent + '"]');
-    await page.locator("h2:has-text('F3 grid')").waitFor();
-    await page.evaluate(() => document.fonts.ready);
-    for (const [heading, goal] of [
-      ["Results", "See F1 classification"], ["F2", "See F2 classification"], ["F3", "See F3 classification"],
-      ["Race control", "Review race incidents"], ["Grid", "Check F1 qualifying times"],
-      ["F2 grid", "Check F2 qualifying times"], ["F3 grid", "Check F3 qualifying times"],
-    ]) {
-      const section = page.locator("section.card").filter({ has: page.locator("h2", {
-        hasText: new RegExp("^" + heading + "(?! grid)"),
-      }) });
-      const top = await section.evaluate(s => Math.round(s.querySelector("h2").getBoundingClientRect().top + scrollY));
-      const incident = heading === "Race control";
-      if (!incident) assert.equal(await section.locator("tbody tr").count(), 22);
-      const content = incident ? "li" : heading.toLowerCase().includes("grid") ? "td:nth-child(3):not(:has(.faint))" : "tr[data-href]";
-      await check(goal, section.locator(content).first(), "Finished race. " + heading + " heading at " + top + " px");
-    }
+    await ui.check("Check the next qualifying time", ".nextrace .countdown");
+    await ui.check("Check the last race winners by division", '.rc[href="/race/' + recent + '"] .rc__win:has-text("F3")');
+    await ui.click("Incidents", '.race-incidents[href="/race/' + recent + '?show=control"]');
+    await ui.check("Review race incidents", ".report-grid [data-active] li:first-child");
   });
-
+  for (const tier of [1, 2, 3]) {
+    for (const quali of [false, true]) {
+      await test("Race results", "Public", async ui => {
+        const key = "f" + tier + (quali ? "-grid" : "-results");
+        await schedule(ui);
+        await ui.click("F" + tier + (quali ? " qualifying" : " results"),
+          '#race-matches a[href="/race/' + recent + '?show=' + key + '"]');
+        const panel = ui.page.locator('[data-report="' + key + '"][data-active]');
+        await panel.locator("tr[data-href]").first().waitFor();
+        assert.equal(await panel.locator("tbody tr").count(), 22);
+        assert.match(await ui.page.locator("[data-session]").innerText(), new RegExp("^F" + tier + " "));
+        const href = new URL(await panel.locator(".team a").first().getAttribute("href"), ui.page.url());
+        assert.equal(href.searchParams.get("view"), ["teams", "race-b", "f3"][tier - 1]);
+        assert.equal(href.searchParams.get("season"), recent.slice(0, 7));
+        const top = await panel.locator("h2").evaluate(h => Math.round(h.getBoundingClientRect().top));
+        const first = await panel.locator("tr[data-href]").first().boundingBox();
+        assert(first.y >= 0 && first.y + first.height <= ui.page.viewportSize().height);
+        const goal = quali ? "Check F" + tier + " qualifying times" : "See F" + tier + " classification";
+        await ui.check(goal, panel.locator(quali ? "td:nth-child(3):not(:has(.faint))" : "tr[data-href]").first(),
+          "Finished race. First row in view. Heading at " + top + " px");
+      });
+    }
+  }
+  await test("Race results", "Public", async ui => {
+    await schedule(ui);
+    await ui.click("Find race", ".race-archive input");
+    await ui.page.keyboard.type("2026-11-28");
+    await ui.click("F3 qualifying", '#race-matches [data-show=f3-grid]');
+    assert.equal(new URL(ui.page.url()).pathname, "/race/2026-11-28-1100");
+    await ui.check("Find qualifying by date outside the queue", '[data-report="f3-grid"][data-active] tbody tr:first-child',
+      "Archived race ID. Requires the division to have published its grid");
+  });
   await test("Race results", "Public", async ui => {
     await schedule(ui);
     await ui.click("Live race card", '.rc[href="/race/' + live + '"]');
@@ -45,8 +60,7 @@ module.exports = async function results(test) {
   await test("Race results", "Public", async ui => {
     await schedule(ui);
     await ui.click("Enter a bot", ".nextrace a");
-    await ui.click("Start racing", ".cta a[href='/?signup']");
-    await ui.check("Reach signup via the next race", ".auth-form [name=agree]", "Detour through Rules");
+    await ui.check("Reach signup via the next race", ".auth-form [name=agree]", "From the next race card");
   }, { cohort: "Variant" });
 
   for (const [key, label] of [["cars", "F1 cars"], ["race-b", "F2"], ["f3", "F3"], ["legacy", "Full season"], ["alltime", "All-time"]]) {
@@ -79,28 +93,30 @@ module.exports = async function results(test) {
     await standings(ui);
     await division(ui, "f3", "F3");
     const [request] = await Promise.all([
-      ui.page.waitForRequest("**/api/standings"),
+      ui.page.waitForRequest("**/api/f3/standings?**"),
       ui.click("F3 team row", ui.page.locator(team).first()),
     ]);
-    assert.equal(new URL(request.url()).search, "");
-    await ui.check("Keep F3 scope on team points", ".teamhead h1:has-text('will')",
-      "Scope lost. Team reloads unfiltered current standings");
-    assert.equal(new URL(ui.page.url()).pathname, "/team/will");
-  }, { cohort: "Blocked" });
+    assert.equal(new URL(request.url()).searchParams.get("season"), "2026-12");
+    await ui.check("Keep F3 scope on team points", ".teamhead h1:has-text('will')");
+    assert.equal(new URL(ui.page.url()).searchParams.get("view"), "f3");
+    await ui.page.locator('main a[href="/race/' + recent + '?show=f3-results"]').waitFor();
+  });
 
   await test("Team results", "Racer", async ui => {
     await ui.account("team", "My team");
     await ui.check("Check my team and recent points", "main .tbl a[href='/race/" + recent + "']");
-    await ui.click("Race in my history", 'main a[href="/race/' + recent + '"]');
-    await ui.check("Read qualifying for one of my races", "h2:has-text('F3 grid')", "Current-season history");
+    await ui.click("Qualifying in my history", 'main a[data-quali][href^="/race/' + recent + '?"]');
+    await ui.check("Read qualifying for one of my races", '[data-report="f1-grid"][data-active]', "Current-season history");
   });
   for (const role of ["Public", "Racer"]) {
     await test("Telemetry", role, async ui => {
       if (role === "Public") {
         await standings(ui);
-        await ui.click("Team row", ui.page.locator(team).first());
-      } else await ui.account("team", "My team");
-      await ui.click("Telemetry", 'main a[href$="/telemetry"]');
+        await ui.click("Laps", ui.page.locator(team + " [data-telemetry]").first());
+      } else {
+        await ui.account("team", "My team");
+        await ui.click("Telemetry", 'main a[href*="/telemetry"]');
+      }
       const whose = role === "Public" ? "another team's" : "my";
       await ui.check("See " + whose + " lap times", "td.lt--pb", "Current F1 race");
       await ui.click("Penalty dot", ".telemap__dot");

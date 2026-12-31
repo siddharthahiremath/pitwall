@@ -224,5 +224,8 @@ export { lap };
 /** Overview / Telemetry tabs under a team's header. */
 export function teamTabs(name, on) {
   const u = "/team/" + encodeURIComponent(name);
-  return `<nav class="tabs" aria-label="Team views"><a href="${u}"${on === "overview" ? ' class="on"' : ""}>Overview</a><a href="${u}/telemetry"${on === "telemetry" ? ' class="on"' : ""}>Telemetry</a></nav>`;
+  const q = new URLSearchParams(location.search), scope = new URLSearchParams();
+  for (const key of ["view", "season"]) if (q.has(key)) scope.set(key, q.get(key));
+  const suffix = scope.size ? "?" + esc(scope.toString()) : "";
+  return `<nav class="tabs" aria-label="Team views"><a href="${u}${suffix}"${on === "overview" ? ' class="on"' : ""}>Overview</a><a href="${u}/telemetry${suffix}"${on === "telemetry" ? ' class="on"' : ""}>Telemetry</a></nav>`;
 }

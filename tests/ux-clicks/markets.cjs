@@ -1,3 +1,4 @@
+const assert = require("node:assert/strict");
 // Canned responses for the UI only. Each journey starts with its own wallet.
 const { cars } = require("../../static/fixtures/state.json");
 const car = "will#2";
@@ -87,10 +88,10 @@ module.exports = async function markets(test) {
     await marketMocks(page, { guest: true });
     await nav("Markets", "/markets");
     await check("Read the trading rules", ".mk-how", "First visit");
-    await click("Show all cars", "[data-more]");
+    assert.equal(await page.locator("[data-buy]").count(), cars.length);
     await check("Find the last car on the market", `[data-buy="${cars.at(-1).name}"]`);
     await click("Buy the last car", `[data-buy="${cars.at(-1).name}"]`);
-    await check("Reach the sign-in prompt from a trade", ".auth-form h2:has-text('Log in')", "Car outside the first eight");
+    await check("Reach the sign-in prompt from a trade", ".auth-form h2:has-text('Log in')", "Scroll to the last car in the field");
   });
 
   await test("Markets", "Racer", async ({ page, nav, click, check }) => {
@@ -133,13 +134,24 @@ module.exports = async function markets(test) {
   await test("Wallet", "Racer", async ({ page, nav, click, check }) => {
     await marketMocks(page);
     await nav("Markets", "/markets");
-    await click("Player", "[data-send-to]");
-    await page.keyboard.type("sid");
-    await click("Coins", "[data-send-coins]");
-    await page.keyboard.type("25");
-    await click("Send", "[data-a=send]");
-    await check("Send 25 coins to a player", "[data-wallet] [data-worth]:has-text('9,975')", "Eligible account. No confirmation");
+    await click("Player and amount", "[data-send]");
+    await page.keyboard.type("sid 25");
+    await click("Send 25 to sid", "[data-a=send]:has-text('Send 25 to sid')");
+    await check("Send 25 coins to a player", "[data-wallet] [data-worth]:has-text('9,975')", "Eligible account. Type sid 25 and review the recipient and amount on Send");
   });
+
+  await test("Wallet", "Racer", async ({ page, nav, click, check }) => {
+    await marketMocks(page);
+    await nav("Markets", "/markets");
+    await click("Player and amount", "[data-send]");
+    await page.keyboard.type("sid");
+    assert(await page.locator("[data-a=send]").isDisabled());
+    await page.keyboard.type(" 25.50");
+    await click("Open daily box", "[data-box=daily]");
+    await page.locator(".mk-box__won").waitFor();
+    await check("Keep an unsent payment while opening a box", "[data-a=send]:has-text('Send 25.5 to sid')",
+      "The reward and the draft both survive the wallet refresh");
+  }, { cohort: "Variant" });
 
   await test("Wallet", "Racer", async ({ page, nav, click, check }) => {
     await marketMocks(page, { cash: 20 });
@@ -180,6 +192,17 @@ module.exports = async function markets(test) {
     await click("My bot", "[data-do=drive]");
     await check("Open the bot editor from Discord", ".modal .ed__code", "Verified member with a bot");
   });
+
+  await test("Discord", "Racer", async ({ page, click, check }) => {
+    await discordMock(page, "join");
+    await click("Discord", ".discord-link");
+    // Simulate the handoff and return without leaving the local fixture.
+    await page.locator("[data-join]").evaluate(a => a.addEventListener("click", e => e.preventDefault(), { once: true }));
+    await click("Join Discord", "[data-join]");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await check("Collect roles on return from Discord", ".driver-pass li:has-text('F1 Driver') strong:has-text('Earned')",
+      "Membership simulated. No manual refresh");
+  }, { cohort: "Variant" });
 
   await test("Discord", "Racer", async ({ page, click, check, confirm }) => {
     await discordMock(page, "ready");

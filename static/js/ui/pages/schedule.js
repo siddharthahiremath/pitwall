@@ -1,6 +1,7 @@
 // /schedule : today's races, the live one, the next countdown and the season so far.
 import { S, on, phase, serverNow } from "../../store.js";
 import { finishGap, provisionalGrid } from "../race-data.js";
+import { archive } from "./race-links.js";
 import { getData, want } from "../../net.js";
 import * as C from "../components.js";
 import { at, at as clockAt, until, esc, countdown, divisionHold, cap, seasonName, carLabel } from "../../fmt.js";
@@ -12,10 +13,11 @@ const TYPE_META = { classic: "4.73 km · the original track", power: "Long strai
 const trackLine = (r) => [cap(r.type), r.length_km ? r.length_km + " km" : "", r.turns ? r.turns + " corners" : ""].filter(Boolean).join(" · ");
 
 export async function mount(el) {
-  const main = page(el, loading());
+  const frame = page(el, loading());
+  const main = document.createElement("div");
   const release = want();
   let sched, sample = false, season = null, results = {};
-  try { const r = await getData("/api/schedule", "schedule.json"); sched = r.data; sample = r.sample; } catch (e) { main.innerHTML = errorBox(e); return release; }
+  try { const r = await getData("/api/schedule", "schedule.json"); sched = r.data; sample = r.sample; } catch (e) { frame.innerHTML = errorBox(e); return release; }
   const races = sched.races || [];
   const queue = !!sched.live_estimates;   // back to back: the last races, the live one, the next few, times are live estimates
   const ap = (r, t, zone) => (queue && r.est ? "~" : "") + at(t, zone);
@@ -46,7 +48,19 @@ export async function mount(el) {
   };
   await refresh(races, now0);
 
+  const history = document.createElement("section");
+  history.className = "race-archive";
+  frame.replaceChildren(history, main);
+  const updateArchive = archive(history, sample);
+  let previous = null;
   const render = () => {
+    const finished = [...races, ...(sched.endurance || [])].filter(r => results[r.race_id] || r.state === "done");
+    const signature = finished.map(r => [r.race_id, r.name]).join();
+    if (signature !== previous) {
+      updateArchive(finished);
+      previous = signature;
+    }
+    if (main.contains(document.activeElement)) return;
     const s = S.latest, now = serverNow(), ph = phase(s);
     const liveId = s && s.race && s.race.race_id && ["quali", "grid", "race"].includes(ph) ? s.race.race_id
       : queue && !s?.race && (races.find((r) => r.state === "live" && r.phase !== "results") || {}).race_id || null;
@@ -73,8 +87,8 @@ export async function mount(el) {
               : [[next.name ? "Track revealed" : "Track reveal", next.reveal_at, !!next.name], ["Qualifying · #1 cars, 15 min", next.quali_at], ["Grid forms", next.quali_at + 900], ["Lights out · 50 laps (all three divisions)", next.quali_at + 960]])
             .map(([t, at, on = at <= now]) => `<span class="dot${on ? " dot--on" : ""}"></span><span class="${on ? "past" : ""}">${t}</span><span class="t">${on || !queue || !next.est ? "" : "~"}${clockAt(at)}</span>`).join("")}
         </div>
-        ${S.auth.user ? `<button class="btn btn--primary" data-setup>Edit setup for ${esc(label(next))}</button>` : `<a class="btn btn--primary" href="/rules">Enter a bot</a>`}
-        <div class="note">Setup changes are open until qualifying starts. Scripts can be deployed any time, mid-race too: the new one takes over your cars on the next tick.</div></aside>`
+        ${S.auth.user ? `<button class="btn btn--primary" data-setup>Edit setup for ${esc(label(next))}</button>` : `<a class="btn btn--primary" href="/?signup" data-external>Enter a bot</a>`}
+        <div class="note">Setup changes open between races. Scripts can be deployed any time, mid-race too: the new one takes over your cars on the next tick.</div></aside>`
       : `<aside class="card card--pad nextrace"><span class="label">Next race</span><b style="font-size:20px">Tomorrow morning</b><span class="muted">The day's schedule is published at midnight.</span></aside>`;
     const cards = races.map((r, i) => {
       const res = results[r.race_id], live = r.race_id === liveId, isNext = next && r.race_id === next.race_id;
