@@ -1,9 +1,8 @@
 // Surface detail in the same car coordinates as uploaded liveries.
 import * as THREE from "three";
-import { lightProbe, locateWheels, nearbyGLSL, coatReflection } from "./local-light.js";
-import { skyField, cloudPhotoGLSL } from "./cycle.js";
+import { lightProbe, locateWheels, reflectPaint } from "./local-light.js";
 export { bakeHorizon, locateProbe, reflectionFrame } from "./local-light.js";
-import { bodySurface, detailPanel, layer, tyreCasing, tyreMaterial, updateWear, wheelBands } from "./wear.js";
+import { bondedPaint, bodySurface, detailPanel, paintFinish, layer, tyreCasing, tyreMaterial, updateWear, wheelBands } from "./wear.js";
 import { LIV, prepTexture } from "./livery.js";
 import { bodyDesign, fitBody, noseCrown, rearBend, rearPin } from "./bodywork.js";
 import { articulateFront, fitSurface, fitAero, applyFittingLight } from "./aero.js";
@@ -20,6 +19,14 @@ function factoryStyle(car) {
   const name=String(car.owner || car.name || "PITWALL").split("#")[0].toUpperCase().slice(0,15);
   const team=Array.from(name).reduce((n,c)=>(31*n+c.charCodeAt(0))>>>0,0);
   return {name,style:team%3,scheme:team%5,satin:[0.87,0.42,0.95,0.17,0.56][team%5]};
+}
+
+// Match the printed team swatches to the underlying enamel. Reserve
+// highlight headroom on bright colours and a little neutral binder on
+// saturated primaries. Uploaded artwork keeps its own colour values.
+function factoryPigment(coat) {
+  const range=Math.max(coat.r,coat.g,coat.b)-Math.min(coat.r,coat.g,coat.b);
+  return coat.multiplyScalar(.82/(1+.84*range)).addScalar(.008*range);
 }
 
 // Paint the template in projection space, in px at the garage template's
@@ -41,7 +48,7 @@ export function raceTrim(car, scale=1.5) {
   // Airbox, sidepod and wing endplates carry separate colour fields.
   // Use the team colour on the broad faces, with a safety colour to
   // mark the outside of a wing seen through spray or traffic.
-  const enamel=car.color || "#c61625";
+  const enamel=factoryPigment(paint).getStyle();
   const tip=[enamel,flash,white,enamel,flash][scheme];
   const badge=style===2 ? "#e93a15" : "#f14b0e";
   const lettering=scheme===3 ? ink : white;
@@ -289,39 +296,9 @@ function chassisPrint(car,scale) {
 // Build the droplet profile in millimetres, then differentiate it in the
 // screen-space tangent frame. Fade subpixel features to roughness instead of
 // allowing them to sparkle across the whole car on long lenses.
-function weatherPaint(shader, noise, lights, wear, print, probe, satin) {
+function weatherPaint(shader, noise, wear, print) {
   bodySurface(shader,wear,print);
-  Object.assign(shader.uniforms,lights,probe,skyField);
-  shader.uniforms.satinFinish={value:satin};
-  shader.fragmentShader = noise + cloudPhotoGLSL + `
-    uniform float satinFinish;
-    ${probe ? nearbyGLSL : ""}
-    uniform vec4 bankCenter[8];
-    uniform vec2 bankAxis[8];
-    // Trace the wet coat's reflection against the actual rectangular
-    // arrays. Broaden their edges by the pixel footprint and surface
-    // roughness, conserving energy as a panel shrinks in the distance.
-    float panelReflection(vec3 start, vec3 dir, float spread) {
-      float light = 0.0;
-      for (int i=0; i<8; i++) {
-        vec2 u = bankAxis[i];
-        vec3 n = vec3(-0.847*u.y,-0.531,0.847*u.x);
-        vec3 delta = bankCenter[i].xyz-start;
-        float incidence = -dot(dir,n);
-        if (incidence <= 0.06 || bankCenter[i].w==0.0) continue;
-        float t = -dot(delta,n)/incidence;
-        if (t <= 0.0) continue;
-        vec3 hit = t*dir-delta;
-        vec2 offset = abs(vec2(dot(hit.xz,u),dot(hit,cross(n,vec3(u.x,0.0,u.y)))));
-        vec2 radius = vec2(2.22,0.63);
-        vec2 width = max(vec2(0.025),t*spread/vec2(1.0,incidence));
-        vec2 profile = 1.0-smoothstep(radius-width,radius+width,offset);
-        vec2 weight = profile*min(vec2(1.0),radius/width);
-        light += weight.x*weight.y*bankCenter[i].w;
-      }
-      return light;
-    }
-  ` + shader.fragmentShader
+  shader.fragmentShader = noise + shader.fragmentShader
     .replace("#include <lights_physical_fragment>", `
       // Pigments sit in a dielectric binder. Preserve the dark weave
       // under the resin without turning painted panels into metal.
@@ -331,10 +308,7 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin) {
       float deck=carbon*smoothstep(.44,.68,side)*smoothstep(-1.59,-1.21,p.x)
         *(1.-smoothstep(.43,.59,p.x))*(1.-smoothstep(.162,.265,p.y))
         *smoothstep(-.68,.15,pn.y);
-      float satinWeight=satinFinish*(1.0-paintWet)*(1.0-carbon)*(1.0-fitting);
-      // A matte film broadens the specular lobe. Keep the diffuse
-      // reflectance of the paint itself independent of finish.
-      roughnessFactor = clamp(roughnessFactor+0.078+0.15*satinWeight+0.026*carbon+0.16*haloFinish+0.17*dirt
+      roughnessFactor = clamp(roughnessFactor+0.078+0.026*carbon+0.16*haloFinish+0.17*dirt
         -0.13*paintWet+0.068*(streaks-0.5)+0.074*(layup-0.5)+0.21*gap-0.24*fitting,0.24,0.87);
       #include <lights_physical_fragment>
     `)
@@ -347,78 +321,26 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin) {
       clearcoatNormal = normalize(clearcoatNormal-slope);
       normal = normalize(normal-slope*0.64);
       float variance=min(0.10,0.38*dot(fwidth(clearcoatNormal),fwidth(clearcoatNormal)));
-      material.clearcoatRoughness = clamp(0.047+0.317*satinWeight+0.052*carbon+0.013*streaks+0.24*dirt+0.022*layup+variance
-        -0.185*paintWet-0.058*film*bead,0.072,0.65);
-      material.clearcoat = (0.84-0.415*satinWeight-0.094*carbon+0.055*layup+0.16*paintWet)*(1.0-0.79*dirt)*(1.0-gap)*(1.0-recess);
-      // Satin finish keeps the reflected sun from erasing the print
-      // along the curved top face of the driver's halo.
-      // The printed wrap on the halo has a softer, satin finish.
-      // Water restores a narrower reflection across the exposed tube.
-      float wrap=haloFinish*(1.-paintWet);
-      material.clearcoatRoughness=mix(material.clearcoatRoughness,.45+.025*carbon,wrap);
-      material.clearcoat*=1.-.31*haloFinish-.18*wrap;
-      material.clearcoat*=1.0-.46*satinWeight;
-      material.clearcoat=mix(material.clearcoat,0.91*(1.-.8*dirt)*(1.-gap)*(1.-recess),deck);
-      material.clearcoatRoughness+=.066*deck*(1.-paintWet);
-      // A polished epoxy skin over exposed carbon has a higher normal
-      // reflectance than the vinyl. Keep the broad halo and the dirt
-      // outside this lobe. The floor carries a rougher, abraded film.
-      float polish=carbon*(1.-paintWet)*(1.-dirt)*(1.-gap)*(1.-fitting)*(1.-haloFinish);
-      material.clearcoatRoughness=mix(material.clearcoatRoughness,.104+variance+.035*layup+.025*streaks+.066*deck,polish);
-      material.clearcoat=mix(material.clearcoat,1.,polish);
-      material.clearcoatF0+=vec3(.021)*polish;
-      // With a refractive index near 1.5, the ray transmitted into
-      // the paint cannot exceed 42 degrees from the surface
-      // normal. Reflected rays meet that interface twice. The ink
-      // underneath the resin never sees the external grazing angle.
-      float bonded=(1.-fitting)*(1.-.47*carbon)*(1.-.79*satinWeight);
-      float uncovered=1.-bonded;
-      material.specularColor*=.032+.968*uncovered*uncovered;
-      material.specularF90*=uncovered*uncovered;
-      // On a dry matte surface the microfacets in the path to the eye
-      // mask some of the reflection at grazing angles.
-      float scatter=(1.0-paintWet)*max(satinWeight,0.26*carbon);
-      scatter=max(scatter,.37*wrap);
-      material.specularF90*=1.0-.67*scatter;
-      material.specularColor*=1.0-.54*scatter;
+      // Keep a continuous dielectric surface over the colour and print.
+      // The satin presets spread the highlight through roughness. The
+      // physical BRDF already accounts for masking and grazing incidence.
+      float dry=1.-paintWet;
+      float resin=mix(.125,.21,deck);
+      float finish=mix(clearcoatRoughness,resin,carbon);
+      // Leave the halo lettering legible under the wider reflection.
+      finish=mix(finish,.415,haloFinish);
+      float textureRoughness=.025*(layup-.5)+.018*(streaks-.5);
+      material.clearcoatRoughness=clamp(mix(.074,finish+textureRoughness,dry)
+        +variance+.24*dirt-.058*film*bead,.072,.65);
+      float coverage=mix(clearcoat,.95,carbon);
+      coverage=mix(coverage,.54,haloFinish);
+      material.clearcoat=mix(1.,coverage,dry)*(1.-.79*dirt)*(1.-gap)*(1.-recess)*(1.-fitting);
+      float polish=carbon*dry*(1.-dirt)*(1.-gap)*(1.-fitting)*(1.-haloFinish);
+      material.clearcoatF0+=vec3(.021*polish+.009*dry*(1.-carbon));
+      ${bondedPaint}
       #include <lights_fragment_begin>
     `)
     .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-      vec3 viewRay = -normalize(vViewPosition);
-      vec3 mirrorDir = reflect(viewRay,clearcoatNormal)*mat3(viewMatrix);
-      vec3 worldPoint = cameraPosition - vViewPosition*mat3(viewMatrix);
-      float spread = max(0.6*material.clearcoatRoughness*material.clearcoatRoughness,
-        min(0.13,0.36*length(fwidth(mirrorDir))));
-      float bank = bankCenter[0].w>0.0 ? panelReflection(worldPoint,mirrorDir,spread) : 0.0;
-      // A broad lobe sees a range of incidence angles. Use the same
-      // directional albedo as the prefiltered stadium probe, including
-      // grazing-angle masking, for the sky and local reflections.
-      float fresnel = EnvironmentBRDF(clearcoatNormal,-viewRay,
-        material.clearcoatF0,material.clearcoatF90,material.clearcoatRoughness).g;
-      if(photoWeight>0.0 && mirrorDir.y>0.02) {
-        vec3 dome=daylightField(mirrorDir,clamp(log2(340.0*spread),1.0,7.0));
-        clearcoatSpecularIndirect=mix(clearcoatSpecularIndirect,dome*fresnel,
-          photoWeight*smoothstep(0.02,0.23,mirrorDir.y));
-      }
-      ${probe ? coatReflection : ""}
-      // The binder in dry screen-printed vinyl has a broad diffuse
-      // sheen. Reduce the mirror component on matte film, preserving
-      // glints on fasteners and wet panels.
-      float matte=scatter*(1.-fitting)*(1.-0.92*deck)*(1.-.41*polish);
-      // The rough film screens both the reflected sun and the surrounding
-      // sky. Preserve the narrow reflection on a rolled shoulder.
-      float screen=matte*smoothstep(.04,.245,abs(dot(normal,viewRay)));
-      float dryGloss=1.-0.55*screen;
-      clearcoatSpecularDirect*=1.-.26*polish;
-      float binder=1.-0.35*screen;
-      clearcoatSpecularIndirect*=dryGloss*dryGloss;
-      reflectedLight.indirectSpecular*=binder*binder;
-      reflectedLight.directSpecular*=binder;
-      float satin=1.-.875*matte;
-      reflectedLight.directSpecular*=satin*satin;
-      clearcoatSpecularDirect*=satin*satin;
-      // The physical shader accounts for the clearcoat Fresnel term
-      // when it combines lobes. Avoid charging that loss a second time.
       // Diffuse fill from the lower hemisphere falls away close to the
       // floor. Leave the clearcoat free to reflect the brighter sky.
       float undercut=(1.0-smoothstep(0.045,0.49,bodyPoint.y))*(1.0-smoothstep(-0.45,0.68,pn.y));
@@ -428,7 +350,6 @@ function weatherPaint(shader, noise, lights, wear, print, probe, satin) {
       // open sky even when the roll structure blocks direct sunlight.
       float rimSky=haloFinish*smoothstep(-.68,.32,pn.y)*(.21+.79*photoWeight);
       reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.242,.279,.328)*rimSky;
-      clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
     `)
     .replace("#include <opaque_fragment>", `
       outgoingLight=mix(outgoingLight,vec3(.0012,.0014,.0018),duct);
@@ -675,12 +596,6 @@ function wheelDisc(m,wet) {
   };
   return new THREE.Mesh(wheelFairing(true),material);
 }
-// Direct lighting in Photo and Hyper does not use the night stadium.
-const unlitPanels = {
-  bankCenter: {value:Array.from({length:8},()=>new THREE.Vector4())},
-  bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
-};
-
 // The central lamp has three columns behind a dark red lens. The two
 // strips on the rear wing share its supply. Integrate the LED pattern
 // into a single source once individual emitters become subpixel.
@@ -762,33 +677,32 @@ export function detailRig(m, car, wet, noise, lights, hyper, time, printScale=1)
     }
   };
   m.probe=lights ? lightProbe() : null;
+  const finish=paintFinish(m.trim ? factoryStyle(car).satin : 0);
+  Object.assign(mats.livery,finish);
   layer(mats.livery,"satin",shader=>{
     shader.uniforms.spoonNose={value:design.spoonWing ? 1 : 0};
     if (!hyper) {
       shader.uniforms.paintWet = wet;
       shader.fragmentShader = "uniform float paintWet;\n"+shader.fragmentShader;
     }
-    weatherPaint(shader,noise,lights || unlitPanels,m.stint,print,m.probe,m.trim ? factoryStyle(car).satin : 0);
+    weatherPaint(shader,noise,m.stint,print);
+    reflectPaint(shader,lights,m.probe,m.body);
   });
-  for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,false);
+  for (const mat of [mats.paint,mats.accent,mats.white]) detailPanel(mat,m.stint,wet,finish,false);
   mats.detailWing = (mat,part,source)=>{
     // Only the accent mesh carries the DRS print. This also works in
     // the flattened far rig where the flap no longer has its own pivot.
     const foil=m.trim && source==="F1_Accent";
-    return detailPanel(mat,m.stint,wet,true,foil ? print : null,design.rearDrop);
+    detailPanel(mat,m.stint,wet,finish,true,foil ? print : null,design.rearDrop);
+    if(mat.isMeshPhysicalMaterial)layer(mat,"reflections",shader=>{
+      reflectPaint(shader,lights,m.probe,m.body);
+    });
   };
 
   if (m.trim) {
     // Keep bright complementary accents small on the default paint job.
     // Custom liveries use the same underlying palette as the garage.
-    // An emissive screen swatch is brighter than a coloured base coat.
-    // Reserve room for sky reflections on vivid enamel, preserving hue
-    // and the lightness of neutral liveries. Mix a little binder into
-    // the pigment so a saturated channel never has zero reflectance.
-    const coat=mats.pal.primary;
-    const range=Math.max(coat.r,coat.g,coat.b)-Math.min(coat.r,coat.g,coat.b);
-    const binder=0.01*range;
-    coat.multiplyScalar(0.87/(1+0.57*range)).addScalar(binder);
+    factoryPigment(mats.pal.primary);
     mats.paint.color.copy(mats.pal.primary);
     mats.pal.secondary.set(0x1c2128);
     mats.accent.color.copy(mats.pal.secondary);

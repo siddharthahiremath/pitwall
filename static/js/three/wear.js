@@ -308,14 +308,27 @@ export function bodySurface(shader, wear, print) {
   `);
 }
 
-// The underside of the front wing, endplates, mirror stalks and halo
-// are separate materials. Give these the same satin base and edge pickup.
-export function detailPanel(mat, wear, wet, wing, print, rearDrop=0) {
+// One finish per team across the main shell, wing elements and endplates.
+// The low end is glossy lacquer. Even the softest satin has a continuous
+// surface, so it still picks up the horizon when seen edge-on.
+export function paintFinish(satin) {
+  return {clearcoat:.96-.14*satin,clearcoatRoughness:.095+.15*satin};
+}
+
+// Light crosses the clear layer twice on the way to and from the ink.
+// Exposed fittings retain their own specular response.
+export const bondedPaint=`
+  float uncovered=1.-material.clearcoat;
+  material.specularColor*=.032+.968*uncovered*uncovered;
+  material.specularF90*=uncovered*uncovered;
+`;
+
+export function detailPanel(mat, wear, wet, finish, wing, print, rearDrop=0) {
   const coat = mat.isMeshPhysicalMaterial;
-  mat.roughness = coat ? 0.51 : 0.49;
-  mat.metalness = coat ? 0.04 : 0.08;
-  mat.envMapIntensity = 0.87;
-  if (coat) { mat.clearcoat = 0.13; mat.clearcoatRoughness = 0.39; }
+  mat.roughness = coat ? 0.39 : 0.32;
+  mat.metalness = coat ? 0.032 : 0.08;
+  mat.envMapIntensity = 0.84;
+  if (coat) Object.assign(mat,finish);
   layer(mat, print ? "flap" : wing ? "aero" : "panel", shader=>{
     if (print) {
       shader.uniforms.chassisPrint=print;
@@ -325,6 +338,16 @@ export function detailPanel(mat, wear, wet, wing, print, rearDrop=0) {
     shader.uniforms.transfer = {value:transferMap()};
     shader.uniforms.stint = wear;
     shader.uniforms.panelWet = wet;
+    if (wing && coat) {
+      // A shallow crown on the moulded endplate rolls the reflection
+      // across the face. Keep the flat UV projection and hard rim.
+      shader.vertexShader=shader.vertexShader.replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
+        if(position.x>2.1 && abs(position.z)>.96 && abs(normal.z)>.94) {
+          vec2 slope=(position.xy-vec2(2.43,.18))*vec2(.19,.87);
+          objectNormal.xy+=slope*sign(position.z*normal.z);
+        }
+      `);
+    }
     if (!wing) {
       shader.vertexShader = "varying vec3 panelPos;\n"+shader.vertexShader
         .replace("#include <begin_vertex>", "#include <begin_vertex>\n panelPos = position;");
@@ -370,22 +393,14 @@ export function detailPanel(mat, wear, wet, wing, print, rearDrop=0) {
         roughnessFactor += marks.r*0.2-panelWet*0.14+.062*(1.-panelWet);
       `)
       .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
-        // The wing has a thin resin finish. Let uncovered carbon catch
-        // the sky, with the broader matte response over the printed areas.
-        float dryPanel=1.0-panelWet;
-        float pigment=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b);
-        float varnish=(1.-smoothstep(.065,.18,pigment))*smoothstep(.9,1.65,abs(surfaceP.x))*dryPanel;
-        material.specularF90*=1.0-0.63*dryPanel+.44*varnish;
-        material.specularColor*=1.0-0.42*dryPanel+.28*varnish;
-        material.roughness=mix(material.roughness,max(.33+marks.r*.2,.104+geometryRoughness),varnish);
         #ifdef USE_CLEARCOAT
-          material.clearcoat*=1.-.46*dryPanel;
-          material.clearcoat += 0.24*panelWet;
-          material.clearcoatRoughness -= 0.17*panelWet;
+          float dirt=marks.r*pickup;
+          material.clearcoat=mix(clearcoat,1.,panelWet)*(1.-.7*dirt);
+          material.clearcoatRoughness=clamp(mix(clearcoatRoughness,.074,panelWet)
+            +geometryRoughness+.24*dirt,.072,.65);
+          material.clearcoatF0+=vec3(.009*(1.-panelWet));
+          ${bondedPaint}
         #endif
-      `)
-      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-        reflectedLight.directSpecular*=1.-.51*dryPanel+.26*varnish;
       `);
   });
 }
@@ -864,7 +879,9 @@ export function tyreMaterial(m, wet) {
         float buff=drive*loaded*(.48+.52*slick);
         reflectedLight.directSpecular*=1.-.24*buff;
         reflectedLight.directDiffuse*=1.-.16*buff;
-        reflectedLight.indirectSpecular+=struck*field*dust;
+        // A scoured, dry slick scatters a broad, dim band of light.
+        // The water film already restores the wet specular response.
+        reflectedLight.indirectSpecular+=struck*field*dust*mix(.57,1.,film);
         // The driven belt rubs off as patches on either side of the
         // polished centre. Let the exposure average the broken grains
         // along the wheel, but leave a few scuffs across its width.
