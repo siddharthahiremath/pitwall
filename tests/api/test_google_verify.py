@@ -264,6 +264,12 @@ def test_signup_independent_of_pit_boxes(count):
         assert post(base, "/api/signup/google", dict(google, user="duplicate"))[0] == 409
         assert post(base, "/api/signup", {"agree": True, "user": "another", "password": "correct horse 42"})[0] == 200
         assert summary() == {"accounts": count + 2, "pit_boxes": 42}
+        endpoint = base + "/api/admin/analytics?summary=google"
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            get(base, "/api/admin/analytics?summary=google")
+        assert denied.value.code == 404
+        # Three original password accounts plus the new password account are unlinked.
+        assert summary() == {"linked": count - 2, "with_email": 1}
         assert post(base, "/api/my/bot", {"code": "def drive(s): return {}"}, account["token"])[0] == 200
         assert me(base, account["token"])["user"] == "rookie"
 

@@ -36,7 +36,7 @@ export async function mount(el, { id }, query) {
     const pole = grid?.grid?.[0];
     const detail = result
       ? [result.laps != null && result.laps + " laps",
-         result.points_x && result.points_x + "× points",
+         result.points_x === 0 ? "No championship points" : result.points_x && result.points_x + "× points",
          long && result.void && "Void after more than 12 hours of downtime",
          result.fastest?.car && `fastest lap ${esc(carParts(result.fastest.car).join(" "))} ${lap(result.fastest.time)}`].filter(Boolean).join(" · ")
       : pole ? `<b>${esc(carParts(pole.car).join(" "))}</b> on pole${grid.times?.[pole.car] != null ? " with " + lap(grid.times[pole.car]) : ""}` : "Grid";
@@ -55,7 +55,7 @@ export async function mount(el, { id }, query) {
     const gap = finishGap(winner, row);
     return gap ? "+" + gap : "—";
   }
-  const table = rows => rows.map(row => {
+  const table = (rows, scoring) => rows.map(row => {
     const [owner, number] = carParts(row.car);
     return `<tr style="${C.teamStyle(teamColor(row.owner))}" data-href="/team/${encodeURIComponent(row.owner)}">
       <td class="pos">${row.pos}</td>
@@ -65,7 +65,7 @@ export async function mount(el, { id }, query) {
       <td class="time">${timeOf(row, rows[0])}</td>
       <td class="best"><span>Best </span>${lap(row.best)}</td>
       <td class="stops">${row.stops ?? "–"}<span> ${row.stops === 1 ? "stop" : "stops"}</span></td>
-      <td class="points"><b>${row.points || "–"}</b></td></tr>`;
+      ${scoring ? `<td class="points"><b>${row.points || "–"}</b></td>` : ""}</tr>`;
   }).join("");
   const marks = evs.filter((e) => /sc|safety|rain|weather|fastest|crash|retired|penalty|flag|start/i.test((e.kind || "") + " " + (e.text || ""))).slice(0, 40);
   const classification = results.map((r, i) => !r?.rows ? "" : `
@@ -73,8 +73,8 @@ export async function mount(el, { id }, query) {
         <div class="card__h"><h2>F${i + 1} results</h2><small>${r.rows.filter(x => x.classified).length} classified</small>
           <button type="button" data-stats aria-expanded="false" aria-controls="classification-${i}">Lap stats</button></div>
         <div class="table-wrap"><table class="tbl tbl--compact" id="classification-${i}" aria-label="F${i + 1} results">
-          <thead><tr><th class="c">POS</th><th class="l">CAR</th><th class="laps">LAPS</th><th class="time">TIME</th><th class="best">BEST</th><th class="stops">STOPS</th><th class="points">PTS</th></tr></thead>
-          <tbody>${table(r.rows)}</tbody></table></div>
+          <thead><tr><th class="c">POS</th><th class="l">CAR</th><th class="laps">LAPS</th><th class="time">TIME</th><th class="best">BEST</th><th class="stops">STOPS</th>${r.points_x === 0 ? "" : '<th class="points">PTS</th>'}</tr></thead>
+          <tbody>${table(r.rows, r.points_x !== 0)}</tbody></table></div>
       </section>`).join("");
   const gridCards = grids.map((q, i) => q?.grid?.length ? gridCard(q, i, long) : "").join("");
   main.innerHTML = `<header class="report-title">

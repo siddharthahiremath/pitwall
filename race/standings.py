@@ -2,7 +2,7 @@
 
 Points: 25 18 15 12 10 8 6 4 2 1 for the top ten classified cars, +1 for the fastest lap if that car finished
 in the top ten. Constructors score the sum of all a player's cars. Ties: most wins, then podiums, then the
-best finishing positions in order (countback). The New Year’s endurance race multiplies its points (race/endurance.py).
+best finishing positions in order (countback). The standalone New Year’s race awards no points.
 """
 POINTS = (25, 18, 15, 12, 10, 8, 6, 4, 2, 1)
 CLASSIFIED_FRACTION = 0.9

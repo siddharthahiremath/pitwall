@@ -4804,6 +4804,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, DISCORD_LINKS.summary())
             if q.get("summary") == ["activity"]:
                 return self._send(200, {"requests": ANALYTICS.activity()})
+            if q.get("summary") == ["google"]:
+                # Aggregate only. A Google sign-in is not an email subscription.
+                with ACC_LOCK:
+                    linked = [a for a in ACCOUNTS.values() if a.get("google")]
+                    saved = sum(bool(a.get("google_email")) for a in linked)
+                return self._send(200, {"linked": len(linked), "with_email": saved})
             if q.get("summary") == ["accounts"]:
                 return self._send(200, {"accounts": len(ACCOUNTS), "pit_boxes": track.max_boxes})
             day = q.get("day", [""])[0]

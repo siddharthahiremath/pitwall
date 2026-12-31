@@ -780,7 +780,7 @@ export async function mount(el) {
       }
     }
     else if (noEndurance(LONG, S.latest, phase())) html = `<div class="bc__panel glass bc__next"><span class="label">24 Hours of Pitwalls · ${division}</span><b>No cars on track</b>
-        <span class="muted">The New Year’s special runs from midnight Dec 31 to midnight Jan 1, 2027 Pacific.</span>
+        <span class="muted">The New Year’s special runs from midnight Jan 1 to midnight Jan 2, 2027 Pacific.</span>
         <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">View schedule</a><a class="btn btn--sm" href="/">Watch the normal races</a></div></div>`;
     else if (!s) html = feedStale() ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {

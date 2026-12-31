@@ -84,7 +84,9 @@ class Store:
 
     def _rebuild(self, season):
         excluded = set(_read(os.path.join(self.dir, "history", "standings-reset.json"), []))
-        allr = [r for r in self.results() if r["race_id"] not in excluded]
+        # A non-scoring event keeps its podium in the archive. Even a zero-point
+        # win in a championship table would affect tie-breaks and race counts.
+        allr = [r for r in self.results() if r["race_id"] not in excluded and r.get("points_x") != 0]
         res = [r for r in allr if r["race_id"].startswith(season)]
         tab = {"season": season, "races": [r["race_id"] for r in res],
                "drivers": ST.drivers(res), "constructors": ST.constructors(res)}
