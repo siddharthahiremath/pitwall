@@ -21,6 +21,7 @@ route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
 if (/^\/f3\/?$/.test(location.pathname)) S.feed = "/f3";
 route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2: the second division
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
+route("/recap", () => import("./ui/pages/recap.js"), { name: "recap" });
 route("/discord", () => import("./ui/pages/discord.js"), { name: "discord" });
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
@@ -206,6 +207,7 @@ function paintAcct() {
     <div class="menu__list glass" hidden role="menu">
       <a role="menuitem" href="${S.feed || "/"}?decisions=1" data-external>Live decisions</a>
       <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
+      <a role="menuitem" href="/recap">Race recap &amp; emails</a>
       <a role="menuitem" href="/discord">Discord &amp; badges</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
       ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}

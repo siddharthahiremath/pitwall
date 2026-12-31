@@ -2857,6 +2857,7 @@ def clean_png(raw, sizes=LIVERY_SIZES):
 # pole?" (each team's #1 car) opens at the reveal and closes when qualifying ends.
 from markets import boxes as MKB, engine as MKE, winprob as WP
 import analytics as ANL
+import race_recap as RECAP
 import livery_design as LDS          # the editable design behind a livery PNG
 ANALYTICS = ANL.Analytics(os.path.join(DATA_DIR, "analytics"))   # what people do on the site (static/js/track.js)
 
@@ -3234,7 +3235,7 @@ def kick_player(user, note=None):
 
 # ---------------- privacy: a player's own copy of their data, and deleting their account (static/js/ui/pages/legal.js)
 TERMS_VERSION = "2026-12-20"   # bump with the Terms / Privacy Policy dates on the site; signups record the version they accepted
-ACCOUNT_PRIVATE = ("salt", "hash", "google", "ip")   # secrets and hashes: never sent back, not even to the owner
+ACCOUNT_PRIVATE = ("salt", "hash", "google", "ip", "recap_stop")   # secrets and hashes: never sent back, not even to the owner
 
 
 def setup_path(user):
@@ -4583,6 +4584,10 @@ class Handler(BaseHTTPRequestHandler):
             if not want or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + want):
                 return self._send(404, {"error": "not found"})
             q = parse_qs(urlparse(self.path).query)
+            if q.get("summary") == ["recap"]:
+                with ACC_LOCK:
+                    subscribers = sum(bool(a.get("recap_at")) for a in ACCOUNTS.values())
+                return self._send(200, dict(subscribers=subscribers, sending=RECAP.configured()))
             if q.get("summary") == ["discord"] and DISCORD_LINKS is not None:
                 return self._send(200, DISCORD_LINKS.summary())
             if q.get("summary") == ["activity"]:
@@ -5073,6 +5078,7 @@ class Handler(BaseHTTPRequestHandler):
             with ACC_LOCK:
                 owner = google_owner(gid)
                 if owner and ACCOUNTS[owner].get("google_email") != email:
+                    RECAP.preference(ACCOUNTS[owner], False)
                     ACCOUNTS[owner]["google_email"] = email
                     save_json(ACCOUNTS_FILE, ACCOUNTS)
             if not owner:
@@ -5127,6 +5133,11 @@ class Handler(BaseHTTPRequestHandler):
             SIGNUPS[ip] = recent + [now]
             event("info", "%s signed up%s" % (user, " (verified with Google)" if gid else ""))
             return self._send(200, new_session(user))
+        if path == "/api/recap/unsubscribe":
+            with ACC_LOCK:
+                if isinstance(data, dict) and RECAP.unsubscribe(ACCOUNTS, data.get("token")):
+                    save_json(ACCOUNTS_FILE, ACCOUNTS)
+            return self._send(200, {"ok": True})
         if path == "/api/logout":
             auth = self.headers.get("Authorization", "")
             if auth.startswith("Bearer "):
@@ -5138,6 +5149,26 @@ class Handler(BaseHTTPRequestHandler):
         user = session_user(self)
         if not user:
             return self._send(401, {"error": "log in first"})
+        if path == "/api/my/recap":
+            if not isinstance(data, dict) or ("enabled" in data and type(data["enabled"]) is not bool):
+                return self._send(400, {"error": "Expected a boolean email preference."})
+            with ACC_LOCK:
+                account = ACCOUNTS.get(user)
+                if not account:
+                    return self._send(401, {"error": "Log in first."})
+                if "enabled" in data:
+                    try:
+                        RECAP.preference(account, data["enabled"])
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
+                    save_json(ACCOUNTS_FILE, ACCOUNTS)
+                enabled = bool(account.get("recap_at"))
+                eligible = bool(account.get("google") and account.get("google_email"))
+            try:
+                report = RECAP.report(user, RECAP.load_tables(DATA_DIR, current_season()), time.time())
+            except (ValueError, OSError, KeyError, TypeError):
+                report = None
+            return self._send(200, dict(enabled=enabled, eligible=eligible, sending=RECAP.configured(), report=report))
         if path == "/api/my/analytics/withdraw":
             with ACC_LOCK:
                 ACCOUNTS.get(user, {}).pop("analytics_at", None)
@@ -5284,6 +5315,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "that Google account already verifies another Pitwall account (one account per person)"})
                 if (ACCOUNTS.get(user) or {}).get("google") not in (None, gid):
                     return self._send(409, {"error": "this account is already verified with a different Google account"})
+                if ACCOUNTS[user].get("google_email") != email:
+                    RECAP.preference(ACCOUNTS[user], False)
                 ACCOUNTS[user].update(google=gid, google_email=email, verified_at=ACCOUNTS[user].get("verified_at") or round(time.time()))
                 save_json(ACCOUNTS_FILE, ACCOUNTS)
             if owner == user:  # Confirming an existing link must not redeploy a bot or announce a new verification.
@@ -5878,6 +5911,9 @@ def main():
             with open(os.path.join(BOT_DIR, fn), "rb") as f:
                 archive_script(fn[:-3], f.read())
     threading.Thread(target=stats_saver, daemon=True).start()
+    if not PRACTICE and not SUPPORT and RECAP.configured():
+        threading.Thread(target=RECAP.run, daemon=True, args=(
+            DATA_DIR, current_season, ACCOUNTS, ACC_LOCK, lambda: save_json(ACCOUNTS_FILE, ACCOUNTS))).start()
     if os.environ.get("PITWALL_EXPORT_TOKEN"):
         from discord_link import Links
         DISCORD_LINKS = Links(DATA_DIR, ACCOUNTS, lambda u: os.path.isfile(bot_path(u)) or os.path.isfile(queued_path(u)),

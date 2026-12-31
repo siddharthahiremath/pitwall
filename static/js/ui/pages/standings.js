@@ -40,7 +40,7 @@ export async function mount(el, _p, q) {
       </tbody></table></div></section>`;
     main.innerHTML = `<div class="title"><h1>${tab === "alltime" ? "All-time" : RB ? (tab === "f3" ? "F3 · " : "F2 · ") + esc(seasonName(season)) : (tab === "legacy" ? "Full season · " : "F1 · ") + esc(seasonName(season))}</h1>
         <span class="muted">${RB ? "A classified podium by either car promotes the team one division. " : ""}${nRaces || 0} races</span>${sampleNote(sample)}
-        <span class="sp"></span>${tab !== "alltime" ? `<label class="season-pick"><span class="sr-only">Season</span><input class="input" type="month" value="${esc(season)}"></label>` : ""}</div>
+        <span class="sp"></span><a href="/recap" class="btn btn--sm">My race recap</a>${tab !== "alltime" ? `<label class="season-pick"><span class="sr-only">Season</span><input class="input" type="month" value="${esc(season)}"></label>` : ""}</div>
       <nav class="tabs" aria-label="Standings views">${[["teams", "F1 teams"], ["cars", "F1 cars"], ["race-b", "F2"], ["f3", "F3"], ["legacy", "Full season"], ["alltime", "All-time"]].map(([k, n]) => `<a href="/standings?view=${k}${k !== "alltime" ? "&season=" + season : ""}" data-tab="${k}" class="${tab === k ? "on" : ""}">${n}</a>`).join("")}</nav>
       ${roster.teams && !["alltime", "legacy"].includes(tab) ? `<section class="card gridstrip"><b class="label">Current grid</b><div>${Object.entries(roster.teams).filter(([,tier]) => tier === (tab === "f3" ? 3 : RB ? 2 : 1)).map(([name]) => `<a href="${esc(teamUrl(name))}">${esc(name)}${roster.changes?.[name] ? " (moved)" : ""}</a>`).join("") || "No teams yet"}</div></section>` : ""}
       ${tab === "cars" ? carsTable(drv) : `<div class="grid2">${teamsTable(cons)}${carsTable(drv, 12)}</div>`}`;

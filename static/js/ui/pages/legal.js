@@ -9,7 +9,7 @@ import { esc } from "../../fmt.js";
 import { modal, toast } from "../components.js";
 import { openLogin, logout } from "../account.js";
 
-const UPDATED = "December 30, 2026";
+const UPDATED = "December 31, 2026";
 const REPO = "https://github.com/siddharthahiremath/pitwall";
 // A private inbox for privacy, copyright and legal requests. Set it and every page below uses it; until then they
 // point to GitHub (with a warning not to post personal details in public).
@@ -39,6 +39,8 @@ export function privacy(el) {
     <li><b>When you signed up</b>, which version of these terms you accepted, and a salted hash of the IP address you signed up from (to spot duplicate accounts; the address itself isn’t stored).</li>
     <li><b>If you use Sign in with Google:</b> your verified Google email address and a hashed form of your Google account ID, which Google sends us when you choose your account. We use them to log you in, to keep it to one team per person, and to contact you about your account if we need to. Google’s own <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">privacy policy</a> applies on its side.</li>
   </ul>
+  <h3>Optional race emails</h3>
+  <p>You can request a weekly <a href="/recap">race recap</a> at your verified Google address. Signing in or sharing analytics does not subscribe you. We store your choice, an unsubscribe token and the last delivery attempt with your account. Turn emails off on the recap page or use the unsubscribe link in any recap. If your verified address changes, you’ll need to opt in again.</p>
   <h3>What you make and do in the game</h3>
   <ul>
     <li>Your bot scripts (we keep every version you upload, so you can go back to one), car setup, bot memory, livery images and designs, rally builds, team profile (headline, about text, anthem and video links), and your market coins, trades and items.</li>
@@ -62,6 +64,7 @@ export function privacy(el) {
   <p>We don’t sell your personal information and don’t share it for targeted advertising. We share it only with:</p>
   <ul>
     <li><b>Service providers that host PITWALL:</b> Cloudflare (the website and Discord role sync) and the provider running the race server. They process data only to provide hosting.</li>
+    <li><b>Email delivery provider</b>, only to deliver your requested recap, including your address, team name and public race results.</li>
     <li><b>Google</b>, only if you use Sign in with Google.</li>
     <li><b>YouTube or a team’s own media host</b>, only when you play a team anthem or video, or allow team anthems on the broadcast. Those sites then see your IP address and may use their own storage.</li>
     <li><b>Discord</b>, where race results and site events may be posted.</li>

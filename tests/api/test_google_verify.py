@@ -279,3 +279,30 @@ def test_discord_sync_summary_uses_default_standings_season(server):
         health = json.load(response)
     assert health["season"] == get(base, "/api/standings?season=&era=v3")["season"]
     assert health["states"] == {} and health["mismatches"] == 0
+
+
+def test_recap_private_and_optional(server, monkeypatch):
+    base, folder = server
+    endpoint = "/api/my/recap"
+    assert post(base, endpoint, {})[0] == 401
+    code, signup = post(base, "/api/signup/google", {"agree": True, "user": "weekly", "credential": tok("765")})
+    assert code == 200
+    token = signup["token"]
+    assert post(base, endpoint, {}, token)[1]["enabled"] is False
+    assert post(base, endpoint, {"enabled": "false"}, token)[0] == 400
+    code, result = post(base, endpoint, {"enabled": True}, token)
+    assert code == 200 and result["eligible"] and result["enabled"]
+    req = urllib.request.Request(base + "/api/admin/analytics?summary=recap",
+                                 headers={"Authorization": "Bearer admintok"})
+    with urllib.request.urlopen(req, timeout=5) as response:
+        assert json.load(response) == {"subscribers": 1, "sending": False}
+    assert result["report"]["starts"] == 0
+    with open(os.path.join(folder, "accounts.json")) as f:
+        stop = json.load(f)["weekly"]["recap_stop"]
+    assert stop not in json.dumps(result) and "@example.com" not in json.dumps(result)
+    assert post(base, "/api/recap/unsubscribe", {"token": stop})[0] == 200
+    assert not post(base, endpoint, {}, token)[1]["enabled"]
+    assert post(base, endpoint, {"enabled": True}, token)[1]["enabled"]
+    monkeypatch.setitem(FakeGoogle.emails, "765", "different@example.com")
+    assert post(base, "/api/login/google", {"credential": tok("765")})[0] == 200
+    assert not post(base, endpoint, {}, token)[1]["enabled"]
