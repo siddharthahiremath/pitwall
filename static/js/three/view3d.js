@@ -1365,7 +1365,7 @@ function updateWeather() {
     // the low layer should not veil a car just 80 m from the camera.
     // Sky cover alone does not imply poor visibility at ground level.
     // Reserve the dense layer for moisture in the air.
-    const dry=0.000054+0.000041*skyCover;
+    const dry=0.000054+0.000041*skyCover+0.000116*v3.sun.open;
     u.airDensity.value=THREE.MathUtils.lerp(0.00047,dry,day*(1-gloom))
       +0.00057*dusk+0.00042*gloom+0.00023*day*gloom;
   }
@@ -3103,12 +3103,16 @@ function place(c, dt, {shot,frame,pos}) {
         // A stabilized long lens. Drift on a fixed course between cuts,
         // independent of changes in speed and heading on the ground.
         if (!smooth || !v3.aerial || v3.aerial.p.distanceTo(pos) > 182) {
-          v3.aerial = { p: pos.clone().addScaledVector(side,58).addScaledVector(fwd,72).setY(88),
+          v3.aerial = { p: pos.clone().addScaledVector(side,58).addScaledVector(fwd,72).setY(pos.y+88),
+            lead: fwd.clone().multiplyScalar(6),
             velocity: fwd.clone().multiplyScalar(18) };
           v3.mbLast = null;
         }
         want = v3.aerial.p.addScaledVector(v3.aerial.velocity,dt);
-        target = pos.clone().addScaledVector(fwd,6);
+        // Follow the action directly, damping only the look-ahead so
+        // a steering correction doesn't jerk the stabilized sightline.
+        v3.aerial.lead.lerp(tmp.copy(fwd).multiplyScalar(6),-Math.expm1(-dt*4));
+        target = pos.clone().add(v3.aerial.lead);
         fov = 15; break;
       }
       want = pos.clone().addScaledVector(fwd, -45).addScaledVector(side, 18).add(tmp.set(0, 42, 0)); target = pos.clone().addScaledVector(fwd, 12); fov = 42; lerpK = 1 - Math.exp(-dt * 2.2); break;

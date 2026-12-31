@@ -5,7 +5,7 @@ import { wetRoadSurface } from "./wet-road.js";
 import { surfaceMaps, weathering, materialNoise as GLSL_NOISE } from "./surfaces.js";
 import { POOL } from "./waves.js";
 import { drainage, puddleField, puddleGLSL } from "./puddles.js";
-import { layeredTrees } from "./canopy.js";
+import { crownWind, layeredTrees } from "./canopy.js";
 export { canopyMap } from "./canopy.js";
 import * as THREE from "three";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
@@ -215,21 +215,26 @@ function foliageMaterial(map, time, { tint = 1, trans = 0.35 } = {}) {
     alphaTest: 0.42, alphaToCoverage: true, envMapIntensity: 0.85 * tint,
   });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.time = time; sh.uniforms.trans = { value: trans };
+    sh.uniforms.groveTime = time; sh.uniforms.trans = { value: trans };
     sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform float time; attribute float aExp; varying float vExp;")
+      .replace("#include <common>", "#include <common>\nuniform float groveTime; attribute float aExp; varying float vExp;")
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         vExp = aExp;
-        float sw = sin(time * 1.6 + (instanceMatrix[3].x + instanceMatrix[3].z) * 0.045 + position.y * 5.0 + position.x * 7.0);
-        transformed.x += sw * 0.012 * (position.y + 0.2); transformed.z += sw * 0.009 * (position.y + 0.2);`);
+        ${crownWind}`);
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying float vExp; uniform float trans;")
       // volume shading: the crown's smooth bent normals must not be flipped on back-facing cards
       .replace("#include <normal_fragment_begin>", "float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;")
       // translucency: sunlight leaking through leaves towards a camera that looks into the sun
       .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+        reflectedLight.indirectDiffuse*=mix(vec3(.54,.61,.70),vec3(1.),vExp);
+        reflectedLight.indirectSpecular*=.34;
+        reflectedLight.directSpecular*=.42;
         #if NUM_DIR_LIGHTS > 0
         { vec3 Vv = normalize(vViewPosition); float tr = pow(clamp(-dot(Vv, directionalLights[0].direction), 0.0, 1.0), 2.5);
+          #ifdef PITWALL_WORK_LINE
+            tr*=sunTransmission(receiverPoint);
+          #endif
           reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * trans * smoothstep(0.35, 0.9, vExp) * vec3(1.0, 1.0, 0.45); }
         #endif`);
   };
@@ -309,6 +314,12 @@ export function buildTrees({ treeCover, crowns, picture, groves = [], scene, ele
         if (kind) col.setRGB(0.79 + R() * 0.3, 0.75 + R() * 0.25, 0.85 + R() * 0.25);
         else if (dry) col.setRGB(1.63 + R() * 0.3, 0.95 + R() * 0.2, 0.59);
         else col.setRGB(0.91 + R() * 0.45, 0.79 + R() * 0.3, 0.75 + R() * 0.3);
+        // Soil and exposure change across a stand, not independently
+        // on each trunk. Preserve the placement and species random streams.
+        const patch=.5+.5*Math.sin(.049*x+.035*y+1.23*Math.sin(.086*y));
+        col.r*=.72+.31*patch;
+        col.g*=.82+.16*patch;
+        col.b*=1.08-.22*patch;
         hi.setColorAt(i, col); lo.setColorAt(i, col);
       });
       for (const im of [hi, lo, tr]) im.computeBoundingSphere();
@@ -505,13 +516,17 @@ vec3 grassField(vec3 g, vec3 tk, vec2 wp) {
     float dry=smoothstep(.18,.86,.48+.76*(sod-.5)+.095*(1.-tk.z)+.64*(drySeason-.5)
       +.32*(swath-.5)+.085*tk.y);
     float stems=smoothstep(.07,.95,.64*drySeason+.36*dry);
-    g*=mix(vec3(1.62,1.52,.47),vec3(2.99,1.30,.30),dry);
+    // The maintained strip recovers first. Keep dry stalks on the
+    // banks and in worn patches without bleaching the whole infield.
+    float living=tk.z*(1.-tk.y)*(.94-.38*drySeason);
+    dry*=1.-.72*living;
+    g*=mix(vec3(.92,1.30,.68),vec3(2.06,1.19,.44),dry);
     g.r*=1.+.17*stems;
     g*=.683+.154*roots+.056*tk.x+.117*(swath-.5);
     // Different soils drain at different rates. Keep green islands
     // even in the drier months, especially beside the white line.
     float exposed=smoothstep(.27,.84,roots+.12*dry+.23*(thatch-.5));
-    float straw=.11*thatch+.11*stems+.085*dry+.076+.23*exposed;
+    float straw=(.11*thatch+.11*stems+.085*dry+.076+.23*exposed)*(1.-.75*living);
     vec3 hay=mix(vec3(1.14,1.10,.37),vec3(1.37,1.08,.46),dry);
     g=mix(g,hay*dot(g,vec3(.21,.72,.07)),straw*(.84+.16*tk.z));
     return mix(g,vec3(1.14,.69,.87)*g,tk.y);
@@ -1392,6 +1407,9 @@ export function buildGrass({ scene, renderer, cover, roads, time, density = 1, g
             float sh = 1.0;
             #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
               sh = getShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, directionalLightShadows[0].shadowRadius, vDirectionalShadowCoord[0]);
+            #endif
+            #ifdef PITWALL_WORK_LINE
+              tr*=sunTransmission(receiverPoint);
             #endif
             reflectedLight.indirectDiffuse += diffuseColor.rgb * directionalLights[0].color * tr * 0.2 * smoothstep(0.2, 1.0, vBH) * sh * vec3(0.78, 1.0, 0.42); }
           #endif`);

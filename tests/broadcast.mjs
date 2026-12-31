@@ -1255,6 +1255,8 @@ const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
   const manual=rig.shutterRatio;
   setTVShutter(rig,{...head,directed:false,across:.88,receding:.48},40);
   assert.equal(rig.shutterRatio,manual,"the manual TV lens keeps its selected exposure");
+  setTVShutter(rig,{...head,directed:false,cut:true,across:.97},40);
+  assert.ok(rig.shutterRatio>manual*3,"a high broadside pan carries motion into the background");
   setTVShutter(rig,null,57);
   assert.equal(rig.shutterRatio,undefined);
   assert.equal(rig.gate,undefined);
@@ -1622,6 +1624,35 @@ const follow=hz=>{
   return last;
 };
 assert.ok(Math.abs(follow(30)-follow(60))<0.002,"steady pan at either rate");
+// Follow either driver in the same close battle. Both front wings
+// and both diffusers should clear the sides of the broadcast frame.
+for(const directed of [false,true]) for(const gap of [-11.5,9.2]) {
+  const operator=trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
+  const lens=new PerspectiveCamera(35,16/9,.1,500);
+  let lastZoom;
+  for(let i=0;i<=30;i++) {
+    const x=-20+40*i/30;
+    const car={id:1,x,y:0,h:0,v:40};
+    const rival={...car,id:2,x:x+gap};
+    const pit={...car,id:3,y:4,inPit:true};
+    const frame=operator(car,[car,pit,rival],new Vector3(x,0,0),lens.aspect,1/30,false,directed);
+    assert.ok(Math.abs(frame.target.x-x-gap/2)<.5,"keep the racing pair together across the pit wall");
+    const fit=tvFraming(frame,car,lens.aspect,{width:1,shift:0});
+    const zoom=Math.tan(fit.fov*Math.PI/360);
+    if(!frame.cut) assert.ok(zoom>=.93*lastZoom,"the lens eases closed between cuts");
+    lastZoom=zoom;
+    lens.fov=fit.fov;
+    lens.updateProjectionMatrix();
+    lens.position.copy(frame.station);
+    lens.lookAt(fit.target);
+    lens.updateMatrixWorld();
+    for(const driver of [car,rival]) for(const end of [-3.08,2.97]) for(const side of [-1.04,1.04]) {
+      const point=new Vector3(driver.x+end,0,side).project(lens);
+      assert.ok(Math.abs(point.x)<1 && Math.abs(point.y)<1,
+        `lost car ${driver.id} during pan at ${x}, gap ${gap}, directed ${directed}, screen ${point.toArray()}`);
+    }
+  }
+}
 const trio=trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
 const threeWide=[{id:1,x:0,y:0},{id:2,x:5,y:0},{id:3,x:-5.1,y:0}];
 let head=trio(threeWide[0],threeWide,new Vector3(),1.7,1/60);
