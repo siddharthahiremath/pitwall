@@ -4768,7 +4768,10 @@ class Handler(BaseHTTPRequestHandler):
             lim = (q.get("limit") or [""])[0].lower()
             n = None if lim == "all" else (min(max(int(lim), 1), 100000) if lim.isdigit() else 50)
             ids = d.store.race_ids(limit=n)
-            return self._send(200, {"races": ids, "total": len(d.store.race_ids(limit=None)) if n is not None else len(ids)})
+            reply = {"races": ids, "total": len(d.store.race_ids(limit=None)) if n is not None else len(ids)}
+            if q.get("details") == ["1"]:
+                reply["details"] = {rid: d.store.race_summary(rid) for rid in ids}
+            return self._send(200, reply)
         if path == "/api/results" and d is not None:
             rid = (q.get("race") or [""])[0]
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?", rid):

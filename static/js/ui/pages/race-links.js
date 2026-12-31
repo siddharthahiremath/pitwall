@@ -19,31 +19,40 @@ export function raceLinks(id, available, current = "") {
 // or replace the user's search text while they are finding an old race.
 export function archive(host, sample) {
   host.innerHTML = `<div class="archive-head"><h2>Race results</h2>
-    <label><span class="sr-only">Find race by date, time or recent track</span>
+    <label><span class="sr-only">Find race by date, time or track</span>
       <input type="search" class="input" placeholder="YYYY-MM-DD, time or track" aria-controls="race-matches"></label>
     </div><div class="archive-meta muted" role="status"></div>
     <div id="race-matches"></div><button class="btn btn--sm" data-older hidden>More races</button>`;
   const input = host.querySelector("input"), list = host.querySelector("#race-matches");
   const more = host.querySelector("[data-older]"), status = host.querySelector("[role=status]");
-  let recent = [], history = [], limit = 3, loaded = sample, loading = false, state = sample ? "Sample schedule" : "Recent races";
+  let recent = [], history = [], details = {}, limit = 3, loaded = sample, loading = false, state = sample ? "Sample schedule" : "Recent races";
   const paint = () => {
     const q = input.value.trim().toLowerCase().replace(/:/g, "");
-    const names = new Map(recent.map(r => [r.race_id, r.name || r.type || ""]));
-    const ids = [...new Set([...names.keys(), ...history])].filter(id => {
-      if (typeof id !== "string" || !/^\d{4}-\d{2}-\d{2}-\d{4}$/.test(id)) return false;
-      const search = id.slice(0, 10) + " " + id.slice(11) + " " + (names.get(id) || "");
-      return !q || id.includes(q) || search.toLowerCase().includes(q);
-    });
-    const rows = ids.slice(0, limit);
-    status.textContent = [state, "Pacific time", ids.length ? rows.length + " of " + ids.length : "No matching races"].filter(Boolean).join(" · ");
-    more.hidden = loaded && ids.length <= limit;
+    // An ID encodes a nominal slot. A continuous queue can run days ahead of it.
+    const races = new Map(recent.map(r => [r.race_id, r]));
+    const matches = [];
+    for (const id of new Set([...races.keys(), ...history])) {
+      if (typeof id !== "string" || !/^\d{4}-\d{2}-\d{2}-\d{4}$/.test(id)) continue;
+      const race = races.get(id);
+      const name = race?.name || details[id]?.name || race?.type || "";
+      const stamp = race?.at ?? details[id]?.at ?? race?.quali_at;
+      const date = Number.isFinite(stamp) ? new Date(stamp * 1000) : null;
+      const pad = n => String(n).padStart(2, "0");
+      const day = date ? [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-") : "";
+      const time = date ? pad(date.getHours()) + ":" + pad(date.getMinutes()) : "";
+      const search = [day, time.replace(":", ""), name].join(" ").toLowerCase();
+      if (q && q !== id && !search.includes(q) && (date || !id.includes(q))) continue;
+      matches.push({ id, name, day, time, stamp: date ? stamp : 0 });
+    }
+    matches.sort((a, b) => b.stamp - a.stamp || b.id.localeCompare(a.id));
+    const rows = matches.slice(0, limit);
+    status.textContent = [state, "Local time", matches.length ? rows.length + " of " + matches.length : "No matching races"].filter(Boolean).join(" · ");
+    more.hidden = loaded && matches.length <= limit;
     more.disabled = loading;
     more.textContent = loaded ? "More races" : "Browse archive";
-    const html = rows.map(id => {
-      const time = id.slice(11, 13) + ":" + id.slice(13, 15);
-      const name = names.get(id);
-      return `<div class="archive-race"><div class="race-overview"><a class="race-time" href="/race/${id}"><b>${time}</b>
-        <span>${id.slice(0,10)}</span>${name ? `<strong>${esc(name)}</strong>` : ""}</a>
+    const html = rows.map(({ id, time, day, name }) => {
+      return `<div class="archive-race"><div class="race-overview"><a class="race-time" href="/race/${id}"><b>${time || "Race ID"}</b>
+        <span>${day || id}</span>${name ? `<strong>${esc(name)}</strong>` : ""}</a>
         <a class="race-incidents" href="/race/${id}?show=control" aria-label="Race incidents · ${id}">Incidents</a></div>
         ${raceLinks(id)}</div>`;
     }).join("");
@@ -56,9 +65,10 @@ export function archive(host, sample) {
     state = "Loading archive…";
     paint();
     try {
-      const data = await api("/api/races?limit=all");
+      const data = await api("/api/races?limit=all&details=1");
       if (!Array.isArray(data.races)) throw Error("Archive unavailable");
       history = data.races;
+      details = data.details || {};
       loaded = true;
       state = "";
     } catch { state = "Archive unavailable · Recent races only"; }

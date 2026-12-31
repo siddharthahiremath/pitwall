@@ -44,7 +44,7 @@
 "Baseline","Public","Race results","Check F2 qualifying times","2","2","Schedule > F2 qualifying","Schedule > F2 qualifying","Desktop Finished race. 15 complete rows in view. Heading at 199 px / Phone Finished race. 14 complete rows in view. Heading at 179 px"
 "Baseline","Public","Race results","See F3 classification","2","2","Schedule > F3 results","Schedule > F3 results","Desktop Finished race. 15 complete rows in view. Heading at 211 px / Phone Finished race. 14 complete rows in view. Heading at 191 px"
 "Baseline","Public","Race results","Check F3 qualifying times","2","2","Schedule > F3 qualifying","Schedule > F3 qualifying","Desktop Finished race. 15 complete rows in view. Heading at 199 px / Phone Finished race. 14 complete rows in view. Heading at 179 px"
-"Baseline","Public","Race results","Find qualifying by date outside the queue","3","3","Schedule > Find race > F3 qualifying","Schedule > Find race > F3 qualifying","Archived race ID. Requires the division to have published its grid"
+"Baseline","Public","Race results","Find qualifying by date outside the queue","3","3","Schedule > Find race > F3 qualifying","Schedule > Find race > F3 qualifying","Actual finish date differs from the archive ID. Requires the division to have published its grid"
 "Baseline","Public","Race results","Compare all three live starting grids","2","2","Schedule > Live race card","Schedule > Live race card","Grid or race phase. The big live banner returns to F1 instead"
 "Variant","Public","Race results","Reach signup via the next race","2","2","Schedule > Enter a bot","Schedule > Enter a bot","From the next race card"
 "Baseline","Public","Standings","See F1 cars standings","2","2","Standings > F1 cars","Standings > F1 cars",""

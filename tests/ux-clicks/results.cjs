@@ -53,11 +53,18 @@ module.exports = async function results(test) {
   await test("Race results", "Public", async ui => {
     await schedule(ui);
     await ui.click("Find race", ".race-archive input");
-    await ui.page.keyboard.type("2026-11-28");
+    const finished = await ui.page.evaluate(() => {
+      const d = new Date("2026-11-24T16:00:00Z");
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join("-");
+    });
+    await ui.page.keyboard.type(finished);
+    const match = ui.page.locator('#race-matches .race-time[href="/race/2026-11-28-1100"]');
+    assert((await match.innerText()).includes(finished));
+    assert((await match.innerText()).includes("Altenbruck"));
     await ui.click("F3 qualifying", '#race-matches [data-show=f3-grid]');
     assert.equal(new URL(ui.page.url()).pathname, "/race/2026-11-28-1100");
     await ui.check("Find qualifying by date outside the queue", '[data-report="f3-grid"][data-active] tbody tr:first-child',
-      "Archived race ID. Requires the division to have published its grid");
+      "Actual finish date differs from the archive ID. Requires the division to have published its grid");
   });
   await test("Race results", "Public", async ui => {
     await schedule(ui);

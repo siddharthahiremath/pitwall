@@ -63,7 +63,7 @@ Counting identical pairs of paths once per starting role gives **2.03 / 2.13** a
 | Review my best race this week · qualifying | — | 2 / 2 | Slide Garage to Race recap → Qualifying |
 | Stop weekly emails | — | 2 / 2 | Slide Garage to Race recap → Turn off emails |
 
-On the phone fixture, the F3 qualifying heading moved from 4,889 px down the report to **179 px**. Each division's result and qualifying tests check that the first row fits on screen. Search uses the date or time in the Pacific race ID. Track names are available for recent races. The archive loads on demand and a division needs to have published its session.
+On the phone fixture, the F3 qualifying heading moved from 4,889 px down the report to **179 px**. Each division's result and qualifying tests check that the first row fits on screen. Search uses local finish dates and times, track names and full race IDs. Recent races fall back to their qualifying time until a result arrives. Older records without a timestamp show their ID. The archive loads on demand and a division needs to have published its session.
 
 The normal Google path starts with a typed username in the focused field. Sign up & race uses the balanced starter for a new account. Regular signup lets the player configure it first. The file picker opens from the import button and the player reviews the preview or Python code before uploading, deploying or running it.
 
