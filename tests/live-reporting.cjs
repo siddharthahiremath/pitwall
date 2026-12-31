@@ -18,7 +18,7 @@ const runner = { pos: 2, car: "alpha#1", owner: "alpha", laps: 50, time: 3000, p
 const grid = { grid: [winner, runner], times: { "bravo#1": 73, "alpha#1": 60 } };
 let result = {
   results: { ...race, rows: [winner, runner] },
-  race_b: { ...race, rows: [winner, { ...runner, laps: 49 }] },
+  race_b: { ...race, rows: [winner, { ...runner, laps: 49, penalty: 35.95000000000023 }] },
 };
 let points = 15;
 let endurance = [], eventNow;
@@ -77,6 +77,7 @@ async function check(browser) {
   await page.locator("table").first().waitFor();
   assert.match(await page.locator("main .report-title").innerText(), /Thu, Dec 31/);
   const times = await page.locator("main tbody td:nth-child(4)").allTextContents();
+  assert.deepEqual(await page.locator(".classification .chip--alert").allTextContents(), ["+5s", "+35.95s"]);
   assert.deepEqual(times, ["50:02.000", "+3.000", "50:02.000", "+1 lap", "—"]);
 
   result = { quali: grid, race_b: result.race_b };

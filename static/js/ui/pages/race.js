@@ -60,7 +60,7 @@ export async function mount(el, { id }, query) {
     return `<tr style="${C.teamStyle(teamColor(row.owner))}" data-href="/team/${encodeURIComponent(row.owner)}">
       <td class="pos">${row.pos}</td>
       <td class="l"><div class="team"><i class="tick"></i><b>${esc(owner)} <span class="muted">${esc(number)}</span></b>
-        ${row.api === 1 ? C.chip("v1") : ""}${row.fastest_lap ? C.chip("fastest") : ""}${row.penalty ? C.chip("+" + row.penalty + "s", "alert") : ""}</div></td>
+        ${row.api === 1 ? C.chip("v1") : ""}${row.fastest_lap ? C.chip("fastest") : ""}${row.penalty ? C.chip("+" + Math.round(row.penalty * 1000) / 1000 + "s", "alert") : ""}</div></td>
       <td class="laps">${row.laps}<span> ${row.laps === 1 ? "lap" : "laps"}</span></td>
       <td class="time">${timeOf(row, rows[0])}</td>
       <td class="best"><span>Best </span>${lap(row.best)}</td>
