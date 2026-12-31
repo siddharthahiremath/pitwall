@@ -103,7 +103,7 @@ export function attachSound(v3, host, getProfile) {
   const vis = () => { if (!A) return; if (document.hidden) { live.music?.reset(); A.ctx.suspend().then(notify); } else resume(); };
   for (const ev of ["pointerdown", "keydown", "touchend"]) window.addEventListener(ev, gesture, true);
   document.addEventListener("visibilitychange", vis);
-  const subs = [on("events", onEvents), on("snap", onSnap)];
+  const subs = [on("cut", () => { live.prev.clear(); live.stops.clear(); live.L = null; }), on("events", onEvents), on("snap", onSnap)];
   live.raf = requestAnimationFrame(frame);
   resume(); mix(); notify();
   return () => {
@@ -224,7 +224,7 @@ function onEvents(events) {
       const plan=stopPlan(event);
       if(plan) live.stops.set(event.car,plan);
     }
-    if(!A || !live.L || performance.now()-live.t0<2000) continue;
+    if(!A || !live.L || event.old || performance.now()-live.t0<2000) continue;
     if(event.kind==="flag") A.amb.cheer=0.24;
     if((event.kind==="overtake" || event.kind==="pass") && event.car===S.selected)
       A.amb.cheer=Math.max(A.amb.cheer,0.12);

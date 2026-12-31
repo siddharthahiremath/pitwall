@@ -17,8 +17,12 @@
 // messages when it changes: the server then sends only what that view draws (no 3D-only fields, no sparks on pages
 // without moving cars, no lidar outside the map, lean records for the map; fewer frames on a bad connection:
 // js/quality.js). Older servers ignore it.
-// Bandwidth is what the host bills: hidden tabs stop streaming after 15 s, idle visible tabs after 30 min.
-import { S, emit, on, ingest, setTrack, local } from "./store.js";
+// Bandwidth is what the host bills: hidden tabs get the leanest feed (1 position frame/s) after 5 s and none after
+// 5 min, idle visible tabs none after 30 min.
+// Frames don't go straight to the page: they wait in a queue that plays a few seconds behind live (js/playout.js), and
+// present() below shows them when their moment comes. Everything the race view draws or plays follows from that.
+import { S, emit, on, ingest, setTrack, local, phase, normalize, noteClock } from "./store.js";
+import { Playout, RACE_DELAY, PRACTICE_DELAY, PAGE_DELAY } from "./playout.js";
 import { noteFrame, noteState, notePoll, resetQuality } from "./quality.js";
 
 // ---------------------------------------------------------------- REST
@@ -71,6 +75,7 @@ function noteColors(res) {
 // ---------------------------------------------------------------- live feed
 let ws = null, polling = false, lastEv = 0, fullSeq = 0, version = 4;
 let wanted = 0, idleTimer = 0, hiddenTimer = 0, closedForIdle = false, lidarFor = null, stepDown = false;
+const serveFrom = new Map();   // car id -> race time of the first position that says it serves a penalty
 let slow = null, slowMap = new Map(), pendEv = [], slowQ = Promise.resolve();
 let view = "none", sndOn = false;   // what this viewer shows: "3d" | "map" | "none" (no moving cars), and the sound
 
@@ -80,24 +85,104 @@ function setConn(c) { if (S.conn !== c) { S.conn = c; emit("conn", c); } }
 export function want() {
   wanted++;
   clearTimeout(idleTimer);
-  if (closedForIdle && !document.hidden && !pausedIdle) { closedForIdle = false; connect(); }
+  if (closedForIdle && !document.hidden && !pausedIdle) reopen();
   let done = false;
   return () => {
     if (done) return; done = true;
     if (--wanted <= 0) { wanted = 0; idleTimer = setTimeout(() => { if (!wanted) closeLive(); }, 15000); }
   };
 }
+function reopen() {
+  closedForIdle = false;
+  S.lastFrameAt = performance.now();   // give it a moment before calling the feed offline
+  connect();
+}
 function closeLive() {
   closedForIdle = true;
   resetQuality();   // no frames on purpose: not a bad connection
+  if (!pausedIdle) setAway(true);   // (a paused visible tab keeps its last picture until it resumes)
   if (ws) { try { ws.close(); } catch {} ws = null; }
 }
-document.addEventListener("visibilitychange", () => {   // background tabs stop streaming (bandwidth is what costs money)
-  clearTimeout(hiddenTimer);
-  if (document.hidden) hiddenTimer = setTimeout(() => { if (S.conn !== "fixtures") closeLive(); }, 15000);
-  else if (pausedIdle) resumeIdle();
-  else if (closedForIdle && wanted && S.conn !== "fixtures") { closedForIdle = false; connect(); }
+// Background tabs: the full feed for a few seconds (a quick look at another tab), then the leanest one, so the race is
+// there when the viewer comes back, and after HIDDEN_MS nothing (bandwidth is what costs money).
+const LEAN_MS = 5000, HIDDEN_MS = 5 * 60 * 1000;
+let hiddenAt = 0, lean = false;
+function whileHidden() {   // timers in hidden tabs run late, down to once a minute: arriving messages check too
+  if (!hiddenAt || S.conn === "fixtures" || closedForIdle) return;
+  const gone = performance.now() - hiddenAt;
+  if (gone >= HIDDEN_MS) return closeLive();
+  if (gone >= LEAN_MS && !lean) { lean = true; syncProfile(); }
+}
+document.addEventListener("visibilitychange", () => {
+  clearInterval(hiddenTimer);
+  if (document.hidden) {
+    hiddenAt = performance.now();
+    hiddenTimer = setInterval(whileHidden, LEAN_MS);
+    return;
+  }
+  const gone = performance.now() - hiddenAt;
+  hiddenAt = 0; lean = false;
+  if (S.conn === "fixtures") return;
+  // before the next picture is drawn: go to the moment that should be on screen now
+  if (S.playout?.rejoin(performance.now() / 1000) || S.playout?.dry(performance.now() / 1000) > 1) jumped = true;
+  if (S.playout?.dry(performance.now() / 1000) > 1) setAway(true);   // a frozen tab: nothing to show yet
+  present();
+  if (pausedIdle) resumeIdle();
+  else if (closedForIdle && wanted) reopen();
+  else syncProfile();
+  if (gone > 1000) emit("cut");   // cameras and sound pick up the cars where they are now
 });
+
+// While the feed was off, the picture is out of date: cover it until there is a current one (css .is-away).
+function setAway(on) {
+  document.getElementById?.("stage")?.classList.toggle("is-away", on);
+}
+
+// ---------------------------------------------------------------- playing the queue
+let jumped = false;   // the next frames follow a jump
+const delayFor = () => view === "none" ? PAGE_DELAY : S.feed === "/practice" ? PRACTICE_DELAY : RACE_DELAY;
+function enqueue(s, at) {
+  const now = performance.now() / 1000;
+  if (!S.playout) S.playout = new Playout(delayFor());
+  normalize(s, S.playout.q.at(-1)?.f);
+  noteClock(s.now);
+  S.playout.push(s, at, now);
+  present();
+}
+const OLD = 4;   // s: events further back than this are history (a reconnect sends the last 30 again), not news
+function present() {
+  const p = S.playout;
+  if (!p) return;
+  const now = performance.now() / 1000;
+  const { due, cut } = p.advance(now);
+  if (cut) jumped = true;
+  S.snaps = p.snaps;
+  if (!due.length) return;
+  // more than a few frames at once: a jump, or a page that was blocked. Only the last one is shown.
+  let frames = due;
+  if (jumped || due.length > 3) {
+    const last = due.at(-1);
+    last.events = due.flatMap((f) => f.events || []);
+    frames = [last];
+  }
+  for (const f of frames) {
+    const quiet = document.hidden || jumped;
+    if (quiet) f.sparks = [];
+    for (const e of f.events || []) {
+      if (quiet || (e.t != null && (f.t - e.t) / (f.speed || 1) > OLD)) e.old = true;   // no banner or sound for it
+    }
+    ingest(f, true);
+  }
+  if (jumped) { jumped = false; emit("cut"); }
+  if (p.dry(now) < 1) setAway(false);
+  showTrack();
+}
+setInterval(present, 50);
+/** A small note that the picture is some seconds old (html; "" when it's as good as live, and on pages without cars). */
+export function behindLive(short = false) {
+  const s = view === "none" || !S.playout ? 0 : Math.round(S.playout.delay(performance.now() / 1000));
+  return s < 2 ? "" : `<span class="behind${short ? " muted" : ""}" title="The race plays ${s} seconds behind live, so a slow connection doesn’t make it stutter">${short ? "" : "Live "}−${s} s</span>`;
+}
 
 // A visible tab nobody has touched for 30 min (a second monitor, a screen left on overnight) pauses the stream.
 const IDLE_MS = 30 * 60 * 1000;
@@ -105,7 +190,7 @@ let lastInput = Date.now(), pausedIdle = false, pauseEl = null;
 function resumeIdle() {
   pausedIdle = false;
   if (pauseEl) { pauseEl.remove(); pauseEl = null; }
-  if (closedForIdle && wanted && !document.hidden && S.conn !== "fixtures") { closedForIdle = false; connect(); }
+  if (closedForIdle && wanted && !document.hidden && S.conn !== "fixtures") { setAway(true); reopen(); }
 }
 for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {
   addEventListener(ev, () => { lastInput = Date.now(); if (pausedIdle) resumeIdle(); }, { passive: true, capture: true });
@@ -130,16 +215,22 @@ export function setLidarCar(id) {
 export const socket = () => ws;
 
 // Do not advance a countdown or show a green flag from a disconnected feed.
-export const feedStale = () => S.conn === "offline" || (!!S.latest && !closedForIdle &&
-  S.conn !== "fixtures" && (S.conn === "connecting" || performance.now() - S.lastFrameAt > 3500));
+// While the queue still has something to play, a dropped connection isn't on screen yet.
+export const feedStale = () => S.latest ? !closedForIdle && S.conn !== "fixtures" && performance.now() - S.lastFrameAt > 3500
+  : S.conn === "offline";
 
 /** The live page says what it shows ("3d" | "map" | "none") and whether the sound plays; the feed follows it. */
 export function setView(v, snd = false) {
+  const shows = view !== "none";
   view = v; sndOn = !!snd;
+  if (S.playout) {
+    Object.assign(S.playout, delayFor());
+    if (shows && view === "none" && S.playout.rejoin(performance.now() / 1000)) jumped = true;   // no race on this page: back to live
+  }
   syncProfile();
 }
-const profile = () => ({ view, q: S.quality, snd: sndOn ? 1 : 0 });
-const profileQS = () => `&view=${view}&q=${S.quality}&snd=${sndOn ? 1 : 0}`;
+const profile = () => lean ? { view: "none", q: "low", snd: 0 } : { view, q: S.quality, snd: sndOn ? 1 : 0 };
+const profileQS = () => { const p = profile(); return `&view=${p.view}&q=${p.q}&snd=${p.snd}`; };
 function syncProfile() {
   if (!ws || ws.readyState !== 1 || version < 4) return;
   const p = JSON.stringify(profile());
@@ -147,7 +238,7 @@ function syncProfile() {
 }
 on("quality", syncProfile);
 /** Seconds between position frames the server sends this viewer (server.py feed_plan). */
-const frameInterval = () => version < 4 ? 0.1 : view === "none" ? 1 : S.quality === "low" ? 0.5 : 0.2;
+const frameInterval = () => version < 4 ? 0.1 : view === "none" || lean ? 1 : S.quality === "low" ? 0.5 : 0.2;
 
 const inflateJSON = async (buf) =>
   JSON.parse(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text());
@@ -169,10 +260,32 @@ function streamInflater() {
   };
 }
 
+// Car keys only the 3D view gets (server.py SCENE_KEYS). The frames
+// in the queue may have been made for another view: without these a car would lose its livery for as
+// long as the buffer lasts after a switch from the map, or on coming back to the tab.
+const SCENE = ["liv", "next", "surf"];
+function fillScene(s) {
+  const has = s.cars.some((c) => "liv" in c);
+  if (!has) {
+    for (const c of s.cars) { const old = slowMap.get(c.id); if (old) for (const k of SCENE) if (k in old) c[k] = old[k]; }
+  } else if (slow && !slow.scene) {
+    const now = new Map(s.cars.map((c) => [c.id, c]));
+    for (const e of S.playout?.q || []) {
+      if (e.f.scene || e.f.track_id !== s.track_id) continue;
+      e.f.scene = true;
+      for (const c of e.f.cars) { const n = now.get(c.id); if (n) for (const k of SCENE) if (k in n) c[k] = n[k]; }
+    }
+  }
+  s.scene = has;
+}
+
 function onState(s, sock) {
   onFull(s);
+  fillScene(s);
+  s.st = s.t;   // this state's own moment: the positions merged into it later have a newer t
   slow = s; slowMap = new Map(s.cars.map((c) => [c.id, c]));
-  if (s.events && s.events.length) pendEv.push(...s.events);
+  // Events travel with positions, once: with the waiting frame that shows their moment, else the next one.
+  if (s.events && s.events.length) pendEv.push(...(S.playout?.attach(s.events, "events", s.t) ?? s.events));
   sock.pwState = true;
   // The first positions can arrive while the initial state is inflating.
   // Pair them now instead of waiting another 200–1000 ms for the next frame.
@@ -183,9 +296,12 @@ function onState(s, sock) {
   }
 }
 
-let eventRace;
+let eventRace, livePhase;
 function onFull(s) {   // a complete state (polling, JSON socket, or a type-2 frame)
+  if (phase(s) !== livePhase) emit("phase", livePhase = phase(s));   // as it happens, ahead of the picture
   s._full = ++fullSeq;
+  const order = s.cars.filter((c) => c.pos != null).sort((a, b) => a.pos - b.pos);   // which cars its gaps are to (js/gaps.js)
+  order.forEach((c, i) => { if (i) { c.intTo = order[i - 1].id; c.leadTo = order[0].id; } });
   // Each new socket includes a backlog. Keep the cursor across reconnects,
   // but allow IDs to start over after a server restart or a new race.
   if (!S.sample && s.ev != null) {
@@ -203,6 +319,7 @@ function onFull(s) {   // a complete state (polling, JSON socket, or a type-2 fr
 
 function onBinary(buf, sock) {
   const dv = new DataView(buf), type = dv.getUint8(0);
+  whileHidden();
   const at = performance.now() / 1000;   // when the state arrived, before any decoding: the feed's latency (quality.js)
   if (type === 2) {
     slowQ = slowQ.then(() => inflateJSON(buf.slice(1))).then((s) => { if (ws === sock) { noteState(at, s.now); onState(s, sock); } }).catch(() => {});
@@ -220,6 +337,7 @@ function onBinary(buf, sock) {
   let o = 1;
   const t = dv.getFloat64(o, true), n = dv.getUint16(o + 8, true); o += 10;
   noteFrame(buf.byteLength, t, frameInterval());
+  if (t < slow.t - 1) return;   // the race clock started over: these cars belong to the state that comes next
   const cars = [];
   for (let i = 0; i < n; i++, o += rec) {
     const base = slowMap.get(type === 5 ? dv.getUint16(o, true) : dv.getUint32(o, true));
@@ -244,8 +362,15 @@ function onBinary(buf, sock) {
     if (f >= 0) { c.drsOpen = !!(f & 1); c.deploying = !!(f & 2); c.harvesting = !!(f & 4); c.inPit = !!(f & 8); c.retired = !!(f & 16); c.penalised = !!(f & 32); c.serving = !!(f & 64); }
     if (base.lt != null && !slow.paused) c.lt = base.lt + Math.max(0, t - slow.t);
     // penalty being served in the box: count it down between full states (sim time, like the lap clock)
-    if (base.psv > 0) c.psv = f >= 0 && !c.serving ? 0 : Math.max(0, base.psv - (slow.paused ? 0 : Math.max(0, t - slow.t)));
-    else if (c.serving) c.psv = base.pen || 0.1;   // started since the last full state: all it owes
+    if (!c.serving) serveFrom.delete(c.id);
+    if (base.psv > 0) {
+      c.psv = f >= 0 && !c.serving ? 0 : Math.max(0, base.psv - (slow.paused ? 0 : Math.max(0, t - slow.t)));
+      c.psvExact = c.psv > 0;
+      c.pen = Math.max(0, base.pen - base.psv) + c.psv;   // what it owes goes down with it
+    } else if (c.serving) {   // started since the last full state: all it owes, less the time since
+      if (!serveFrom.has(c.id)) serveFrom.set(c.id, t);
+      c.pen = c.psv = Math.max(0.1, (base.pen || 0) - (t - serveFrom.get(c.id)));
+    }
     cars.push(c);
   }
   const sparks = [];
@@ -258,7 +383,7 @@ function onBinary(buf, sock) {
   }
   const s = Object.assign({}, slow, { t, cars, sparks, events: pendEv.splice(0) });
   delete s.ev;
-  ingest(s);
+  enqueue(s, at);
   if (ws && lidarFor !== ws.pwSel && ws.readyState === 1) { ws.send(JSON.stringify({ sel: lidarFor })); ws.pwSel = lidarFor; }
   syncProfile();
 }
@@ -285,7 +410,7 @@ function connect() {
   sock.onmessage = (m) => {
     if (typeof m.data === "string") {   // an older server that doesn't know this version: it fell back to JSON
       if (!got && version > 2) { version--; stepDown = true; got = true; try { sock.close(); } catch {} return; }
-      const s = JSON.parse(m.data); onFull(s); ingest(s); return;
+      const s = JSON.parse(m.data); onFull(s); enqueue(s, performance.now() / 1000); return;
     }
     got = true;
     const ty = new Uint8Array(m.data, 0, 1)[0];
@@ -319,9 +444,9 @@ async function startPolling() {
         const txt = await r.text();
         if (!r.ok) throw new Error(r.status);     // no race on this feed: an error isn't a state
         notePoll((performance.now() - t0) / 1000, txt.length);
-        const s = JSON.parse(txt); onFull(s); ingest(s); fails = 0; setConn("polling");
+        const s = JSON.parse(txt); onFull(s); enqueue(s, performance.now() / 1000); fails = 0; setConn("polling");
       } catch {
-        if (++fails > 3) setConn("offline");
+        if (++fails > 3) { setConn("offline"); setAway(false); }
         if (fails % 10 === 0) { try { if ((await resolveApi()) !== S.api) return location.reload(); } catch {} }
       }
     }
@@ -330,21 +455,30 @@ async function startPolling() {
 }
 
 // ---------------------------------------------------------------- track
-let trackLoading = null, requestedTrack = null;
+// The geometry is fetched when a new circuit arrives and put up when the cars on screen are on it.
+let trackLoading = null, requestedTrack = null, nextTrack = null;
 async function loadTrack(id) {
   if (trackLoading) return trackLoading;
   trackLoading = (async () => {
     const geom = S.sample ? await (await fetch("/fixtures/track.json")).json() : await api(S.feed + "/api/track");
     // A reveal can overtake the request. Never label old geometry with the requested id.
     if (id && (geom.id || geom.track_id || "classic") !== id) return;
-    if (!id || requestedTrack === id) setTrack(geom, id);
+    if (id && requestedTrack !== id) return;
+    nextTrack = { geom, id };
+    showTrack();
   })().finally(() => { trackLoading = null; });
   return trackLoading;
+}
+function showTrack() {
+  if (!nextTrack || (S.latest?.track_id && nextTrack.id && S.latest.track_id !== nextTrack.id)) return;
+  const { geom, id } = nextTrack;
+  nextTrack = null;
+  setTrack(geom, id);
 }
 function checkTrack(s) {
   const id = s.track_id || null;
   requestedTrack = id;
-  if (id && S.track && S.trackId !== id && !trackLoading) {
+  if (id && S.track && S.trackId !== id && nextTrack?.id !== id && !trackLoading) {
     loadTrack(id).catch(() => {});
   }
 }

@@ -2599,8 +2599,8 @@ class Sim:
                     **({"fuel": round(c.fuel, 2), "stint": RELIEF.stint(c),
                         "refueling": round((c.fuel_kg or 0) / END.REFUEL_KG_S, 1)} if self.endurance else {}),
                     "gap": (lambda g: round(g, 3) if g is not None else None)(nb.get(c.id, (None, None))[1]),
-                    "int": (lambda g: round(g, 3) if g is not None else None)(self.timing.race_gap(c, cars[len(out) - 1]) if out else None),
-                    "lead": (lambda g: round(g, 3) if g is not None else None)(self.timing.race_gap(c, cars[0]) if out else 0.0),
+                    "int": (lambda g: round(g, 3) if g is not None else None)(self.timing.shown_gap(c, cars[len(out) - 1], self.t) if out else None),
+                    "lead": (lambda g: round(g, 3) if g is not None else None)(self.timing.shown_gap(c, cars[0], self.t) if out else 0.0),
                 })
             return {"t": round(self.t, 3), "paused": self.paused, "speed": self.speed, "rate": round(self.rate, 2), "start_at": self.start_at, "now": self.clock(), "phase": self.phase, "cars_per_player": CARS_PER_PLAYER,
                     "quali": self.director.quali if self.director is not None else self.quali, "cars": out, "sparks": [],

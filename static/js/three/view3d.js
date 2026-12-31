@@ -25,7 +25,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { SensorPass } from "./sensor.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
-import { S, interpCars, select, emit, on, serverNow } from "../store.js";
+import { S, interpCars, renderTime, select, emit, on, serverNow } from "../store.js";
 import { liveryTexture } from "./livery.js";
 import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
@@ -2702,7 +2702,7 @@ function drawCrew(cr, now, slot) {
 
 function updateCrews(cars, dt, now, clock) {
   if (!T || !T.pit || !T.pit.boxes) return;
-  const srvNow = Date.now() / 1000 + (S.race.skew || 0);
+  const srvNow = serverNow();
   // only the grid waits for lights out. In quali S.race.at is when the session ENDS, so it's always ahead: holding on it
   // froze every crew for the whole session (cars parked, nobody moved)
   const gridHold = S.race.phase !== "quali" && S.race.at && S.race.at > srvNow;
@@ -2869,6 +2869,7 @@ function resetDirector() {
   Object.assign(director, { until: 0, minUntil: 0, prio: 0, pan: null, shot: "tv" });
 }
 on("session", resetDirector);
+on("cut", () => { resetDirector(); pendingSparks.length = 0; });
 on("lock", () => { director.until = 0; });   // locked: cut to the car now; unlocked: the director picks the action now
 function curShot() {
   if (v3.cam !== "auto") return v3.cam;
@@ -3184,7 +3185,7 @@ function place(c, dt, {shot,frame,pos}) {
 // ---------------------------------------------------------- race-start lights on the gantry
 function updateGantry() {
   if (!gantryLights.length) return;
-  const left = S.race.at - (Date.now() / 1000 + S.race.skew);
+  const left = S.race.at - serverNow();
   const lit = S.race.phase !== "quali" && left > 0 && left <= 5 ? Math.min(5, 6 - Math.ceil(left)) : 0;
   gantryLights.forEach((m, i) => { m.emissiveIntensity = i < lit ? 16 : 0; });
 }
@@ -3312,8 +3313,7 @@ function loop(now) {
   if (v3.built) govern(rawDt, now);
   if (!v3.built) { if (T) build(); else return; }
 
-  const simNow = now / 1000 * S.clock.rate + S.clock.offset;
-  const clock = simNow - S.netDelay * Math.max(S.clock.rate, 0.0001);
+  const clock = renderTime(now);
   const cars = interpCars(clock).map(modelPose);
   if (v3.parade !== !!cars[0]?.victory) {
     v3.parade = !!cars[0]?.victory;

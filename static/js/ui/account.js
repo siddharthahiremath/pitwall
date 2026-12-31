@@ -490,7 +490,7 @@ export async function openSetup() {
   };
   syncLevels();
   // The server decides whether saves are open. Update a preview left open across the break.
-  if (!S.feed) off = on("session", next => {
+  if (!S.feed) off = on("phase", next => {
     available = ["break", "overnight"].includes(next);
     paint();
   });
