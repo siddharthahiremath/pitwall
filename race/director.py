@@ -108,7 +108,7 @@ class Director:
             self.laps_total = c.laps + max(1, int((self.slot["flag_at"] - self.S.SIM.clock()) / pace) + 1)
 
     def score(self, slot, entries, **kw):
-        """Classify a race of this slot: the endurance race has its own points and its own finishing distance."""
+        """Classify a race of this slot: the standalone race has its own classification threshold."""
         if END.is_one(slot):
             kw.update(points_x=END.POINTS_X, classified=END.CLASSIFIED)
         return ST.classify(entries, **kw)
@@ -724,8 +724,11 @@ class Director:
         self._note(end_at=sim.clock() + self.results_s)
         self.learn_pace(rows, meta.get("length_km"))
         win = rows[0]["car"] if rows else "nobody"
-        S.event("results", "RESULTS %s: %s wins; points awarded" % (rid, win) if counts else
-                "RESULTS %s: the server was down for more than half of the race, so it doesn't count" % rid)
+        if counts:
+            outcome = "no championship points" if res.get("points_x") == 0 else "points awarded"
+            S.event("results", "RESULTS %s: %s wins · %s" % (rid, win, outcome))
+        else:
+            S.event("results", "RESULTS %s: the server was down for more than half of the race, so it doesn't count" % rid)
         with sim.lock:
             self.phase = "results"
             self.t_phase = sim.clock()
@@ -739,7 +742,7 @@ class Director:
 
     def counts(self, slot=None, since=None):
         """Endurance: was the server up for enough of the race (lights out at `since`)? Every car stands still for as long as it is
-        down, so what is left is fair, but it has to be worth the points."""
+        down. The result is valid when enough of the race ran."""
         slot = slot or self.slot
         return not END.is_one(slot) or "flag_at" not in slot or self.down <= (1 - END.COUNTS_FROM) * (slot["flag_at"] - (since or self.t_phase))
 

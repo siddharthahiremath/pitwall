@@ -99,9 +99,14 @@ async function check(browser) {
   assert.equal(await page.getByText("Watch F1").getAttribute("href"), "/endurance");
   assert.equal(await page.getByText("Watch F2").getAttribute("href"), "/endurance-f2");
   assert.doesNotMatch(await page.locator("main").innerText(), /\+-/);
+  result = { results: { ...race, endurance: true, event: "24 Hours of Pitwalls", points_x: 0, rows: [{ ...winner, points: 0 }] } };
+  await page.reload();
+  await page.locator("main .classification").first().waitFor();
+  assert.match(await page.locator("main .report-title").innerText(), /No championship points/);
+  assert.equal(await page.locator("main .classification .points").count(), 0);
   // A single event, including on dates when the local clock differs from Pacific.
-  const start = Date.parse("2026-12-31T08:00:00Z") / 1000;
-  const special = { race_id: "2026-12-31-0000", event: "24 Hours of Pitwalls", state: "next", points_x: 10,
+  const start = Date.parse("2027-01-01T08:00:00Z") / 1000;
+  const special = { race_id: "2027-01-01-0000", event: "24 Hours of Pitwalls", state: "next", points_x: 0,
     start_at: start, flag_at: start + 86400, grid_at: start - 300, reveal_at: start - 900, refuel_kg_s: 8 };
   endurance = [special];
   state.endurance = { start_at: start, tiers: [] };
@@ -111,7 +116,9 @@ async function check(browser) {
   const card = page.locator("section.special");
   await card.waitFor();
   assert.match(await card.innerText(), /24 Hours of Pitwalls/);
-  assert.match(await card.innerText(), /Dec 31.*5:00 PM.*Jan 1.*5:00 PM/);
+  assert.match(await card.innerText(), /No championship points/);
+  assert.match(await card.innerText(), /viewer, you’re invited. Eligible bots enter automatically/);
+  assert.match(await card.innerText(), /Jan 1.*5:00 PM.*Jan 2.*5:00 PM/);
   assert.match(await card.innerText(), /Refueling at 8 kg\/s/);
   assert.equal(await card.locator(".countdown").textContent(), "1:00:00");
   assert.equal(await card.getByRole("link", { name: /Watch/ }).count(), 0);
@@ -128,6 +135,7 @@ async function check(browser) {
   await page.evaluate(ms => { Date.now = () => ms; }, eventNow * 1000);
   await page.evaluate(() => window.refreshSchedule());
   assert.equal(await card.locator(".countdown").textContent(), "23:00:00");
+  assert.equal(await card.locator(".special__invite").count(), 0);
   assert.equal(await card.getByText(/Watch F2/).getAttribute("href"), "/endurance-f2");
   await page.waitForSelector('.nav-endurance[href="/endurance-f2"]:not([hidden])', { state: "attached" });
   endurance[0].divisions = [1, 2, 3].map(t => ({

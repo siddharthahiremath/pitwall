@@ -237,6 +237,8 @@ body:not(.hud-off) .bc.is-finish .bc__top:has(.bc__guest) { display: flex; }
 .special h2 { gap: var(--s-3); margin: 0; font-size: var(--fs-32); line-height: var(--lh-tight); letter-spacing: -.02em; }
 .special h2 .flag { width: 24px; height: 16px; border-radius: 0; background-size: 8px 8px; transform: skew(-12deg); }
 .special__dates { margin-top: var(--s-2); color: var(--text-2); }
+.special__invite { margin-top: var(--s-2); color: var(--text-2); overflow-wrap: anywhere; }
+.special__invite b { color: var(--text); }
 .special__clock { text-align: right; }
 .special__clock .countdown { letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .special__clock b { font-size: var(--fs-20); }
