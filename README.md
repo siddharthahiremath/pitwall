@@ -73,7 +73,7 @@ Only the local preview uses Node at startup to load the nine built-in Python sta
 
 ## Watching in Broadcast mode
 
-Open the [live race](https://pitwalls.live/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. Press **H** to hide the HUD.
+Open the [live race](https://pitwalls.live/) for the automatic **Director** cameras. Select **TV** for trackside shots, **T-cam** for the view over the halo, **Onboard** for the cockpit or **Rear** to look over the rear wing. **Fixed** stands still over the whole track, with a numbered marker on every car: scroll or pinch to zoom in on a spot, drag to move, Shift+drag to turn, and double-click to see the whole track again. Press **H** to hide the HUD.
 
 Open `/?fixtures&phase=race&camera=cockpit&light=day` to start a sample race onboard in daylight. Use `camera=tcam` or `camera=tv` for the same circuit from the other cameras. Low graphics streams the full steering wheel and cockpit on demand for onboard views. Medium and High also show live mirrors.
 

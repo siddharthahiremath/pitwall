@@ -27,7 +27,7 @@ import { onGraphics, sceneMode } from "../graphics.js";
 import { paintGfxBtn, toggleGfxPanel, closeGfxPanel } from "./gfxpanel.js";
 
 const MOBILE = matchMedia("(max-width: 1024px)");
-const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["map", "Map"]];
+const CAMS = [["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["cockpit", "Onboard"], ["heli", "Heli"], ["fixed", "Fixed"], ["map", "Map"]];
 if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
   CAMS.splice(3,0,["tcam", "T-cam"],["rear", "Rear"]);
 }
@@ -69,6 +69,7 @@ export async function mount(el) {
     if (k === "map") loading3d = false;
     if (k !== "map") last3d = k;
     if (k !== cam) act("cam", { mode: k });
+    else if (k === "fixed" && byUser) v3.wholeTrack();   // picked again: back to the whole circuit
     cam = k;
     if (k === "map") { v3 && v3.set3d(false); setMap(true); }
     else { setMap(false); if (v3) { v3.set3d(true); v3.setCam(k); } }
@@ -94,7 +95,7 @@ export async function mount(el) {
     <div class="bc__center" id="center"></div>
     <div class="bc__battle glass" id="battle" hidden></div>
     <div class="bc__card glass" id="card" hidden></div>
-    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}">${n}</button>`).join("")}<button data-follow aria-pressed="false" title="Keep the map on the selected car (F)" hidden>Follow</button><button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
+    <div class="bc__cam glass pills" id="cam" role="group" aria-label="Camera"><button class="bc__lock" data-lock hidden></button>${CAMS.map(([k, n]) => `<button data-cam="${k}" aria-pressed="${k === "auto"}"${k === "fixed" ? ' title="Stands still over the whole track. Scroll to zoom in on a spot, drag to move, Shift+drag to turn. Double-click for the whole track (0)"' : ""}>${n}</button>`).join("")}<button data-follow aria-pressed="false" title="Keep the map on the selected car (F)" hidden>Follow</button><button class="bc__q" data-q></button><button class="bc__snd" data-snd aria-haspopup="dialog" aria-expanded="false"></button><button class="bc__gfx" data-gfx aria-haspopup="dialog" aria-expanded="false"></button><button data-layout aria-haspopup="dialog" aria-expanded="false">Edit HUD</button><button class="bc__hud" data-hud></button></div>
     <div class="bc__credit">Car: “F1 NOVA”, built for Pitwall by a friend of the grid · press X to see inside</div>
     <div class="bc__mtop" id="mtop">
       <div class="bc__status glass" id="mstatus"></div>
@@ -1156,7 +1157,7 @@ export async function mount(el) {
     }
     if (e.target.closest("input, textarea, select") || C.modalOpen()) return;
     if (e.key === "Escape" && camBar.classList.contains("is-open")) { closeView(); viewBtn.focus(); return; }
-    const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "m": "map" }[e.key];
+    const k = { "1": "auto", "2": "chase", "3": "tv", "4": "cockpit", "5": "heli", "0": "fixed", "m": "map" }[e.key];
     if (k) setCamMode(k, true);
     if (e.key === "h" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleHud();
     if (e.key === "t" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggleTower();
