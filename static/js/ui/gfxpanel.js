@@ -22,7 +22,7 @@ export function closeGfxPanel() {
   open=null;
 }
 
-export function toggleGfxPanel(anchor,host) {
+export function toggleGfxPanel(anchor,host,layout) {
   if (open) return closeGfxPanel();
   const el=document.createElement("div");
   el.className="gfx glass";
@@ -35,6 +35,22 @@ export function toggleGfxPanel(anchor,host) {
     <p class="snd__hint muted" data-description></p>
     <div data-fixed hidden><div class="gfx__row"><span>Fixed 4K</span><label class="sw"><input type="checkbox" data-uhd aria-label="Fixed 4K"><i></i></label></div></div>
     <p class="snd__hint muted">The server clock sets the light. Rain and track wetness follow the race.</p>`;
+  if (layout && !layout.editing()) {
+    const shortcuts = document.createElement("div");
+    shortcuts.className = "gfx__row";
+    shortcuts.innerHTML = `<label class="check"><input type="checkbox" data-car-panel>Car panel</label>
+      <button class="btn btn--sm" data-reset-layout>Reset HUD</button>`;
+    const car = shortcuts.querySelector("input");
+    car.checked = layout.carVisible();
+    car.onchange = () => layout.setCarVisible(car.checked);
+    shortcuts.querySelector("button").onclick = () => {
+      if (confirm("Reset the HUD layout for this screen size?")) {
+        layout.reset();
+        car.checked = true;
+      }
+    };
+    el.append(shortcuts);
+  }
   host.append(el);
   anchor.setAttribute("aria-expanded","true");
   function repaint() {
@@ -48,6 +64,7 @@ export function toggleGfxPanel(anchor,host) {
     paintGfxBtn(anchor);
   }
   el.addEventListener("change",e=>{
+    if (e.target.hasAttribute("data-car-panel")) return;
     const level=e.target.name==="level" ? e.target.value : prefs.level;
     const uhd=e.target.hasAttribute("data-uhd") && e.target.checked;
     act("graphics",{preset:level,uhd});

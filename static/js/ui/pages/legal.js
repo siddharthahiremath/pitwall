@@ -155,6 +155,7 @@ function confirmDelete() {
     <p class="err" role="alert" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--danger">Delete forever</button></div></form>`, { label: "Delete your account" });
   const f = m.el.querySelector("form");
+  f.confirm.focus();
   f.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", m.close));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();

@@ -4935,7 +4935,11 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 return self._send(401, {"error": "log in first"})
             if path == "/api/my/setup":
-                return self._send(200, load_json(setup_path(user), {"levels": None, "locked": False}))
+                setup = load_json(setup_path(user), {"levels": None, "locked": False})
+                if q.get("availability") == ["1"]:
+                    director = SIM.director
+                    setup = {**setup, "available": director is None or director.uploads_open()}
+                return self._send(200, setup)
             if path == "/api/my/versions":
                 directory = os.path.join(SCRIPT_ARCHIVE, user)
                 files = os.listdir(directory) if os.path.isdir(directory) else []

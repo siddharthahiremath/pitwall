@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitwall · Navigation and race results</title>
+<style>
+* { box-sizing: border-box }
+body { background: #f4f4f1; color: #191b22; margin: 0; font: 15px/1.45 system-ui, sans-serif }
+main { max-width: 1700px; margin: auto; padding: 24px clamp(14px, 3.2vw, 60px) }
+header, nav, .label, .toolbar, dialog header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px }
+header, .label, .toolbar { justify-content: space-between }
+h1 { font-size: clamp(20px, 2.4vw, 32px); letter-spacing: -.04em; margin: 0 }
+strong { color: #bf1734; font-size: 14px; font-weight: 850; font-style: italic; letter-spacing: .05em }
+button { font: inherit; font-weight: 600; color: inherit; border: 0; background: none; cursor: pointer; padding: 10px 0 }
+button:focus-visible { outline: 3px solid #327bae; outline-offset: 2px }
+button[aria-pressed=true] { box-shadow: inset 0 -3px #d61737 }
+.toolbar { margin: 22px 0 14px; border-bottom: 1px solid #c9c9cb }
+header nav { background: #e2e2df; padding: 4px; gap: 0; border-radius: 8px }
+header nav button { padding: 8px 18px; border-radius: 6px }
+header nav button[aria-pressed=true] { background: #202328; color: white; box-shadow: none }
+p { margin: 8px 0 16px; color: #4b5059; font-size: 14px }
+#pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; margin: auto }
+.phone #pair { max-width: 800px }
+figure { margin: 0 }
+.label { line-height: 1.2; padding: 12px 0; font-variant-numeric: tabular-nums }
+.label b { font-size: 19px; letter-spacing: -.035em }
+span, footer { font-size: 14px; color: #50555c }
+.shot { display: block; width: 100%; cursor: zoom-in; padding: 0 }
+img { display: block; max-width: 100%; height: auto }
+.shot img { width: 100% }
+footer { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid #c9c9cb }
+dialog { padding: 0; border: 0; max-width: 98vw; max-height: 98vh }
+dialog::backdrop { background: #13171ce6 }
+dialog header { position: sticky; top: 0; left: 0; background: #fff; padding: 0 14px }
+dialog img { max-width: none }
+@media (max-width: 750px) {
+  #pair { grid-template-columns: 1fr; max-width: 100% }
+  .phone #pair { max-width: 390px }
+  nav { gap: 0 14px }
+  .toolbar { margin-top: 8px }
+}
+</style>
+<main>
+<header>
+  <div><strong>PITWALL</strong><h1>Navigation and race results</h1></div>
+  <nav aria-label="Screen size"><button data-device="phone">Phone</button><button data-device="desktop">Desktop</button></nav>
+</header>
+<div class="toolbar">
+  <nav id="views" aria-label="Screenshot"></nav>
+  <span id="dimensions"></span>
+</div>
+<p id="note" aria-live="polite"></p>
+<div id="pair"></div>
+<footer id="source"></footer>
+</main>
+<dialog><header><b></b><button id="close">Close ×</button></header><img alt=""></dialog>
+<script>
+const { report, images } = __SCREEN_DATA__;
+const byId = id => document.getElementById(id);
+const views = { live: "Live race", visitor: "Signed out", account: "Account", menu: "Menu",
+  schedule: "Schedule", results: "F1 results", arrival: "Find F3 qualifying", qualifying: "F3 in view" };
+if (images["phone-garage-after"]) views.garage = "Garage";
+let device = "phone", view = "live";
+const dialog = document.querySelector("dialog");
+byId("close").onclick = () => dialog.close();
+for (const [id, text] of Object.entries(views)) {
+  const button = document.createElement("button");
+  button.textContent = text;
+  button.dataset.view = id;
+  button.onclick = () => { view = id; render(); };
+  byId("views").append(button);
+}
+for (const button of document.querySelectorAll("[data-device]")) button.onclick = () => {
+  device = button.dataset.device;
+  if (device === "desktop" && view === "menu") view = "live";
+  render();
+};
+function render() {
+  document.querySelector("main").className = device;
+  document.querySelectorAll("[data-device]").forEach(b => b.setAttribute("aria-pressed", b.dataset.device === device));
+  document.querySelectorAll("[data-view]").forEach(b => {
+    b.hidden = b.dataset.view === "menu" && device === "desktop";
+    b.setAttribute("aria-pressed", b.dataset.view === view);
+  });
+  byId("dimensions").textContent = device === "phone" ? "390 × 844" : "1440 × 900";
+  const role = view === "visitor" ? "Public" : "Racer";
+  const overflow = report.after[device][role].header.rails.flatMap(rail => rail.clipped);
+  const notes = {
+    garage: "Driver tools were in the account menu. Garage now groups them by task.",
+    results: "Counts include rows that fit vertically on the first screen. Check the right edge for stops and points.",
+    schedule: "The same schedule and finished race are loaded on both sides.",
+    arrival: "The old schedule opens the full report. The new schedule opens F3 qualifying directly. Neither page has been scrolled.",
+    qualifying: "The old report has been scrolled to F3. The new report stays at the top."
+  };
+  byId("note").textContent = notes[view] || (overflow.length
+    ? "After the change, scroll sideways to see " + overflow.join(", ") + " in full."
+    : "Both screenshots use the same local race and account fixtures.");
+  byId("pair").replaceChildren();
+  for (const side of ["before", "after"]) {
+    const { header, resultRows, gridY } = report[side][device][role];
+    const figure = document.createElement("figure");
+    figure.innerHTML = '<figcaption class="label"><b></b><span></span></figcaption><button class="shot"><img></button>';
+    const name = side === "before" ? "Before" : "After";
+    figure.querySelector("b").textContent = name;
+    figure.querySelector("span").textContent = view === "results" ? resultRows + " complete rows" :
+      ["arrival", "qualifying"].includes(view) ? "Grid at " + gridY.toLocaleString("en-US") + " px" :
+      ["live","visitor"].includes(view) ? header.height + " px header" : report[side].commit.slice(0,7);
+    const img = figure.querySelector("img");
+    const screen = view === "garage" && !images[device + "-garage-" + side] ? "account" : view;
+    img.src = images[device + "-" + screen + "-" + side];
+    img.alt = name + " · " + views[view] + " · " + device;
+    figure.querySelector("button").onclick = () => {
+      dialog.querySelector("b").textContent = img.alt;
+      dialog.querySelector("img").src = img.src;
+      dialog.querySelector("img").alt = img.alt;
+      dialog.showModal();
+      dialog.scrollTo(0,0);
+    };
+    byId("pair").append(figure);
+  }
+}
+byId("source").textContent = report.before.commit.slice(0,7) + " → " + report.after.commit.slice(0,7) +
+  " · Chrome with local race data. Signed in as will except in Signed out. Select any screenshot for its original size.";
+render();
+</script>
+</html>

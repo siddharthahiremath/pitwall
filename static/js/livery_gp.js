@@ -13,6 +13,7 @@ import * as D from "./three/livery_design.js";
 import * as C from "/js/ui/components.js";
 import { S as race, local } from "./store.js";
 import { openLiveryUpload } from "./ui/livery-upload.js";
+import { liveryApi as api, uploadPNG } from "./ui/livery-api.js";
 import { esc } from "/js/fmt.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -21,21 +22,6 @@ const MAX_DECALS = D.MAX_DECALS;
 
 // ---------------------------------------------------------------- network (the same token and helper as the site)
 race.api = String(window.PITWALL_API || "").replace(/\/$/, "");
-async function api(path, body) {
-  const headers = {}, png = body instanceof Blob;
-  if (body != null) headers["Content-Type"] = png ? "image/png" : "application/json";
-  if (race.auth.token) headers.Authorization = "Bearer " + race.auth.token;
-  const r = await fetch(race.api + path, {
-    method: body != null ? "POST" : "GET", headers, cache: "no-store",
-    body: png ? body : JSON.stringify(body),
-  });
-  const j = await r.json().catch(() => null);
-  if (!r.ok || !j) {
-    const message = r.ok ? "The server did not confirm the request." : r.statusText || `Request failed (${r.status})`;
-    throw Object.assign(new Error(j?.error || message), { status: r.status });
-  }
-  return j;
-}
 
 // ---------------------------------------------------------------- state
 // images: [{id, e, canvas, w, h, thumb}] (what the decals show; e is the entry saved in the design: a picture, shape or text);
@@ -105,7 +91,7 @@ let dirty = true, bakeDirty = true;
 function invalidate() { dirty = true; }
 function markBake() { bakeDirty = true; dirty = true; }
 function resize() {
-  const w = innerWidth, h = innerHeight;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   camera.fov = w / h < 0.9 ? 52 : 36; camera.updateProjectionMatrix(); invalidate();
 }
@@ -335,7 +321,7 @@ function renderList() {
   list.innerHTML = S.layers.map((l, i) => ({ l, i, im: imgOf(l) })).reverse().map(({ l, i, im }) =>
     `<button class="lv__item" role="option" data-i="${i}" aria-selected="${i === S.sel}"><img alt="" src="${im ? im.thumb : ""}"><span><b>${esc(im ? im.e.name : "Image")}</b><small>${sizeLabel(l)}${l.m ? " · mirrored" : ""}</small></span><span class="tag">${i + 1}</span></button>`).join("");
   $("#count").textContent = S.layers.length + " / " + MAX_DECALS;
-  $("#add").disabled = S.layers.length >= MAX_DECALS;
+  $("#add").disabled = $("#add-text").disabled = S.layers.length >= MAX_DECALS;
   syncButtons();
 }
 $("#list").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) select(+b.dataset.i); });
@@ -447,11 +433,14 @@ function newLayer(im, size = 0.5) {
   if (s) place(l, s);
   return l;
 }
-function addLayer(im, size) {
+function addLayer(im, size, mirrored = false) {
   if (S.layers.length >= MAX_DECALS) return C.toast(`That's ${MAX_DECALS} decals, the most a car can carry.`, true);
   pushUndo();
-  S.layers.push(newLayer(im, size)); S.sel = S.layers.length - 1;
+  const layer = newLayer(im, size);
+  if (mirrored) layer.m = 1;
+  S.layers.push(layer); S.sel = S.layers.length - 1;
   rebuildAtlas(); renderList(); syncProps();
+  return true;
 }
 async function importFiles(files) {
   const session = race.auth;
@@ -482,8 +471,22 @@ const shapeSvg = (k) => {
     wave: `<path d="M-10 0q2.5-7 5 0t5 0 5 0 5 0" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/>` }[k] || `<rect ${f} x="-10" y="-6" width="20" height="12"/>`;
 };
 $("#shapes").innerHTML = D.SHAPES.map(([k, n]) => `<button class="lv__shape" type="button" data-shape="${k}" title="${n}" aria-label="${n}"><svg viewBox="-12 -12 24 24" width="24" height="24" aria-hidden="true">${shapeSvg(k)}</svg></button>`).join("");
-$("#shapes").addEventListener("click", (e) => { const b = e.target.closest("[data-shape]"); if (b) addLayer(addEntry({ k: "shape", s: b.dataset.shape, c: lastColor, name: (D.SHAPES.find(([k]) => k === b.dataset.shape) || [0, "Shape"])[1] }), 0.3); });
-$("#add-text").addEventListener("click", () => addLayer(addEntry({ k: "text", s: "PITWALL", fo: "display", c: lastColor, name: "PITWALL" }), 0.6));
+for (const b of document.querySelectorAll("[data-pair]")) {
+  const icon = shapeSvg(b.dataset.pair);
+  b.insertAdjacentHTML("afterbegin", `<svg viewBox="-12 -12 48 24" width="24" height="12" aria-hidden="true">${icon}<g transform="translate(24 0) scale(-1 1)">${icon}</g></svg>`);
+}
+$("#tab-decals").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-shape],[data-pair]");
+  if (!b) return;
+  const shape = b.dataset.shape || b.dataset.pair;
+  const name = D.SHAPES.find(([k]) => k === shape)[1];
+  addLayer(addEntry({ k: "shape", s: shape, c: lastColor, name }), 0.3, !!b.dataset.pair);
+});
+$("#add-text").addEventListener("click", () => {
+  if (!addLayer(addEntry({ k: "text", s: "PITWALL", fo: "display", c: lastColor, name: "PITWALL" }), 0.6)) return;
+  $("#text").focus();
+  $("#text").select();
+});
 // swatches (a shape's or text's colour)
 const SWATCHES = ["#ffffff", "#111111", "#e10600", "#ff8700", "#ffd60a", "#1fbf6a", "#00b7ff", "#1d4ed8", "#8b5cf6", "#ff4fa3"];
 function swatchRow(host, onPick) {
@@ -519,14 +522,13 @@ $("#tab-paint").innerHTML = `<div class="lv__grp"><b>Body</b>
   <div class="lv__grp"><b>Pattern</b><div class="lv__opts" id="pats">${D.PATTERNS.map(([k, n]) => optBtn("data-pat", k, n)).join("")}</div>
     <div id="patcfg"><div class="lv__two"><label>Colour<input type="color" id="pc"></label><label id="pc2w">Second colour<input type="color" id="pc2"></label></div>
       <label class="lv__f">Size <output id="o-pa"></output><input type="range" id="pa" min="10" max="100" step="1"></label></div></div>
-  <p class="lv__tip">Sides, engine cover, nose and wings are all painted: what you see on the car is what gets saved. Decals go on top of the paint.</p>
-  <div class="lv__grp"><b>Advanced</b>
-    <div class="lv__row2"><button class="btn btn--sm" type="button" id="tpl">Download template</button><button class="btn btn--sm" type="button" id="upng">Upload a PNG…</button></div>
-    <div class="lv__tip">Prefer an image editor? Paint inside the template's outlines and upload the PNG. An uploaded PNG replaces this design's result.</div></div>`;
+  <p class="lv__tip">Sides, engine cover, nose and wings are all painted: what you see on the car is what gets saved. Decals go on top of the paint.</p>`;
 swatchRow($("#base-sw"), (c, k) => { pushUndo(k === "col" ? "basecol" : ""); S.base.c = c; S.base.mode = "solid"; paintChanged(); syncPaintUI(); syncButtons(); });
-$("#tab-paint").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-base],[data-pat]"); if (!b) return;
-  pushUndo(); if (b.dataset.base) S.base.mode = b.dataset.base; else S.pat.k = b.dataset.pat;
+$(".lv__layers").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-base],[data-pat],[data-stripe]"); if (!b) return;
+  pushUndo();
+  if (b.dataset.base) S.base.mode = b.dataset.base;
+  else S.pat.k = b.dataset.pat || (b.dataset.stripe === S.pat.k ? "none" : b.dataset.stripe);
   paintChanged(); syncPaintUI(); syncButtons();
 });
 $("#pc").addEventListener("input", (e) => { pushUndo("pc"); S.pat.c = e.target.value; paintChanged(); syncButtons(); });
@@ -534,7 +536,7 @@ $("#pc2").addEventListener("input", (e) => { pushUndo("pc2"); S.pat.c2 = e.targe
 $("#pa").addEventListener("input", (e) => { pushUndo("pa"); S.pat.a = e.target.value / 100; paintChanged(); syncPaintUI(); syncButtons(); });
 function syncPaintUI() {
   $("#tab-paint").querySelectorAll("[data-base]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.base === S.base.mode)));
-  $("#tab-paint").querySelectorAll("[data-pat]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pat === S.pat.k)));
+  $(".lv__layers").querySelectorAll("[data-pat],[data-stripe]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.pat || b.dataset.stripe) === S.pat.k)));
   syncSwatches($("#base-sw"), S.base.c);
   $("#patcfg").hidden = S.pat.k === "none"; $("#pc2w").hidden = S.pat.k !== "fade";
   $("#pc").value = S.pat.c; $("#pc2").value = S.pat.c2;
@@ -543,17 +545,11 @@ function syncPaintUI() {
 $("#tpl").addEventListener("click", async () => {
   try { const c = await buildTemplate(); const a = Object.assign(document.createElement("a"), { href: c.toDataURL("image/png"), download: "pitwall-livery-template.png" }); document.body.append(a); a.click(); a.remove(); } catch (x) { C.toastErr(x); }
 });
-// Both a finished sheet and a baked design use the designer's authenticated race server.
-async function uploadPNG(png) {
-  const j = await api("/api/my/livery", png);
-  if (!j.ok || !j.livery) throw new Error("The server did not confirm the upload.");
-  return j.livery;
-}
-function uploadSheet() {
+function uploadSheet(chooseNow = false) {
   if (!race.auth.user || !race.auth.token) return openLogin(false, uploadSheet);
   const session = race.auth;
   openLiveryUpload({
-    user: race.auth.user, color: teamColor, apiBase: race.api, api, uploadPNG,
+    color: teamColor, chooseNow,
     onChange(version) {
       if (session !== race.auth) return;
       S.hasLivery = S.stale = !!version;
@@ -562,7 +558,7 @@ function uploadSheet() {
     onExpired: () => { if (session === race.auth) signedOut(); },
   });
 }
-$("#upng").addEventListener("click", uploadSheet);
+$("#upng").addEventListener("click", () => uploadSheet(true));
 
 // ---------------------------------------------------------------- save / revert / clear
 function designJSON() {

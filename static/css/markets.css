@@ -1,0 +1,28 @@
+/* Keep the transfer fields beside the wallet. */
+.mk-title .btn { min-height: 44px; }
+.page section.mk-how { margin-bottom: var(--s-3); font-size: var(--fs-14); }
+.page section.mk-transfer { margin-bottom: 0; }
+.mk-wallet .mk-stats { justify-content: space-between; flex-wrap: wrap; }
+.mk-grid .mk-side { top: calc(76px + var(--extra-nav)); }
+.page .mk-grid section.card { margin-bottom: 0; }
+.mk-wallet:has([data-transfer]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(350px, 40%);
+  gap: var(--s-3);
+}
+.mk-transfer { display: grid; gap: var(--s-2); padding: var(--s-3) var(--s-4); }
+.mk-transfer label { display: flex; flex-wrap: wrap; gap: 0 var(--s-2); align-items: baseline; font-weight: var(--fw-semi); }
+.mk-transfer small { color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-regular); }
+.mk-transfer > div { display: flex; align-items: stretch; flex-wrap: wrap; gap: var(--s-2); }
+.mk-transfer .input { flex: 1 0 min(150px, 100%); min-width: 0; height: 44px; font-size: var(--fs-16); }
+.mk-transfer .btn { flex: auto; max-width: 100%; height: auto; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+.mk-transfer .btn:enabled { background: var(--text); color: var(--ink-0); }
+/* All cars are available to scrolling, keyboard navigation and find-in-page. */
+.mk-rows { max-height: min(62dvh, 510px); overflow-y: auto; scrollbar-gutter: stable; }
+.mk-row .btn, .mk-pos .btn, .mk-send .btn { min-height: 44px; }
+.mk-slip { max-height: calc(100dvh - 32px); overflow-y: auto; }
+@media (max-width: 960px) {
+  .mk-wallet:has([data-transfer]) { grid-template-columns: minmax(0, 1fr); }
+  .mk-title { align-items: center; padding-bottom: var(--s-2); }
+  .mk-wallet .mk-stats { gap: var(--s-2); }
+}

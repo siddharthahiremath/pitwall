@@ -75,7 +75,7 @@ async function check(browser) {
 
   await page.goto(origin + "/race/" + race_id);
   await page.locator("table").first().waitFor();
-  assert.match(await page.locator("main .title").innerText(), /Thu, Dec 31/);
+  assert.match(await page.locator("main .report-title").innerText(), /Thu, Dec 31/);
   const times = await page.locator("main tbody td:nth-child(4)").allTextContents();
   assert.deepEqual(times, ["50:02.000", "+3.000", "50:02.000", "+1 lap", "—"]);
 

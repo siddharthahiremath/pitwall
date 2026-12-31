@@ -1217,6 +1217,7 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
 .drive-modal .first-drive { display: block; position: relative; }
 .drive-close, .wind button { color: var(--text); border: 1px solid #ffffff36; background: #060b12a8; cursor: pointer; padding: 0 12px; height: 34px; border-radius: 24px; }
 .drive-close { position: absolute; top: 12px; right: 12px; z-index: 2; width: 34px; padding: 0; }
+.drive-import { position: absolute; top: 12px; right: 56px; z-index: 2; }
 .drive-kicker { color: #8be3ff; text-transform: uppercase; font-size: 12px; font-weight: 700; letter-spacing: .17em; }
 .drive-demo { background: #030609; text-align: center; padding-bottom: 6px; color: var(--text-2); font-size: 11px; }
 .drive-demo a { color: inherit; }
@@ -1257,6 +1258,8 @@ button[data-toggle] { background: none; border: 0; padding: 0; text-decoration: 
   .drive-settings .drive-note { margin-top: 0; }
   .wind { height: clamp(190px, 32dvh, 270px); }
   .wind__label { top: 10px; left: 15px; }
+  .first-drive:has(.drive-import) .wind__label { right: 165px; }
+  .first-drive:has(.drive-import) .wind__label strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wind__label strong { font-size: 18px; }
   .wind__controls { bottom: 8px; left: 14px; right: 10px; font-size: 12px; }
 }

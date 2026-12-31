@@ -40,7 +40,8 @@ const origin = "http://127.0.0.1:8189";
     await page.evaluate(() => localStorage.setItem("pw_token", "test-session"));
     await page.goto(origin + "/recap?fixtures");
     await page.getByText(report.rank.rival).waitFor();
-    assert.equal(await page.getByText("Review race").getAttribute("href"), "/race/" + best.race);
+    assert.equal(await page.getByText("Review race").getAttribute("href"), "/race/" + best.race + "?show=f2-results");
+    assert.equal(await page.getByText("Qualifying", { exact: true }).getAttribute("href"), "/race/" + best.race + "?show=f2-grid");
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 880 });
       assert(await page.locator("main.race-recap").evaluate(el => el.scrollWidth <= el.clientWidth), "overflow at " + width);
