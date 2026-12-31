@@ -94,7 +94,7 @@ export async function mount(el) {
           ${done ? winner(results[r.race_id], "F1") + winner(resultsB[r.race_id], "F2") + winner(resultsF3[r.race_id], "F3")
             : ended ? "" : locked ? "<span>New scripts take over at the next pit stop</span>"
             : `<span>Deploy by <b>${when(r.grid_at)}</b></span>${r.name ? "" : `<span>Track reveal ${at(r.reveal_at)}</span>`}`}
-          ${ended ? "" : `<span>Refueling at ${r.refuel_kg_s} kg/s</span><span>No championship points</span>`}
+          ${ended ? "" : `<span>Refueling at ${r.refuel_kg_s} kg/s</span><span>${r.points_x ? r.points_x + "× points" : "No championship points"}</span>`}
         </div>
         <div class="special__actions"><a href="/rules#endurance" data-external>Event rules</a>${actions}</div>
       </div>

@@ -6,14 +6,14 @@ Its race ID and deadlines are independent of the accelerated calendar used by th
 F1, F2 and F3 each run their own, in a copy of this server at low priority (race/support.py, like the normal F2 and F3 races),
 with its own bot processes and bot memory. The normal schedule doesn't know about it. What is different from a normal race:
   grid        there is no qualifying: each team's latest qualifying time in the normal races decides (Organiser.ranked)
-  scoring     standalone results with no championship points. Classification requires 70% of the winner’s laps.
+  points      x 20 in the January standings; a car is classified from 70% of the winner’s laps
   fuel        a tank doesn't last: the crew refuels at every stop, which takes time
   scripts     a new script is a new driver: it takes over a car at that car's next pit stop (race/relief.py)
   restarts    the race carries on from where it was after any outage, as after a red flag. If the server was down for more
               than half of the race it counts for nothing (COUNTS_FROM)
 
 The race server's Organiser prepares the event and hands every division its job. A division's results are added to that
-division's own races by the server that keeps them (collect), for the archive only.
+division's own races by the server that keeps them (collect), so they count in its standings, once.
 A slot of this kind carries {"endurance": True}. PITWALL_ENDURANCE=0 turns the whole thing off.
 """
 import datetime as dt
@@ -35,7 +35,7 @@ START_AT = SCHED._local(DAY, (0, 0)).timestamp()
 SECONDS = 24 * 3600
 FLAG_AT = START_AT + SECONDS
 RACE_ID = DAY.isoformat() + "-0000"
-POINTS_X = 0  # Standalone, even if an old host still sets PITWALL_ENDURANCE_POINTS.
+POINTS_X = 20                    # fixed: an old host may still set PITWALL_ENDURANCE_POINTS
 TIERS = tuple(t for t in (1, 2, 3) if str(t) in os.environ.get("PITWALL_ENDURANCE_DIVISIONS", "1,2,3"))   # which divisions run one
 NICE = int(os.environ.get("PITWALL_ENDURANCE_NICE", "10"))     # its servers and bots give way to the normal races
 CLASSIFIED = 0.7                 # share of the winner's distance that counts as a finish
@@ -103,7 +103,7 @@ def too_late(slot, now):
 
 
 def collect(store, src):
-    """Add the races an endurance server has finished (`src`: its data folder) to the division archive.
+    """Add the races an endurance server has finished (`src`: its data folder) to their division's own races, and count them.
     Called by the only process that writes `store`. Safe to repeat after a crash at any point: a race that is there already
     keeps its result, and standings are always worked out from the results."""
     out = []
@@ -242,9 +242,9 @@ class Organiser:
         meta = d.publish(slot, trk, laps_for(trk.length / 1000, pace, slot["flag_at"] - slot["start_at"]))
         slot.update(name=meta["name"], laps=meta["laps"], boxes=trk.max_boxes)
         self.save()
-        self.S.event("track", "%s at %s, %.2f km. Lights out at %s Pacific, %g hours, no championship points" % (
+        self.S.event("track", "%s at %s, %.2f km. Lights out at %s Pacific, %g hours, points x%d" % (
             slot["event"], meta["name"], meta["length_km"],
-            dt.datetime.fromtimestamp(slot["start_at"], SCHED.TZ).strftime("%H:%M"), hours(slot)))
+            dt.datetime.fromtimestamp(slot["start_at"], SCHED.TZ).strftime("%H:%M"), hours(slot), POINTS_X))
 
     def ranked(self, owners):
         """(teams in grid order, {car: time}). Times of different sessions can't be compared (another track), so a team counts

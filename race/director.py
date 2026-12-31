@@ -108,7 +108,7 @@ class Director:
             self.laps_total = c.laps + max(1, int((self.slot["flag_at"] - self.S.SIM.clock()) / pace) + 1)
 
     def score(self, slot, entries, **kw):
-        """Classify a race of this slot: the standalone race has its own classification threshold."""
+        """Classify a race of this slot: the New Year’s race has its own points and its own finishing distance."""
         if END.is_one(slot):
             kw.update(points_x=END.POINTS_X, classified=END.CLASSIFIED)
         return ST.classify(entries, **kw)
