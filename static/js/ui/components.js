@@ -111,6 +111,13 @@ export function trackMap(cl, label = "Track outline") {
   return cl ? `<div class="trackmap"><svg viewBox="0 0 160 100" role="img" aria-label="${esc(label)}"><path d="${trackPath(cl)}"/></svg></div>` : "";
 }
 
+/** Where a race's results are: /results/f1/99. A race gets its number when its results are saved, so without one (still
+ *  running, or a server that doesn't number races) this is /race/<id>, which waits for them and then moves there. */
+export function resultsPath(race, division = "f1") {
+  return race.number ? `/results/${division}/${race.number}` : `/race/${encodeURIComponent(race.race_id)}${division === "f1" ? "" : "?division=" + division}`;
+}
+/** The division a live feed shows. */
+export const feedDivision = (feed) => feed === "/f3" ? "f3" : feed === "/race-b" ? "f2" : "f1";
 /** The last n races of a standings row, newest first: its best finish in each, null = DNF. */
 export function recent(t, n) {
   const h = t.history || [], all = t.finishes || [];

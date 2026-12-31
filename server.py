@@ -4555,12 +4555,20 @@ class Handler(BaseHTTPRequestHandler):
             n = None if lim == "all" else (min(max(int(lim), 1), 100000) if lim.isdigit() else 50)
             ids = d.store.race_ids(limit=n)
             return self._send(200, {"races": ids, "total": len(d.store.race_ids(limit=None)) if n is not None else len(ids)})
-        if path == "/api/results" and d is not None:
-            rid = (q.get("race") or [""])[0]
+        if path == "/api/results" and d is not None:       # ?race=<id>, or ?division=f1&number=99 (or number=latest)
+            stores = {"f1": d.store, "f2": support_store(), "f3": support_store(f3=True)}
+            rid, div, which = ((q.get(k) or [""])[0] for k in ("race", "division", "number"))
+            if which:
+                if div not in stores or not (which == "latest" or re.match(r"^[1-9]\d{0,6}$", which)):
+                    return self._send(400, {"error": "division=f1|f2|f3 and number=1, 2, 3... or latest"})
+                rid = stores[div].race_by_number(which)
+                if rid is None:
+                    return self._send(404, {"error": "%s has no race %s yet" % (div.upper(), which) if which != "latest" else "%s hasn't finished a race yet" % div.upper()})
             if not re.match(r"^\d{4}-\d{2}-\d{2}-\d{4}$", rid):
                 return self._send(400, {"error": "race=YYYY-MM-DD-HHMM"})
             st = support_store()
-            return self._send(200, {"results": d.store.load_race(rid, "results"), "quali": d.store.load_race(rid, "quali"),
+            last = {k: st.races_numbered() for k, st in stores.items()}         # the newest race number of each division
+            return self._send(200, {"race_id": rid, "last": last, "results": d.store.load_race(rid, "results"), "quali": d.store.load_race(rid, "quali"),
                                     "f3": support_store(True).load_race(rid, "results"), "f3_quali": support_store(True).load_race(rid, "quali"),
                                     "race_b": st.load_race(rid, "results"), "race_b_quali": st.load_race(rid, "quali")})
         if path == "/api/admin/export":
@@ -4730,7 +4738,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.isdir(fp) and os.path.isfile(os.path.join(fp, "index.html")):
             fp = os.path.join(fp, "index.html")              # /design/ -> design/index.html
         elif not os.path.isfile(fp) and "." not in path.rsplit("/", 1)[-1] and not path.startswith("/api/"):
-            fp = os.path.join(STATIC, "index.html")          # site routes (/schedule, /race/ID, ...): the app (as on Vercel)
+            fp = os.path.join(STATIC, "index.html")          # site routes (/schedule, /results/f1/99, ...): the app (as on Vercel)
         if fp.startswith(STATIC) and os.path.isfile(fp):
             ctype = {"html": "text/html", "js": "application/javascript", "css": "text/css", "json": "application/json",
                      "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "glb": "model/gltf-binary",

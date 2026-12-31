@@ -28,7 +28,10 @@ route("/standings", () => import("./ui/pages/standings.js"), { name: "standings"
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
 route("/team/:name/telemetry", () => import("./ui/pages/telemetry.js"), { name: "team" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
-route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });
+route("/results/:division/:number", () => import("./ui/pages/race.js"), { name: "race" });
+route("/results/:division", () => import("./ui/pages/race.js"), { name: "race" });     // its latest race
+route("/results", () => import("./ui/pages/race.js"), { name: "race" });
+route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });               // by start time: moves to /results/...
 route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });   // the livery designer
 route("/rules", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.rules })), { name: "rules" });
 route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
@@ -59,7 +62,7 @@ function markNav() {
   const p = location.pathname;
   navLinks.forEach((a) => {
     const h = a.getAttribute("href");
-    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race/")) || (h.startsWith("/docs") && p.startsWith("/docs"));
+    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && /^\/(race|results)(\/|$)/.test(p)) || (h.startsWith("/docs") && p.startsWith("/docs"));
     a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page");
   });
   const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));

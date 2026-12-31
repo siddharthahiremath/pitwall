@@ -507,3 +507,27 @@ def test_local_guest_practice(server):
         assert "PASS_DISTANCE = 22" in f.read()
     assert guest(stop=True)[0] == 200
     assert not os.path.exists(path)
+
+
+def test_results_by_division_and_number(server):
+    from race.store import Store
+    base, tmp = server
+    row = lambda car: {"car": car, "owner": car.split("#")[0], "laps": 50, "time": 3000.0, "pos": 1, "classified": True, "points": 25}
+    race = lambda rid, at, car: {"race_id": rid, "type": "street", "laps": 50, "at": at, "rows": [row(car)]}
+    f1, f2 = Store(tmp), Store(os.path.join(tmp, "support"))
+    for i, rid in enumerate(("2026-11-01-0800", "2026-11-01-0930")):
+        f1.save_race(rid, "results", race(rid, 100 + i, "ann#1"))
+    f2.save_race("2026-11-01-0930", "results", race("2026-11-01-0930", 101, "bob#1"))
+    want = get(base, "/api/results?race=2026-11-01-0930")
+    assert (want["results"]["number"], want["race_b"]["number"], want["f3"]) == (2, 1, None) and want["last"] == {"f1": 2, "f2": 1, "f3": 0}
+    for q in ("division=f1&number=2", "division=f1&number=latest", "division=f2&number=1"):
+        assert get(base, "/api/results?" + q) == want
+    assert get(base, "/api/results?division=f1&number=1")["race_id"] == "2026-11-01-0800"
+    for q, code in (("division=f1&number=3", 404), ("division=f3&number=latest", 404), ("division=f4&number=1", 400), ("division=f1&number=0", 400),
+                    ("division=f1&number=../1", 400), ("race=2", 400)):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            get(base, "/api/results?" + q)
+        assert e.value.code == code, q
+    for path in ("/results/f1/2", "/results/f2", "/results", "/race/2026-11-01-0930"):      # opened directly: the site's page
+        with urllib.request.urlopen(base + path, timeout=5) as r:
+            assert r.status == 200 and b"<html" in r.read(2000).lower()

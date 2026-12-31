@@ -34,6 +34,7 @@ class Director:
                  weather_cells=None, rain_chance=DEFAULT_RAIN_CHANCE):
         self.S = S
         self.store = Store(data_dir)
+        self.store.number_races()
         self.laps_total = laps_total
         self.quali_s, self.grid_s, self.results_s = quali_s, grid_s, results_s
         self.schedule = schedule or SCHED       # tests pass their own schedule (same interface)
@@ -640,7 +641,7 @@ class Director:
             res["division"] = self.division
         self.store.save_race(rid, "results", res)
         self.store.rebuild(SCHED.season_id(rid))
-        self.last_results = res
+        self.last_results = dict(res, number=self.store.number(rid))     # saved by now: a link to its page works
         self._note(end_at=sim.clock() + self.results_s)
         self.learn_pace(rows, meta.get("length_km"))
         win = rows[0]["car"] if rows else "nobody"
@@ -751,7 +752,7 @@ class Director:
                 res["division"] = self.division
             self.store.save_race(rid, "results", res)
             self.store.rebuild(SCHED.season_id(rid))
-            self.last_results = res
+            self.last_results = dict(res, number=self.store.number(rid))
             self.S.event("results", "RESULTS %s: %s wins; points awarded" % (rid, rows[0]["car"] if rows else "nobody"))
             self.phase = "overnight" if self.schedule.is_overnight(now) else "break"
             self.slot, self.revealed = None, None

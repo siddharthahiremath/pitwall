@@ -76,7 +76,7 @@ export async function mount(el) {
       const runner = res && res.rows && res.rows[1];
       const qt = live && ph !== "quali" && s && s.quali ? s.quali : {}, pole = Object.keys(qt).sort((a, b) => qt[a] - qt[b])[0];
       const hasGrid = live && ["grid", "race"].includes(ph);
-      const href = res || hasGrid ? "/race/" + encodeURIComponent(r.race_id) : live ? "/" : null;
+      const href = res || hasGrid ? C.resultsPath(res || r) : live ? "/" : null;
       const tag = href ? "a" : "div";
       return `<${tag} class="rc card${live ? " card--on" : ""}"${href ? ` href="${href}"` : ""}>
         <div class="row-between"><span class="rc__tm">${live && queue && r.end_at ? "ends ~" + at(r.end_at) : ap(r, r.quali_at)}</span>${status}</div>${map}

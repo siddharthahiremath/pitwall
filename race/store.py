@@ -7,6 +7,7 @@ DATA_DIR/history/alltime.json        all seasons together
 import glob
 import json
 import os
+import threading
 
 from race import standings as ST
 
@@ -27,6 +28,9 @@ def _read(path, default=None):
         return default
 
 
+NUMBERS = threading.Lock()     # race-numbers.json: one race at a time
+
+
 class Store:
     def __init__(self, data_dir):
         self.dir = data_dir
@@ -36,14 +40,68 @@ class Store:
 
     def save_race(self, rid, name, obj):
         _write(os.path.join(self.race_dir(rid), name + ".json"), obj)
+        if name == "results":
+            self.number_races()
 
     def load_race(self, rid, name):
-        return _read(os.path.join(self.race_dir(rid), name + ".json"))
+        obj = _read(os.path.join(self.race_dir(rid), name + ".json"))
+        if name == "results" and isinstance(obj, dict):
+            obj["number"] = self.number(rid)
+        return obj
 
-    def results(self, season=None):
+    # Race numbers: 1, 2, 3... in the order this division's races ended, for the site's links (/results/f1/99). The list only
+    # ever grows, so a number stays with its race. One process writes it: the one that writes this folder's results.
+    numbered = True                  # False: this folder's races are handed on to another one, which numbers them
+
+    def _numbers(self):
+        saved = _read(os.path.join(self.dir, "race-numbers.json"))
+        if isinstance(saved, list):
+            return saved
+        return [r["race_id"] for r in ST.by_finish(self._results())]       # a folder from before races had numbers
+
+    def number_races(self):
+        """Give every finished race that has no number yet the next one."""
+        if not self.numbered:
+            return
+        with NUMBERS:
+            path = os.path.join(self.dir, "race-numbers.json")
+            ids = self._numbers()
+            known = set(ids)
+            new = [rid for rid in self.race_ids(limit=None) if rid not in known]
+            if len(new) > 1:         # results put there by hand, or a stop between the two files
+                new = [r["race_id"] for r in ST.by_finish(self._results()) if r["race_id"] in set(new)]
+            if new or not os.path.exists(path):
+                _write(path, ids + new)
+
+    def number(self, rid):
+        ids = self._numbers() if self.numbered else ()
+        return ids.index(rid) + 1 if rid in ids else None
+
+    def races_numbered(self):
+        return len(self._numbers()) if self.numbered else 0
+
+    def race_by_number(self, n):
+        """The race with this number ("latest": the last one), or None."""
+        ids = self._numbers() if self.numbered else ()
+        if n == "latest":
+            return ids[-1] if ids else None
+        return ids[int(n) - 1] if str(n).isdigit() and 0 < int(n) <= len(ids) else None
+
+    def _results(self):
         out = []
         for p in sorted(glob.glob(os.path.join(self.dir, "races", "*", "results.json"))):
             r = _read(p)
+            if isinstance(r, dict) and r.get("race_id") == os.path.basename(os.path.dirname(p)):
+                out.append(r)
+        return out
+
+    def results(self, season=None):
+        out = []
+        numbers = {rid: i + 1 for i, rid in enumerate(self._numbers() if self.numbered else ())}
+        for p in sorted(glob.glob(os.path.join(self.dir, "races", "*", "results.json"))):
+            r = _read(p)
+            if isinstance(r, dict):
+                r["number"] = numbers.get(r.get("race_id"))
             if r and r.get("rows") and not r.get("void") and (season is None or r["race_id"].startswith(season)):
                 out.append(r)
         return out

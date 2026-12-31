@@ -762,7 +762,7 @@ export async function mount(el) {
       html = `<section class="bc__panel glass bc__next">
         <span class="label">Chequered flag · ${esc(res?.name || s.track_name || "Race results")}</span>
         ${podium.map((c, i) => `<b class="bc__win">${C.tick(byName(c.car)?.color, true)} P${i + 1} · ${esc(carLabel(c.car))}</b>`).join("") || "No classified finishers"}
-        ${res?.race_id ? `<a class="btn btn--sm" href="/race/${encodeURIComponent(res.race_id)}">Full results ›</a>` : ""}
+        ${res?.race_id ? `<a class="btn btn--sm" href="${C.resultsPath(res, C.feedDivision(S.feed))}">Full results ›</a>` : ""}
       </section>`;
     }
     else if (RB && (ph === "break" || ph === "overnight")) {

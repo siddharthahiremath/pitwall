@@ -207,7 +207,7 @@ class MainActivity : AppCompatActivity() {
         val id = when {
             path == "/" -> R.id.nav_live
             path.startsWith("/markets") -> R.id.nav_markets
-            path.startsWith("/schedule") || path.startsWith("/race") -> R.id.nav_schedule
+            path.startsWith("/schedule") || path.startsWith("/race") || path.startsWith("/results") -> R.id.nav_schedule
             path.startsWith("/standings") || path.startsWith("/team") -> R.id.nav_standings
             else -> R.id.nav_more
         }
@@ -268,7 +268,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** pitwall://markets, https://pitwalls.live/race/..., or a notification/widget's "path" extra. */
+    /** pitwall://markets, https://pitwalls.live/results/f1/99, or a notification/widget's "path" extra. */
     private fun pathFrom(i: Intent?): String? {
         i ?: return null
         i.getStringExtra(Alerts.EXTRA_PATH)?.let { return it }
