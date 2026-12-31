@@ -38,19 +38,75 @@ export async function mount(el) {
       if (data.race_b) resultsB[id] = data.race_b;
     } catch {} // Leave the card unlinked until results are available.
   }));
-  const refresh = async (rows, now) => {
+  const refresh = async (rows, now, endurance) => {
     const finished = rows.filter(r => queue ? r.state === "done" || r.phase === "results" : r.quali_at + 75 * 60 < now);
     const active = rows.find(r => r.state === "live" && ["grid", "race"].includes(r.phase));
     if (active && !poles[active.race_id]) finished.push(active);
+    finished.push(...(endurance || []).filter(r => r.state === "done"));
     await Promise.all([loadResults(finished), getData("/api/standings", "standings.json").then(r => {
       if (!r.sample || sample) season = r.data;
     }).catch(() => {})]);
   };
-  await refresh(races, now0);
+  await refresh(races, now0, sched.endurance);
 
+  // Keep the controls in place while the race clock ticks.
+  const event = document.createElement("div");
+  const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+  const when = (t, zone = true) => date.format(new Date(t * 1000)) + ", " + at(t, zone);
+  const winner = (res, name) => {
+    const w = res?.rows?.[0];
+    if (res?.void) return `<span>${name} void</span>`;
+    return w?.classified ? `<span>${C.tick(teamColor(w.owner))} ${name} · ${esc(carLabel(w.car))}</span>` : "";
+  };
+  const watch = d => {
+    const lap = d.phase === "race" && d.lap ? `<span class="muted">Lap ${d.lap}</span>` : "";
+    const lead = d.leader ? ` title="${esc(carLabel(d.leader))} leads"` : "";
+    return `<a class="btn btn--sm" href="${esc(d.url)}"${lead}>Watch ${esc(d.name)}${lap}</a>`;
+  };
+  let lastEvent = "";
+  const renderEvent = now => {
+    const r = sched.endurance?.[0];
+    if (!r) {
+      if (lastEvent) event.replaceChildren();
+      lastEvent = "";
+      return;
+    }
+    const done = r.state === "done", ended = done || r.state === "finalizing" || now >= r.flag_at;
+    const grid = now < r.start_at, locked = now >= r.grid_at || r.state === "live";
+    const actions = done ? `<a class="btn btn--primary" href="/race/${encodeURIComponent(r.race_id)}">Full results</a>`
+      : ended ? "Finalizing results"
+      : locked ? (r.divisions || []).map(watch).join("") || "Forming grid"
+      : `<button class="btn btn--primary" data-event-script>${S.auth.user ? "My script" : "Enter a bot"}</button>`;
+    const html = `<section class="special card" aria-labelledby="special-title">
+      <div class="special__head">
+        <div>
+          <h2 id="special-title"><i class="flag flag--chequered" aria-hidden="true"></i>${esc(r.event)}</h2>
+          <div class="special__dates">${when(r.start_at, false)} → ${when(r.flag_at)}</div>
+        </div>
+        ${r.outline ? `<div class="special__track">${C.trackMap(r.outline, r.name)}<div><b>${esc(r.name)}</b><div class="muted">${r.length_km} km</div></div></div>` : ""}
+        <div class="special__clock">
+          ${ended ? "<b>Chequered flag</b>" : `<span class="label">${grid ? "Lights out in" : "Time remaining"}</span><div class="countdown" role="timer"></div>`}
+        </div>
+      </div>
+      <div class="special__bar">
+        <div class="special__details${ended ? " special__results" : ""}">
+          ${done ? winner(results[r.race_id], "F1") + winner(resultsB[r.race_id], "F2") + winner(resultsF3[r.race_id], "F3")
+            : ended ? "" : locked ? "<span>New scripts take over at the next pit stop</span>"
+            : `<span>Deploy by <b>${when(r.grid_at)}</b></span>${r.name ? "" : `<span>Track reveal ${at(r.reveal_at)}</span>`}`}
+          ${ended ? "" : `<span>Refueling at ${r.refuel_kg_s} kg/s</span><span>${r.points_x}× points</span>`}
+        </div>
+        <div class="special__actions"><a href="/rules#endurance" data-external>Event rules</a>${actions}</div>
+      </div>
+    </section>`;
+    if (lastEvent !== html) {
+      event.innerHTML = html;
+      lastEvent = html;
+    }
+    if (!ended) event.querySelector(".countdown").textContent = countdown((grid ? r.start_at : r.flag_at) - now);
+  };
   const history = document.createElement("section");
   history.className = "race-archive";
-  frame.replaceChildren(history, main);
+  frame.replaceChildren(event, history, main);
   const updateArchive = archive(history, sample);
   let previous = null;
   const render = () => {
@@ -60,6 +116,7 @@ export async function mount(el) {
       updateArchive(finished.map(r => ({ ...r, at: results[r.race_id]?.at })));
       previous = signature;
     }
+    renderEvent(serverNow());
     if (main.contains(document.activeElement)) return;
     const s = S.latest, now = serverNow(), ph = phase(s);
     const liveId = s && s.race && s.race.race_id && ["quali", "grid", "race"].includes(ph) ? s.race.race_id
@@ -117,14 +174,15 @@ export async function mount(el) {
     }).join("");
     const cons = season && season.constructors ? season.constructors.slice(0, 3) : [];
     main.innerHTML = `<section class="hero">${hero}${nextCard}</section>
-      <section class="sec"><div class="sech">${queue ? `<h2>Race queue</h2><span class="muted">Races run back to back, so start times are live estimates: they come from the race on track (the leader's pace, laps left, the 80-minute cap) and recent race pace, and tighten as it runs. Each track is revealed when the race before it starts.</span>`
+      <section class="sec"><div class="sech">${queue ? `<h2>Race queue</h2><span class="muted">Races run back to back, so start times are live estimates: they come from the race on track (the leader's pace, laps left, the time limit) and recent race pace, and tighten as it runs. Each track is revealed when the race before it starts.</span>`
         : `<h2>Today</h2><span class="muted">${races.length} races, ${races.length ? at(races[0].quali_at) + " to " + at(races[races.length - 1].quali_at, true) : ""} · races run back to back, so times are estimates; each track is revealed when the race before it starts</span>`}${sampleNote(sample)}</div>
         <div class="sched">${cards || '<div class="empty">No races scheduled today.</div>'}</div></section>
       ${cons.length ? `<section class="sec"><div class="sech"><h2>${esc(seasonName(season.season))}</h2><span class="muted">after ${(season.races || []).length} races</span><span class="sp"></span><a href="/standings">Full standings</a></div>
         <div class="season">${cons.map((t) => `<a class="sc2 card" href="/team/${encodeURIComponent(t.name)}" style="${C.teamStyle(teamColor(t.name))}"><span class="sc2__pos">${t.pos}</span><i class="tick tick--lg"></i><span class="sc2__nm">${esc(t.name)}</span><span class="sc2__pts">${t.points}<small>pts</small></span></a>`).join("")}</div></section>` : ""}`;
   };
   render();
-  main.addEventListener("click", (e) => {
+  frame.addEventListener("click", (e) => {
+    if (e.target.closest("[data-event-script]")) import("../account.js").then((m) => S.auth.user ? m.openScript({ editor: true }) : m.openLogin(true));
     if (e.target.closest("[data-setup]")) import("../account.js").then((m) => m.openSetup());
   });
   const iv = setInterval(render, 1000);
@@ -136,7 +194,8 @@ export async function mount(el) {
       const response = await getData("/api/schedule", "schedule.json");
       if (response.sample) return;
       const fresh = response.data;
-      await refresh(fresh.races || [], fresh.now || serverNow());
+      await refresh(fresh.races || [], fresh.now || serverNow(), fresh.endurance);
+      sched.endurance = fresh.endurance;
       races.splice(0, races.length, ...(fresh.races || []));
       render();
     } catch {} finally { refreshing = false; }
