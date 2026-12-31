@@ -52,7 +52,7 @@ def test_recorded_demo(tmp_path):
     static = Path(__file__).resolve().parents[2] / "static"
     (tmp_path / "ui").mkdir()
     (tmp_path / "fixtures").mkdir()
-    for module in ("fmt", "pace", "store", "net", "quality", "ui/starter", "demo"):
+    for module in ("fmt", "pace", "store", "net", "quality", "playout", "ui/starter", "demo"):
         shutil.copy(static / "js" / (module + ".js"), tmp_path / (module + ".js"))
     for fixture in ("track.json", "first-drive.json"):
         shutil.copy(static / "fixtures" / fixture, tmp_path / "fixtures")
