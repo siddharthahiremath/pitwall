@@ -91,7 +91,9 @@ export function circuitSun(seconds,seed,rainCloud) {
   const open=state.open=direct*smooth(y,.10,.54)*(1-smooth(cover,.21,.76))*(1-rainCloud);
   const beam=(1-day)*1.24+direct*4.85*(1-.97*cover)+3.60*clear*(1-.42*cover)
     +open*(1.35+3.15*cover);
-  const fill=(.44+day*(.72+.5*cover)+1.56*high)*(1-.58*open);
+  // Keep some skylight on the shaded side of a backlit car, but
+  // avoid adding a second full dome of fill under high cloud.
+  const fill=(.44+day*(.72+.5*cover)+1.18*high)*(1-.47*open);
   const environment=(1-day*.03-.135*clear)*(1-.33*open);
   return {state,clear,beam,fill,environment};
 }
@@ -152,7 +154,7 @@ export function lighting(renderer, scene) {
   scene.add(sky, hemi, key, key.target);
   const u=sky.material.uniforms;
   const moon=key.userData.dir.clone();
-  const warmth=new THREE.Color(1,0.36,0.12), daylight=new THREE.Color(1,0.941,0.877);
+  const warmth=new THREE.Color(1,0.36,0.12), daylight=new THREE.Color(1,0.962,0.912);
   const blue=new THREE.Color(0.78,0.86,1);
   const fogDay=new THREE.Color(), fogRose=new THREE.Color(0.68,0.27,0.18);
   function update(seconds,rainCloud,wet,world,baseFog,seed=0) {
@@ -174,15 +176,16 @@ export function lighting(renderer, scene) {
     key.color.copy(warmth).lerp(daylight,smooth(y,0.015,0.5)).lerp(blue,1-smooth(y,-0.18,-0.025));
     key.intensity=beam;
     pavementLight(key,state,seed,wet);
-    hemi.color.setRGB(0.62+0.164*day-.31*open,0.762+0.089*day-.14*open,1.0-0.044*day+.27*open)
+    hemi.color.setRGB(0.62+0.164*day-.24*open,0.762+0.089*day-.10*open,1.0-0.044*day+.19*open)
       .lerp(warmth,dusk*(0.38-0.17*cover));
     hemi.groundColor.setRGB(0.255,0.214+0.026*day,0.23-0.022*day);
     hemi.intensity=fill;
-    fogDay.setRGB(0.765-0.425*cover,0.824-0.409*cover,0.878-0.363*cover);
+    fogDay.setRGB(0.56-0.22*cover,0.69-0.275*cover,0.84-0.325*cover);
     world.fog.color.copy(fogColor).lerp(fogDay,day).lerp(fogRose,dusk*(0.69-0.36*cover));
     const haze=Math.hypot(baseFog*(0.54+1.40*rainCloud),0.0037*rainCloud);
     world.fog.density=THREE.MathUtils.lerp(0.0038+0.003*wet,haze,day);
-    renderer.toneMappingExposure=0.94+day*(0.211-0.12*rainCloud)-0.185*clear;
+    // Reserve highlight range for white boards, helmets and cloud edges.
+    renderer.toneMappingExposure=0.94+day*(0.211-0.12*rainCloud)-0.185*clear-.097*open;
     reflections.update(state,cover);
     world.environmentIntensity=environment;
     return state;
@@ -1197,7 +1200,7 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
   const framing=new THREE.Vector3(), pair=new THREE.Vector3(), delta=new THREE.Vector3();
   const velocity=new THREE.Vector3(), prediction=new THREE.Vector3(), bias=new THREE.Vector3();
   const error=new THREE.Vector3(), residual=new THREE.Vector3();
-  let active=null, subject=null, partner=null, zoom=0, head=null, automatic=false, recovery=0;
+  let active=null, subject=null, partner=null, yaw=0, zoom=0, head=null, automatic=false, recovery=0;
   return (car,cars,pos,aspect,dt,reset=false,directed=false) => {
     if(reset) active=null;
     const score=p=>p.distanceToSquared(pos)*(p===active ? retention : 1);
@@ -1310,24 +1313,32 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     const distance=station.distanceTo(pos);
     // Retain the current pair during a three-car battle. The new
     // contender must close appreciably before the operator changes targets.
-    let rival=null,best=15;
+    const inLane=!!car.inPit;
+    let rival=null,best=17;
     for(const c of cars) {
-      if(c.id===car.id) continue;
+      if(c.id===car.id || !!c.inPit!==inLane) continue;
       const range=Math.hypot(c.x-car.x,c.y-car.y);
       const rank=range*(c.id===partner ? 0.78 : 1);
-      if(range<15 && rank<best) { best=rank; rival=c; }
+      if(range<17 && rank<best) { best=rank; rival=c; }
     }
     partner=rival?.id;
     pair.set(0,0,0);
     if(rival) {
       pair.set(rival.x-car.x,0,car.y-rival.y);
-      pair.multiplyScalar(0.49*(1-smooth(pair.length(),6,15)));
+      // Hold the midpoint until there is a full car length of clear
+      // tarmac between them, then let the departing car leave the shot.
+      pair.multiplyScalar(.5*(1-smooth(pair.length(),12,17)));
     }
-    framing.lerp(pair,cut ? 1 : -Math.expm1(-dt*6.8));
+    const blend=cut ? 1 : -Math.expm1(-dt*6.8);
+    framing.lerp(pair,blend);
+    const turn=(rival?.h ?? car.h ?? 0)-(car.h || 0);
+    yaw+=(Math.atan2(Math.sin(turn),Math.cos(turn))-yaw)*blend;
     const nx=station.z-pos.z,nz=pos.x-station.x;
     const span=2*Math.abs(framing.x*nx+framing.z*nz)/Math.max(1,distance);
     const across=Math.abs(vx*nx+vz*nz)/Math.max(1,distance);
-    const lead=Math.min(directed ? 0.29 : 0.59,speed*0.008)*(0.73+0.27*across);
+    const separation=2*framing.length();
+    const lead=Math.min(directed ? .39 : .69,speed*.011)*(.73+.27*across)
+      *(1-.63*smooth(separation,1,8));
     // The operator anticipates the car's motion, then a slightly
     // underdamped fluid head corrects for a brake, slide or changing pair.
     // Solve the second-order response to a moving target analytically so
@@ -1358,28 +1369,41 @@ export function trackside(track, offset, runs, clearOf, {structures=[], banks=[]
     if(delta.lengthSq()>1.21) aim.addScaledVector(delta,1.1/delta.length()-1);
     // A foreshortened car needs less horizontal space than a broadside
     // pass. Widen for a battle, including the vertical separation when
-    // looking down on two cars in line. Leave manual TV's wide lens alone.
+    // looking down on two cars in line.
     const tilt=Math.abs(station.y-pos.y)/Math.max(1,distance);
-    const separation=2*framing.length();
     const size=directed
       ? field*Math.max(0.83+tilt*(2.35+0.54*separation),
           (1.42+1.98*across+0.53*span)/Math.max(aspect,0.2))*(1+0.066*smooth(distance,63,154))
       : Math.max(2.48,(4.39+0.39*across+0.55*span)/Math.max(aspect,0.2))*(0.925+0.39*smooth(distance,23,101));
     const radial=((pos.x-station.x)*vx+(pos.z-station.z)*vz)*speed/Math.max(1,distance);
-    const ahead=distance+clamp(radial*0.072,-0.14*distance,0.12*distance);
+    const ahead=distance+clamp(radial*0.085,-0.14*distance,0.12*distance);
     // Zoom motors move through a ratio of focal lengths. Begin opening
     // a fraction early before a close pass so the car stays in frame.
     // The far end of the pit straight needs the full telephoto range.
     const desired=clamp(size/Math.max(0.1,ahead),Math.tan(Math.PI/(directed ? 695 : 240)),Math.tan(85*Math.PI/360));
     const lens=Math.tan(zoom*Math.PI/360);
-    const ratio=cut ? desired : lens*Math.exp(Math.log(desired/lens)*-Math.expm1(-dt*8.7));
+    // Hold the wider shot through the apex. Pull in more gradually
+    // than we open so the lens doesn't hunt as the cars change places.
+    const rate=desired>lens ? 8.7 : 5.4;
+    const travel=cut ? 0 : Math.log(desired/lens)*-Math.expm1(-dt*rate);
+    const ratio=cut ? desired : lens*Math.exp(Math.max(-2.1*dt,travel));
     zoom=Math.atan(ratio)*360/Math.PI;
     const margin=directed ? 1.24+1.87*across : 4.23;
-    const minimum=2*Math.atan2((margin+span*0.5)/Math.max(aspect,0.2),distance)*180/Math.PI;
+    const minimum=2*Math.atan2((margin+span*.53)/Math.max(aspect,.2),distance)*180/Math.PI;
     zoom=Math.max(zoom,Math.min(85,minimum));
     const receding=radial/Math.max(1,speed);
-    const viewHeight=2*distance*Math.tan(zoom*Math.PI/360);
-    return {station,base,target:aim,fov:zoom,viewHeight,cut,directed,across,receding,pan:directed && across>0.71};
+    // Mirror the selected car about the filtered midpoint. Using the
+    // raw rival position here would snap the zoom on a change of partner.
+    const second=separation>.05 ? {
+      x:car.x+2*framing.x,y:car.y-2*framing.z,h:(car.h || 0)+yaw,
+      altitude:altitude(pos.x+2*framing.x,pos.z+2*framing.z)
+    } : null;
+    const frame={station,base,target:aim,second,fov:zoom,cut,directed,across,receding,pan:directed && across>0.71};
+    // Feed the safety correction back to the zoom motor. Without it
+    // the lens snaps shut when a nearby car leaves the shot.
+    if(second) zoom=frame.fov=tvFraming(frame,car,aspect,{width:1,shift:0}).fov;
+    frame.viewHeight=2*distance*Math.tan(zoom*Math.PI/360);
+    return frame;
   };
 }
 
@@ -1414,7 +1438,7 @@ export function setTVShutter(rig,frame,speed) {
     // A pan starts with 2.08–4.94 ms at the base 4 ms shutter.
     // A front-on take can still open to 1.92–4 ms mid-pass.
     const time=frame.directed ? (pan ? .52+.715*preset : approach)
-      : (pan ? .58+.57*preset : .044+.043*preset);
+      : (pan ? .58+.57*preset : approach+(.33+.26*preset)*smooth(frame.across ?? 0,.35,.9));
     rig.headTime=time*(1-.28*fast);
     rig.passTime=.48+.52*preset;
     rig.stop=pan ? 5+(frame.directed ? 4 : 5)*preset : 1+3*preset;
@@ -1518,25 +1542,29 @@ export function tvOpening(stage, panels) {
 // Use the depth of each corner so close, oblique passes also clear the HUD.
 export function tvFraming(frame,car,aspect,opening) {
   const {station,target}=frame;
-  if(!frame.directed && opening.width>=0.999 && Math.abs(opening.shift)<0.001) return frame;
+  if(!frame.directed && !frame.second && opening.width>=0.999 && Math.abs(opening.shift)<0.001) return frame;
   const axis=target.clone().sub(station), distance=axis.length();
   axis.normalize();
   const right=new THREE.Vector3(-axis.z,0,axis.x).normalize();
-  const up=frame.directed && right.clone().cross(axis);
+  const up=(frame.directed || frame.second) && right.clone().cross(axis);
   let half=Math.tan(frame.fov*Math.PI/360)*aspect*Math.max(1,0.80/opening.width);
-  const c=Math.cos(car.h),s=Math.sin(car.h);
-  for(const x of [-3.08,2.97]) for(const z of [-1.04,1.04]) {
-    const dx=car.x+x*c+z*s-station.x, dz=-car.y-x*s+z*c-station.z;
-    const height=(car.altitude||0)-station.y;
-    const middle=dx*axis.x+dz*axis.z+height*axis.y;
-    const depth=middle+(up ? Math.min(0,axis.y*1.18) : axis.y*0.56);
-    half=Math.max(half,Math.abs(dx*right.x+dz*right.z)/(Math.max(1,depth)*0.91*opening.width));
-    if(up) {
-      const low=dx*up.x+dz*up.z+height*up.y;
-      const extent=Math.max(Math.abs(low),Math.abs(low+1.18*up.y));
-      half=Math.max(half,aspect*extent/(Math.max(1,depth)*0.90));
+  function fit(subject) {
+    const c=Math.cos(subject.h || 0),s=Math.sin(subject.h || 0);
+    for(const x of [-3.08,2.97]) for(const z of [-1.04,1.04]) {
+      const dx=subject.x+x*c+z*s-station.x, dz=-subject.y-x*s+z*c-station.z;
+      const height=(subject.altitude||0)-station.y;
+      const middle=dx*axis.x+dz*axis.z+height*axis.y;
+      const depth=middle+(up ? Math.min(0,axis.y*1.18) : axis.y*0.56);
+      half=Math.max(half,Math.abs(dx*right.x+dz*right.z)/(Math.max(1,depth)*0.91*opening.width));
+      if(up) {
+        const low=dx*up.x+dz*up.z+height*up.y;
+        const extent=Math.max(Math.abs(low),Math.abs(low+1.18*up.y));
+        half=Math.max(half,aspect*extent/(Math.max(1,depth)*0.90));
+      }
     }
   }
+  fit(car);
+  if(frame.second) fit(frame.second);
   const fov=Math.min(85,Math.atan(half/aspect)*360/Math.PI);
   const offset=-2*opening.shift*distance*aspect*Math.tan(fov*Math.PI/360);
   return {target:target.clone().addScaledVector(right,offset),fov};

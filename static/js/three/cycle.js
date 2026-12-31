@@ -12,7 +12,11 @@ export const cloudPhotoGLSL=`
     vec2 uv=vec2(atan(d.z,d.x)*0.15915494+skyRotation,
       0.5+asin(clamp(d.y,-1.0,1.0))*0.31830989);
     vec3 light=textureLod(cloudPhoto,uv,level).rgb;
-    vec3 clear=light*vec3(1.15,1.44,1.80);
+    // Separate the blue sky from the near-neutral cloud tops before
+    // the sensor shoulder flattens them. Apply the same radiance to
+    // the dome and the moving reflections on paint and visors.
+    float blue=smoothstep(.025,.36,(light.b-light.r)/max(.05,light.b));
+    vec3 clear=light*mix(vec3(.82,.91,1.02),vec3(.54,.79,1.16),blue);
     float luma=dot(light,vec3(0.2126,0.7152,0.0722));
     vec3 rain=vec3(0.39,0.45,0.52)*(0.48+1.05*luma/(0.56+luma));
     return mix(clear,rain,stormWeight);
@@ -72,7 +76,7 @@ export const skyGLSL=`
     float horizon=exp(-h*6.7);
     float blueHour=twilight*(1.0-smoothstep(-0.02,0.15,solar.y));
     vec3 zenith=mix(vec3(0.002,0.004,0.012),vec3(0.10,0.31,0.70),skyDay);
-    vec3 haze=mix(vec3(0.026,0.037,0.061),vec3(0.82,1.04,1.28),skyDay);
+    vec3 haze=mix(vec3(0.026,0.037,0.061),vec3(0.60,0.78,1.04),skyDay);
     vec3 sky=mix(zenith,haze,horizon);
     sky=mix(sky,vec3(0.068,0.074,0.23),blueHour*(1.0-horizon)*0.71);
     vec3 peach=mix(vec3(0.98,0.24,0.149),vec3(1.45,0.38,0.089),step(solar.x,0.0));

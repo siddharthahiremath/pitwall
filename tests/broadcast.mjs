@@ -1,9 +1,9 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
-import { BoxGeometry, BufferGeometry, Color, MeshPhysicalMaterial, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
+import { BoxGeometry, BufferGeometry, Color, MeshPhysicalMaterial, ShaderLib, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint, roadStone } from "./circuit-light.js";
 import { bakeIrradiance, bakeTreeCover } from "./irradiance.js";
-import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
+import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectPaint, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
 import { crownGeometry, hillside } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
@@ -23,7 +23,7 @@ import { wheelBrow, wheelFairing, cockpitRim, cowling, cockpitPad, mirrorVane, h
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
-import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
+import { detailPanel, exposeWheels, paintFinish, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { alignAxle, applyRide, carDatum, supportBody } from "./ride.js";
@@ -1255,6 +1255,8 @@ const shot = trackside(track,(cl,i)=>cl[i],[[[[4,-2],[4,2]],false]]);
   const manual=rig.shutterRatio;
   setTVShutter(rig,{...head,directed:false,across:.88,receding:.48},40);
   assert.equal(rig.shutterRatio,manual,"the manual TV lens keeps its selected exposure");
+  setTVShutter(rig,{...head,directed:false,cut:true,across:.97},40);
+  assert.ok(rig.shutterRatio>manual*3,"a high broadside pan carries motion into the background");
   setTVShutter(rig,null,57);
   assert.equal(rig.shutterRatio,undefined);
   assert.equal(rig.gate,undefined);
@@ -1622,6 +1624,35 @@ const follow=hz=>{
   return last;
 };
 assert.ok(Math.abs(follow(30)-follow(60))<0.002,"steady pan at either rate");
+// Follow either driver in the same close battle. Both front wings
+// and both diffusers should clear the sides of the broadcast frame.
+for(const directed of [false,true]) for(const gap of [-11.5,9.2]) {
+  const operator=trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
+  const lens=new PerspectiveCamera(35,16/9,.1,500);
+  let lastZoom;
+  for(let i=0;i<=30;i++) {
+    const x=-20+40*i/30;
+    const car={id:1,x,y:0,h:0,v:40};
+    const rival={...car,id:2,x:x+gap};
+    const pit={...car,id:3,y:4,inPit:true};
+    const frame=operator(car,[car,pit,rival],new Vector3(x,0,0),lens.aspect,1/30,false,directed);
+    assert.ok(Math.abs(frame.target.x-x-gap/2)<.5,"keep the racing pair together across the pit wall");
+    const fit=tvFraming(frame,car,lens.aspect,{width:1,shift:0});
+    const zoom=Math.tan(fit.fov*Math.PI/360);
+    if(!frame.cut) assert.ok(zoom>=.93*lastZoom,"the lens eases closed between cuts");
+    lastZoom=zoom;
+    lens.fov=fit.fov;
+    lens.updateProjectionMatrix();
+    lens.position.copy(frame.station);
+    lens.lookAt(fit.target);
+    lens.updateMatrixWorld();
+    for(const driver of [car,rival]) for(const end of [-3.08,2.97]) for(const side of [-1.04,1.04]) {
+      const point=new Vector3(driver.x+end,0,side).project(lens);
+      assert.ok(Math.abs(point.x)<1 && Math.abs(point.y)<1,
+        `lost car ${driver.id} during pan at ${x}, gap ${gap}, directed ${directed}, screen ${point.toArray()}`);
+    }
+  }
+}
 const trio=trackside(track,(cl,i,d)=>[cl[i][0],d],[]);
 const threeWide=[{id:1,x:0,y:0},{id:2,x:5,y:0},{id:3,x:-5.1,y:0}];
 let head=trio(threeWide[0],threeWide,new Vector3(),1.7,1/60);
@@ -2237,6 +2268,33 @@ for(const side of [-1,1]) {
   assert.ok(position.getY(8)>.880 && position.getY(8)<.881);
   assert.ok(normal.getZ(0)<0 && normal.getZ(1)>0);
   assert.equal(source.attributes.position.count,7);
+}
+// A team can vary the width of the highlight without losing the sky.
+// The DRS print, wear and local reflections must survive the same compile.
+{
+  const gloss=paintFinish(0), satin=paintFinish(1);
+  assert.ok(gloss.clearcoatRoughness>0 && gloss.clearcoatRoughness<satin.clearcoatRoughness);
+  assert.ok(satin.clearcoat>.75 && satin.clearcoat<=gloss.clearcoat && gloss.clearcoat<=1);
+  const body=new Object3D(), wet={value:0}, wear={value:new Vector4()}, print={value:null};
+  for(const probe of [null,lightProbe()]) {
+    const wing=new MeshPhysicalMaterial();
+    const finish=probe ? satin : gloss;
+    detailPanel(wing,wear,wet,finish,true,print);
+    assert.equal(wing.clearcoat,finish.clearcoat);
+    assert.equal(wing.clearcoatRoughness,finish.clearcoatRoughness);
+    const shader={...ShaderLib.physical,uniforms:{}};
+    wing.onBeforeCompile(shader);
+    reflectPaint(shader,null,probe,body);
+    assert.equal(shader.uniforms.chassisPrint,print);
+    assert.equal(shader.uniforms.stint,wear);
+    assert.equal(shader.uniforms.panelWet,wet);
+    assert.equal(shader.uniforms.bodyFrame?.value,probe ? body.matrixWorld : undefined);
+    assert.equal(shader.uniforms.trackStation,probe?.trackStation);
+    assert.equal(shader.fragmentShader.includes("localRadiance(worldPoint"),!!probe);
+    assert.match(shader.fragmentShader,/daylightField\(mirrorDir/);
+    assert.match(shader.fragmentShader,/panelReflection\(worldPoint/);
+    wing.dispose();
+  }
 }
 // The visor, shell and printed strip share the head pivot. Moving the
 // car must also move the cockpit reflected in both curved surfaces.

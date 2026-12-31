@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { sitePoint } from "./venues.js";
 import { boardPlan, boardSpan } from "./barriers.js";
 import { slope } from "./relief.js";
+import { skyField, cloudPhotoGLSL } from "./cycle.js";
 import { circuitLight } from "./circuit-light.js";
 
 const boardColours=[0x282933,0x23665c,0xb63d43,0x2d4464,0xe2bd54,0xd6d3c8]
@@ -192,7 +193,6 @@ export function locateProbe(u,track,map,car,field,enabled,close=false) {
 }
 
 export const nearbyGLSL=`
-  uniform mat4 modelMatrix;
   uniform vec3 rimCentre[4], rimAxis[4];
 
   // Project the tyre onto the plane perpendicular to the reflected ray.
@@ -397,14 +397,17 @@ export const nearbyGLSL=`
     return light;
   }`;
 
-export const coatReflection=`
+const coatReflection=`
   vec3 bounced;
   vec4 localLight=localRadiance(worldPoint,mirrorDir,spread,normal*mat3(viewMatrix),bounced);
   if(trackStation.w>1.5) {
-    vec3 d=normalize(mirrorDir*mat3(modelMatrix));
+    // The flap rotates independently. Wheel centres and axes always
+    // stay in the sprung chassis frame, even on a moving wing.
+    vec3 d=normalize(mirrorDir*mat3(bodyFrame));
+    vec3 point=(worldPoint-bodyFrame[3].xyz)*mat3(bodyFrame);
     float occlusion=0.0;
     for(int i=0;i<4;i++) {
-      vec3 to=rimCentre[i]-bodyPoint;
+      vec3 to=rimCentre[i]-point;
       float hit=casing(to,rimAxis[i],d,i<2 ? 0.153 : 0.203,spread);
       occlusion=max(occlusion,hit);
     }
@@ -419,3 +422,64 @@ export const coatReflection=`
       material.specularF90,material.roughness);
   reflectedLight.indirectDiffuse+=material.diffuseColor*bounced;
 `;
+
+// Direct lighting in Photo and Hyper does not use the night stadium.
+const unlitPanels = {
+  bankCenter: {value:Array.from({length:8},()=>new THREE.Vector4())},
+  bankAxis: {value:Array.from({length:8},()=>new THREE.Vector2())},
+};
+
+// Use the same panorama, track and floodlights on the painted wing
+// elements as on the shell, including when the DRS flap rotates.
+export function reflectPaint(shader, lights, probe, body) {
+  if(probe)shader.uniforms.bodyFrame={value:body.matrixWorld};
+  Object.assign(shader.uniforms,lights || unlitPanels,probe,skyField);
+  shader.fragmentShader = cloudPhotoGLSL + `
+    ${probe ? "uniform mat4 bodyFrame;\n"+nearbyGLSL : ""}
+    uniform vec4 bankCenter[8];
+    uniform vec2 bankAxis[8];
+    // Trace the coat's reflection against the actual rectangular
+    // arrays. Broaden their edges by the pixel footprint and surface
+    // roughness, conserving energy as a panel shrinks in the distance.
+    float panelReflection(vec3 start, vec3 dir, float spread) {
+      float light = 0.0;
+      for (int i=0; i<8; i++) {
+        vec2 u = bankAxis[i];
+        vec3 n = vec3(-0.847*u.y,-0.531,0.847*u.x);
+        vec3 delta = bankCenter[i].xyz-start;
+        float incidence = -dot(dir,n);
+        if (incidence <= 0.06 || bankCenter[i].w==0.0) continue;
+        float t = -dot(delta,n)/incidence;
+        if (t <= 0.0) continue;
+        vec3 hit = t*dir-delta;
+        vec2 offset = abs(vec2(dot(hit.xz,u),dot(hit,cross(n,vec3(u.x,0.0,u.y)))));
+        vec2 radius = vec2(2.22,0.63);
+        vec2 width = max(vec2(0.025),t*spread/vec2(1.0,incidence));
+        vec2 profile = 1.0-smoothstep(radius-width,radius+width,offset);
+        vec2 weight = profile*min(vec2(1.0),radius/width);
+        light += weight.x*weight.y*bankCenter[i].w;
+      }
+      return light;
+    }
+  ` + shader.fragmentShader
+    .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+      vec3 viewRay = -normalize(vViewPosition);
+      vec3 mirrorDir = reflect(viewRay,clearcoatNormal)*mat3(viewMatrix);
+      vec3 worldPoint = cameraPosition - vViewPosition*mat3(viewMatrix);
+      float spread = max(0.6*material.clearcoatRoughness*material.clearcoatRoughness,
+        min(0.13,0.36*length(fwidth(mirrorDir))));
+      float bank = bankCenter[0].w>0.0 ? panelReflection(worldPoint,mirrorDir,spread) : 0.0;
+      // A broad lobe sees a range of incidence angles. Use the same
+      // directional albedo as the prefiltered stadium probe, including
+      // grazing-angle masking, for the sky and local reflections.
+      float fresnel = EnvironmentBRDF(clearcoatNormal,-viewRay,
+        material.clearcoatF0,material.clearcoatF90,material.clearcoatRoughness).g;
+      if(photoWeight>0.0 && mirrorDir.y>0.012) {
+        vec3 dome=daylightField(mirrorDir,clamp(log2(340.0*spread),1.0,7.0));
+        clearcoatSpecularIndirect=mix(clearcoatSpecularIndirect,dome*fresnel,
+          photoWeight*smoothstep(0.012,0.095,mirrorDir.y));
+      }
+      ${probe ? coatReflection : ""}
+      clearcoatSpecularDirect += vec3(12.0,12.6,13.1)*bank*fresnel;
+    `);
+}

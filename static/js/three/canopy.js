@@ -37,6 +37,19 @@ export function crownGeometry(pine,compact=false,middle=false) {
   return g.setIndex(index);
 }
 
+// Bend both types of foliage downwind in world space. The instances
+// have random yaw and width. Project the same gust onto their local
+// axes so neighbouring trees move together and the roots stay fixed.
+export const crownWind=`
+  vec2 wind=vec2(.8,.6);
+  float phase=dot(instanceMatrix[3].xz,wind)*.124-groveTime*1.62;
+  float gust=sin(phase)+.31*sin(2.65*phase+.71*position.y);
+  vec2 bend=vec2(dot(instanceMatrix[0].xz,wind),dot(instanceMatrix[2].xz,wind));
+  float flex=max(0.,position.y-.12);
+  transformed.xz+=bend*.009*length(instanceMatrix[1].xyz)*flex*flex*gust/
+    vec2(dot(instanceMatrix[0].xz,instanceMatrix[0].xz),dot(instanceMatrix[2].xz,instanceMatrix[2].xz));
+`;
+
 function tint(shader,pine,time) {
   shader.uniforms.groveTime=time;
   shader.vertexShader="varying vec4 vStem; uniform float groveTime;\n"+shader.vertexShader
@@ -47,9 +60,7 @@ function tint(shader,pine,time) {
       float specimen=step(0.46,fract(dot(site,vec2(0.097,0.1657))));
       vMapUv.x+=specimen*${pine?"0.1875":"0.3125"};`)
     .replace("#include <begin_vertex>",`#include <begin_vertex>
-      float phase=dot(site,vec2(0.097,0.082))+position.y*1.3;
-      float drift=sin(phase+groveTime*1.46)+0.3*sin(2.8*phase+groveTime*3.7);
-      transformed.xz+=vec2(0.007,0.006)*drift*position.y*position.y;`);
+      ${crownWind}`);
   shader.fragmentShader="varying vec4 vStem;\n"+shader.fragmentShader
     .replace("#include <normal_fragment_begin>",`
       float faceDirection=1.0;
@@ -67,12 +78,24 @@ function tint(shader,pine,time) {
       }
       vec3 nonPerturbedNormal=normal;`)
     .replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
+      // Shade the interior leaves even beyond the last shadow map.
+      // The upper and outer sprays see much more open sky than the
+      // shaded layers behind them. Keep the trunk on its own response.
+      float rim=smoothstep(.04,${pine?".35":".50"},length(vStem.xyz));
+      float top=smoothstep(.23,.94,vStem.w);
+      float exposed=mix(.46+.36*top+.24*rim,1.,wood);
+      reflectedLight.indirectDiffuse*=mix(vec3(.80,.92,1.08),vec3(1.),top)*exposed;
+      reflectedLight.directDiffuse*=mix(.60,1.0,exposed);
       #if NUM_DIR_LIGHTS>0
         vec3 d=directionalLights[0].direction;
         float forward=max(0.0,-dot(normalize(vViewPosition),d));
         float green=smoothstep(0.0,0.025,diffuseColor.g-diffuseColor.r);
+        float through=forward*forward*green*(.16+.84*rim)*top;
+        #ifdef PITWALL_WORK_LINE
+          through*=sunTransmission(receiverPoint);
+        #endif
         reflectedLight.indirectDiffuse+=diffuseColor.rgb*directionalLights[0].color
-          *forward*forward*green*vec3(0.21,0.185,0.055);
+          *through*vec3(.22,.17,.065);
       #endif
       reflectedLight.indirectSpecular*=0.33;
       reflectedLight.directSpecular*=0.31;`);
