@@ -1,6 +1,7 @@
 """Critical path of a viewer joining a race."""
 import gzip
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -106,3 +107,7 @@ def test_cloudflare_serves_live_and_shared_links():
     # Cloudflare matches the path before the query string (including ?decisions=1).
     missing = {path + slash for path in feeds + pages for slash in ("", "/")} - rewrites
     assert not missing, sorted(missing)
+    # A page added to the router needs its line here too, or its links only work from inside the site.
+    routes = set(re.findall(r'^\s*route\("(/[^"]+)"', (static / "js/main.js").read_text(), re.M))
+    covered = lambda p: p in rewrites or any(r.endswith("/*") and p.startswith(r[:-1]) for r in rewrites) or (static / (p[1:] + ".html")).exists()
+    assert "/results/:division/:number" in routes and not (lost := sorted(p for p in routes if not covered(p))), lost

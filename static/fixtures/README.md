@@ -54,7 +54,7 @@ Sending `car` (the car id) lets overtake and deploy banners take that team's col
 | `GET /api/standings?season=YYYY-MM` | `standings.json` | `{season, races:[ids], drivers:[row], constructors:[row]}`; row = `{name, pos, points, wins, podiums, starts, finishes:[pos or null], history:[{race_id, points, total}]}` |
 | `GET /api/standings?season=all` | `standings-alltime.json` | `{races:n, drivers, constructors}` |
 | `GET /api/races` | `races.json` | `{races:[ids]}` |
-| `GET /api/results?race=ID` | `results/<ID>.json` | `{results:{race_id, type, laps, rows:[{car, owner, laps, time, penalty, progress, best, stops, api, pos, classified, points, fastest_lap}], fastest:{car, time}}, quali:{race_id, times, grid:[{pos, car, owner}]}}` |
+| `GET /api/results?race=ID` or `?division=f1&number=99` | `results/<ID>.json` | `{results:{race_id, type, laps, rows:[{car, owner, laps, time, penalty, progress, best, stops, api, pos, classified, points, fastest_lap}], fastest:{car, time}}, quali:{race_id, times, grid:[{pos, car, owner}]}}` |
 | `GET /api/replay/ID/events` | `results/<ID>.json` → `events` | array of events (above) |
 | `POST /api/my/setup` | — | `{levels:{downforce, drag, battery, tyres, weight}, locked}` |
 | `GET /api/track` | `track.json` | Classic geometry, captured from a local server |

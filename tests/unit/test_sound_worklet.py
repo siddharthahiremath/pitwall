@@ -227,3 +227,173 @@ assert.ok(motor.splash<0.4 && motor.squeal>0 && motor.kerb>0 && motor.spray>0);
 console.log(JSON.stringify({spread}));
 """
     assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())["spread"] < 3
+
+
+DRS_JS = r"""
+import assert from "node:assert/strict";
+const { packField, makeFieldState } = await import(process.argv[1]);
+const { RaceMix, F, STRIDE } = await import(new URL("./engine.js", process.argv[1]));
+const SR=48000, FPS=30;
+const mic=(x,own=true)=>({x,y:own?1.1:2.5,z:0,fx:1,fy:0,fz:0,ux:0,uy:1,uz:0,mount:own?1:0});
+const car=(drsOpen,more)=>({id:7,x:0,y:0,h:0,v:80,thr:1,brk:0,st:"track",surf:"asphalt",drsOpen,...more});
+"""
+
+
+def test_the_drs_flap_is_heard_once_per_real_change():
+    from pathlib import Path
+    js = DRS_JS + r"""
+let st, t;
+const start=()=>{ st=makeFieldState(); t=100; };
+// one car for `secs`; state(i) gives its patch in frame i. -> the DRS cues sent, the last flap value, the last packet
+function drive(secs,state,l={}) {
+  const cues=[]; let m;
+  for(let i=0;i<secs*FPS;i++) {
+    t+=1/FPS;
+    m=packField(st,[].concat(state(i)),{...mic(0),...l},1/FPS,t,7);
+    if(!m.snap) cues.push(...m.ev.filter(e=>Math.abs(e[1])===2).map(e=>e[1]));
+  }
+  return {cues,flap:m.n?m.a[F.drs]:null,m};
+}
+start();
+let r=drive(1,()=>car(true));                       // joined with the flap already open
+assert.deepEqual([r.cues,r.flap],[[],1]);
+assert.deepEqual(drive(1,()=>car(false)).cues,[-2]);
+assert.deepEqual(drive(1,()=>car(true)).cues,[2]);
+assert.deepEqual(drive(1,()=>car(false,{drs:100})).cues,[-2]);   // the flag beats a value that is a second old
+r=drive(3,i=>car(i%2===0));                         // chatter: the first change, then quiet
+assert.deepEqual(r.cues,[2]);
+assert.deepEqual(drive(3,i=>car(i%30<15)).cues,[]); // also at Low quality's two frames a second
+r=drive(1,()=>car(false));                          // it comes to rest shut: the air follows, no late thunk
+assert.deepEqual([r.cues,r.flap],[[],0]);
+assert.deepEqual(drive(1,()=>car(true)).cues,[2]);
+
+start();                                            // a state without the flag: 0..100
+drive(1,()=>car(undefined,{drs:0}));
+r=drive(2,i=>car(undefined,{drs:i%2?45:35}));       // wobbling round the threshold
+assert.deepEqual(r.cues,[2]);
+r=drive(1,()=>car(undefined,{drs:60}));
+assert.deepEqual(r.cues,[]); assert.ok(Math.abs(r.flap-0.6)<1e-6);
+assert.deepEqual(drive(1,()=>car(undefined,{})).cues,[-2]);
+
+start(); drive(1,()=>car(false));
+t+=30;                                              // a paused tab
+assert.deepEqual(drive(1,()=>car(true)).cues,[]);
+assert.deepEqual(drive(1/FPS,()=>car(false),{cut:true}).cues,[]);   // changed across a camera cut
+assert.deepEqual(drive(1,()=>car(false)).cues,[]);
+drive(1,()=>car(true)); drive(0.2,()=>car(false));  // chatter just before a cut is not played after it
+assert.equal(drive(1/FPS,()=>car(true),{cut:true}).flap,1);
+assert.deepEqual(drive(1,()=>car(true)).cues,[]);
+assert.deepEqual(drive(1,()=>car(false,{v:0,st:"boxed"})).cues,[]); // reset in the box
+drive(1,()=>car(true));
+assert.equal(drive(3,()=>[]).m.n,0);                // retired with it open, then back
+assert.equal(st.cars.size,0);
+assert.deepEqual(drive(1,()=>car(true)).cues,[]);
+
+const { decodeReplay } = await import(new URL("../pit-replay.js", process.argv[1]));   // archived as 0..1
+const old=decodeReplay({track:{},cars:{7:{id:7}},fields:["id","drs"],frames:[{t:1,wx:[0,0],c:[[7,1]]}]})[0].cars[0];
+start(); drive(1,()=>car(undefined));
+assert.deepEqual(drive(1,()=>car(undefined,{drs:old.drs})).cues,[2]);
+
+// A full field opening together: only voices in full detail near the microphone play the mechanism.
+start();
+const field=open=>Array.from({length:22},(_,i)=>car(open,{id:7+i,x:-i*12}));
+const mix=new RaceMix(SR);
+mix.receive({t:"f",...drive(1,()=>field(false)).m},0);
+const m=drive(1/FPS,()=>field(true)).m;
+mix.receive({t:"f",...m},0);
+assert.equal(m.ev.filter(e=>e[1]===2).length,22);
+const busy=mix.voices.filter(v=>v?.clack===0).length;
+assert.ok(busy>=1 && busy<=9,busy);
+mix.receive({t:"f",...m,ev:[]},0);
+mix.receive({t:"f",...m,ev:[[0,0],[0,1],[0,-1]]},0);  // gear cues do not move the flap
+assert.notEqual(mix.voices[0].clack,0);
+console.log(JSON.stringify(true));
+"""
+    assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())
+
+
+def test_the_drs_flap_sits_under_the_engine_and_thins_the_wind():
+    """Two renders with the same noise, with and without DRS: the difference is what DRS adds or takes away."""
+    from pathlib import Path
+    js = DRS_JS + r"""
+function run(kmh,open,{own=true,back=0,gone=9,drs=true}={}) {
+  const mix=new RaceMix(SR), st=makeFieldState(), out=new Float32Array(3*SR), B=160;
+  for(let i=0;i<out.length;i+=B) {
+    const t=i/SR;
+    if(i%(SR/FPS)===0) {
+      const x=t*kmh/3.6, shut=t>=2;
+      const cars=t<gone ? [car(drs && open(t),{x,v:kmh/3.6,thr:shut?0:1,brk:shut?1:0})] : [];
+      mix.receive({t:"f",...packField(st,cars,{...mic(x-back,own),cut:!i},1/FPS,t,7)},t);
+    }
+    mix.render(out.subarray(i,i+B),new Float32Array(B),null,t);
+  }
+  return out;
+}
+const cut=(x,a,b)=>x.subarray(Math.round(a*SR),Math.round(b*SR));
+const peak=(x,a,b)=>cut(x,a,b).reduce((m,v)=>Math.max(m,Math.abs(v)),0);
+const rms=(x,a,b)=>Math.sqrt(cut(x,a,b).reduce((s,v)=>s+v*v,0)/((b-a)*SR));
+const mean=(x,a,b)=>cut(x,a,b).reduce((s,v)=>s+v,0)/((b-a)*SR);
+function low(x,hz) { const k=1-Math.exp(-2*Math.PI*hz/SR); let a=0,b=0; return x.map(v=>{ a+=k*(v-a); b+=k*(a-b); return b; }); }
+const use=t=>t>=1 && t<2;
+const pair=(kmh,o)=>{ const on=run(kmh,use,o), off=run(kmh,use,{...o,drs:false}); return {on,off,d:on.map((v,i)=>v-off[i])}; };
+const hold=[];
+for(const kmh of [200,320]) {
+  const {on,off,d}=pair(kmh), engine=peak(off,0.5,1);
+  assert.equal(peak(d,0,1),0);                          // nothing before the flap moves
+  assert.ok(peak(d,1,1.01)>0.2*engine);                 // the latch, at once
+  assert.ok(peak(d,1.04,1.09)>1.3*peak(d,1.025,1.04));  // then the flap on its stop
+  assert.ok(peak(d,2.05,2.1)>1.5*peak(d,2,2.045));      // closing lands later and firmer
+  assert.ok(peak(low(d,300),2.05,2.12)>2*peak(low(d,300),1,1.15));
+  assert.ok(peak(d,1,1.25)<1.5*engine && peak(d,2,2.3)<1.7*engine);
+  assert.ok(peak(on,0,3)<1.15*peak(off,0,3) && peak(on,0,3)<0.6);   // the mix gets no louder, nothing clips
+  assert.ok(rms(d,1.3,2)<0.3*rms(off,1.3,2));           // held open: a shade of wind, not a hiss
+  assert.ok(Math.abs(mean(d,1,1.3))<0.003 && Math.abs(mean(d,2,2.3))<0.003);
+  assert.ok(peak(d,2.6,3)<0.001*engine);                // and all of it is over
+  hold.push(rms(d,1.3,2));
+  // less low roar, and nothing papery: noise from a click or the open wing would sit above 3 kHz
+  const top=(x,a,b)=>{ const l=low(x,3000); return rms(x.map((v,i)=>v-l[i]),a,b); };
+  for(const [a,b] of [[1,1.25],[2,2.3]]) assert.ok(top(d,a,b)<0.45*rms(d,a,b),[kmh,a,top(d,a,b)/rms(d,a,b)]);
+  assert.ok(rms(low(on,90),1.3,2)<0.95*rms(low(off,90),1.3,2));
+  assert.ok(top(on,1.3,2)<1.02*top(off,1.3,2));
+}
+assert.ok(hold[1]>1.8*hold[0]);                         // grows with speed
+// Behind the car the mechanism fades faster than the engine; by 150 m it is gone.
+const share=back=>{ const {off,d}=pair(320,{own:false,back}); return peak(d,1,1.8)/peak(off,0.5,1); };
+const near=share(7), mid=share(40), far=share(150);
+assert.ok(near>0.4 && mid<0.6*near && far<0.1*near,[near,mid,far]);
+// Two openings differ, and a car that vanishes mid-click goes quiet without a step.
+const twice=t=>(t>=0.7 && t<1.4) || t>=2.1, a=run(320,twice), b=run(320,twice,{drs:false});
+const d=a.map((v,i)=>v-b[i]), one=cut(d,0.7,0.8), two=cut(d,2.1,2.2);
+assert.ok(rms(one,0,0.1)>0.01);
+assert.ok(rms(one.map((v,i)=>v-two[i]),0,0.1)>0.2*rms(one,0,0.1));
+const lost=run(320,use,{gone:1.05});
+assert.ok(peak(lost,1.3,3)<1e-3 && peak(lost,1.05,1.1)<=1.2*peak(lost,0.5,1));
+console.log(JSON.stringify(true));
+"""
+    assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())
+
+
+def test_the_electric_motor_sings_when_it_drives_and_growls_when_it_harvests():
+    from pathlib import Path
+    js = DRS_JS + r"""
+function run(ers,brk=0) {
+  const mix=new RaceMix(SR), st=makeFieldState(), out=new Float32Array(2*SR), B=160;
+  for(let i=0;i<out.length;i+=B) {
+    const t=i/SR;
+    if(i%(SR/FPS)===0) mix.receive({t:"f",...packField(st,[car(false,{x:t*70,v:70,thr:brk?0:1,brk,ers:t<1?0:ers})],{...mic(t*70),cut:!i},1/FPS,t,7)},t);
+    mix.render(out.subarray(i,i+B),new Float32Array(B),null,t);
+  }
+  return out;
+}
+const rms=(x,a,b)=>Math.sqrt(x.subarray(a*SR,b*SR).reduce((s,v)=>s+v*v,0)/((b-a)*SR));
+const zero=(x,a,b)=>{ let n=0; for(let i=a*SR+1;i<b*SR;i++) n+=(x[i]>0)!==(x[i-1]>0); return n/2/(b-a); };
+const drive=run(0), brake=run(0,1), diff=(a,b)=>a.map((v,i)=>v-b[i]);
+const up=diff(run(120),drive), down=diff(run(-120,1),brake);
+assert.equal(rms(up,0,1),0);
+for(const [d,base] of [[up,drive],[down,brake]]) { const r=rms(d,1.3,2)/rms(base,1.3,2); assert.ok(r>0.06 && r<0.35,r); }   // heard, under the engine
+assert.ok(zero(up,1.3,2)>1.3*zero(down,1.3,2),[zero(up,1.3,2),zero(down,1.3,2)]);
+let step=0; for(let i=SR;i<1.1*SR;i++) step=Math.max(step,Math.abs(up[i]));      // it fades in, no click
+assert.ok(rms(up,1,1.02)<0.6*rms(up,1.3,2) && step<4*rms(up,1.3,2));
+console.log(JSON.stringify(true));
+"""
+    assert node("--input-type=module", "-e", js, Path(FLEET).as_uri())

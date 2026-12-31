@@ -4770,10 +4770,21 @@ class Handler(BaseHTTPRequestHandler):
             ids = d.store.race_ids(limit=n)
             reply = {"races": ids, "total": len(d.store.race_ids(limit=None)) if n is not None else len(ids)}
             if q.get("details") == ["1"]:
-                reply["details"] = {rid: d.store.race_summary(rid) for rid in ids}
+                numbers = [st.number_map() for st in (d.store, support_store(F2), support_store(F3))]
+                reply["details"] = {rid: dict(d.store.race_summary(rid)) for rid in ids}
+                for rid, row in reply["details"].items():
+                    if any(rid in m for m in numbers):
+                        row["numbers"] = {"f%d" % (i + 1): m[rid] for i, m in enumerate(numbers) if rid in m}
             return self._send(200, reply)
-        if path == "/api/results" and d is not None:
-            rid = (q.get("race") or [""])[0]
+        if path == "/api/results" and d is not None:       # ?race=<id>, or ?division=f1&number=99 (or number=latest)
+            stores = {"f1": d.store, "f2": support_store(F2), "f3": support_store(F3)}
+            rid, div, which = ((q.get(k) or [""])[0] for k in ("race", "division", "number"))
+            if which:
+                if div not in stores or not (which == "latest" or re.match(r"^[1-9]\d{0,6}$", which)):
+                    return self._send(400, {"error": "division=f1|f2|f3 and number=1, 2, 3... or latest"})
+                rid = stores[div].race_by_number(which)
+                if rid is None:
+                    return self._send(404, {"error": "%s has no race %s yet" % (div.upper(), which) if which != "latest" else "%s hasn't finished a race yet" % div.upper()})
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?", rid):
                 return self._send(400, {"error": "race=YYYY-MM-DD-HHMM or YYYY-MM-DD-HHMMSS"})
             def division_record(store, tier, name):
@@ -4783,8 +4794,9 @@ class Handler(BaseHTTPRequestHandler):
                     record = support_store(ENDURANCE[tier]).load_race(rid, name)
                     if record:
                         record["endurance"] = True
+                        record.pop("number", None)       # it gets one from its division
                 return record
-            records = {}
+            records = {"race_id": rid, "last": {k: st.races_numbered() for k, st in stores.items()}}     # each division's newest number
             for tier, store, key in ((1, d.store, "results"), (2, support_store(F2), "race_b"), (3, support_store(F3), "f3")):
                 records[key] = division_record(store, tier, "results")
                 records["quali" if tier == 1 else key + "_quali"] = division_record(store, tier, "quali")
@@ -5000,7 +5012,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.isdir(fp) and os.path.isfile(os.path.join(fp, "index.html")):
             fp = os.path.join(fp, "index.html")              # /design/ -> design/index.html
         elif not os.path.isfile(fp) and "." not in path.rsplit("/", 1)[-1] and not path.startswith("/api/"):
-            fp = os.path.join(STATIC, "index.html")          # site routes (/schedule, /race/ID, ...): the app (as on Vercel)
+            fp = os.path.join(STATIC, "index.html")          # site routes (/schedule, /results/f1/99, ...): the app (as on Vercel)
         if fp.startswith(STATIC) and os.path.isfile(fp):
             ctype = {"html": "text/html", "js": "application/javascript", "css": "text/css", "json": "application/json",
                      "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "glb": "model/gltf-binary",

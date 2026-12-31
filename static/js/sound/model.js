@@ -15,6 +15,19 @@ export function gearbox(v, held = 0) {
   return { gear: g, rpm: Math.max(RPM_IDLE, Math.min(RPM_MAX, (RPM_MAX * v) / GEAR_TOP[g])) };
 }
 
+/** The DRS flap as it is heard; m keeps it between frames (drs heard, drsRaw reported, drsAt when that last moved).
+ *  A change after 0.6 s of rest is heard at once. While the report chatters the flap stays put, and where it comes to
+ *  rest is taken over without a late click. The live flag wins over the 0..100 value, which can be a second old.
+ *  quiet: take it over silently (a car just joined, a camera cut). -> 1 opened, -1 closed, 0 nothing to hear */
+export function drsFlap(m, c, now, quiet) {
+  const raw = typeof c.drsOpen === "boolean" ? c.drsOpen : (c.drs || 0) > (m.drsRaw ? 25 : 40);
+  const rested = !(now - m.drsAt < 0.6), moved = raw !== m.drsRaw;
+  if (moved) { m.drsRaw = raw; m.drsAt = now; }
+  if (raw === m.drs || !(rested || quiet)) return 0;
+  m.drs = raw;
+  return moved && !quiet ? raw ? 1 : -1 : 0;
+}
+
 export const SOUND_SPEED = 343;
 /** Pitch factor for a source moving away from the listener at vr m/s (negative = closing in). */
 export function doppler(vr) {

@@ -2,7 +2,7 @@
 
 Points: 25 18 15 12 10 8 6 4 2 1 for the top ten classified cars, +1 for the fastest lap if that car finished
 in the top ten. Constructors score the sum of all a player's cars. Ties: most wins, then podiums, then the
-best finishing positions in order (countback). The standalone New Year’s race awards no points.
+best finishing positions in order (countback). The New Year’s race multiplies its points (race/endurance.py).
 """
 POINTS = (25, 18, 15, 12, 10, 8, 6, 4, 2, 1)
 CLASSIFIED_FRACTION = 0.9
@@ -41,6 +41,15 @@ def classify(entries, fastest=None, finish_order=(), points_x=1, classified=CLAS
     return out
 
 
+def by_finish(results):
+    """Races in the order they ended. A result without a time keeps its place after the one before it."""
+    last, keyed = 0, []
+    for r in results:
+        last = r.get("at") or last
+        keyed.append((last, r))
+    return [r for _, r in sorted(keyed, key=lambda k: k[0])]
+
+
 def _table(results, key):
     tab = {}
     for res in results:
@@ -57,7 +66,10 @@ def _table(results, key):
                 t["wins"] += r["pos"] == 1
                 t["podiums"] += r["pos"] <= 3
                 t["finishes"].append(r["pos"])
-            t["history"].append({"race_id": res["race_id"], "points": pts, "total": t["points"], "at": res.get("at")})
+            # pos: the best finish of the race, None if no car of theirs finished (the race page's DNF)
+            best = min((r["pos"] for r in rows if r.get("time") is not None or r.get("classified", True)), default=None)
+            t["history"].append({"race_id": res["race_id"], "points": pts, "total": t["points"], "at": res.get("at"), "pos": best,
+                                 "number": res.get("number")})
     rows = list(tab.values())
     rows.sort(key=lambda t: (-t["points"], -t["wins"], -t["podiums"], sorted(t["finishes"]) + [999] * 50))
     for i, t in enumerate(rows):

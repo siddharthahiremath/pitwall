@@ -1,7 +1,7 @@
 // Send one compact telemetry packet per frame. Camera velocities and
 // propagation use the same metre scale as the 3D scene.
 import { plankContact } from "../road-contact.js";
-import { gearbox, pickVoices, RPM_IDLE, SOUND_SPEED } from "./model.js";
+import { drsFlap, gearbox, pickVoices, RPM_IDLE, SOUND_SPEED } from "./model.js";
 import { F, FIELDS, MAX_SLOTS, STRIDE, RaceMix } from "./engine.js";
 export { FIELDS, STRIDE, MAX_SLOTS };
 const SURF = { kerb: 1, grass: 2, gravel: 3, sand: 3 };
@@ -19,7 +19,7 @@ export function makeFieldState({ full = 8, total = 24 } = {}) {
   return { cars: new Map(), free: Array.from({ length: MAX_SLOTS }, (_, i) => MAX_SLOTS - 1 - i), full, total, L: null, lv: [0, 0, 0] };
 }
 
-/** -> { n, a: Float32Array, ev: [[slot, ±1]], free: [slot], snap }
+/** -> { n, a: Float32Array, ev: [[slot, ±1 gear or ±2 DRS]], free: [slot], snap }
  *  cars: interpolated cars (sim coords: x, y metres, h heading, v m/s); L: listener in three.js coords (x, up, -y) with
  *  forward f* and up u* vectors and cut = camera cut; dt seconds since the last frame; t a clock in seconds. */
 export function packField(st, cars, L, dt, t, selected, now = t) {
@@ -45,6 +45,7 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
       m = { slot: st.free.pop(), g: 0, thr: 0.5, pv: null, seed: seedOf(c.id), fresh: true, seen: now };
       st.cars.set(c.id, m);
     }
+    const gap = now - m.seen;                    // long after a paused tab
     m.seen = now; seen.add(c.id);
 
     // throttle: the car's own; a bot that doesn't send one gets one from how it's accelerating
@@ -63,6 +64,8 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
     const gb = drive ?? gearbox(v, m.g);
     if (!m.fresh && gb.gear !== m.g && !still) ev.push([m.slot, gb.gear > m.g ? (m.thr > 0.4 ? 1 : 0) : -1]);
     m.g = gb.gear;
+    const flap = drsFlap(m, c, now, m.fresh || L.cut || gap > 0.5 || boxed || v < 10);
+    if (flap) ev.push([m.slot, flap * 2]);
     const wob = Math.sin(t * 4.3 + (m.seed % 97));
     const rpm = drive ? drive.rpm : boxed ? RPM_IDLE * (1 + 0.02 * Math.sin(t * 2.7 + m.seed)) : still ? RPM_IDLE + m.thr * 4300 + 250 * wob : gb.rpm;
 
@@ -110,6 +113,7 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
     a[o + F.wet] = clamp01(L.wet || 0);
     a[o + F.boxed] = boxed ? 1 : 0;
     a[o + F.load] = drive && Number.isFinite(rig.turn) ? Math.abs(rig.turn) : clamp01(Math.abs(c.str || 0)*v/16);
+    a[o + F.drs] = !m.drs ? 0 : typeof c.drsOpen === "boolean" ? 1 : clamp01((c.drs || 0) / 100);
     a[o + F.seed] = m.seed; a[o + F.slot] = m.slot; a[o + F.still] = still ? 1 : 0;
     m.fresh = false;
     n++;

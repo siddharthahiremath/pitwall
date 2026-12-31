@@ -103,6 +103,9 @@ def test_day_continues_to_the_next_race():
     # race 1 -> results -> break (race 2 revealed) -> quali of race 2
     assert seen[:7] == ["overnight", "break", "quali", "grid", "race", "results", "break"], seen
     assert seen.count("results") >= 2 and d.store.load_race("2026-12-01-0930", "results")["rows"]
+    # the link at the end of a race: its number is in the live state, and its page is there
+    shown = d.last_results
+    assert shown["number"] == d.store.number(shown["race_id"]) >= 2 and d.store.race_by_number(str(shown["number"])) == shown["race_id"]
 
 
 def run_race(teams, laps, **kw):
