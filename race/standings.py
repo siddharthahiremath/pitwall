@@ -57,7 +57,9 @@ def _table(results, key):
                 t["wins"] += r["pos"] == 1
                 t["podiums"] += r["pos"] <= 3
                 t["finishes"].append(r["pos"])
-            t["history"].append({"race_id": res["race_id"], "points": pts, "total": t["points"], "at": res.get("at")})
+            # pos: the best finish of the race, None if no car of theirs finished (the race page's DNF)
+            best = min((r["pos"] for r in rows if r.get("time") is not None or r.get("classified", True)), default=None)
+            t["history"].append({"race_id": res["race_id"], "points": pts, "total": t["points"], "at": res.get("at"), "pos": best})
     rows = list(tab.values())
     rows.sort(key=lambda t: (-t["points"], -t["wins"], -t["podiums"], sorted(t["finishes"]) + [999] * 50))
     for i, t in enumerate(rows):
