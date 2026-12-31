@@ -31,14 +31,14 @@ import { gestures } from "../gestures.js";
 import { loadNova, novaReady, novaLodArrived, buildNova, novaLod, carShadows, poseNova, setXray, NOVA, PAINT } from "./nova.js";
 import { barrierPlan, boardSpan } from "./barriers.js";
 import { carDatum } from "./ride.js";
-import { fixedCamera, drawMarks } from "./fixed-camera.js";
+import { fixedCamera, hoverCamera, drawMarks } from "./fixed-camera.js";
 import { shadowGeometry } from "./shadow-geometry.js";
 import { prefs as gfx, onGraphics, sceneMode, uhdSize } from "../graphics.js";
 
 const CAMS = [
   ["auto", "Director"], ["chase", "Chase"], ["tv", "TV"], ["heli", "Heli"],
   ["tcam", "T-cam"], ["cockpit", "Onboard"], ["wheel", "Wheel"], ["orbit", "Orbit"],
-  ["fixed", "Fixed"],
+  ["hover", "Hover"], ["fixed", "Fixed"],
 ];
 const TYRE_HEX = { soft: 0xff2a2a, medium: 0xffd21f, hard: 0xf4f4f4, inter: 0x38c96b, wet: 0x3d8bff };
 const TIER=gfx.tier;
@@ -92,8 +92,10 @@ function set3d(on) {
 }
 // Dragging takes a manual orbit. Zooming a chase shot keeps following the car.
 const still = fixedCamera((x, z) => altitude(x, z));   // stands over the circuit and follows nobody
-v3.wholeTrack = () => still.reset();
-const FIXED = ["chase", "tv", "heli", "cockpit", "tcam", "wheel", "fixed"];
+const hover = hoverCamera((x, z) => altitude(x, z));   // floats along above the selected car
+const OVERHEAD = ["fixed", "hover"];
+v3.resetView = () => { if (v3.cam === "fixed") still.reset(); else if (v3.cam === "hover") hover.reset(); };
+const FIXED = ["chase", "tv", "heli", "cockpit", "tcam", "wheel", ...OVERHEAD];
 if (broadcast) FIXED.push("rear");
 function setCam(k) {
   k = k === "orbit" || FIXED.includes(k) ? k : "auto";
@@ -101,7 +103,7 @@ function setCam(k) {
   if (k === "orbit") director.manual = performance.now() + 12000;
   if (k !== v3.cam) { director.until = 0; smooth = null; }
   if (k !== "orbit") v3.orbit.px = v3.orbit.pz = 0;   // a two-finger slide only lasts while you're orbiting
-  if (k !== "fixed" && FIXED.includes(k)) director.shot = k;
+  if (!OVERHEAD.includes(k) && FIXED.includes(k)) director.shot = k;
   v3.cam = k;
   emit("cam", k);
 }
@@ -121,11 +123,13 @@ gestures(canvas, {
   drag(dx, dy, moved) {
     // Ignore the trailing finger while lifting out of a pinch.
     if (pinchingChase || moved < 6) return;
+    if (v3.cam === "hover") return hover.turn(dx, dy);
     if (v3.cam === "fixed") return turning ? still.turn(dx, dy) : still.slide(dx, dy, canvas.clientHeight);
     setCam("orbit");
     v3.orbit.yaw -= dx * 0.006; v3.orbit.pitch = Math.max(0.04, Math.min(1.5, v3.orbit.pitch + dy * 0.005));
   },
   pinch(k, x, y, dx, dy) {
+    if (v3.cam === "hover") return hover.zoom(1 / k);
     if (v3.cam === "fixed") {
       still.slide(dx, dy, canvas.clientHeight);
       return still.zoom(1 / k, x, y, canvas.clientWidth, canvas.clientHeight);
@@ -146,6 +150,7 @@ gestures(canvas, {
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const factor = Math.exp(e.deltaY * 0.0012);
+  if (v3.cam === "hover") return hover.zoom(factor);
   if (v3.cam === "fixed") {
     const r = canvas.getBoundingClientRect();
     return still.zoom(factor, e.clientX - r.left, e.clientY - r.top, r.width, r.height);
@@ -154,7 +159,7 @@ canvas.addEventListener("wheel", (e) => {
   setCam("orbit");
   zoomOrbit(factor);
 }, { passive: false });
-canvas.addEventListener("dblclick", () => { if (v3.cam === "fixed") still.reset(); });
+canvas.addEventListener("dblclick", () => v3.resetView());
 
 const ray = new THREE.Raycaster();
 function pick(e) {   // click a car to follow it
@@ -2182,7 +2187,7 @@ function syncCars(cars, dt, clock, view) {
       // A rotor only glows at the hot end of its temperature range.
       m.discMat.emissiveIntensity = finish ? 3.1*Math.pow(m.heat,5) : m.heat*m.heat*24;
     }
-    m.label.visible = !c.victory && S.opts.labels && curShot() !== "fixed" && !(isSel && ["cockpit", "tcam", "rear", "wheel"].includes(curShot()));
+    m.label.visible = !c.victory && S.opts.labels && !OVERHEAD.includes(curShot()) && !(isSel && ["cockpit", "tcam", "rear", "wheel"].includes(curShot()));
     if (m.label.visible) {
       const tag = `${c.pos ?? ""}|${c.name}|${isSel}`;
       if (tag !== m.tag) { m.tag = tag; drawTag(m, c, isSel); }
@@ -3166,6 +3171,11 @@ function place(c, dt, {shot,frame,pos}) {
       want = new THREE.Vector3(...view.position); target = new THREE.Vector3(...view.target); fov = still.fov;
       break;
     }
+    case "hover": {
+      const view = hover.update(c.id, pos.x, pos.z, canvas.clientWidth, canvas.clientHeight, panelsOver, dt);
+      want = new THREE.Vector3(...view.position); target = new THREE.Vector3(...view.target); fov = hover.fov;
+      break;
+    }
     default: {
       const o = v3.orbit, ctr = (pos ? pos.clone() : new THREE.Vector3(v3.center.cx, 0, -v3.center.cy)).add(tmp.set(o.px || 0, 0, o.pz || 0)), d = pos ? o.dist : Math.max(o.dist, v3.center.span * 0.8);
       want = new THREE.Vector3(ctr.x + d * Math.cos(o.pitch) * Math.cos(o.yaw), ctr.y + d * Math.sin(o.pitch), ctr.z + d * Math.cos(o.pitch) * Math.sin(o.yaw));
@@ -3341,11 +3351,11 @@ function renderDecision(sel, cars) {
   drawDecisionReadout(ctx, d, x, y);
 }
 
-// The Fixed camera's position discs and names, drawn over the finished picture so that they stay sharp.
+// The Fixed and Hover cameras' position discs and names, drawn over the finished picture so that they stay sharp.
 let marksCanvas;
 const tagsShown = new Map();
 function renderMarks(cars, dt) {
-  const on = v3.cam === "fixed" && !cars[0]?.victory;
+  const on = OVERHEAD.includes(v3.cam) && !cars[0]?.victory;
   if (marksCanvas) marksCanvas.hidden = !on;
   if (!on) return;
   if (!marksCanvas) {
@@ -3405,7 +3415,7 @@ function loop(now) {
   v3.paddock?.(cars,now/1000,camera,canvas.height);
   v3.audience?.update(camera,canvas.height,sel);
   const nearby = v3.night?.update(camera, smooth.t, cars, WX.wet, scene.fog, v3.sun.lamps, sel);
-  if (broadcast && v3.cam === "fixed") {   // the haze that suits a trackside lens hides a circuit seen from 2 km away
+  if (broadcast && OVERHEAD.includes(v3.cam)) {   // the haze that suits a trackside lens hides a circuit seen from 2 km away
     const far = Math.max(1, camera.position.distanceTo(smooth.t));
     scene.fog.density = Math.min(scene.fog.density, 0.5 / far);
     if (v3.temporal) v3.temporal.uniforms.airDensity.value = Math.min(v3.temporal.uniforms.airDensity.value, 0.15 / far);

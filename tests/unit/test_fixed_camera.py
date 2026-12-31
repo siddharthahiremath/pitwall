@@ -1,4 +1,5 @@
-"""The Fixed camera (static/js/three/fixed-camera.js) shows the whole circuit beside the panels, and stands still."""
+"""static/js/three/fixed-camera.js: the Fixed camera shows the whole circuit beside the panels and stands still, the Hover
+camera floats along with one car without turning."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SETUP = """
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fixedCamera, clearArea, drawMarks } from "./fixed-camera.js";
+import { fixedCamera, hoverCamera, clearArea, drawMarks } from "./fixed-camera.js";
 const track = JSON.parse(readFileSync(process.argv[2]));
 const hill = (x, z) => 25 * Math.sin(x / 300) * Math.cos(z / 260);
 const slope = Math.tan(35 * Math.PI / 360);
@@ -72,6 +73,38 @@ const cam = fixedCamera(() => 0); run(cam, 1440, 860, []); cam.zoom(0.2, 700, 40
 const next = { id: "next", length: 900, centerline: [[5000,5000],[5300,5000],[5300,5150],[5000,5150]] };
 const view = cam.update(next, 1440, 860, () => [], 1/60);
 for (const [x, y] of next.centerline) { const [sx, sy] = screen(view, [x, 0, -y], 1440, 860); assert.ok(sx > 0 && sx < 1440 && sy > 0 && sy < 860); }
+""",
+    "hover_keeps_the_car_in_place_for_a_whole_lap": """
+const panels = [{left:0,right:1440,top:0,bottom:47},{left:24,right:262,top:72,bottom:740},{left:1092,right:1416,top:530,bottom:832},{left:24,right:784,top:698,bottom:832}];
+for (const [ground, wobble] of [[() => 0, 0.5], [hill, 30]]) {
+  const cam = hoverCamera(ground), n = track.centerline.length, a = clearArea(1440, 860, panels);
+  let first = null, X = [], Y = [];
+  for (let f = 0; f < 60 * 60; f++) {   // 80 m/s round the lap, through every corner
+    const s = f * 80 / 60 / 4 % n, i = Math.floor(s), [p, q] = [track.centerline[i], track.centerline[(i + 1) % n]];
+    const x = p[0] + (q[0] - p[0]) * (s - i), z = -(p[1] + (q[1] - p[1]) * (s - i));
+    const v = cam.update(7, x, z, 1440, 860, () => panels, 1/60), look = v.target.map((t, k) => (t - v.position[k]) / v.dist);
+    first ??= look;
+    if (ground === hill) assert.ok(v.position[1] > ground(v.position[0], v.position[2]) + 2);
+    else assert.ok(Math.hypot(...look.map((c, k) => c - first[k])) < 1e-9, "never turns");
+    if (f > 120) { const [sx, sy] = screen(v, [x, ground(x, z), z], 1440, 860); X.push(sx); Y.push(sy); }
+  }
+  const range = (l) => Math.max(...l) - Math.min(...l);
+  assert.ok(range(X) < wobble + 0.5 && range(Y) < wobble, JSON.stringify([range(X), range(Y)]));
+  assert.ok(Math.abs(X[0] - (a.left + a.right) / 2) < 30 && Math.abs(Y[0] - (a.top + a.bottom) / 2) < 40, JSON.stringify([X[0], Y[0], a]));
+}
+""",
+    "hover_changes_car_and_keeps_its_angle": """
+const cam = hoverCamera(() => 0), go = (id, x, z, n=1) => { let v; for (let i=0;i<n;i++) v = cam.update(id, x, z, 1440, 860, () => [], 1/60); return v; };
+let v = go(1, 0, 0, 120);
+assert.ok(Math.hypot(v.target[0], v.target[2]) < 0.1);
+v = go(2, 60, 0); assert.ok(v.target[0] < 15, "glides to a car nearby");
+v = go(2, 60, 0, 120); assert.ok(Math.abs(v.target[0] - 60) < 0.1);
+v = go(3, 3000, 0); assert.ok(Math.abs(v.target[0] - 3000) < 0.1, "cuts to one far away");
+const dist = go(3, 3000, 0, 60).dist;
+cam.zoom(2); cam.turn(200, 0); v = go(3, 3000, 0, 1200);
+assert.ok(Math.abs(v.dist - 2 * dist) < 0.5, "stays zoomed and turned");
+const [sx, sy] = screen(v, [3000, 0, 0], 1440, 860); assert.ok(Math.hypot(sx - 720, sy - 430) < 1);
+cam.reset(); assert.ok(Math.abs(go(3, 3000, 0, 240).dist - dist) < 0.5);
 """,
     "names_do_not_cover_each_other": """
 const text = []; let discs = 0;

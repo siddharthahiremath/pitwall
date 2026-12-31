@@ -1118,7 +1118,7 @@ body.hud-off [data-layout] { display: none; }
   .bc__banner .banner__t { font-size: var(--fs-14); padding: 0 12px; }
   .bc__cam .bc__lock span { display: none; }
 }
-@media (min-width: 1025px) and (max-width: 1179px) {
+@media (min-width: 1025px) and (max-width: 1279px) {
   .bc__cam.pills > button { padding-inline: 4px; }
   .bc__cam.pills > :is(.bc__q,[data-layout]) { padding-left: 6px; margin-left: 2px; }
   .bc__cam.pills { gap: 0; }

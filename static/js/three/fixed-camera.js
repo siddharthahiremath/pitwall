@@ -2,6 +2,8 @@
 // It opens on the whole lap, clear of the timing panels. Scroll or pinch zooms in on a spot, a drag slides to another one
 // and Shift+drag turns it; it stays where the viewer leaves it. The cars are a few pixels long from up there, so each one
 // gets its race position in a disc of its team colour and, where there is room, its name.
+// The Hover camera floats along above one car instead, always from the same side: the car keeps its place on the screen and
+// the view never swings round with it.
 // Coordinates are Three.js ones: x east, y up, z south. No Three.js in here (tests/unit/test_fixed_camera.py).
 const FOV = 35, PITCH = 0.9, NORTH = Math.PI / 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -119,6 +121,45 @@ export function fixedCamera(ground) {
     goal.x = clamp(goal.x, box[0], box[1]); goal.z = clamp(goal.z, box[2], box[3]);
   }
   return cam;
+}
+
+const HOVER = { yaw: NORTH, pitch: 0.95, dist: 170 };
+/** One viewer's Hover camera: over car `id` at (x, z), in the middle of what the panels leave free. */
+export function hoverCamera(ground) {
+  let now = { ...HOVER }, goal = { ...HOVER }, id = null, last = null, lag = [0, 0], y = 0, mid = null, middle = [0, 0], wait = 0;
+  return {
+    fov: FOV,
+    reset() { goal = { ...HOVER }; now.yaw -= Math.round((now.yaw - goal.yaw) / (2 * Math.PI)) * 2 * Math.PI; },
+    update(car, x, z, w, h, panels, dt) {
+      wait -= dt;
+      if (wait <= 0 && w && h) {
+        wait = 0.5;
+        const over = panels(), a = over && clearArea(w, h, over);
+        if (a) middle = [(a.left + a.right - w) / 2, (a.top + a.bottom - h) / 2];
+      }
+      const k = -Math.expm1(-dt * 10), slow = -Math.expm1(-dt * 2.5), land = ground(x, z);
+      if (car !== id) {   // another car: glide over to one nearby, cut to one far away
+        const from = last && [last[0] - x, last[1] - z];
+        lag = from && Math.hypot(...from) < 250 ? from : [0, 0];
+        if (!from || Math.hypot(...from) >= 250) y = land;
+        id = car;
+      }
+      const fade = Math.exp(-dt * 6);
+      lag = lag.map((v) => Math.abs(v) < 0.02 ? 0 : v * fade);
+      last = [x + lag[0], z + lag[1]];
+      y += (land - y) * slow;   // crests and dips pass under the camera instead of rocking it
+      mid = mid ? mid.map((v, i) => v + (middle[i] - v) * slow) : middle.slice();
+      for (const i in now) now[i] = Math.abs(goal[i] - now[i]) < 1e-4 ? goal[i] : now[i] + (goal[i] - now[i]) * k;
+      // aim beside the car, so that it sits in the middle of the free part of the screen
+      const s = 2 * slope / h * now.dist, { r, f } = axes(now.yaw, now.pitch), up = mid[1] * s / Math.sin(now.pitch);
+      const at = [last[0] - r[0] * mid[0] * s - Math.cos(now.yaw) * up, y, last[1] - r[2] * mid[0] * s - Math.sin(now.yaw) * up];
+      const p = at.map((v, i) => v - f[i] * now.dist);
+      p[1] = Math.max(p[1], ground(p[0], p[2]) + 3);
+      return { position: p, target: at, dist: now.dist };
+    },
+    zoom(k) { goal.dist = clamp(goal.dist * k, 35, 1200); },
+    turn(dx, dy) { goal.yaw -= dx * 0.006; goal.pitch = clamp(goal.pitch + dy * 0.005, 0.25, 1.5); },
+  };
 }
 
 const ink = (color) => {   // black or white, whichever reads on this team colour

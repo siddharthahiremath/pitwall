@@ -171,9 +171,9 @@ function frame(now) {
 }
 
 const mounts={tcam:1,cockpit:2,wheel:3,rear:4};
-/** The camera in 3D; in the 2D map and for the Fixed camera far overhead, a spot just above the selected car. Three.js coords: (x, up, -y). */
+/** The camera in 3D; in the 2D map and for the cameras far overhead (Fixed, Hover), a spot just above the selected car. Three.js coords: (x, up, -y). */
 function listener(cars) {
-  const cam = live.v3 && live.v3.on && live.v3.cam !== "fixed" && live.v3.camera;
+  const cam = live.v3 && live.v3.on && !["fixed", "hover"].includes(live.v3.cam) && live.v3.camera;
   let L;
   if (cam) {
     const m = cam.matrixWorld.elements;
