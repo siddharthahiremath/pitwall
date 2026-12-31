@@ -389,8 +389,8 @@ for (const secs of [5, 60, 600]) {
   };
 }
 /** the +X, against the race's real gaps */
-async function gapsAgainst(secs, check) {
-  await run(110);
+async function gapsAgainst(secs, check, before = 110) {
+  await run(before);
   const rows = [], seenText = new Map();
   let next = now;
   await run(secs, () => {
@@ -422,6 +422,19 @@ scenarios.gaps = () => {
     assert.ok(rows.every((r) => (r.id === 7) === (r.down === 1)), "one car is a lap down");
   });
 };
+/** the tab was away for most of the race (its feed closed), or the server restarted (the race clock starts again) */
+for (const [name, gone] of [["gapsaway", async () => { hide(true); await run(1560); hide(false); }], ["gapsshort", async () => { hide(true); await run(290); hide(false); }],
+  ["gapsrestart", async () => { world.t0 = 16; world.start = now / 1000; await run(1); }]]) {
+  scenarios[name] = async () => {
+    await run(110); await gone(); await run(name === "gapsrestart" ? 12 : 3);
+    await gapsAgainst(60, (rows) => {
+      const wrong = rows.filter((r) => r.shown != null && Math.abs(r.shown - r.real) > 1.2), none = rows.filter((r) => r.shown == null && !r.down);
+      console.log("worst error", Math.max(...rows.map((r) => r.shown == null ? 0 : Math.abs(r.shown - r.real))).toFixed(2), "s; wrong", wrong.length, "; empty", none.length, "of", rows.length);
+      assert.ok(!wrong.length, JSON.stringify(wrong[0]));
+      assert.ok(none.length < 0.05 * rows.length);
+    }, 0);
+  };
+}
 scenarios.pit = () => {
   const lap = Math.ceil((world.t0 + 115 + 40) / LAP);
   world.stop = { car: 2, lap, box: 430, secs: 6 };   // a box past the finish line: the lap only counts after it

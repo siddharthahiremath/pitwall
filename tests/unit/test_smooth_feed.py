@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 @pytest.mark.parametrize("scenario", [
     "opening", "jitter", "missing", "dry", "reconnect", "session", "practice", "low", "sped", "idle", "polling",
-    "hidden5", "hidden60", "hidden600", "frozen", "gaps", "pit", "penalty"])
+    "hidden5", "hidden60", "hidden600", "frozen", "gaps", "gapsaway", "gapsshort", "gapsrestart", "pit", "penalty"])
 def test_live_feed(tmp_path, scenario):
     for module in ("store", "pace", "fmt", "net", "quality", "playout", "gaps"):
         shutil.copy(ROOT / "static/js" / (module + ".js"), tmp_path)

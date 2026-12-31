@@ -32,8 +32,9 @@ export function learn(snaps = S.snaps, track = S.track) {
         const dt = f.t - h.t.at(-1);
         let d = ((s - h.s) % L + L) % L;
         if (d > L / 2) d -= L;
-        // further than it can drive: moved to its box or back on the road
-        if (Math.abs(d) > 60 + 1.6 * Math.max(Math.abs(c.v || 0), 60) * dt) h = null;
+        // not seen for a while (a background tab): it may have done whole laps since, so what came before says nothing now.
+        // Further than it can drive: moved to its box or back on the road
+        if (dt > 10 * (f.speed || 1) || Math.abs(d) > 60 + 1.6 * Math.max(Math.abs(c.v || 0), 60) * dt) h = null;
         else { h.t.push(f.t); h.p.push(h.p.at(-1) + d); }
       }
       if (!h) hist.set(c.id, h = { t: [f.t], p: [s], i: 0, s: 0 });
@@ -82,8 +83,8 @@ export function gapAt(id, ahead, t, near = null, speed = S.latest?.speed || 1) {
     if (near == null) return null;
     if (near < 5 && (best == null || best > near + 2)) return 0;
   }
-  // the lap it is about is further back than the cars have been watched
-  return best != null && near != null && best < near - 30 ? null : best;
+  // the lap it is about is further back than the cars have been watched, or this is not the right one at all
+  return best != null && near != null && (best < near - 30 || best > near + 60) ? null : best;
 }
 
 /** The server's number at race time t, moving evenly to the next state's (null = it has none for these two cars). */
