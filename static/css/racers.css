@@ -1,0 +1,44 @@
+/* Race and practice share the same keyboard and touch editor. */
+.scrim:has(.ed, .setup-panel) { grid-template-columns: minmax(0, 1fr); }
+.ed, .setup-panel { min-width: 0; flex: none; }
+.ed { gap: var(--s-2); }
+.ed__body { height: clamp(180px, 100dvh - 450px, 560px); }
+.ed__code { min-width: 0; }
+.ed__tools, .ed__history, .ed__feedback, .setup-presets {
+  display: flex; align-items: center; gap: var(--s-2);
+}
+.ed__tools, .ed__feedback { flex-wrap: wrap; }
+.ed__tools select { flex: 1 1 165px; min-width: 0; height: 34px; }
+.ed__history { overflow-x: auto; }
+.ed__history::before { content: "Saved"; color: var(--text-2); font-size: var(--fs-13); }
+.ed__history .btn { flex: none; font-variant-numeric: tabular-nums; }
+.ed__feedback { min-height: 18px; font-size: var(--fs-13); overflow-wrap: anywhere; }
+.ed__log { overflow-wrap: anywhere; }
+.ed__status { color: var(--text-2); }
+.ed__note, .setup-panel p { margin: 0; }
+.ed .modal__h h2 { overflow-wrap: anywhere; }
+.ed [hidden] { display: none; }
+.ed label:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.setup-panel { display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--fs-13); }
+.setup-panel .modal__h { align-items: center; flex-wrap: wrap; }
+.setup-panel [data-cost] { font-variant-numeric: tabular-nums; }
+.setup-note { display: grid; gap: 2px; padding: var(--s-3); border-radius: var(--r-3); background: var(--ink-2); }
+.setup-note span { color: var(--text-2); }
+.setup-presets .btn { flex: 1; }
+.setup-values { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.setup-values .input { width: 46%; text-align: center; font: 14px var(--mono); }
+.setup-values [aria-invalid=true] { border-color: var(--alert); }
+.setup-panel .slider input[type=range] { height: 32px; }
+
+@media (max-width: 620px) {
+  .modal:has(.ed, .setup-panel) { padding: var(--s-3); }
+  .ed__body { height: clamp(170px, 100dvh - 555px, 340px); }
+  .ed__log { max-height: 72px; }
+  .ed__gutter { width: 34px; }
+  .ed__tools .btn, .ed__tools select, .ed__history .btn, .setup-presets .btn { height: 40px; }
+  .ed__tools .btn { flex: 1 1 auto; padding-inline: var(--s-2); }
+  .ed__tools select { flex-basis: 100%; }
+  .ed .modal__actions, .setup-panel .modal__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(.ed, .setup-panel) .modal__actions .btn { padding-inline: 4px; font-size: var(--fs-13); white-space: normal; text-align: center; }
+  :is(.ed, .setup-panel) .modal__actions .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

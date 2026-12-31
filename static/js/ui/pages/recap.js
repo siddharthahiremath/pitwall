@@ -19,20 +19,21 @@ function racing(r) {
         <b class="label">Championship</b>
         ${r.rank ? `<h2>F${r.tier} · P${r.rank.position} with ${r.rank.points} points</h2>
           <p>${esc(r.rank.rival)}</p>${r.trend ? `<p class="muted">${esc(r.trend)}</p>` : ""}` : '<h2>Waiting for your first result on this grid</h2>'}
-        <div class="row"><a class="btn" href="/standings?view=${standings}">Standings</a>
+        <div class="row"><a class="btn" href="/standings?view=${standings}&amp;season=${esc(r.season)}">Standings</a>
           <button class="btn btn--primary" data-action="bot">My bot</button></div>
       </section>
       <section class="card card--pad">
         <b class="label">Race to review</b>
         ${best ? `<h2>F${best.tier} · ${best.points} points</h2>
           <p>Your highest score this week. Compare qualifying with the finish to see where your cars gained or lost places.</p>
-          <div><a class="btn btn--primary" href="/race/${esc(best.race)}">Review race</a></div>`
+          <div><a class="btn btn--primary" href="/race/${esc(best.race)}?show=f${best.tier}-results">Review race</a>
+            <a class="btn" href="/race/${esc(best.race)}?show=f${best.tier}-grid">Qualifying</a></div>`
           : '<p>No team starts in the last seven days of this season yet. Check the schedule for the next grid.</p><div><a class="btn" href="/schedule">Schedule</a></div>'}
       </section>
     </div>
     ${best ? `<section class="card"><h2 class="card__h">Recent results <small>All divisions</small></h2>
       <table class="tbl"><thead><tr><th class="l">Race</th><th>Grid</th><th>Points</th></tr></thead>
-      <tbody>${r.recent.map(h => `<tr><td class="l"><a href="/race/${esc(h.race)}">${esc(day(h.at))} · ${esc(at(h.at))}</a></td>
+      <tbody>${r.recent.map(h => `<tr><td class="l"><a href="/race/${esc(h.race)}?show=f${h.tier}-results">${esc(day(h.at))} · ${esc(at(h.at))}</a></td>
         <td>F${h.tier}</td><td><b>${h.points}</b></td></tr>`).join("")}</tbody></table></section>` : ""}`;
 }
 

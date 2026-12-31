@@ -32,6 +32,9 @@ def test_export_then_delete(server):
     assert code == 200, r
     tok = r["token"]
     assert authed_get(base, "/api/my/setup", tok)[1] == {"levels": None, "locked": False}
+    code, info, _ = authed_get(base, "/api/my/setup?availability=1", tok)
+    assert code == 200 and isinstance(info["available"], bool)
+    assert info["locked"] is False and info["levels"] is None
     # Seed the previous break's choice even when the fixture starts in a live session.
     setup = {"levels": {"downforce": 6, "drag": 4, "battery": 5, "weight": 5, "tyres": 5}, "locked": True}
     setup_file = os.path.join(tmp, "setups", "leaver.json")

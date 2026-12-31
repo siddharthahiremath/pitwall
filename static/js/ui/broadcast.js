@@ -103,7 +103,7 @@ export async function mount(el) {
       <button class="bc__mlock glass" data-lock aria-label="Unlock camera" hidden></button>
     </div>
     <div class="sheet bc__sheet" id="sheet"><button class="sheet__handle" aria-label="Expand live timing" aria-expanded="false" aria-controls="sheetbody"></button>
-      <div class="sheet__tabs" role="tablist"><button data-tab="standings" role="tab">Standings</button><button data-tab="car" role="tab">Car</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab" aria-label="Race control">Control</button></div>
+      <div class="sheet__tabs" role="tablist"><button data-tab="standings" role="tab">Live order</button><button data-tab="car" role="tab">Car</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab" aria-label="Race control">Control</button></div>
       <div class="sheet__body" id="sheetbody"></div></div>
   </div>`;
   const $ = (id) => el.querySelector("#" + id);
@@ -111,7 +111,7 @@ export async function mount(el) {
   camBar.addEventListener("click", (e) => {
     if (e.target.closest("[data-lock]")) return toggleLock();
     if (e.target.closest("[data-snd]")) { closeGfxPanel(); return toggleSoundPanel(sndBtn, el); }
-    if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el); }
+    if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el, layout); }
     if (e.target.closest("[data-q]")) return cycleQuality();
     if (e.target.closest("[data-layout]")) { closeView(); closeSoundPanel(); closeGfxPanel(); return layout.open(); }
     if (e.target.closest("[data-hud]")) { closeView(); return toggleHud(); }
@@ -169,10 +169,17 @@ export async function mount(el) {
   // Follow (map only): the 2D map stays zoomed in on the selected car; dragging the map lets go again
   const followBtn = camBar.querySelector("[data-follow]");
   function paintFollow() {
-    followBtn.hidden = cam !== "map";
-    followBtn.setAttribute("aria-pressed", String(!!S.opts.follow));
+    followBtn.hidden = cam !== "map" && !MOBILE.matches;
+    followBtn.textContent = cam === "map" ? "Follow" : "Map + follow";
+    followBtn.setAttribute("aria-pressed", String(cam === "map" && !!S.opts.follow));
   }
-  function toggleFollow() { setFollow(!S.opts.follow); act("follow", { on: S.opts.follow }); }
+  function toggleFollow() {
+    const enteringMap = cam !== "map";
+    if (enteringMap) setCamMode("map", true);
+    setFollow(enteringMap || !S.opts.follow);
+    paintFollow();
+    act("follow", { on: S.opts.follow });
+  }
   subs.push(on("follow", paintFollow));
   // Subscribe immediately so the timing tower and controls work during the
   // Three.js download. A later camera choice wins if the import is still pending.
@@ -522,7 +529,7 @@ export async function mount(el) {
     if (requestedCamera && CAMS.some(([key]) => key === requestedCamera)) setCamMode(requestedCamera, true);
     requestedCamera = null;
     if (MOBILE.matches) {
-      showSheet(false, "car");
+      showSheet(true, "car");
       sheetBody.scrollTop = 0;
     } else {
       paintCard();
@@ -983,7 +990,7 @@ export async function mount(el) {
       viewBtn.setAttribute("aria-expanded", String(camBar.classList.toggle("is-open")));
     }
     const sb = e.target.closest("[data-snd]"); if (sb) { closeGfxPanel(); toggleSoundPanel(sb, el); }
-    const gb = e.target.closest("[data-gfx]"); if (gb) { closeSoundPanel(); toggleGfxPanel(gb, el); }
+    const gb = e.target.closest("[data-gfx]"); if (gb) { closeSoundPanel(); toggleGfxPanel(gb, el, layout); }
   });
   function paintMobileTop() {
     if (!MOBILE.matches) return;
@@ -1057,7 +1064,8 @@ export async function mount(el) {
     }
     recordSpeeds(traces, S.latest?.cars, demo?.distance || S.track?.length, !!demo);
     if (openRequested && S.auth.user && S.latest) openMyDecisions();
-    if (MOBILE.matches) { paintPreview(); updateWatch(); }
+    if (MOBILE.matches) paintPreview();
+    if (MOBILE.matches || autoWatch) updateWatch();
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) paintSheet(); else paintCard();
   };
