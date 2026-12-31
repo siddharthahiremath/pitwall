@@ -3672,15 +3672,12 @@ def build_frame():
     return frame, idn
 
 
-def current_season():
-    """The season being raced now. Back to back, races run ahead of their ids' slot times, so the live or last
-    race id can already be next month's (season = race id month); never earlier than the calendar month."""
-    from race import schedule as SCHED
-    d = SIM.director
-    ids = [SCHED.race_id(SCHED.local_date(SIM.clock()), 0)]
-    if d is not None:
-        ids += [s["race_id"] for s in [getattr(d, "slot", None)] + (getattr(d, "recent", None) or [])[-1:] if s]
-    return SCHED.season_id(max(ids))
+def current_season(now=None):
+    """Roll over at Pacific midnight even if the previous race is still on track."""
+    from race.schedule import month
+    store = getattr(SIM.director, "store", None)
+    now = SIM.clock() if now is None else now
+    return store.season_at(now) if store else month(now)
 
 
 def team_colours(tab):
@@ -4547,6 +4544,19 @@ class Handler(BaseHTTPRequestHandler):
             cars = {str(c.id): c.worker.inspect_decision() for c in SIM.team(owner)}
         return self._send(200, {"cars": cars})
 
+    def _standings(self, store, query):
+        from race.store import SEASON, DEC_JAN
+        from race.schedule import reset_in
+        now = SIM.clock()
+        current = current_season(now)
+        season = (query.get("season") or [current])[0]
+        if season == "all":
+            return self._send(200, team_colours(store.alltime()))
+        if not SEASON.fullmatch(season):
+            return self._send(400, {"error": "season is YYYY-MM, %s or 'all'" % DEC_JAN})
+        table = store.v3_season(season) if query.get("era") == ["v3"] else store.season(season)
+        return self._send(200, dict(team_colours(table), seasons=store.seasons(current), current=current, reset_in=reset_in(now)))
+
     def do_GET(self):
         path = urlparse(self.path).path
         if not (SUPPORT or PRACTICE):
@@ -4623,12 +4633,7 @@ class Handler(BaseHTTPRequestHandler):
             path = path.replace("/api/f3/", "/api/race-b/", 1)
             q = parse_qs(urlparse(self.path).query)
             if path == "/api/race-b/standings":
-                season = (q.get("season") or [current_season()])[0]
-                if season == "all":
-                    return self._send(200, team_colours(st.alltime()))
-                if not re.match(r"^\d{4}-\d{2}$", season):
-                    return self._send(400, {"error": "season is YYYY-MM or 'all'"})
-                return self._send(200, team_colours(st.v3_season(season) if q.get("era") == ["v3"] else st.season(season)))
+                return self._standings(st, q)
             if path == "/api/race-b/races":
                 return self._send(200, {"races": st.race_ids()})
             if path == "/api/race-b/results":
@@ -4718,12 +4723,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "pace_s_km": round(sch.pace(), 2) if live else None,
                                     "endurance": ORGANISER.public(now) if ORGANISER is not None else []})
         if path == "/api/standings" and d is not None:
-            season = (q.get("season") or [current_season()])[0]
-            if season == "all":
-                return self._send(200, team_colours(d.store.alltime()))
-            if not re.match(r"^\d{4}-\d{2}$", season):
-                return self._send(400, {"error": "season is YYYY-MM or 'all'"})
-            return self._send(200, team_colours(d.store.v3_season(season) if q.get("era") == ["v3"] else d.store.season(season)))
+            return self._standings(d.store, q)
         m = re.match(r"^/api/replay/(\d{4}-\d{2}-\d{2}-\d{4})(?:/(\w+))?$", path)
         if m and d is not None:   # public race replays: index, track, events, then 60 s gzip chunks
             rdir = os.path.join(d.store.race_dir(m.group(1)), "replay")
@@ -5240,9 +5240,12 @@ class Handler(BaseHTTPRequestHandler):
             old = dd.store.load_race(rid, "results")
             if old is not None:
                 dd.store.save_race(rid, "results.replaced-%d" % int(time.time()), old)
+                res["season"] = old["season"]
+            else:
+                quali = dd.store.load_race(rid, "quali") or {}
+                res["season"] = dd.store.season_of(dict(quali, race_id=rid))
             dd.store.save_race(rid, "results", res)
-            from race import schedule as SCHED
-            tab = dd.store.rebuild(SCHED.season_id(rid))
+            tab = dd.store.rebuild(res["season"])
             event("info", "Race control: results for %s corrected" % rid)
             return self._send(200, {"ok": True, "season_races": tab["races"]})
         if path in ("/api/admin/color", "/api/admin/livery"):
@@ -6110,6 +6113,11 @@ def main():
                                               if os.environ.get("PITWALL_LAUNCH_AT") else None),
                                 weather_cells=[(20.0, 6000.0, float(os.environ["PITWALL_DEMO_RAIN"]))]
                                 if demo and os.environ.get("PITWALL_DEMO_RAIN") else None)
+        # Migrate all three tables before the division processes or API start.
+        checkpoint = load_json(os.path.join(DATA_DIR, "director.json"), {})
+        starts = {h["race_id"]: h["quali_at"] for h in checkpoint.get("recent", []) if h.get("quali_at")}
+        for store in (SIM.director.store, support_store(F2), support_store(F3)):
+            store.start_seasons(starts)
         SIM.director.division = "F1"
         SIM.director.divisions = SUPPORT_ON
         SIM.director.on_dnq = rb_start
@@ -6128,7 +6136,7 @@ def main():
                                                               60.0 * float(os.environ["PITWALL_SHIFT_MIN"]))
             if os.environ.get("PITWALL_BREAKS", "0") != "1" and not demo:   # sessions run back to back, no breaks
                 SIM.director.schedule = SCHED.BackToBack(SIM.director.schedule, SIM.director)
-            SIM.director.restore(load_json(os.path.join(DATA_DIR, "director.json"), {}))
+            SIM.director.restore(checkpoint)
         today = SCHED.local_date(time.time())
         for d in (today, today + __import__("datetime").timedelta(days=1)):
             SIM.director.pregen(d)

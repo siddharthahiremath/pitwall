@@ -37,7 +37,8 @@ def server(request):
     base = "http://127.0.0.1:%d" % port
     for _ in range(100):
         try:
-            urllib.request.urlopen(base + "/api/track", timeout=1)
+            with urllib.request.urlopen(base + "/api/track", timeout=1) as response:
+                response.read()
             break
         except Exception:
             time.sleep(0.1)
@@ -75,6 +76,22 @@ def test_music_is_cacheable_audio(server):
         assert "max-age" in r.headers["Cache-Control"]
         assert "Content-Encoding" not in r.headers
         assert r.read().startswith(b"ID3")
+
+
+@pytest.mark.parametrize("prefix", ["", "/race-b", "/f3"])
+def test_monthly_standings(server, prefix):
+    base, _ = server
+    path = "/api" + prefix + "/standings"
+    current = get(base, path + "?season=&era=v3")
+    assert current["season"] == current["current"] in current["seasons"]
+    assert 0 < current["reset_in"] <= 31 * 86400 + 3600
+    for key in ("2026-12", "2026-12-2027-01"):
+        assert get(base, path + "?season=" + key)["season"] == key
+    assert isinstance(get(base, path + "?season=all")["races"], int)
+    for bad in ("2027-13", "2027-00", "2027-01-2027-02"):
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            get(base, path + "?season=" + bad)
+        assert exc.value.code == 400
 
 
 def test_v2_endpoints(server):
@@ -309,27 +326,6 @@ def test_upload_during_a_session_is_queued_then_goes_live(tmp_path, monkeypatch)
     assert S.apply_queued() == [] and not deployed                               # still racing
     d.phase = "break"
     assert S.apply_queued() == ["qtest"] and deployed == [("qtest", "def drive(s):\n    return {'throttle': 1}\n")]
-
-
-def test_default_season_follows_races_run_ahead_of_the_calendar(monkeypatch):
-    """Back to back, race ids run days ahead: once they reach next month, that is the season standings default to."""
-    import datetime as dt
-    import server as S
-    from race import schedule as SCHED
-
-    class D:
-        slot = None
-        recent = []
-    d = D()
-    monkeypatch.setattr(S.SIM, "director", d)
-    monkeypatch.setattr(S.SIM, "clock", lambda: dt.datetime(2026, 12, 28, 23, 0, tzinfo=SCHED.TZ).timestamp())
-    assert S.current_season() == "2026-12"                             # nothing raced yet: the calendar month
-    d.recent = [{"race_id": "2026-12-31-2230"}]
-    assert S.current_season() == "2026-12"
-    d.slot = {"race_id": "2027-01-01-0800"}                            # the next race already counts for January
-    assert S.current_season() == "2027-01"
-    d.slot, d.recent = None, [{"race_id": "2027-01-01-0800"}]          # and stays there between races
-    assert S.current_season() == "2027-01"
 
 
 def test_markets_api(server):

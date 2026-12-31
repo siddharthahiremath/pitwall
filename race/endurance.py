@@ -116,7 +116,9 @@ def collect(store, src):
             obj = _read(os.path.join(d, name + ".json"))
             if obj is not None and store.load_race(rid, name) is None:
                 store.save_race(rid, name, obj)
-        store.rebuild(SCHED.season_id(rid))
+        result = store.load_race(rid, "results")
+        if result:
+            store.rebuild(result["season"])
         shutil.rmtree(d, ignore_errors=True)
         out.append(rid)
     return out

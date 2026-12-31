@@ -574,6 +574,8 @@ class Director:
             self.prepare_entries(self.split_quali)
             self.phase = "quali"
             self.t_phase = sim.clock()
+            # This slot travels to both support grids and survives a restart.
+            self.slot = dict(self.slot, season=self.store.season_at(self.t_phase))
             self.quali, self.lap_bad, self.quali_end = {}, {}, None
             self.last_nominal = self.slot.get("nominal", self.slot["quali_at"])   # back-to-back: the next slot is the one after this
             self.recent = [h for h in self.recent if h["race_id"] != self.slot["race_id"]][-11:] + [{
@@ -664,7 +666,7 @@ class Director:
             self.phase = "grid"
             self.t_phase = sim.clock()
             self.store.save_race(self.slot["race_id"], "quali", {
-                "race_id": self.slot["race_id"], "times": self.quali,
+                "race_id": self.slot["race_id"], "season": self.slot.get("season"), "times": self.quali,
                 "grid": [{"pos": i + 1, "car": c.name, "owner": c.owner} for i, c in enumerate(order)],
                 "dnq": out, "divisions": getattr(self, "levels", {}), "at": round(self.t_phase)})
         if out:
@@ -719,8 +721,7 @@ class Director:
             res["void"] = True
         if getattr(self, "division", None):
             res["division"] = self.division
-        self.store.save_race(rid, "results", res)
-        self.store.rebuild(SCHED.season_id(rid))
+        self._save_result(self.slot, res)
         self.last_results = dict(res, number=self.store.number(rid))     # saved by now: a link to its page works
         self._note(end_at=sim.clock() + self.results_s)
         self.learn_pace(rows, meta.get("length_km"))
@@ -746,6 +747,16 @@ class Director:
         down. The result is valid when enough of the race ran."""
         slot = slot or self.slot
         return not END.is_one(slot) or "flag_at" not in slot or self.down <= (1 - END.COUNTS_FROM) * (slot["flag_at"] - (since or self.t_phase))
+
+    def _save_result(self, slot, res):
+        season = slot.get("season")
+        if not season:
+            # Standalone events have a fixed start and no qualifying.
+            start = slot.get("start_at") if slot.get("event") else slot.get("quali_at")
+            season = self.store.season_at(start) if start is not None else self.store.season_of(res)
+        res["season"] = season
+        self.store.save_race(res["race_id"], "results", res)
+        self.store.rebuild(season)
 
     def kind(self, slot):
         """What a results file says about the kind of race it was (nothing for a normal one)."""
@@ -815,6 +826,10 @@ class Director:
         elif sl0 and st.get("phase") in ("break", "overnight"):      # revealed but not started: it is still the next one
             self.last_nominal = min(self.last_nominal or 1e18, sl0.get("nominal", sl0.get("quali_at")) - 1)
         slot = st.get("slot")
+        if slot and st.get("phase") == "race" and not slot.get("season"):
+            started = next((h["quali_at"] for h in self.recent if h["race_id"] == slot["race_id"]), slot.get("quali_at"))
+            if started is not None:
+                slot = dict(slot, season=self.store.season_at(started))
         ann = st.get("announced")
         if ann:   # already published: don't announce it twice (the Track itself is rebuilt from its pregen file)
             meta = self.store.load_race(ann, "meta")
@@ -854,8 +869,7 @@ class Director:
                    "fastest": {"car": fst[0], "time": fst[1] if fst[0] else None}, "after_restart": True, "at": round(now)}
             if getattr(self, "division", None):
                 res["division"] = self.division
-            self.store.save_race(rid, "results", res)
-            self.store.rebuild(SCHED.season_id(rid))
+            self._save_result(slot, res)
             self.last_results = dict(res, number=self.store.number(rid))
             self.S.event("results", "RESULTS %s: %s wins; points awarded" % (rid, rows[0]["car"] if rows else "nobody"))
             self.phase = "overnight" if self.schedule.is_overnight(now) else "break"
@@ -914,8 +928,7 @@ class Director:
                 res = {"race_id": rid, "type": slot["type"], "rows": [], "void": True, "at": round(now)}
             if getattr(self, "division", None):
                 res["division"] = self.division
-            self.store.save_race(rid, "results", res)
-            self.store.rebuild(SCHED.season_id(rid))
+            self._save_result(slot, res)
             self.S.event("info", "Race control: %s abandoned after a server restart" % rid)
         self.phase = "overnight" if self.schedule.is_overnight(now) else "break"
         self.slot, self.revealed = None, None

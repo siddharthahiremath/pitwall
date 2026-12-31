@@ -186,7 +186,7 @@ class SupportDirector(Director):
                 c.soc = c.ers_cap
             self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
         self.store.save_race(slot["race_id"], "quali", {
-            "race_id": slot["race_id"], "times": self.quali, "endurance": bool(END.MODE), **END.details(slot),
+            "race_id": slot["race_id"], "season": slot.get("season"), "times": self.quali, "endurance": bool(END.MODE), **END.details(slot),
             "grid": [{"pos": i + 1, "car": c.name, "owner": c.owner} for i, c in enumerate(order)]})
         S.event("grid", "%s %s: %d teams race alongside the Grand Prix" % (NAME.upper(), slot["race_id"], len(self.lineup)) if not END.MODE else
                 "%s ENDURANCE RACE %s: %d teams, %g hours. A new script takes over a car at its next pit stop" % (

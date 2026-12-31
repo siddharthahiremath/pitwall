@@ -1,16 +1,28 @@
 """Race data on disk. results.json is the source of truth; season/all-time tables are caches rebuilt from it.
 
 DATA_DIR/races/<race_id>/{meta.json, quali.json, results.json}
-DATA_DIR/seasons/<YYYY-MM>.json      drivers + constructors standings for the month
+DATA_DIR/seasons/<season>.json       drivers + constructors standings for the month
+DATA_DIR/history/calendar.json       corrected seasons for old results with accelerated IDs
 DATA_DIR/history/alltime.json        all seasons together
 """
 from functools import lru_cache
 import glob
 import json
 import os
+import re
 import threading
 
 from race import standings as ST
+from race.schedule import month
+
+# The January-ID championship already under way in December gets its own archive.
+DEC_JAN = "2026-12-2027-01"
+SEASON = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])|" + DEC_JAN)
+
+
+@lru_cache(maxsize=256)
+def _played(path, modified_ns):
+    return bool((_read(path) or {}).get("races"))
 
 
 def _write(path, obj):
@@ -45,6 +57,8 @@ NUMBERS = threading.Lock()     # race-numbers.json: one race at a time
 class Store:
     def __init__(self, data_dir):
         self.dir = data_dir
+        self._calendar = os.path.join(data_dir, "history", "calendar.json")
+        self._legacy = _read(self._calendar)
 
     def race_dir(self, rid):
         return os.path.join(self.dir, "races", rid)
@@ -58,7 +72,62 @@ class Store:
         obj = _read(os.path.join(self.race_dir(rid), name + ".json"))
         if name == "results" and isinstance(obj, dict):
             obj["number"] = self.number(rid)
+            obj["season"] = self.season_of(dict(obj, race_id=rid))
         return obj
+
+    def season_of(self, result):
+        rid = result["race_id"]
+        saved = result.get("season")
+        if isinstance(saved, str) and SEASON.fullmatch(saved):
+            return saved
+        return (self._legacy or {}).get(rid, rid[:7])
+
+    def season_at(self, when):
+        key = month(when)
+        if key == "2026-12" and DEC_JAN in (self._legacy or {}).values():
+            return DEC_JAN
+        return key
+
+    def start_seasons(self, starts):
+        """Split old January IDs at New Year, even if the upgrade runs late.
+        Use the director's actual qualifying times where still available, then
+        the old result's finish time. Keep earlier championships as published.
+        Write the index last so interrupted cache rebuilds are safe to retry.
+        """
+        if self._legacy is not None:
+            return
+        with REBUILD:
+            legacy = {}
+            for r in self._results():
+                rid = r["race_id"]
+                if rid[:7] < "2027-01" or r.get("season") or r.get("event"):
+                    continue
+                when = starts.get(rid) or r.get("at")
+                # Untimed January records predate the calendar switch too.
+                key = month(when) if when else rid[:7]
+                if key < "2027-01" or (not when and key == "2027-01"):
+                    key = DEC_JAN
+                if key != rid[:7]:
+                    legacy[rid] = key
+            self._legacy = legacy
+            try:
+                if legacy:
+                    self._rebuild(None)
+                _write(self._calendar, legacy)
+            except Exception:
+                self._legacy = None
+                raise
+
+    def seasons(self, current):
+        keys = {current}
+        for path in glob.glob(os.path.join(self.dir, "seasons", "*.json")):
+            key = os.path.basename(path)[:-5]
+            try:
+                if SEASON.fullmatch(key) and _played(path, os.stat(path).st_mtime_ns):
+                    keys.add(key)
+            except FileNotFoundError:
+                continue
+        return sorted(keys, reverse=True)
 
     # Race numbers: 1, 2, 3... in the order this division's races ended, for the site's links (/results/f1/99). The list only
     # ever grows, so a number stays with its race. One process writes it: the one that writes this folder's results.
@@ -116,7 +185,7 @@ class Store:
             r = _read(p)
             if isinstance(r, dict):
                 r["number"] = numbers.get(r.get("race_id"))
-            if r and r.get("rows") and not r.get("void") and (season is None or r["race_id"].startswith(season)):
+            if r and r.get("rows") and not r.get("void") and (season is None or self.season_of(r) == season):
                 out.append(r)
         return out
 
@@ -125,7 +194,7 @@ class Store:
         ids = self.race_ids(limit=None)
         _write(os.path.join(self.dir, "history", "standings-reset.json"),
                ids)
-        seasons = {rid[:7] for rid in ids}
+        seasons = {self.season_of(r) for r in self._results()}
         seasons.update(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(self.dir, "seasons", "*.json")))
         for season in seasons:
             _write(os.path.join(self.dir, "v3", season + ".json"),
@@ -145,17 +214,23 @@ class Store:
         # A non-scoring event keeps its podium in the archive. Even a zero-point
         # win in a championship table would affect tie-breaks and race counts.
         allr = [r for r in self.results() if r["race_id"] not in excluded and r.get("points_x") != 0]
-        res = [r for r in allr if r["race_id"].startswith(season)]
-        tab = {"season": season, "races": [r["race_id"] for r in res],
-               "drivers": ST.drivers(res), "constructors": ST.constructors(res)}
-        _write(os.path.join(self.dir, "seasons", season + ".json"), tab)
-        v3 = [r for r in res if r.get("division")]
-        _write(os.path.join(self.dir, "v3", season + ".json"),
-               {"season": season, "races": [r["race_id"] for r in v3],
-                "drivers": ST.drivers(v3), "constructors": ST.constructors(v3)})
+        # A one-time reindex also clears stale months which lost every race.
+        groups = {season: []} if season else {rid[:7]: [] for rid in self._legacy if SEASON.fullmatch(rid[:7])}
+        requested = None
+        for r in allr:
+            key = self.season_of(r)
+            if (season is None or key == season) and SEASON.fullmatch(key):
+                groups.setdefault(key, []).append(r)
+        for key, races in groups.items():
+            for folder, rows in (("seasons", races), ("v3", [r for r in races if r.get("division")])):
+                tab = {"season": key, "races": [r["race_id"] for r in rows],
+                       "drivers": ST.drivers(rows), "constructors": ST.constructors(rows)}
+                _write(os.path.join(self.dir, folder, key + ".json"), tab)
+                if folder == "seasons" and key == season:
+                    requested = tab
         _write(os.path.join(self.dir, "history", "alltime.json"),
                {"races": len(allr), "drivers": ST.drivers(allr), "constructors": ST.constructors(allr)})
-        return tab
+        return requested
 
     def v3_season(self, season):
         return _read(os.path.join(self.dir, "v3", season + ".json")) or {

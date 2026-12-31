@@ -75,8 +75,16 @@ def is_overnight(now):
     return now < first["reveal_at"] or now >= end
 
 
-def season_id(rid):
-    return rid[:7]           # monthly seasons: "2026-12"
+def month(t):
+    """Pacific calendar month. Back-to-back slot IDs can be weeks ahead."""
+    return local_date(t).strftime("%Y-%m")
+
+
+def reset_in(t):
+    """Seconds to next month's midnight, including any daylight-saving change."""
+    first = local_date(t).replace(day=1)
+    following = (first + dt.timedelta(days=32)).replace(day=1)
+    return _local(following, (0, 0)).timestamp() - t
 
 
 class DemoSchedule:
