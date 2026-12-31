@@ -96,7 +96,7 @@ def job(o, tier):
 def finish(o, tier, rows, **kw):
     """What a division's server leaves behind."""
     rid = o.st["race"]["race_id"]
-    Store(o.children[tier].dir).save_race(rid, "results", dict({"race_id": rid, "rows": rows, "division": "F%d" % tier, "endurance": True}, **kw))
+    Store(o.children[tier].dir).save_race(rid, "results", dict({"race_id": rid, "rows": rows, "division": "F%d" % tier}, **END.details(o.st["race"]), **kw))
     o.children[tier].live.update(over=o.job(tier), phase="break")
 
 
@@ -247,7 +247,7 @@ def test_empty_grid_is_final(org, monkeypatch):
 
 
 # ---------------- results ----------------
-def test_points_count_once_in_the_division_and_season_they_were_raced_in(org, tmp_path):
+def test_points_count_once_in_the_division_they_were_raced_in_and_in_january(org, tmp_path):
     d = org.S.SIM.director
     d.last_nominal = at(dt.date(2026, 12, 31), 20)
     go(org, at(DAY, 23, 55))
@@ -257,16 +257,17 @@ def test_points_count_once_in_the_division_and_season_they_were_raced_in(org, tm
     S.save_json(str(tmp_path / "divisions.json"), {"teams": dict(ann=1, bob=2, cat=1, dan=2, eve=3, fay=3)})
     d.store.save_race("2027-01-01-0800", "results", {"race_id": "2027-01-01-0800", "rows": [row("ann", 25)]})
     d.store.rebuild("2027-01")
-    finish(org, 1, [row("bob", 250)])
-    finish(org, 2, [row("cat", 250)])
+    finish(org, 1, [row("bob", 375)])
+    finish(org, 2, [row("cat", 375)])
     f2 = Store(str(tmp_path / "support"))
     for _ in range(3):
         go(org, END.FLAG_AT + 60)
         END.collect(f2, org.children[2].dir)
-    assert [(x["name"], x["points"]) for x in d.store.season("2026-12")["constructors"]] == [("bob", 250)]
-    assert [(x["name"], x["points"]) for x in d.store.season("2027-01")["constructors"]] == [("ann", 25)]
-    assert {x["name"]: x["points"] for x in d.store.alltime()["constructors"]} == {"bob": 250, "ann": 25}
-    assert [(x["name"], x["points"]) for x in f2.season("2026-12")["constructors"]] == [("cat", 250)]
+    jan = d.store.season("2027-01")
+    assert [(x["name"], x["points"]) for x in jan["constructors"]] == [("bob", 375), ("ann", 25)] and rid in jan["races"]
+    assert d.store.rebuild("2026-12")["races"] == [], "its id is dated December, its points are January's"
+    assert {x["name"]: x["points"] for x in d.store.alltime()["constructors"]} == {"bob": 375, "ann": 25}
+    assert [(x["name"], x["points"]) for x in f2.season("2027-01")["constructors"]] == [("cat", 375)]
     assert f2.race_ids() == [rid] and not os.path.exists(os.path.join(org.children[2].dir, "races", rid))
 
 

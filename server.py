@@ -5222,9 +5222,11 @@ class Handler(BaseHTTPRequestHandler):
             old = dd.store.load_race(rid, "results")
             if old is not None:
                 dd.store.save_race(rid, "results.replaced-%d" % int(time.time()), old)
+                if old.get("season"):
+                    res.setdefault("season", old["season"])      # the New Year race counts in January
             dd.store.save_race(rid, "results", res)
-            from race import schedule as SCHED
-            tab = dd.store.rebuild(SCHED.season_id(rid))
+            from race.store import season_of
+            tab = dd.store.rebuild(season_of(res))
             event("info", "Race control: results for %s corrected" % rid)
             return self._send(200, {"ok": True, "season_races": tab["races"]})
         if path in ("/api/admin/color", "/api/admin/livery"):

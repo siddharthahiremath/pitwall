@@ -45,15 +45,15 @@ def slot(start=None, seconds=8 * 3600.0):
 
 
 # ---------------- points, weather (when it runs: test_endurance_day.py) ----------------
-def test_points_count_ten_times_and_70_percent_is_a_finish(tmp_path):
+def test_points_count_fifteen_times_and_70_percent_is_a_finish(tmp_path):
     d = Director(S, str(tmp_path))
     rows = d.score(slot(), entries([100, 90, 75, 60]), fastest="t1#1")
-    assert [r["points"] for r in rows] == [250, 190, 150, 0]
+    assert [r["points"] for r in rows] == [375, 285, 225, 0]
     assert [r["classified"] for r in rows] == [True, True, True, False]
     normal = d.score(SC.day(DAY)[0], entries([100, 90, 75, 60]), fastest="t1#1")
     assert [r["points"] for r in normal] == [25, 19, 0, 0]
     table = ST.drivers([{"race_id": "a", "rows": rows}, {"race_id": "b", "rows": normal}])
-    assert table[0]["points"] == 275
+    assert table[0]["points"] == 400
 
 
 def test_weather_covers_the_whole_race_and_normal_weather_is_unchanged():

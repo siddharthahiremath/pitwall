@@ -41,6 +41,11 @@ def _race_summary(path, modified_ns):
 REBUILD = threading.Lock()     # one table at a time: an endurance result can come in while a race finishes
 
 
+def season_of(result):
+    """The month whose standings a race counts in: the one in its id, unless the result names another (the New Year race)."""
+    return result.get("season") or result["race_id"][:7]
+
+
 class Store:
     def __init__(self, data_dir):
         self.dir = data_dir
@@ -58,7 +63,7 @@ class Store:
         out = []
         for p in sorted(glob.glob(os.path.join(self.dir, "races", "*", "results.json"))):
             r = _read(p)
-            if r and r.get("rows") and not r.get("void") and (season is None or r["race_id"].startswith(season)):
+            if r and r.get("rows") and not r.get("void") and (season is None or season_of(r) == season):
                 out.append(r)
         return out
 
@@ -67,7 +72,7 @@ class Store:
         ids = self.race_ids(limit=None)
         _write(os.path.join(self.dir, "history", "standings-reset.json"),
                ids)
-        seasons = {rid[:7] for rid in ids}
+        seasons = {season_of(self.load_race(rid, "results") or {"race_id": rid}) for rid in ids}
         seasons.update(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(self.dir, "seasons", "*.json")))
         for season in seasons:
             _write(os.path.join(self.dir, "v3", season + ".json"),
@@ -85,7 +90,7 @@ class Store:
     def _rebuild(self, season):
         excluded = set(_read(os.path.join(self.dir, "history", "standings-reset.json"), []))
         allr = [r for r in self.results() if r["race_id"] not in excluded]
-        res = [r for r in allr if r["race_id"].startswith(season)]
+        res = [r for r in allr if season_of(r) == season]
         tab = {"season": season, "races": [r["race_id"] for r in res],
                "drivers": ST.drivers(res), "constructors": ST.constructors(res)}
         _write(os.path.join(self.dir, "seasons", season + ".json"), tab)
