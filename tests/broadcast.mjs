@@ -1,9 +1,9 @@
 // Run via tests/unit/test_graphics.py to use the browser's vendored Three.
 import assert from "node:assert/strict";
-import { BoxGeometry, BufferGeometry, Color, MeshPhysicalMaterial, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
+import { BoxGeometry, BufferGeometry, Color, MeshPhysicalMaterial, ShaderLib, DoubleSide, Float32BufferAttribute, Matrix4, Mesh, Object3D, PerspectiveCamera, Raycaster, Scene, Uint8BufferAttribute, Vector2, Vector3, Vector4 } from "three";
 import { circuitLight, lightBoxes, moveClouds, pavementLight, roadTint, roadStone } from "./circuit-light.js";
 import { bakeIrradiance, bakeTreeCover } from "./irradiance.js";
-import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectionFrame } from "./local-light.js";
+import { bakeHorizon, lightProbe, locateProbe, locateWheels, reflectPaint, reflectionFrame } from "./local-light.js";
 import { terrain } from "./terrain.js";
 import { crownGeometry, hillside } from "./canopy.js";
 import { rigidParts } from "./rig-batches.js";
@@ -23,7 +23,7 @@ import { wheelBrow, wheelFairing, cockpitRim, cowling, cockpitPad, mirrorVane, h
 import { planVenues, sitePoint } from "./venues.js";
 import { buildVenues } from "./concourses.js";
 import { audience, spectatorMesh } from "./audience.js";
-import { exposeWheels, tyreCasing, updateWear } from "./wear.js";
+import { detailPanel, exposeWheels, paintFinish, tyreCasing, updateWear } from "./wear.js";
 import { bayDetail, bayWidth, loadingSide } from "./paddock.js";
 import { gridSlot } from "./starting-grid.js";
 import { alignAxle, applyRide, carDatum, supportBody } from "./ride.js";
@@ -2237,6 +2237,33 @@ for(const side of [-1,1]) {
   assert.ok(position.getY(8)>.880 && position.getY(8)<.881);
   assert.ok(normal.getZ(0)<0 && normal.getZ(1)>0);
   assert.equal(source.attributes.position.count,7);
+}
+// A team can vary the width of the highlight without losing the sky.
+// The DRS print, wear and local reflections must survive the same compile.
+{
+  const gloss=paintFinish(0), satin=paintFinish(1);
+  assert.ok(gloss.clearcoatRoughness>0 && gloss.clearcoatRoughness<satin.clearcoatRoughness);
+  assert.ok(satin.clearcoat>.75 && satin.clearcoat<=gloss.clearcoat && gloss.clearcoat<=1);
+  const body=new Object3D(), wet={value:0}, wear={value:new Vector4()}, print={value:null};
+  for(const probe of [null,lightProbe()]) {
+    const wing=new MeshPhysicalMaterial();
+    const finish=probe ? satin : gloss;
+    detailPanel(wing,wear,wet,finish,true,print);
+    assert.equal(wing.clearcoat,finish.clearcoat);
+    assert.equal(wing.clearcoatRoughness,finish.clearcoatRoughness);
+    const shader={...ShaderLib.physical,uniforms:{}};
+    wing.onBeforeCompile(shader);
+    reflectPaint(shader,null,probe,body);
+    assert.equal(shader.uniforms.chassisPrint,print);
+    assert.equal(shader.uniforms.stint,wear);
+    assert.equal(shader.uniforms.panelWet,wet);
+    assert.equal(shader.uniforms.bodyFrame?.value,probe ? body.matrixWorld : undefined);
+    assert.equal(shader.uniforms.trackStation,probe?.trackStation);
+    assert.equal(shader.fragmentShader.includes("localRadiance(worldPoint"),!!probe);
+    assert.match(shader.fragmentShader,/daylightField\(mirrorDir/);
+    assert.match(shader.fragmentShader,/panelReflection\(worldPoint/);
+    wing.dispose();
+  }
 }
 // The visor, shell and printed strip share the head pivot. Moving the
 // car must also move the cockpit reflected in both curved surfaces.
