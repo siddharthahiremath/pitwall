@@ -115,3 +115,15 @@ git diff -- docs/ux-clicks.csv
 ```
 
 The [reporter](../tests/ux-clicks/report.cjs) fails `--check` when any standard route takes over three actions or at most half finish within two on either layout. It prints every exception, including variants and chains. Use `--check` alone to keep the CSV untouched. Review changes to the paths, assertions and groups before refreshing this snapshot. Add new goals in [the suites](../tests/ux-clicks) and assert the visible outcome or request.
+
+## Compare desktop and phone screenshots
+
+Run the [screenshot tool](../tests/ux-screens.cjs) from a checkout with the click audit, Chrome and Playwright. Pass two local Git revisions followed by a new output directory. For example, to compare the original navigation with the first complete redesign, run
+
+```sh
+node tests/ux-screens.cjs 603bcd1 97d3a4a ../pitwall-screens
+```
+
+Open `../pitwall-screens/index.html` to compare the live header, signed-out view, account menu, schedule, F1 results and F3 qualifying. Select an image for its original size. The gallery embeds the screenshots and works offline. The same directory contains the original PNGs and `measurements.json`.
+
+The tool loads each revision's committed static files with the current checkout's [local fixture](../tests/ux-clicks/fixture.cjs). Both clients see the same race, account and 22-row tables. The first revision should use the original mobile menu and the second should have the division shortcuts. The comparison records the bottom of the live navigation, partially or fully hidden links, vertical position of the F3 grid and the number of complete F1 rows visible vertically. Horizontal clipping can still hide columns. Only the original F3 detail view is scrolled. The arrival view shows what appears before scrolling.
