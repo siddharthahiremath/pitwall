@@ -151,6 +151,11 @@ export function ingest(s, queued = false) {
   if (s.events && s.events.length) emit("events", s.events);
 }
 
+/** Complete laps car c is behind car `ahead`. */
+export function lapsBehind(c, ahead) {
+  const at = (x) => x.st === "track" ? x.s || 0 : pitProgress(S.track, x.s || 0);
+  return Math.max(0, (ahead.laps || 0) - (c.laps || 0) - (at(ahead) < at(c) ? 1 : 0));
+}
 /** Fill v2 fields the UI reads when a v1 server doesn't send them (gaps, battery). */
 export function normalize(s, prev) {
   const L = (S.track && S.track.length) || 4734;
@@ -175,11 +180,7 @@ export function normalize(s, prev) {
     // Current feeds have timed gaps but no lap deficit. Count only complete
     // circuits, including when a car has just crossed the line ahead of us.
     const lead = ranked[0];
-    const at = (c) => c.st === "track" ? c.s || 0 : pitProgress(S.track, c.s || 0);
-    for (const c of ranked) {
-      const laps = (lead.laps || 0) - (c.laps || 0) - (at(lead) < at(c) ? 1 : 0);
-      c.lapsDown ??= Math.max(0, laps);
-    }
+    for (const c of ranked) c.lapsDown ??= lapsBehind(c, lead);
   }
 }
 
