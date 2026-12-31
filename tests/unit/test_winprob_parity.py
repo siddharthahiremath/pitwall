@@ -1,5 +1,5 @@
 """The browser's model (static/js/winprob.js) must give the same odds as the server's (markets/winprob.py):
-the price you see is the price you trade at. Runs the JS in node on random snapshots and compares."""
+this checks the raw forecast before smoothing or trades. Runs the JS in node on random snapshots and compares."""
 import json
 import os
 import random
