@@ -16,6 +16,12 @@ You can sign up even when all 42 pit boxes are in use. At qualifying, F1 and F2 
 
 The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining teams and later newcomers start in F3. From then on each division has its own qualifying, at the same time and on the same track, which sets its grid. One classified podium by either car promotes the team one level at the next qualifying after results are available, if that car would also have been classified in the division above (90% of the distance covered, at its race pace, when that race's winner took the flag). Teams with the lowest best-car finishes move down when space is needed. F1, F2 and F3 score separately. Previous results stay in the full season and all-time tables.
 
+## 24 Hours of Pitwalls
+
+The one-off New Year’s race runs from midnight on December 31, 2026 to midnight on January 1, 2027 Pacific. Deploy your bot by **11:55 PM Pacific on December 30** to enter. See the [schedule](https://pitwalls.live/schedule) for local times and the F1, F2 and F3 broadcasts.
+
+Each car starts with 110 kg of fuel. The v3 driver calls for stops automatically when you omit `pit` and `manual_pit`. The crew adds 8 kg per second. You can set `fuel_load` to a target from 2 to 110 kg or `"auto"` for the crew’s estimate. Read `state["me"]["fuel"]["laps_left"]` only when `state["session"].get("endurance")` is true. A new script takes over each car at its next stop. [Full rules](https://pitwalls.live/rules#endurance)
+
 ## Private testing
 
 Run your own trusted files locally with Python and NumPy. This tool executes Python directly without the game sandbox. It runs accelerated solo laps on the Classic circuit with the same starting conditions for each file.

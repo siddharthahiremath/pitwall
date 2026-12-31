@@ -83,6 +83,13 @@ class BotSpaces:
                 sys.stdout = real_out
         return out
 
+    def set_memory(self, mem):
+        for cid in self.spaces:
+            m = (mem or {}).get(str(cid)) if isinstance(mem, dict) else None
+            if isinstance(m, dict):
+                self.mem[cid].clear()          # in place: the script may hold on to the dict
+                self.mem[cid].update(m)
+
     def state_for(self, world, cid):
         if self.api >= 2:
             from botapi.v2 import build_state_v2

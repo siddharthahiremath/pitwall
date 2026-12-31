@@ -38,6 +38,8 @@ for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):   # th
 import numpy as np
 
 from track import Track, BOX_QUEUE_M, HALF_WIDTH, KERB, WALL, PIT_SPEED
+from race import endurance as END
+from race.relief import Relief, memory_line
 from race.timing import Timing
 from race import setup as SETUP
 from race import weather as WX
@@ -75,7 +77,7 @@ REPLAY_DIR = os.path.join(DATA_DIR, "replay")      # full race recording: teleme
 SCRIPT_ARCHIVE = os.path.join(DATA_DIR, "scripts")  # every version of every uploaded bot script
 LIVE_FILE = os.path.join(DATA_DIR, "live.json")   # car positions, so a restart resumes mid-race
 QUEUE_DIR = os.path.join(DATA_DIR, "queued")         # new teams that upload during a session: they join in the break
-MEM_DIR = os.path.join(os.environ.get("PITWALL_MAIN_DATA") or DATA_DIR, "memory")   # API v2 bots' state["mem"] / state["team"], per
+MEM_DIR = os.environ.get("PITWALL_MEMORY") or os.path.join(os.environ.get("PITWALL_MAIN_DATA") or DATA_DIR, "memory")   # API v2 bots' state["mem"] / state["team"], per
                                                   # player (Race B server shares the race server's)
 PORT = int(os.environ.get("PORT", "8765"))
 # Practice: a second copy of this server, started by the race server as its own process (so it can never touch
@@ -110,6 +112,29 @@ SUPPORT_PROC = [None]
 SUPPORT_VIEWERS = [0]
 RB_LIVE = {}            # race server: Race B's latest state (polled from its server; rb_poll)
 QUALI_JOBS = {}         # race server: tier -> id of the qualifying job it is running
+
+class Child:
+    """A copy of this server that races one division (race/support.py), as the race server sees it."""
+    def __init__(self, name, tier, url, directory, port, live=None, proc=None, viewers=None, wanted=lambda: True, **env):
+        self.name, self.tier, self.url, self.dir, self.port, self.env = name, tier, url, directory, port, env
+        self.bots = os.path.join(directory, "bots")
+        self.live = {} if live is None else live                    # its latest state (rb_poll)
+        self.proc, self.viewers = proc or [None], viewers or [0]
+        self.wanted = wanted                                        # is there anything to race? (it is stopped when not)
+
+
+F2 = Child("F2", 2, "/race-b", SUPPORT_DIR, SUPPORT_PORT, RB_LIVE, SUPPORT_PROC, SUPPORT_VIEWERS)
+F3 = Child("F3", 3, "/f3", F3_DIR, F3_PORT, F3_LIVE, F3_PROC, F3_VIEWERS)
+# The endurance special: one server for each division, only while it is on (race/endurance.py).
+ENDURANCE_DIR = os.path.join(DATA_DIR, "endurance")
+ENDURANCE_PORT = int(os.environ.get("PITWALL_ENDURANCE_PORT", "18770"))     # and the two after it
+ENDURANCE = {t: Child("F%d" % t, t, "/endurance" + ("" if t == 1 else "-f%d" % t), os.path.join(ENDURANCE_DIR, "f%d" % t),
+                      ENDURANCE_PORT + t - 1, wanted=lambda t=t: ORGANISER is not None and ORGANISER.wanted(t),
+                      PITWALL_ENDURANCE_MODE="1", PITWALL_MEMORY=os.path.join(ENDURANCE_DIR, "memory"))
+             for t in (END.TIERS if END.ON else ())}
+ORGANISER = None        # race server: END.Organiser
+STOPPING = threading.Event()    # the race server is shutting down: its other servers aren't restarted any more
+CHILDREN = {c.url: c for c in (F2, F3, *ENDURANCE.values())}
 
 PHYS_HZ = 120
 CTRL_HZ = 20
@@ -364,11 +389,15 @@ class BotHost:
         self.setups = {}         # car name -> levels its setup(ctx) returned this break
         self.memory = None       # API v2: {"mem": {car name: dict}, "team": dict}, persisted in MEM_DIR
         self.mem_saved_at = 0.0
+        self.crew = []           # endurance race: every car of the team, loaded even while a team-mate drives another script
+        self.mem_due = {}        # car id -> memory to hand over with the next tick
+        self.loaded = set()      # car ids the running process has a copy of the script for
 
     def spawn(self):
         """(Re)start the process with the current set of cars. Called from the sim loop (under SIM.lock)."""
         self.kill()
         self.dirty = False
+        self.mem_due = {}
         self.gen += 1
         gen = self.gen
         self.api = self.pending_tick = None
@@ -401,6 +430,7 @@ class BotHost:
                 w.result({"error": "init failed: %s" % e})
             self.kill()
             return
+        self.loaded = {c["car_id"] for c in init["cars"]}
         self.expect_setup = bool(init.get("setup_ctx"))
         if self.expect_setup:
             self.setups.clear()
@@ -408,15 +438,26 @@ class BotHost:
         self.alive = True
         self._listen(_lines(self.proc.stdout), _lines(self.proc.stderr), gen)
 
-    def init_msg(self):
+    def give_memory(self, car):
+        """This car joins a process that loaded its script earlier: hand it the car's memory as it is now."""
+        if self.api in (2, 3) and self.alive and self.memory is not None:
+            self.mem_due[car.id] = self.memory.get("mem", {}).get(car.name, {})     # goes out with the next tick: only then
+                                                                                    # is the process surely reading (send)
+
+    def init_msg(self, crew=None):
         """The init line a fresh bot process gets: track, params, this team's cars and their saved memory."""
         ws = list(self.workers.values())
+        cars = [w.car for w in ws]
+        cars += [c for c in (self.crew if crew is None else crew) if c.id not in {x.id for x in cars}]
+        if self.memory is None:      # one memory per team, whichever process a car is in (race/relief.py)
+            self.memory = next((h.memory for h in list(HOSTS.values())
+                                if h is not self and h.owner == self.owner and h.memory is not None), None)
         if self.memory is None:
             self.memory = load_json(os.path.join(MEM_DIR, "%s.json" % self.owner), {"mem": {}, "team": {}})
         init = {"type": "init", "track": GEOM, "params": P, "tyres": {k: {"grip": v[0], "wear_rate": v[1]} for k, v in TYRES.items()},
-                "cars": [{"car_id": w.car.id, "name": w.car.name} for w in ws],
-                "car_id": ws[0].car.id, "name": ws[0].car.name,
-                "mem": {str(w.car.id): self.memory.get("mem", {}).get(w.car.name, {}) for w in ws},
+                "cars": [{"car_id": c.id, "name": c.name} for c in cars],
+                "car_id": cars[0].id, "name": cars[0].name,
+                "mem": {str(c.id): self.memory.get("mem", {}).get(c.name, {}) for c in cars},
                 "team": self.memory.get("team", {})}
         d = SIM.director
         if d is not None and d.setup_open(self.owner) and d.setup_ctx():
@@ -436,7 +477,9 @@ class BotHost:
         from the running one between two control ticks. Called under SIM.lock. The cars keep every bit of state."""
         self.kill()                 # the old script stops here; its late replies are dropped (gen changes)
         self.gen += 1
-        self.proc, self.api = proc, api
+        self.mem_due = {}
+        self.proc = proc
+        self.api = api
         self.pending_tick, self.expect_setup = None, False
         self.dirty, self.alive = False, True
         self.busy_since = self.retry_at = None
@@ -568,6 +611,13 @@ class BotHost:
         self.pending_tick = SIM.tick
         self.busy_since = self.unsent = time.monotonic()
         self.written.clear()
+        if self.crew and self.loaded - set(self.workers):     # a team-mate drives another script: its copy here stays idle
+            line = line.rstrip()[:-1] + ',"active":%s}\n' % json.dumps(sorted(self.workers))
+        if RELIEF.on():                      # only in this team's own line: a waiting script is nobody else's business
+            line = line.rstrip()[:-1] + ',"relief":%s}\n' % json.dumps([i for i, w in self.workers.items() if RELIEF.waiting(w.car)])
+        if self.mem_due:
+            line = "".join(memory_line(i, m) for i, m in self.mem_due.items()) + line
+            self.mem_due = {}
         self.out.put(line)
         self.written.wait(0.02)      # as a rule it is through at once (and the bot thinks while the physics goes on)
 
@@ -636,6 +686,8 @@ class Worker:
             if h is None:
                 h = HOSTS[key] = BotHost(key)
             h.workers[self.car.id] = self
+            if RELIEF.on():
+                h.crew = SIM.team(self.car.owner)
             h.dirty = True
             self.host = h
 
@@ -817,6 +869,10 @@ class Car:
         self.pen_left = 0.0      # s still to serve in the box right now (the crew can't touch the car until 0)
         self.pen_served = 0.0    # s of penalties served in the pits this race
         self.track_limits = 0    # track limits penalties this race (all four wheels off)
+        self.last_crossing = None
+        self.fuel = END.TANK_KG
+        self.fuel_plan = self.fuel_kg = None
+        self.taking = False
         self.lap_log = []        # this race's laps: {"lap", "time"} (telemetry page; time None when the lap had no timed start)
         self.viol_log = []       # this race's penalties with a place on the map (telemetry page), newest last
         self.off_track = False   # all four wheels past the white line right now
@@ -1022,7 +1078,8 @@ class Car:
                 self.deploy_lap += used
         if thr >= 0:
             power = (P["power"] + p_dep) * (1 - 0.25 * self.damage)
-            a_drive = thr * min(power / self.mass / max(abs(vl), 1.0), P["max_drive_accel"])
+            mass = self.mass + self.fuel if SIM.endurance else self.mass
+            a_drive = thr * min(power / mass / max(abs(vl), 1.0), P["max_drive_accel"])
             if vl < -0.5:  # throttle while rolling backwards acts as a brake
                 a_drive = thr * P["max_drive_accel"]
             a_tyre += min(a_drive, P["traction_limit"] * grip)   # built-in traction control
@@ -1201,6 +1258,8 @@ class Car:
                     t = V2["legacy_stop_s"] + V2["legacy_repair_per_damage_s"] * self.damage
                 else:
                     t = P["pit_stop_time"] + P["repair_time_per_damage"] * self.damage
+                self.serviced = False
+                t = self.time_service(t)
                 self.box_timer = t
                 self.pit_stops += 1
                 self.begin_serve()
@@ -1217,13 +1276,16 @@ class Car:
                 self.box_timer -= dt
             if self.box_timer <= 0 and not held and legacy and SIM.lane_busy(self, V2["legacy_clear_s"]):
                 held = True   # the legacy crew waits for a big gap before releasing
-            if self.box_timer <= 0 and not held:
+            if self.box_timer <= 0 and not held and not self.serviced:
+                self.serviced = True
+                self.refuel()
                 self.compound = self.next_tyre if self.next_tyre in TYRES else "medium"
                 if legacy and SIM.weather is not None:
                     self.compound = SIM.weather.legacy_tyre(self.compound)
                 DYN.reset_tyres(self)
                 self.tyre_laps0 = self.laps
                 self.damage = 0.0
+            if self.box_timer <= 0 and not held and not RELIEF.hold(self):
                 self.status = "pit_out"
         elif self.status == "pit_out":
             target = lim
@@ -1273,6 +1335,8 @@ class Car:
                 self.service_left -= dt
                 if self.service_left <= 0:
                     self.finish_service()
+                return
+            if RELIEF.hold(self):
                 return
             rel = self.release
             self.box_idle = getattr(self, "box_idle", 0.0) + dt
@@ -1383,7 +1447,7 @@ class Car:
         self.status = "boxed"
         self.lane_still, self.lane_push = 0.0, False
         self.box_idle = 0.0
-        self.service_left = t
+        self.service_left = t = self.time_service(t)
         self.serviced = False
         self._plan = (tyres, comp, repair)
         self.pit_stops += 1
@@ -1393,7 +1457,19 @@ class Car:
             self.name, "%d tyres %s" % (tyres, comp) if tyres else "no tyres", err,
             "repair " if repair else "", "+%.1fs parking" % extra if extra else "", t), car=self.id)
 
+    def time_service(self, seconds):
+        if not SIM.endurance:
+            return seconds
+        self.fuel_kg = END.refuel_need(self, SIM.director.laps_total, L)
+        return max(seconds + self.fuel_kg / END.REFUEL_KG_S, RELIEF.arrive(self))
+
+    def refuel(self):
+        if SIM.endurance and self.fuel_kg is not None:
+            self.fuel = min(END.TANK_KG, self.fuel + self.fuel_kg)
+            self.fuel_kg = None
+
     def finish_service(self):
+        self.refuel()
         tyres, comp, repair = self._plan or (4, self.next_tyre, True)
         if tyres == 4:
             self.compound, self.wear, self.tyre_laps0 = comp, 0.0, self.laps
@@ -1434,6 +1510,8 @@ class Car:
         elif ds > L / 2:
             ds -= L
         self.dist += ds
+        if SIM.endurance and self.status == "track":
+            self.fuel = max(0.0, self.fuel - abs(ds) * END.KG_PER_M)
         # checkpoints and lap counting
         for i, frac in enumerate((0.25, 0.5, 0.75)):
             if abs(self.s - frac * L) < 40:
@@ -1819,7 +1897,7 @@ class Sim:
         self.timing.forget(c.id)   # laps restart at 0: the old crossings would block its timing (no gaps, no DRS)
         c.laps = 0
         c.tyre_laps0 = 0
-        c.last_lap = c.best_lap = None
+        c.last_lap = c.best_lap = c.last_crossing = None
         c.lap_log, c.viol_log = [], []
         c.lap_start = None
         c.pit_stops = 0
@@ -1919,9 +1997,14 @@ class Sim:
                 self.cars[name] = car
                 added.append(car)
         for car in added:
+            RELIEF.resume(car)
             car.worker.start()
             event("join", "%s joined (pit box %d)" % (car.name, car.slot + 1), car=car.id)
         return added
+
+    @property
+    def endurance(self):
+        return self.phase == "race" and self.director is not None and self.director.endurance
 
     def reload_team(self, owner):
         for car in self.team(owner):
@@ -1979,15 +2062,21 @@ class Sim:
                          wheels={key: dict(temp=c.temps[j], wear=c.wears[j], load=c.loads[j], grip=c.wheel_grip[j])
                                  for j, key in enumerate(DYN.WHEELS)})
                 e["ers"].update(temp=c.battery_temp, limit=c.ers_limit)
+            if self.endurance:
+                e.update(fuel={"kg": c.fuel, "laps_left": END.laps_left(c, L), "capacity": END.TANK_KG}, stint=RELIEF.stint(c))
             ext[str(c.id)] = e
         d = self.director
         time_left = None
         if d is not None and d.phase == "quali":
             time_left = max(0.0, d.t_phase + d.quali_s - self.clock())
+        elif self.endurance and d.race_t0 is not None:
+            time_left = max(0.0, d.slot["flag_at"] - self.clock())
         session = {"type": "practice" if PRACTICE else self.phase, "race_id": d.slot["race_id"] if d is not None and d.slot else None,
                    "lap": ranked[0].laps if ranked else 0, "laps_total": d.laps_total if d is not None else None,
                    "time_left": time_left, "flag": "chequered" if d is not None and d.flag_t is not None else "green",
-                   "lights": 0, "t": self.t, "series": ("f3" if os.environ.get("PITWALL_TIER") == "F3" else "race_b") if SUPPORT else "practice" if PRACTICE else "grand_prix"}
+                   "lights": 0, "t": self.t, "series": {"F1": "grand_prix", "F3": "f3"}.get(os.environ.get("PITWALL_TIER"), "race_b") if SUPPORT else "practice" if PRACTICE else "grand_prix"}
+        if d is not None and d.endurance:
+            session.update(endurance=True, points_x=END.POINTS_X)
         pit_lane = [{"id": c.id, "status": c.status, "u": c.pit_u, "speed": c.speed}
                     for c in cars if c.status in ("pit_in", "boxed", "pit_out")]
         out = {"session": session, "cars": ext, "pit_lane": pit_lane, "rules": V2}
@@ -2062,10 +2151,14 @@ class Sim:
         car.flying = False
         self.timing.forget(car.id)
         car.put_in_box(wait=8.0)
+        if self.endurance:
+            car.fuel_kg = END.refuel_need(car, self.director.laps_total, L)
+            car.box_timer = max(8.0 + car.fuel_kg / END.REFUEL_KG_S, RELIEF.arrive(car))
+            car.serviced = False
         car.begin_serve()
         if car.api >= 2:   # v2 cars: the crew services a towed car (fresh tyres + repair)
             comp = car.next_tyre if car.next_tyre in ALL_TYRES else car.compound
-            car.service_left, car._plan, car.serviced = 8.0, (4, comp, True), False
+            car.service_left, car._plan, car.serviced = car.box_timer, (4, comp, True), False
 
     def incident(self, why):
         if not SAFETY_CAR or self.rules != "race" or self.phase != "race" or self.sc_on:   # safety car is off in v2
@@ -2182,12 +2275,22 @@ class Sim:
         """API v2: strict parsing; anything malformed is ignored and explained once in the bot's log."""
         if car.api == 3:
             c = dict(c)
+            if self.endurance and "fuel_load" in c:
+                target = c.pop("fuel_load")
+                if target == "auto":
+                    car.fuel_plan = None
+                elif type(target) in (int, float) and 2 <= target <= END.TANK_KG:
+                    car.fuel_plan = float(target)
             car.manual_pit = c.pop("manual_pit", False) is True
             car.brake_bias = clamp(num(c.pop("brake_bias", .5), .5), .35, .65)
         else:
             car.brake_bias = .5
         v, warns = parse_v2(c, tuple(ALL_TYRES))
         if car.api == 3:
+            if self.endurance and not car.manual_pit and "pit" not in v:
+                remaining = self.director.laps_total - car.laps - car.s / L
+                if END.laps_left(car, L) < min(2.0, remaining + 0.05) and END.refuel_need(car, self.director.laps_total, L) > 0:
+                    v["pit"] = True
             DYN.assist(car, v, self.weather.w if self.weather else 0., bool(DRS_MASK[car.idx]))
         car.throttle = v.get("throttle", 0.0)
         car.brake = v.get("brake", 0.0)
@@ -2230,6 +2333,10 @@ class Sim:
 
     def step(self, dt):
         with self.lock:
+            # A slow frame may run multiple steps between director updates. Don't
+            # simulate another crossing once the event clock has hit zero.
+            if END.MODE and self.phase == "race" and self.director.timed_event and self.clock() >= self.director.slot["flag_at"]:
+                return
             cars = list(self.cars.values())
             if self.adaptive:
                 self.ensure_conditions()
@@ -2239,6 +2346,8 @@ class Sim:
                 self.tick += 1
                 if self.adaptive:
                     self.update_conditions(cars)
+                if RELIEF.on():
+                    RELIEF.tick(cars)
                 spawn_dirty_hosts()
                 ready = []
                 for car in cars:
@@ -2295,6 +2404,10 @@ class Sim:
                     car.grid_hold = False
                 if car.status == "retired":
                     continue
+                if car.status == "track" and self.endurance and car.fuel <= 0:
+                    car.penalty += END.DRY_PENALTY_S
+                    event("tow", "%s out of fuel, towed to the pits" % car.name, car=car.id)
+                    self.tow(car)
                 if car.status == "track":
                     prev_s = car.s
                     if prev_s > L - 5 and all(car.cp):
@@ -2447,6 +2560,19 @@ class Sim:
         with self.lock:
             cars = self.rank()
             nb = self.timing.neighbours(cars)
+            # The 24h link opens the schedule until a division has a grid to watch.
+            tiers, special = [], None
+            if END.MODE and self.director and self.director.timed_event and self.phase in ("grid", "race"):
+                tiers = [t for t in self.director.slot.get("tiers", []) if t in ENDURANCE]
+            elif ORGANISER is not None:
+                race = ORGANISER.st["race"]
+                if race and self.clock() < race["flag_at"]:
+                    tiers = [t for t in ORGANISER.children if ORGANISER.wanted(t)]
+                elif start := ORGANISER.upcoming(self.clock()):
+                    special = {"start_at": start, "tiers": []}
+            if tiers:
+                special = {k: ENDURANCE[tiers[0]].live.get(k) for k in ("phase", "lap", "leader", "flag_at")}
+                special["tiers"] = tiers
             out = []
             for c in cars:
                 w = c.worker
@@ -2470,6 +2596,8 @@ class Sim:
                     "battery_temp": round(c.battery_temp), "ers_limit": round(c.ers_limit, 3), "wake": round(c.wake, 2),
                     "api": c.api, "bat": round(c.soc / c.ers_cap, 3) if c.ers_cap else None, "ers": round(c.ers_now / 1e3, 1),
                     "age": c.laps - c.tyre_laps0, "pen": round(c.penalty, 2), "psv": round(c.pen_left, 2), "psd": round(c.pen_served, 1), "tl": c.track_limits, "liv": (ACCOUNTS.get(c.owner) or {}).get("livery"), "setup": c.setup, "mass": round(c.mass, 1),
+                    **({"fuel": round(c.fuel, 2), "stint": RELIEF.stint(c),
+                        "refueling": round((c.fuel_kg or 0) / END.REFUEL_KG_S, 1)} if self.endurance else {}),
                     "gap": (lambda g: round(g, 3) if g is not None else None)(nb.get(c.id, (None, None))[1]),
                     "int": (lambda g: round(g, 3) if g is not None else None)(self.timing.race_gap(c, cars[len(out) - 1]) if out else None),
                     "lead": (lambda g: round(g, 3) if g is not None else None)(self.timing.race_gap(c, cars[0]) if out else 0.0),
@@ -2482,6 +2610,7 @@ class Sim:
                     "sc": {"on": self.sc_on, "ending": bool(self.sc.get("ending"))} if self.sc_on else None,
                     "track_id": getattr(track, "id", "classic"),
                     "track_name": track.meta.get("name") or "Classic",
+                    **({"endurance": special} if special else {}),
                     "race_b": {k: RB_LIVE.get(k) for k in ("race_id", "phase", "lineup", "lap", "laps_total", "flag", "leader")}
                     if RB_LIVE.get("phase") in ("quali", "grid", "race", "results") else None}
 
@@ -2555,10 +2684,19 @@ def load_json(path, default):
 
 def save_json(path, obj):
     body = json.dumps(obj, separators=(",", ":"))   # dumps (not dump) uses the C encoder: ~10x less CPU
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        f.write(body)
-    os.replace(tmp, path)
+    # The background saver, a shutdown and other divisions can publish
+    # simultaneously. A rename must only consume this writer's own file.
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "w") as f:
+            f.write(body)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 LIVE_FIELDS = ("x", "y", "h", "vx", "vy", "status", "pit_u", "pit_v", "pit_blend", "capture_u", "box_timer", "s", "idx", "lat",
@@ -2575,9 +2713,11 @@ def save_live():
     if FROZEN.is_set():
         return
     with SIM.lock:
-        cars = {}
+        cars = dict(LIVE) if END.MODE else {}      # stopped again before every car was back: those keep their place too
         for c in SIM.cars.values():
             d = {k: getattr(c, k) for k in LIVE_FIELDS}
+            if END.MODE:
+                d.update(laps=c.laps, last_crossing=c.last_crossing, fuel=c.fuel, fuel_kg=c.fuel_kg, fuel_plan=c.fuel_plan)
             d["lap_age"] = (SIM.t - c.lap_start) if c.lap_start is not None else None
             cars[c.name] = d
     save_json(LIVE_FILE, {"saved_at": time.time(), "cars": cars, "speed": SIM.speed, "paused": SIM.paused,
@@ -2592,6 +2732,10 @@ def restore_live(car):
     for k in LIVE_FIELDS:
         if k in d and k != "slot":
             setattr(car, k, d[k])
+    if END.MODE:
+        for k in ("laps", "last_crossing", "fuel", "fuel_kg", "fuel_plan"):
+            if k in d:
+                setattr(car, k, d[k])
     if "wears" not in d:
         car.wears = [car.wear] * 4
     car.lap_start = (SIM.t - d["lap_age"]) if d.get("lap_age") is not None else None
@@ -3362,6 +3506,7 @@ def deploy_script(user, code):
     SIM.add_team(user, fp)   # tops the team up to CARS_PER_PLAYER (no-op once they have all of them)
 
 
+RELIEF = Relief(sys.modules[__name__])      # the endurance race's driver changes
 SWAP_TRIAL_S = 8.0     # a mid-session deploy gets this long to load and drive one tick of the live race
 SCRIPT_SAVES = {}    # authenticated player -> lock for script writes across browser tabs
 SWAP_BUSY = set()      # players whose new script is being tried right now (one at a time each)
@@ -3372,38 +3517,26 @@ class SwapRejected(Exception):
     """The new script failed its trial (didn't load, or crashed on the live race): the old one keeps driving."""
 
 
-def hot_swap(user, code):
-    """Deploy mid-session without stopping anyone's car. The new script loads in a fresh sandboxed process next
-    to the running one and drives one tick of the live world. Only if both work does it take over the team's
-    cars, between two control ticks, with every bit of car state (position, tyres, battery, penalties) kept.
-    Returns False if the player has no running bot to swap (the caller queues it). Raises SwapRejected."""
-    with HOSTS_LOCK:
-        host = HOSTS.get((user, bot_path(user)))
-    if host is None or not host.workers:
-        return False
-    with SWAP_LOCK:
-        if user in SWAP_BUSY:
-            raise SwapRejected("your previous deploy is still being tested: try again in a few seconds")
-        SWAP_BUSY.add(user)
-    proc = None
+def end_process(proc):
     try:
-        with SIM.lock:
-            if not SIM.team(user):
-                return False
-            ids = set(host.workers)
-            trial_tick = SIM.tick
-            init = host.init_msg()
-            init.pop("setup_ctx", None)        # setups are locked in a session: the car keeps the one it has
-            init["code"] = code                # the trial never reads the bot file (it's only written on success)
-            line = SIM.world_line(list(SIM.cars.values()), trial=True)
-        try:
-            proc = popen_bot(bot_path(user))
-        except Exception as e:
-            raise SwapRejected("couldn't start your new script: %s" % e)
+        proc.kill()
+        proc.wait(timeout=2)
+    except Exception:
+        pass
 
+
+def try_script(path, code, init, line, ids, trial_tick):
+    """Load a new script in a fresh sandboxed process next to the running one and drive one tick of the live world with
+    every car in `ids`. -> {"proc", "out", "err", "api", "log", "reply"}, the process up and waiting. Raises SwapRejected."""
+    init = dict(init, code=code)           # the trial never reads the bot file (it's only written on success)
+    try:
+        proc = popen_bot(path)
+    except Exception as e:
+        raise SwapRejected("couldn't start your new script: %s" % e)
+    try:
         def feed(p=proc, data=json.dumps(init) + "\n" + line):
-            # init + world can be bigger than the pipe buffer: written from here, a script that is slow to load
-            # doesn't keep the deploy waiting past its deadline. A broken pipe shows up below as an exit.
+            # init + world can be bigger than the pipe buffer: written from here, a script that hangs (or exits)
+            # while loading can't block the deploy past its deadline. A broken pipe shows up below as an exit.
             try:
                 p.stdin.write(data)
                 p.stdin.flush()
@@ -3446,7 +3579,37 @@ def hot_swap(user, code):
                     raise SwapRejected("invalid trial reply")
                 if r.get("error"):
                     raise SwapRejected("your new script crashed on the live race:\n" + str(r["error"])[-1500:])
-            break
+            return {"proc": proc, "out": out_q, "err": err_q, "api": api, "log": log, "reply": msg}
+    except BaseException:
+        end_process(proc)
+        raise
+
+
+def hot_swap(user, code):
+    """Deploy mid-session without stopping anyone's car. The new script loads in a fresh sandboxed process next
+    to the running one and drives one tick of the live world. Only if both work does it take over the team's
+    cars, between two control ticks, with every bit of car state (position, tyres, battery, penalties) kept.
+    Returns False if the player has no running bot to swap (the caller queues it). Raises SwapRejected."""
+    with HOSTS_LOCK:
+        host = HOSTS.get((user, bot_path(user)))
+    if host is None or not host.workers:
+        return False
+    with SWAP_LOCK:
+        if user in SWAP_BUSY:
+            raise SwapRejected("your previous deploy is still being tested: try again in a few seconds")
+        SWAP_BUSY.add(user)
+    proc = None
+    try:
+        with SIM.lock:
+            if not SIM.team(user):
+                return False
+            ids = set(host.workers)
+            trial_tick = SIM.tick
+            init = host.init_msg()
+            init.pop("setup_ctx", None)        # setups are locked in a session: the car keeps the one it has
+            line = SIM.world_line(list(SIM.cars.values()), trial=True)
+        got = try_script(bot_path(user), code, init, line, ids, trial_tick)
+        proc, out_q, err_q, api, log, msg = (got[k] for k in ("proc", "out", "err", "api", "log", "reply"))
         with SIM.lock:
             if not SIM.team(user):
                 return False
@@ -3984,33 +4147,50 @@ def write_script(folder, user, code):
 
 
 # ---------------- Race B (race/support.py) ----------------
-def support_supervisor(f3=False):
-    """Race server: keep the Race B server running (restart it if it dies)."""
-    directory, port, proc = (F3_DIR, F3_PORT, F3_PROC) if f3 else (SUPPORT_DIR, SUPPORT_PORT, SUPPORT_PROC)
-    os.makedirs(os.path.join(directory, "bots"), exist_ok=True)
+def support_supervisor(ch):
+    """Race server: keep a division's server running (restart it if it dies) while there is something for it to race."""
+    os.makedirs(ch.bots, exist_ok=True)
     fails = 0
-    while True:
-        p = proc[0]
-        if p is None or p.poll() is not None:
+    while not STOPPING.is_set():
+        p = ch.proc[0]
+        if not ch.wanted():
+            if p is not None:
+                stop_children(ch)
+                fails = 0
+        elif p is None or p.poll() is not None:
             if p is not None:
                 fails += 1
-                print("Race B server exited (%s); restarting" % p.returncode, flush=True)
+                print("%s server (%s) exited (%s); restarting" % (ch.name, ch.url, p.returncode), flush=True)
             env = {k: v for k, v in os.environ.items()
                    if not any(x in k for x in ("TOKEN", "SECRET", "LAUNCH_AT", "NONSTOP", "GRID_START", "QUALI", "DIST_FIX", "DEMO", "WEBHOOK", "SHIFT"))}
-            env.update(PITWALL_SUPPORT_MODE="1", PITWALL_DATA=directory, PITWALL_TIER="F3" if f3 else "F2", PITWALL_MAIN_DATA=DATA_DIR, PITWALL_PRACTICE="0",
-                       PORT=str(port), HOST="127.0.0.1", PITWALL_ACCOUNTS_FILE=ACCOUNTS_FILE,
-                       PITWALL_PRACTICE_KEY=PRACTICE_KEY)
+            env.update(PITWALL_SUPPORT_MODE="1", PITWALL_DATA=ch.dir, PITWALL_TIER=ch.name, PITWALL_MAIN_DATA=DATA_DIR, PITWALL_PRACTICE="0",
+                       PORT=str(ch.port), HOST="127.0.0.1", PITWALL_ACCOUNTS_FILE=ACCOUNTS_FILE,
+                       PITWALL_PRACTICE_KEY=PRACTICE_KEY, **ch.env)
             try:
-                proc[0] = subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=ROOT, env=env)
+                ch.proc[0] = subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=ROOT, env=env)
             except Exception:
                 traceback.print_exc()
             time.sleep(min(60, 5 * fails))
         time.sleep(5)
 
 
-def support_get(path, timeout=5.0, f3=False, data=None):
+def stop_children(*children):
+    """Stop these servers, all at once: each saves its race first."""
+    procs = [c.proc[0] for c in children if c.proc[0] is not None]
+    for p in procs:
+        p.terminate()
+    for p in procs:
+        try:
+            p.wait(8)
+        except Exception:
+            p.kill()
+    for c in children:
+        c.proc[0] = None
+
+
+def support_get(path, timeout=5.0, ch=F2, data=None):
     """Race server -> division server. Return status, content type and body, or None if it is down."""
-    req = urllib.request.Request("http://127.0.0.1:%d%s" % (F3_PORT if f3 else SUPPORT_PORT, path), headers={"X-Practice-Key": PRACTICE_KEY})
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (ch.port, path), headers={"X-Practice-Key": PRACTICE_KEY})
     if data is not None:
         req.add_header("Content-Type", "application/json")
         req.data = json.dumps(data, ensure_ascii=False).encode()
@@ -4023,9 +4203,9 @@ def support_get(path, timeout=5.0, f3=False, data=None):
         return None
 
 
-def support_store(f3=False):
+def support_store(ch=F2):
     from race.store import Store
-    return Store(F3_DIR if f3 else SUPPORT_DIR)
+    return Store(ch.dir)
 
 
 def rb_start(out, cars, stage="grid"):
@@ -4069,24 +4249,25 @@ def division_times():
     return times
 
 
-def start_division(out, cars, tier, stage="grid"):
-    directory, bots, live = (F3_DIR, F3_BOTS, F3_LIVE) if tier == 3 else (SUPPORT_DIR, SUPPORT_BOTS, RB_LIVE)
+def send_job(ch, scripts, job):
+    """Hand a division's server its next session: `scripts` {team: its script file} in grid order. -> the job's id"""
     from race import support as RB
+    for owner, src in scripts.items():
+        if (job["stage"] == "grid" and ch.live.get("race_id") == job["slot"]["race_id"]
+                and owner in rb_teams(ch.live) and os.path.isfile(os.path.join(ch.bots, owner + ".py"))):
+            continue   # already qualified here; the live script may have changed during qualifying
+        with open(src) as f:
+            write_script(ch.bots, owner, f.read())
+    save_json(os.path.join(ch.dir, RB.JOB), dict(job, lineup=list(scripts), created=time.time()))
+    ch.live.update(race_id=job["slot"]["race_id"], lineup=list(scripts), phase=job["stage"], at=time.time())
+    return job["id"]
+
+
+def start_division(out, cars, tier, stage="grid"):
     d = SIM.director
     if not SUPPORT_ON or d is None:
         return
-    os.makedirs(bots, exist_ok=True)
-    lineup = []
-    for owner in out:                       # `out` is in qualifying order
-        src = bot_path(owner)
-        if not os.path.exists(src):
-            continue
-        lineup.append(owner)
-        if (stage == "grid" and live.get("race_id") == d.slot["race_id"]
-                and owner in rb_teams(live) and os.path.isfile(os.path.join(bots, owner + ".py"))):
-            continue   # already qualified here; the live script may have changed during qualifying
-        with open(src) as f:
-            write_script(bots, owner, f.read())
+    lineup = [owner for owner in out if os.path.exists(bot_path(owner))]       # `out` is in qualifying order
     if not lineup:
         return
     wx = SIM.weather
@@ -4097,8 +4278,7 @@ def start_division(out, cars, tier, stage="grid"):
            "setups": {c.name: c.setup for c in cars if c.setup},
            "weather": {"seed": wx.seed, "cells": wx.cells, "t": wx.t, "w": wx.w} if wx is not None else None,
            "created": time.time()}
-    save_json(os.path.join(directory, RB.JOB), job)
-    live.update(race_id=d.slot["race_id"], lineup=lineup, phase=stage, at=time.time())
+    send_job(F3 if tier == 3 else F2, {owner: bot_path(owner) for owner in lineup}, job)
     event("info", "F%d %s — %s" % (tier, "qualifying" if stage == "quali" else "grid", ", ".join(lineup)))
     return job["id"]
 
@@ -4111,12 +4291,12 @@ def rb_teams(live=None):
     return set()
 
 
-def rb_poll(f3=False):
-    """Race server: keep RB_LIVE (shown in the race's live state, used by the markets) up to date."""
-    live = F3_LIVE if f3 else RB_LIVE
+def rb_poll(ch):
+    """Race server: keep a division's live state (shown in the race's own, used by the markets) up to date."""
+    live = ch.live
     while True:
         try:
-            got = support_get("/api/internal/race", timeout=3, f3=f3)
+            got = support_get("/api/internal/race", timeout=3, ch=ch) if ch.proc[0] is not None else None
             if got and got[0] == 200:
                 st = json.loads(got[2])
                 live.update(st, at=time.time())
@@ -4132,19 +4312,29 @@ def scan_support():
     from race import support as RB
     os.makedirs(BOT_DIR, exist_ok=True)
     d = SIM.director
-    acc_at = 0.0
+    acc_at = end_at = 0.0
+    parent = os.getppid()
     while True:
         try:
+            if END.MODE and os.getppid() != parent:       # the race server died: its next one carries this race on
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
             if time.time() - acc_at > 10:
                 acc_at = time.time()
                 acc = load_json(ACCOUNTS_FILE, None)
                 if isinstance(acc, dict):
                     ACCOUNTS.update(acc)
             job = load_json(os.path.join(DATA_DIR, RB.JOB), None)
-            if job and job.get("id") != (d.job or {}).get("id") and time.time() - job.get("created", 0) < 1800:
-                if d.phase == "race":          # still racing the last one (it ran long): classify it as it stands
-                    d.call_race()
-                d.start_job(job)
+            if job and job.get("id") != (d.job or {}).get("id"):
+                if not d.stale(job, time.time()):
+                    if d.phase == "race":      # still racing the last one (it ran long): classify it as it stands
+                        d.call_race()
+                    d.start_job(job)
+                elif END.MODE and d.phase == "break":
+                    d.over = job["id"]
+            if not END.MODE and time.time() - end_at > 5:       # this division's endurance race, run by another server
+                end_at = time.time()
+                END.collect(d.store, os.path.join(d.main_dir, "endurance", RB.NAME.lower()))
             d.check_call(load_json(os.path.join(DATA_DIR, RB.CALL), None))
             if d.phase in ("quali", "grid", "race"):
                 for owner in list(d.lineup) + sorted(getattr(d, "rejoin", ()) or ()):
@@ -4155,6 +4345,8 @@ def scan_support():
                     team = SIM.team(owner)
                     if not team:
                         d.late_join(owner, path)
+                    elif RELIEF.on():        # the endurance race: a new script waits for the pits
+                        RELIEF.check(owner, path)
                     elif owner not in SWAP_BUSY and os.path.getmtime(path) != team[0].mtime:
                         SIM.reload_team(owner)
         except Exception:
@@ -4166,13 +4358,15 @@ def support_main():
     """Race B server: a director that only runs the races the race server hands it; localhost only."""
     from race import support as RB
     os.makedirs(BOT_DIR, exist_ok=True)
+    if END.MODE:
+        os.nice(END.NICE)          # the bots inherit it: the normal races come first
     if _linux_bot_user():
         os.chmod(DATA_DIR, 0o700)
     ACCOUNTS.update(load_json(ACCOUNTS_FILE, {}))
     STATS.update(load_json(STATS_FILE, {}))
     SLOTS.update(load_json(SLOTS_FILE, {}))
     live = load_json(LIVE_FILE, {})
-    if time.time() - live.get("saved_at", 0) < 600:
+    if END.MODE or time.time() - live.get("saved_at", 0) < 600:      # an endurance race carries on after any outage
         LIVE.update(live.get("cars", {}))
         SIM.start_at = float(live.get("start_at", 0) or 0)
     SIM.director = RB.SupportDirector(sys.modules[__name__], DATA_DIR, os.environ.get("PITWALL_MAIN_DATA") or DATA_DIR,
@@ -4180,6 +4374,9 @@ def support_main():
                                       results_s=float(os.environ.get("PITWALL_RESULTS_S", "120")))
     SIM.phase = "break"
     SIM.director.restore(load_json(os.path.join(DATA_DIR, "director.json"), {}), load_json(os.path.join(DATA_DIR, RB.JOB), None))
+    if END.MODE and SIM.director.phase != "race":     # a new grid starts with fresh cars
+        LIVE.clear()
+        STATS.clear()
     # Only save a fully restored director. Cover termination during startup too.
     try:
         signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
@@ -4386,18 +4583,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/divisions" and not SUPPORT and not PRACTICE:
             state = load_json(os.path.join(DATA_DIR, "divisions.json"), {})
             return self._send(200, {k: state.get(k) for k in ("teams", "changes", "race_id")})
-        if path.startswith(("/race-b/api/", "/f3/api/")) and not PRACTICE and not SUPPORT:   # Race B's live feed, from its server
-            if not SUPPORT_ON:
+        ch = CHILDREN.get(path.split("/api/", 1)[0]) if "/api/" in path and not PRACTICE and not SUPPORT else None
+        if ch is not None:   # another division's live feed, or an endurance race's, from its server
+            if ch in (F2, F3) and not SUPPORT_ON:
                 return self._send(404, {"error": "Race B is off"})
-            sub = path[len("/f3" if f3 else "/race-b"):]
+            if not ch.wanted():
+                return self._send(404, {"error": "there is no endurance race on"})
+            sub = path[len(ch.url):]
             if sub == "/api/ws":
-                return self._child_ws(F3_PORT, F3_VIEWERS, "F3") if f3 else self._child_ws(SUPPORT_PORT, SUPPORT_VIEWERS, "F2")
+                return self._child_ws(ch.port, ch.viewers, ch.name)
             if sub not in ("/api/track", "/api/snapshot", "/api/params"):
                 return self._send(404, {"error": "not found"})
             qs = urlparse(self.path).query
-            got = support_get(sub + ("?" + qs if qs else ""), f3=f3)
+            got = support_get(sub + ("?" + qs if qs else ""), ch=ch)
             if got is None:
-                return self._send(503, {"error": "the Race B server is starting, try again in a few seconds"})
+                return self._send(503, {"error": "the race's server is starting, try again in a few seconds"})
             code, ctype, body = got
             self.send_response(code)
             self.send_header("Content-Type", ctype)
@@ -4413,13 +4613,13 @@ class Handler(BaseHTTPRequestHandler):
             dd = SIM.director
             snap = dd.snapshot()
             return self._send(200, {"race_id": snap.get("race_id"), "phase": dd.phase, "lineup": list(dd.lineup),
-                                    "job": (dd.job or {}).get("id"), "quali": dd.quali, "quali_done": dd.phase == "quali" and dd.quali_done,
+                                    "job": (dd.job or {}).get("id"), "over": dd.over, "flag_at": (dd.slot or {}).get("flag_at"),
+                                    "waiting": RELIEF.teams_waiting(), "quali": dd.quali, "quali_done": dd.phase == "quali" and dd.quali_done,
                                     "lap": snap.get("lap"), "laps_total": snap.get("laps_total"), "flag": snap.get("flag"),
                                     "lights_out_at": snap.get("lights_out_at"), "cars": len(SIM.cars),
                                     "leader": next((c.name for c in SIM.rank()[:1]), None) if dd.phase == "race" else None})
         if path.startswith(("/api/race-b/", "/api/f3/")) and not PRACTICE and not SUPPORT:   # Race B results + standings (files)
-            from race import schedule as SCHED
-            st = support_store(f3)
+            st = support_store(F3 if f3 else F2)
             path = path.replace("/api/f3/", "/api/race-b/", 1)
             q = parse_qs(urlparse(self.path).query)
             if path == "/api/race-b/standings":
@@ -4445,12 +4645,12 @@ class Handler(BaseHTTPRequestHandler):
             if not owner:
                 return self._send(401, {"error": "log in first"})
             feed = parse_qs(urlparse(self.path).query).get("feed", [""])[0]
-            if feed not in ("", "/race-b", "/f3", "/practice"):
+            if feed not in ("", "/practice", *CHILDREN):
                 return self._send(400, {"error": "unknown feed"})
             if feed:
                 sub = "/api/internal/decisions?user=" + urllib.parse.quote(owner, safe="")
                 got = (practice_get(sub, timeout=1) if feed == "/practice"
-                       else support_get(sub, timeout=1, f3=feed == "/f3"))
+                       else support_get(sub, timeout=1, ch=CHILDREN[feed]))
                 if not got or got[0] != 200:
                     return self._send(503, {"error": "feed unavailable"})
                 return self._send(200, got[2])
@@ -4511,13 +4711,13 @@ class Handler(BaseHTTPRequestHandler):
                 row.update({k: sl[k] for k in ("state", "phase", "start_at", "end_at", "est", "nominal", "hold_until") if sl.get(k) is not None})
                 meta = d.store.load_race(sl["race_id"], "meta") if d is not None else None
                 if meta:   # revealed: name, length and corners are public now
-                    row.update({k: meta[k] for k in ("name", "length_km", "turns", "outline") if k in meta})
+                    row.update({k: meta[k] for k in ("name", "length_km", "turns", "outline", "laps") if k in meta})
                 out.append(row)
             return self._send(200, {"now": now, "races": out, "phase": d.phase if d else None,
                                     "revealed": d.revealed if d else None, "live_estimates": live,
-                                    "pace_s_km": round(sch.pace(), 2) if live else None})
+                                    "pace_s_km": round(sch.pace(), 2) if live else None,
+                                    "endurance": ORGANISER.public(now) if ORGANISER is not None else []})
         if path == "/api/standings" and d is not None:
-            from race import schedule as SCHED
             season = (q.get("season") or [current_season()])[0]
             if season == "all":
                 return self._send(200, team_colours(d.store.alltime()))
@@ -4571,12 +4771,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"races": ids, "total": len(d.store.race_ids(limit=None)) if n is not None else len(ids)})
         if path == "/api/results" and d is not None:
             rid = (q.get("race") or [""])[0]
-            if not re.match(r"^\d{4}-\d{2}-\d{2}-\d{4}$", rid):
-                return self._send(400, {"error": "race=YYYY-MM-DD-HHMM"})
-            st = support_store()
-            return self._send(200, {"results": d.store.load_race(rid, "results"), "quali": d.store.load_race(rid, "quali"),
-                                    "f3": support_store(True).load_race(rid, "results"), "f3_quali": support_store(True).load_race(rid, "quali"),
-                                    "race_b": st.load_race(rid, "results"), "race_b_quali": st.load_race(rid, "quali")})
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?", rid):
+                return self._send(400, {"error": "race=YYYY-MM-DD-HHMM or YYYY-MM-DD-HHMMSS"})
+            def division_record(store, tier, name):
+                # Finished rounds can still be waiting for collection by their division.
+                record = store.load_race(rid, name)
+                if record is None and tier in ENDURANCE:
+                    record = support_store(ENDURANCE[tier]).load_race(rid, name)
+                    if record:
+                        record["endurance"] = True
+                return record
+            records = {}
+            for tier, store, key in ((1, d.store, "results"), (2, support_store(F2), "race_b"), (3, support_store(F3), "f3")):
+                records[key] = division_record(store, tier, "results")
+                records["quali" if tier == 1 else key + "_quali"] = division_record(store, tier, "quali")
+            return self._send(200, records)
         if path == "/api/admin/export":
             return self._export()
         if path == "/api/admin/analytics":   # ?day=YYYY-MM-DD[&off=<bytes you have>]: that day's events; no day: the days
@@ -4654,7 +4863,7 @@ class Handler(BaseHTTPRequestHandler):
                     teams = load_json(os.path.join(DATA_DIR, "divisions.json"), {}).get("teams") or {}
                     tier = teams.get(owner)
                 if tier in (2, 3):
-                    got = support_get("/api/telemetry/" + urllib.parse.quote(owner, safe=""), timeout=2, f3=tier == 3)
+                    got = support_get("/api/telemetry/" + urllib.parse.quote(owner, safe=""), timeout=2, ch=F3 if tier == 3 else F2)
                     if not got or got[0] != 200:
                         return self._send(503, {"error": "Division telemetry is temporarily unavailable"})
                     result = json.loads(got[2])
@@ -4744,11 +4953,12 @@ class Handler(BaseHTTPRequestHandler):
                 queued = open(qp).read() if os.path.exists(qp) else None
                 code = open(fp).read() if os.path.exists(fp) else None
                 waiting = bool(SIM.director and user in SIM.director.waiting)
-                return self._send(200, {"code": queued or code, "queued": queued is not None, "waiting": waiting})
+                relief = ORGANISER is not None and ORGANISER.waiting(user)      # for the endurance race's next pit stop
+                return self._send(200, {"code": queued or code, "queued": queued is not None, "waiting": waiting, "relief": relief})
             out = {}
             in_f3 = user in rb_teams(F3_LIVE)
             if in_f3 or user in rb_teams():
-                got = support_get("/api/internal/status?user=" + user, timeout=2, f3=in_f3)
+                got = support_get("/api/internal/status?user=" + user, timeout=2, ch=F3 if in_f3 else F2)
                 if got and got[0] == 200:
                     out = json.loads(got[2])["cars"]
             else:
@@ -4756,7 +4966,10 @@ class Handler(BaseHTTPRequestHandler):
                     w = car.worker
                     with w.lock:
                         out[car.name] = {"err": w.error, "log": list(w.log), "ms": w.ms, "alive": w.alive}
-            return self._send(200, {"running": bool(out), "cars": out})
+            tier = ORGANISER.racing(user) if ORGANISER is not None else None
+            got = support_get("/api/internal/status?user=" + user, timeout=1, ch=ENDURANCE[tier]) if tier else None
+            return self._send(200, {"running": bool(out), "cars": out,
+                                    **({"endurance": json.loads(got[2])["cars"]} if got and got[0] == 200 else {})})
         if any(part.startswith(".") for part in path.split("/")):
             return self._send(404, {"error": "not found"})
         if path == "/config.js":
@@ -5265,10 +5478,13 @@ class Handler(BaseHTTPRequestHandler):
             if twin:
                 event("info", "%s tried to deploy a copy of %s's script (blocked)" % (user, twin))
                 return self._send(403, {"error": "that script is a copy of another player's. Write your own: one account per person."})
+            def done(**out):      # live (or queued) in the normal races; in the endurance race it waits for the next pit stop too
+                relief = ORGANISER is not None and ORGANISER.hand_in(user, code)
+                return self._send(200, dict(out, ok=True, **({"relief": True} if relief else {})))
             in_f3 = user in rb_teams(F3_LIVE)
             if in_f3 or user in rb_teams():
                 # Trial against the live cars in their own process before changing either copy.
-                got = support_get("/api/internal/swap", timeout=SWAP_TRIAL_S + 3, f3=in_f3,
+                got = support_get("/api/internal/swap", timeout=SWAP_TRIAL_S + 3, ch=F3 if in_f3 else F2,
                                   data={"user": user, "code": code})
                 if not got:
                     return self._send(503, {"error": "division unavailable, please try again"})
@@ -5277,19 +5493,19 @@ class Handler(BaseHTTPRequestHandler):
                 event("reload", "%s: new script loaded in %s" % (user, "F3" if in_f3 else "F2"))
                 if not SIM.team(user):
                     store_deployed_script(user, code)
-                    return self._send(200, {"ok": True, "swapped": True, "race_b": not in_f3, "f3": in_f3})
+                    return done(race_b=not in_f3, f3=in_f3, swapped=True)
             if d is not None and not d.uploads_open():
                 try:   # a session is on: swap it into the running cars right now (if it loads and drives)
                     if hot_swap(user, code):
-                        return self._send(200, {"ok": True, "swapped": True})
+                        return done(swapped=True)
                 except SwapRejected as e:
                     return self._send(400, {"error": str(e), "kept_old": True})
                 queue_script(user, code)   # a new team: its cars join at the next qualifying
-                return self._send(200, {"ok": True, "queued": True})
+                return done(queued=True)
             deploy_script(user, code)
             if d is not None and user in d.pending:
-                return self._send(200, {"ok": True, "queued": True})
-            return self._send(200, {"ok": True})
+                return done(queued=True)
+            return done()
 
     def _player_action(self, path, user, data):
         if path == "/api/markets/trade":   # {market, car, side: buy|sell, coins | shares, limit}
@@ -5917,10 +6133,16 @@ def main():
         threading.Thread(target=DISCORD_LINKS.run, daemon=True).start()
     if v2 and PRACTICE_ON:
         threading.Thread(target=practice_supervisor, daemon=True).start()
-    if v2 and SUPPORT_ON:
-        for f3 in (False, True):
-            threading.Thread(target=support_supervisor, args=(f3,), daemon=True).start()
-            threading.Thread(target=rb_poll, args=(f3,), daemon=True).start()
+    global ORGANISER
+    if v2 and ENDURANCE:
+        ORGANISER = END.Organiser(sys.modules[__name__], ENDURANCE)
+        threading.Thread(target=ORGANISER.run, daemon=True).start()
+    if v2:
+        for ch in CHILDREN.values():
+            if ch in (F2, F3) and not SUPPORT_ON:
+                continue
+            threading.Thread(target=support_supervisor, args=(ch,), daemon=True).start()
+            threading.Thread(target=rb_poll, args=(ch,), daemon=True).start()
     host = os.environ.get("HOST", "127.0.0.1")
     srv = ThreadingHTTPServer((host, PORT), Handler)
     srv.daemon_threads = True
@@ -5934,13 +6156,15 @@ def main():
         save_live()
         if SIM.director is not None:
             SIM.director.save()
-        for pr in (PRACTICE_PROC[0], SUPPORT_PROC[0], F3_PROC[0]):
-            if pr is not None:
-                try:
-                    pr.terminate()
-                    pr.wait(5)
-                except Exception:
-                    pass
+        STOPPING.set()
+        stop_children(*CHILDREN.values())
+        pr = PRACTICE_PROC[0]
+        if pr is not None:
+            try:
+                pr.terminate()
+                pr.wait(5)
+            except Exception:
+                pass
         SIM.stop_workers()
 
 

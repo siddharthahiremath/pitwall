@@ -1,6 +1,7 @@
 """Pre-generate a day's tracks with drivability checks (the director just loads them at reveal time).
 
     python3 -m trackgen.pregen 2026-12-02        (the server runs this in a subprocess overnight)
+    python3 -m trackgen.pregen 2026-12-31-0000 street        one race: the endurance race (race/endurance.py)
 Writes DATA_DIR/tracks/<race_id>.json; existing files are kept.
 """
 import datetime as dt
@@ -28,12 +29,11 @@ def path_for(data_dir, rid):
     return os.path.join(data_dir, "tracks", rid + ".json")
 
 
-def main(date_s, data_dir):
+def main(date_s, data_dir, kind=None):
     from race import schedule as SC
     from trackgen.generator import generate
     from trackgen.drivability import drive
-    date = dt.date.fromisoformat(date_s)
-    for slot in SC.day(date):
+    for slot in [{"race_id": date_s, "type": kind}] if kind else SC.day(dt.date.fromisoformat(date_s)):
         p = path_for(data_dir, slot["race_id"])
         if os.path.exists(p) or slot.get("classic"):
             continue
@@ -43,4 +43,4 @@ def main(date_s, data_dir):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], os.environ.get("PITWALL_DATA") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"))
+    main(sys.argv[1], os.environ.get("PITWALL_DATA") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"), *sys.argv[2:3])

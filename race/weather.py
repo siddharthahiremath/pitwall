@@ -24,6 +24,7 @@ WET_TYRES = {"inter": (0.86, 1.6), "wet": (0.76, 1.3)}   # (dry grip, wear rate)
 RAMP = 120.0
 SKY = {"cloudy": 0.6, "fair": 1.0, "sunny": 1.5}   # drying-rate multiplier
 HEAVY = 0.6
+BLOCK = 95 * 60.0        # one normal race weekend's session: up to two rain cells; longer races are made of several
 
 
 def rain_kind(r):
@@ -65,12 +66,24 @@ class Weather:
             cells = []
             if rng.random() < chance:
                 for _ in range(1 + (rng.random() < 0.35)):
-                    cells.append((rng.uniform(0, 0.55 * length_s), rng.uniform(6, 25) * 60.0, rng.uniform(0.3, 1.0)))
+                    cells.append((rng.uniform(0, 0.55 * min(length_s, BLOCK)), rng.uniform(6, 25) * 60.0, rng.uniform(0.3, 1.0)))
+            for i in range(1, int(length_s // BLOCK)):      # an endurance race: each further block has its own chance of rain
+                if rng.random() < chance:
+                    cells.append((BLOCK * (i + rng.uniform(0, 0.7)), rng.uniform(6, 25) * 60.0, rng.uniform(0.3, 1.0)))
         self.cells = sorted(cells)
         self.seed = seed
         self.sky = sky or random.Random("sky-%s" % (seed,)).choices(list(SKY), (0.3, 0.4, 0.3))[0]
         self.t = 0.0
         self.w = 0.0
+
+    def dump(self):
+        return {"seed": self.seed, "cells": self.cells, "t": self.t, "w": self.w}
+
+    @classmethod
+    def load(cls, wx):
+        weather = cls(wx["seed"], cells=[tuple(c) for c in wx["cells"]])
+        weather.t, weather.w = wx["t"], wx["w"]
+        return weather
 
     def rain(self, t):
         r = 0.0

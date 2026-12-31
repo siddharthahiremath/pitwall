@@ -317,7 +317,7 @@ async function startPolling() {
         const t0 = performance.now();
         const r = await fetch(S.api + S.feed + "/api/snapshot?since=" + lastEv + profileQS(), { cache: "no-store", signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined });
         const txt = await r.text();
-        if (!r.ok) throw new Error(r.status);
+        if (!r.ok) throw new Error(r.status);     // no race on this feed: an error isn't a state
         notePoll((performance.now() - t0) / 1000, txt.length);
         const s = JSON.parse(txt); onFull(s); ingest(s); fails = 0; setConn("polling");
       } catch {

@@ -1,3 +1,12 @@
+/** Seconds behind pole. null: this lap is from an older session on another track (endurance grids), so there is no gap. */
+export const behindPole = (time, pole) => time >= pole ? time - pole : null;
+
+/** The division a team's cars are in. The endurance line-ups stay as they are while the normal races move teams. */
+export const divisionOf = (owner, long, data) => (long ? data.endurance?.find((r) => r.state === "live") : data)?.teams?.[owner];
+
+/** An endurance feed with no race on. Its server says "break" when the race is over, then goes away. */
+export const noEndurance = (long, state, ph) => long && (!state || ph === "break" || ph === "overnight");
+
 // Mirror race/director.py form_grid while the saved grid is loading.
 // Qualifying can include the other divisions. Only the current field
 // belongs here, in team blocks ordered by the first driver's lap.

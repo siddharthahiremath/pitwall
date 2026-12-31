@@ -12,6 +12,7 @@ import os
 
 from race import schedule as SCHED
 from race import standings as ST
+from race import endurance as END
 from race.store import Store
 from race.weather import DEFAULT_RAIN_CHANCE
 
@@ -56,6 +57,7 @@ class Director:
         self.finish_laps = {}       # car name -> laps when it took the flag
         self.fastest = (None, 1e9)  # (car name, lap time)
         self.last_results = None
+        self.down = 0.0             # endurance race: seconds the server was down during it
         self.pending = {}           # owner -> script path, awaiting a qualifying place
         self.waiting = set()        # overflow teams sitting out the current session
         self.levels = {}            # owner -> division (1, 2, 3) this weekend
@@ -70,6 +72,47 @@ class Director:
         self.pace_s_km = None       # learned race pace: the winner's seconds per km of race distance (schedule estimates)
 
     # ---------------- queries used by the server ----------------
+    @property
+    def endurance(self):
+        """This process races one division's endurance race (race/endurance.py)."""
+        return END.is_one(self.slot)
+
+    @property
+    def timed_event(self):
+        """The one-off has a hard deadline. Older endurance checkpoints used a final lap."""
+        return self.endurance and bool(self.slot.get("event"))
+
+    def close_event(self, now):
+        if not self.timed_event or now < self.slot["flag_at"]:
+            return False
+        self.flag_t = self.S.SIM.t
+        self.S.event("flag", "CHEQUERED FLAG: %s is over" % self.slot["event"])
+        self.results()
+        return True
+
+    def time_up(self, grace=0.0):
+        """From now on the leader's next crossing ends the race, whatever the lap count. The endurance race ends at a time of
+        day, so an outage doesn't push it into the next one."""
+        if self.race_t0 is None:
+            return False
+        if self.endurance:
+            return self.S.SIM.clock() >= self.slot["flag_at"] + grace
+        return self.S.SIM.t - self.race_t0 > MAX_RACE_S + grace
+
+    def estimate_laps(self, c):
+        """Endurance: the clock ends it, so its laps are an estimate for the bots, the crew's fuel and the viewers, corrected each
+        time the leader completes a lap. At the pace of its fastest recent laps: rather a lap too many than an empty tank."""
+        recent = sorted(x["time"] for x in c.lap_log[-10:] if x["time"])
+        pace = recent[len(recent) // 4] if len(recent) >= 4 else c.best_lap       # the first laps, or just restarted
+        if pace:
+            self.laps_total = c.laps + max(1, int((self.slot["flag_at"] - self.S.SIM.clock()) / pace) + 1)
+
+    def score(self, slot, entries, **kw):
+        """Classify a race of this slot: the endurance race has its own points and its own finishing distance."""
+        if END.is_one(slot):
+            kw.update(points_x=END.POINTS_X, classified=END.CLASSIFIED)
+        return ST.classify(entries, **kw)
+
     def idle(self):
         """Physics paused (nothing on track): overnight, breaks, results screens."""
         return self.phase in ("overnight", "break", "results")
@@ -97,7 +140,7 @@ class Director:
         if not self.slot:
             return None
         return {"race_id": self.slot["race_id"], "type": self.slot["type"], "laps": self.laps_total,
-                "track": self.S.GEOM, "budget": 60}
+                "track": self.S.GEOM, "budget": 60, **({"endurance": True} if self.endurance else {})}
 
     def next_event_at(self):
         """When the next scheduled transition happens (tests jump the fake clock here while idle)."""
@@ -174,7 +217,9 @@ class Director:
                 self._note(start_at=now)
                 self.save()
         elif self.phase == "race":
-            if self.flag_t is None and self.race_t0 is not None and sim.t - self.race_t0 > MAX_RACE_S + RACE_RUNOFF_S:
+            if self.close_event(now):
+                return
+            if self.flag_t is None and self.time_up(RACE_RUNOFF_S):
                 self.flag_t = sim.t - RACE_RUNOFF_S - 1      # nobody crossed the line in time: end it now
                 S.event("flag", "CHEQUERED FLAG: the race is over (time limit)")
             self.checkpoint()
@@ -296,21 +341,29 @@ class Director:
         elif self.phase == "race":
             if c.name in self.finish:
                 return
+            if self.timed_event:
+                # Time at the last completed lap breaks ties at midnight, even after a tow or restart.
+                c.last_crossing = sim.t - self.race_t0 - (1 - c.crossing_fraction) / S.PHYS_HZ
             if lt is not None and lt < self.fastest[1]:
                 self.fastest = (c.name, lt)
             if self.flag_t is None:
-                over = self.race_t0 is not None and sim.t - self.race_t0 > MAX_RACE_S
+                over = not self.timed_event and self.time_up()
+                by_clock = self.endurance
                 # At the time cap a lapped car can draw level on lap count while
                 # the leader is still well ahead on the road.
-                if over and c.laps < self.laps_total:
+                if over and (by_clock or c.laps < self.laps_total):
                     over = all(other.status == "retired" or sim.timing.progress(other) <= sim.timing.progress(c)
                                or (other.laps == c.laps and other in crossed)
                                for other in sim.cars.values())
-                if c.laps >= self.laps_total or over:
+                if over or (c.laps >= self.laps_total and not by_clock):
                     self.flag_t = sim.t
+                    if by_clock:
+                        self.laps_total = c.laps
                     S.event("flag", "CHEQUERED FLAG: %s crosses first. Classification pending." % c.name, car=c.id)
                     self.finish[c.name] = sim.t - self.race_t0
                     self.finish_laps[c.name] = c.laps
+                elif by_clock and all(x.laps < c.laps for x in sim.cars.values() if x is not c):
+                    self.estimate_laps(c)
             elif c.name not in self.finish:
                 self.finish[c.name] = sim.t - self.race_t0
                 self.finish_laps[c.name] = c.laps   # laps after the flag don't count
@@ -358,20 +411,27 @@ class Director:
         self.announced = rid
         trk = self.make_track(slot)
         self._next = (rid, trk)
+        self.next_meta = self.publish(slot, trk, self.laps_total)
+        self.S.event("track", "NEXT RACE %s: %s revealed, %.2f km, %d corners (%s)" % (
+            rid, self.next_meta["name"], self.next_meta["length_km"], self.next_meta["turns"], slot["type"]))
+        self.save()
+
+    def publish(self, slot, trk, laps):
+        """Save a track's public files: from now on everybody can see it. -> its meta"""
+        rid = slot["race_id"]
         geom = trk.geometry()
         self.store.save_race(rid, "track", geom)                         # for the site, replays and the race page
         k = trk.k
         turns = sum(1 for i in range(trk.n) if abs(k[i]) > 1 / 260 and abs(k[i]) >= abs(k[i - 1]) and abs(k[i]) > abs(k[(i + 1) % trk.n]))
         cl = geom.get("centerline") or []
         step = max(1, len(cl) // 180)
-        self.next_meta = {"race_id": rid, "type": slot["type"], "track_id": getattr(trk, "id", "classic"),
-                          "name": trk.meta.get("name", "Classic"), "laps": self.laps_total,
-                          "length_km": round(trk.length / 1000, 2), "turns": turns,
-                          "outline": [[round(p[0]), round(p[1])] for p in cl[::step]], "revealed_at": self.S.SIM.clock()}
-        self.store.save_race(rid, "meta", self.next_meta)
-        self.S.event("track", "NEXT RACE %s: %s revealed, %.2f km, %d corners (%s)" % (
-            rid, self.next_meta["name"], self.next_meta["length_km"], turns, slot["type"]))
-        self.save()
+        meta = {"race_id": rid, "type": slot["type"], "track_id": getattr(trk, "id", "classic"),
+                "name": trk.meta.get("name", "Classic"), "laps": laps,
+                **END.details(slot),
+                "length_km": round(trk.length / 1000, 2), "turns": turns,
+                "outline": [[round(p[0]), round(p[1])] for p in cl[::step]], "revealed_at": self.S.SIM.clock()}
+        self.store.save_race(rid, "meta", meta)
+        return meta
 
     def reveal(self, slot):
         """The break before `slot`: its track is loaded, cars go to their boxes on it, bots respawn with it."""
@@ -620,22 +680,42 @@ class Director:
             self.park_hosts(set(out))      # their bots have nothing to drive in the Grand Prix until the next qualifying
         self.save()
 
-    def results(self):
+    def results(self, saved_order=None):
         S, sim = self.S, self.S.SIM
         rid = self.slot["race_id"]
-        entries = []
-        for c in sim.cars.values():
-            entries.append({"car": c.name, "owner": c.owner, "laps": self.finish_laps.get(c.name, c.laps),
-                            "time": self.finish.get(c.name), "penalty": c.penalty,
-                            "progress": sim.timing.progress(c) / S.L, "best": c.best_lap, "stops": c.pit_stops,
-                            "api": c.api})
-        rows = ST.classify(entries, fastest=self.fastest[0], finish_order=self.finish)
+        if self.timed_event:
+            # At the deadline no partial laps count. Use the same order and timing
+            # whether the field is on track, rejoining, or offline at midnight.
+            order = self.state()["order"] if saved_order is None else saved_order
+            entries = []
+            for car in order:
+                entry = dict(car)
+                if entry.pop("status", None) == "retired":
+                    entry["time"] = None
+                entries.append(entry)
+            self.laps_total = max((e["laps"] for e in entries), default=0)
+        else:
+            entries = []
+            for c in sim.cars.values():
+                entries.append({"car": c.name, "owner": c.owner, "laps": self.finish_laps.get(c.name, c.laps),
+                                "time": self.finish.get(c.name), "penalty": c.penalty,
+                                "progress": sim.timing.progress(c) / S.L, "best": c.best_lap, "stops": c.pit_stops,
+                                "api": c.api})
+        counts = self.counts()
+        rows = self.score(self.slot, entries, fastest=self.fastest[0], finish_order=self.finish) if counts else []
         self.rejoin = set()
         meta = getattr(self, "meta", None) or self.store.load_race(rid, "meta") or {}
         res = {"race_id": rid, "type": self.slot["type"], "laps": self.laps_total, "rows": rows,
                "name": meta.get("name"), "length_km": meta.get("length_km"), "turns": meta.get("turns"),
                "fastest": {"car": self.fastest[0], "time": self.fastest[1] if self.fastest[0] else None},
                "at": round(sim.clock())}   # when it really ran: back to back, races run ahead of their id's slot time
+        res.update(self.kind(self.slot))
+        if self.timed_event:
+            res["at"] = round(self.slot["flag_at"])
+            if saved_order is not None:
+                res["after_restart"] = True
+        if not counts:
+            res["void"] = True
         if getattr(self, "division", None):
             res["division"] = self.division
         self.store.save_race(rid, "results", res)
@@ -644,7 +724,8 @@ class Director:
         self._note(end_at=sim.clock() + self.results_s)
         self.learn_pace(rows, meta.get("length_km"))
         win = rows[0]["car"] if rows else "nobody"
-        S.event("results", "RESULTS %s: %s wins; points awarded" % (rid, win))
+        S.event("results", "RESULTS %s: %s wins; points awarded" % (rid, win) if counts else
+                "RESULTS %s: the server was down for more than half of the race, so it doesn't count" % rid)
         with sim.lock:
             self.phase = "results"
             self.t_phase = sim.clock()
@@ -655,6 +736,16 @@ class Director:
             for c in sim.cars.values():
                 c.put_in_box(first=True, wait=0.0)
         self.save()
+
+    def counts(self, slot=None, since=None):
+        """Endurance: was the server up for enough of the race (lights out at `since`)? Every car stands still for as long as it is
+        down, so what is left is fair, but it has to be worth the points."""
+        slot = slot or self.slot
+        return not END.is_one(slot) or "flag_at" not in slot or self.down <= (1 - END.COUNTS_FROM) * (slot["flag_at"] - (since or self.t_phase))
+
+    def kind(self, slot):
+        """What a results file says about the kind of race it was (nothing for a normal one)."""
+        return END.details(slot)
 
     def _note(self, **kw):
         """Record when this slot's race started / ended, for the schedule page."""
@@ -689,21 +780,23 @@ class Director:
               "quali": self.quali, "laps_total": self.laps_total, "last_nominal": getattr(self, "last_nominal", None),
               "recent": self.recent[-12:], "pace_s_km": self.pace_s_km}
         if self.phase == "race":
-            st.update(race_elapsed=sim.t - (self.race_t0 or 0.0), finish=self.finish, finish_laps=self.finish_laps,
+            st.update(race_elapsed=sim.t - (self.race_t0 or 0.0), down=self.down, finish=self.finish, finish_laps=self.finish_laps,
                       fastest=list(self.fastest),
                       flag_elapsed=(self.flag_t - self.race_t0) if self.flag_t is not None else None,
                       order=[{"car": c.name, "owner": c.owner, "laps": c.laps, "progress": sim.timing.progress(c) / self.S.L,
-                              "penalty": c.penalty, "best": c.best_lap, "stops": c.pit_stops, "api": c.api, "status": c.status}
+                              "penalty": c.penalty, "best": c.best_lap, "stops": c.pit_stops, "api": c.api, "status": c.status,
+                              **({"time": c.last_crossing} if self.timed_event else {})}
                              for c in sim.cars.values()])
             if sim.conditions:
                 st["surface"] = sim.conditions.cells
             if sim.weather is not None:
-                st["weather"] = {"cells": sim.weather.cells, "t": sim.weather.t, "w": sim.weather.w, "seed": sim.weather.seed}
+                st["weather"] = sim.weather.dump()
         return st
 
     def restore(self, st):
         """After a server restart. Quick restart (< 10 min) mid-race: carry on (cars come back from live.json).
-        Longer, or mid-quali/grid: the race is abandoned; classified on the last saved order if >= 75% was run."""
+        Longer, or mid-quali/grid: the race is abandoned; classified on the last saved order if >= 75% was run.
+        The endurance race carries on after any outage, until its flag; after that the last saved order is its result."""
         sim = self.S.SIM
         now = sim.clock()
         if not st:
@@ -724,6 +817,14 @@ class Director:
             if meta and meta.get("outline"):
                 self.announced, self.next_meta = ann, meta
         self.laps_total = st.get("laps_total", self.laps_total)
+        long_race = st.get("phase") == "race" and END.is_one(slot)
+        if long_race:
+            self.down = st.get("down", 0.0) + max(0.0, min(now, slot["flag_at"]) - st.get("saved_at", 0))
+            if now >= slot["flag_at"]:
+                self.slot, self.t_phase = slot, st["t_phase"]
+                self.fastest = tuple(st.get("fastest") or (None, 1e9))
+                self.results(saved_order=st.get("order", []))
+                return
         if st.get("phase") == "race" and slot and st.get("flag_elapsed") is not None and st.get("order"):
             # restarted after the chequered flag: the cars aren't back yet, so classify from the last checkpoint.
             # Cars still on their last lap are credited with it, arriving in road order.
@@ -757,7 +858,7 @@ class Director:
             self.slot, self.revealed = None, None
             sim.phase = self.phase
             return
-        if st.get("phase") == "race" and slot and down < 600 and st.get("order"):
+        if st.get("phase") == "race" and slot and (now < slot["flag_at"] if long_race else down < 600) and st.get("order"):
             self.rejoin = {o["owner"] for o in st["order"]}
             self.slot = slot
             self.revealed = slot["race_id"]
@@ -783,7 +884,8 @@ class Director:
                     sim.condition_key = self.S.track, wx["seed"]
                     if len(st["surface"]) == len(sim.conditions.cells):
                         sim.conditions.cells = st["surface"]
-            self.S.event("info", "Race control: server restarted, the race continues")
+            self.S.event("info", "Race control: server restarted, the race continues" + (
+                " from where it was %d minutes ago" % (down / 60) if long_race and down > 120 else ""))
             return
         if st.get("phase") in ("quali", "grid", "break") and slot and down < 600 and hasattr(self.schedule, "shifted"):
             moved = self.schedule.shifted(slot)  # race control delay: this slot's qualifying runs again, later
@@ -834,6 +936,8 @@ class Director:
         return {"phase": self.phase, "race_id": self.slot["race_id"] if self.slot else None,
                 "type": self.slot["type"] if self.slot else None, "laps_total": self.laps_total,
                 "lap": min(lead + 1, self.laps_total) if self.phase == "race" else None,
+                **END.details(self.slot),
+                **({"flag_by": self.slot["flag_at"]} if self.endurance else {}),
                 "quali_ends_at": self.t_phase + self.quali_s if self.phase == "quali" else None,
                 "lights_out_at": sim.start_at if self.phase == "grid" else None,
                 **({"results_at": self.t_phase, "results_s": self.results_s} if self.phase == "results" else {}),

@@ -9,7 +9,7 @@ import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, divisionHold, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
-import { penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
+import { behindPole, divisionOf, noEndurance, penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
 import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
 import { decisionPanel, inspecting, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
@@ -34,7 +34,9 @@ if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
 export async function mount(el) {
   const demo = S.demo;
   const PR = S.feed === "/practice";   // the practice track: lap times, no race
-  const F3 = S.feed === "/f3", RB = F3 || S.feed === "/race-b", division = F3 ? "F3" : "F2";     // F2: the second division, alongside the main race
+  const LONG = S.feed.startsWith("/endurance"), LONG_FEEDS = ["/endurance", "/endurance-f2", "/endurance-f3"];      // the 24-hour race
+  const F3 = S.feed === "/f3" || S.feed === "/endurance-f3", RB = F3 || LONG || S.feed === "/race-b";     // not the main race
+  const division = F3 ? "F3" : !RB || S.feed === "/endurance" ? "F1" : "F2";     // F2: the second division, alongside the main race
   const release = want();
   const subs = [];
   // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only when the
@@ -235,7 +237,7 @@ export async function mount(el) {
     const cars = myCars().sort((a,b) => a.num - b.num);
     if (!cars.length) {
       if (PR || !otherDivision) return "";
-      const url = ["", "/", "/race-b", "/f3"][otherDivision];
+      const url = LONG ? LONG_FEEDS[otherDivision - 1] : ["", "/", "/race-b", "/f3"][otherDivision];
       return `<a class="watch-team btn btn--sm" href="${url}?watch=mine" data-external>Watch my team in F${otherDivision} ›</a>`;
     }
     return '<div class="watch-team">' + cars.map(c => {
@@ -252,9 +254,9 @@ export async function mount(el) {
       if (key !== rosterKey) {
         rosterKey = key;
         otherDivision = null;
-        api("/api/divisions").then(({teams}) => {
-          const level = teams?.[owner];
-          if (!gone && key === rosterKey && [1,2,3].includes(level) && level !== (F3 ? 3 : RB ? 2 : 1))
+        api(LONG ? "/api/schedule" : "/api/divisions").then((data) => {
+          const level = divisionOf(owner, LONG, data);
+          if (!gone && key === rosterKey && [1,2,3].includes(level) && level !== +division[1])
             otherDivision = level;
         }).catch(() => {});
       }
@@ -314,14 +316,15 @@ export async function mount(el) {
     const byName = new Map(s.cars.map((c) => [c.name, c]));
     const times = (qg.data && qg.data.times) || s.quali || {};
     const grid = qg.data && qg.data.grid ? qg.data.grid.map((g) => g.car)
-      : provisionalGrid(s.cars, times);
+      : LONG ? [] : provisionalGrid(s.cars, times);      // endurance: lap times of different sessions, only the server knows the order
     const out = grid.map((name, i) => ({ car: byName.get(name), name, gpos: i + 1, time: times[name] }));
     const seen = new Set(grid);
     for (const c of s.cars.filter((c) => c.pos != null && !seen.has(c.name)).sort((a, b) => a.pos - b.pos)) out.push({ car: c, name: c.name, gpos: null, time: null });
     return out;
   }
   function gridGap(r, pole, racing) {
-    const q = r.time == null ? `<span class="faint">no time</span>` : r.gpos === 1 ? lap(r.time) : "+" + (r.time - pole).toFixed(3);
+    const gap = LONG || r.gpos === 1 ? null : behindPole(r.time, pole);
+    const q = r.time == null ? `<span class="faint">no time</span>` : gap == null ? lap(r.time) : "+" + gap.toFixed(3);
     const c = r.car, d = racing && c && c.pos != null && r.gpos != null ? r.gpos - c.pos : 0;
     return q + (d ? ` <span class="${d > 0 ? "good" : "bad"}" title="${d > 0 ? "Up" : "Down"} ${Math.abs(d)} since the start">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>` : "");
   }
@@ -604,6 +607,7 @@ export async function mount(el) {
           ${delta == null ? "" : `<span title="Last lap compared with personal best">Δ ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}</span>`}
         </div>`}
         ${decisionPanel(c, live)}
+        ${LONG && c.fuel != null ? `<div class="kv"><span class="kv__k">FUEL</span><span class="meter meter--team"><i style="width:${pct(c.fuel / 110)}%"></i></span><span class="kv__v">${c.fuel.toFixed(1)} kg${c.refueling ? " · +" + c.refueling + "s" : ""}</span></div>` : ""}
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
@@ -747,6 +751,9 @@ export async function mount(el) {
           : `${Math.round(s.cars[0].s)} / ${demo.distance} m · ${speed(s.cars[0].v)} ${speedUnit()}`;
       }
     }
+    else if (noEndurance(LONG, S.latest, phase())) html = `<div class="bc__panel glass bc__next"><span class="label">24 Hours of Pitwalls · ${division}</span><b>No cars on track</b>
+        <span class="muted">The New Year’s special runs from midnight Dec 31 to midnight Jan 1, 2027 Pacific.</span>
+        <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">View schedule</a><a class="btn btn--sm" href="/">Watch the normal races</a></div></div>`;
     else if (!s) html = feedStale() ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
@@ -765,7 +772,7 @@ export async function mount(el) {
         ${res?.race_id ? `<a class="btn btn--sm" href="/race/${encodeURIComponent(res.race_id)}">Full results ›</a>` : ""}
       </section>`;
     }
-    else if (RB && (ph === "break" || ph === "overnight")) {
+    else if (RB && !LONG && (ph === "break" || ph === "overnight")) {
       const res = s.race && s.race.results;
       const win = res?.rows?.[0]?.classified ? res.rows[0] : null;
       html = `<div class="bc__panel glass bc__next">
@@ -794,6 +801,11 @@ export async function mount(el) {
     let f2Link = "";
     if (!PR && !RB && !pill && rb && (rb.phase === "grid" || rb.phase === "race") && (rb.lineup || []).length)
       pill = f2Link = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
+    if (LONG && s && (ph === "grid" || ph === "race") && !pill) {
+      const left = (s.race?.flag_by || 0) - now;
+      pill = `<div class="bc__pill glass"><span class="chip">${s.race?.hours}H</span>${s.race?.event ? `<span class="hide-sm">${esc(s.race.event)}</span>` : ""}${ph === "race" && left > 0 ? `<b>${countdown(left)}</b><span class="muted">left</span>` : ""}
+        ${(s.endurance?.tiers || []).map((t) => `<a class="btn btn--sm${division === "F" + t ? ' btn--primary" aria-current="page' : ""}" href="${LONG_FEEDS[t - 1]}" data-external>F${t}</a>`).join("")}</div>`;
+    }
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
       pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
     if (!demo && guestEntry) {

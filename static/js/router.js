@@ -3,7 +3,7 @@
 const routes = [];
 let outlet = null, current = null, curPath = null;
 // Crossing between a recording and any of the live feeds needs a fresh store and clock.
-const feedOf = (p) => p.match(/^\/(demo|f3|practice|race-b)\/?$/)?.[1] || "";
+const feedOf = (p) => p.match(/^\/(demo|f3|practice|race-b|endurance(?:-f[23])?)\/?$/)?.[1] || "";
 const bootFeed = feedOf(location.pathname);
 
 export function route(pattern, load, opts = {}) {
