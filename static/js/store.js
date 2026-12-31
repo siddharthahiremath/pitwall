@@ -101,7 +101,8 @@ export const serverNow = () => Date.now() / 1000 + (S.race.skew || 0);
 export function ingest(s) {
   const prev = S.latest;
   // Never interpolate a lap into a garage, a new grid or a different circuit.
-  if (prev && (s.track_id !== prev.track_id || s.t < prev.t || phase(prev) !== phase(s))) {
+  if (prev && (s.track_id !== prev.track_id || s.t < prev.t || phase(prev) !== phase(s) ||
+      s.race?.race_id !== prev.race?.race_id)) {
     S.snaps.length = S.sparks.length = 0;
     S.clock.init = false;
     emit("session", phase(s));
@@ -109,6 +110,7 @@ export function ingest(s) {
   normalize(s, prev);
   S.latest = s;
   const now = performance.now();
+  S.lastFrameAt = now;
   const rate = s.paused ? 0 : (s.speed ?? 1);
   const target = s.t - now / 1000 * rate;
   const c = S.clock;
@@ -165,7 +167,13 @@ function normalize(s, prev) {
       c.lapsDown = Math.floor(dl / L);
     });
   } else {
-    for (const c of ranked) c.lapsDown = c.lapsDown ?? 0;
+    // Current feeds have timed gaps but no lap deficit. Count only complete
+    // circuits, including when a car has just crossed the line ahead of us.
+    const lead = ranked[0];
+    for (const c of ranked) {
+      const laps = (lead.laps || 0) - (c.laps || 0) - ((lead.s || 0) < (c.s || 0) ? 1 : 0);
+      c.lapsDown ??= Math.max(0, laps);
+    }
   }
 }
 

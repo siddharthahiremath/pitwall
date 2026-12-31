@@ -2,6 +2,15 @@
 
 Use a local checkout with Python 3.13 and NumPy 2.2.5 to match the Dockerfile. Install the test dependencies from `requirements-dev.txt` and use Node 22 for the client tests. Run the full suite with `python -m pytest -n 4` or use the focused checks below.
 
+## Web journeys
+
+After changes to navigation, forms or the broadcast controls, run the [click audit](ux-clicks.md) on both layouts. Review the [target list](ux-clicks.csv) for changes to paths, blocked actions and reachability.
+
+```sh
+node tests/ux-clicks.cjs --check --write
+git diff -- docs/ux-clicks.csv
+```
+
 ## Race continuity
 
 The division tests use temporary data. They check that F2 and F3 keep the qualifying grid, preserve the last checkpoint while teams reconnect, and finish an empty race after the 60-second grace period. The reset test checks that F1, F2 and F3 retain race history, clear the points tables and score the next race.

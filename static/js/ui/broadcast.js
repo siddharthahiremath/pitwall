@@ -4,12 +4,12 @@
 import { S, guestMode, on, interpCars, renderTime, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
-import { api, want, setView, getData } from "../net.js";
+import { api, want, setView, getData, feedStale } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, divisionHold, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
-import { penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
+import { behindPole, divisionOf, noEndurance, penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
 import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
 import { decisionPanel, inspecting, startDecisions, stopDecisions, invalidateDecisions } from "./decisions.js";
@@ -34,7 +34,9 @@ if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
 export async function mount(el) {
   const demo = S.demo;
   const PR = S.feed === "/practice";   // the practice track: lap times, no race
-  const F3 = S.feed === "/f3", RB = F3 || S.feed === "/race-b", division = F3 ? "F3" : "F2";     // F2: the second division, alongside the main race
+  const LONG = S.feed.startsWith("/endurance"), LONG_FEEDS = ["/endurance", "/endurance-f2", "/endurance-f3"];      // the 24-hour race
+  const F3 = S.feed === "/f3" || S.feed === "/endurance-f3", RB = F3 || LONG || S.feed === "/race-b";     // not the main race
+  const division = F3 ? "F3" : !RB || S.feed === "/endurance" ? "F1" : "F2";     // F2: the second division, alongside the main race
   const release = want();
   const subs = [];
   // On Low quality the page starts on the map and fetches the 3D view (three.js + models, ~2 MB) only when the
@@ -103,7 +105,7 @@ export async function mount(el) {
       <button class="bc__mlock glass" data-lock aria-label="Unlock camera" hidden></button>
     </div>
     <div class="sheet bc__sheet" id="sheet"><button class="sheet__handle" aria-label="Expand live timing" aria-expanded="false" aria-controls="sheetbody"></button>
-      <div class="sheet__tabs" role="tablist"><button data-tab="standings" role="tab">Standings</button><button data-tab="car" role="tab">Car</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab" aria-label="Race control">Control</button></div>
+      <div class="sheet__tabs" role="tablist"><button data-tab="standings" role="tab">Live order</button><button data-tab="car" role="tab">Car</button><button data-tab="grid" role="tab" hidden>Grid</button><button data-tab="rc" role="tab" aria-label="Race control">Control</button></div>
       <div class="sheet__body" id="sheetbody"></div></div>
   </div>`;
   const $ = (id) => el.querySelector("#" + id);
@@ -111,7 +113,7 @@ export async function mount(el) {
   camBar.addEventListener("click", (e) => {
     if (e.target.closest("[data-lock]")) return toggleLock();
     if (e.target.closest("[data-snd]")) { closeGfxPanel(); return toggleSoundPanel(sndBtn, el); }
-    if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el); }
+    if (e.target.closest("[data-gfx]")) { closeSoundPanel(); return toggleGfxPanel(gfxBtn, el, layout); }
     if (e.target.closest("[data-q]")) return cycleQuality();
     if (e.target.closest("[data-layout]")) { closeView(); closeSoundPanel(); closeGfxPanel(); return layout.open(); }
     if (e.target.closest("[data-hud]")) { closeView(); return toggleHud(); }
@@ -169,10 +171,17 @@ export async function mount(el) {
   // Follow (map only): the 2D map stays zoomed in on the selected car; dragging the map lets go again
   const followBtn = camBar.querySelector("[data-follow]");
   function paintFollow() {
-    followBtn.hidden = cam !== "map";
-    followBtn.setAttribute("aria-pressed", String(!!S.opts.follow));
+    followBtn.hidden = cam !== "map" && !MOBILE.matches;
+    followBtn.textContent = cam === "map" ? "Follow" : "Map + follow";
+    followBtn.setAttribute("aria-pressed", String(cam === "map" && !!S.opts.follow));
   }
-  function toggleFollow() { setFollow(!S.opts.follow); act("follow", { on: S.opts.follow }); }
+  function toggleFollow() {
+    const enteringMap = cam !== "map";
+    if (enteringMap) setCamMode("map", true);
+    setFollow(enteringMap || !S.opts.follow);
+    paintFollow();
+    act("follow", { on: S.opts.follow });
+  }
   subs.push(on("follow", paintFollow));
   // Subscribe immediately so the timing tower and controls work during the
   // Three.js download. A later camera choice wins if the import is still pending.
@@ -235,7 +244,7 @@ export async function mount(el) {
     const cars = myCars().sort((a,b) => a.num - b.num);
     if (!cars.length) {
       if (PR || !otherDivision) return "";
-      const url = ["", "/", "/race-b", "/f3"][otherDivision];
+      const url = LONG ? LONG_FEEDS[otherDivision - 1] : ["", "/", "/race-b", "/f3"][otherDivision];
       return `<a class="watch-team btn btn--sm" href="${url}?watch=mine" data-external>Watch my team in F${otherDivision} ›</a>`;
     }
     return '<div class="watch-team">' + cars.map(c => {
@@ -252,9 +261,9 @@ export async function mount(el) {
       if (key !== rosterKey) {
         rosterKey = key;
         otherDivision = null;
-        api("/api/divisions").then(({teams}) => {
-          const level = teams?.[owner];
-          if (!gone && key === rosterKey && [1,2,3].includes(level) && level !== (F3 ? 3 : RB ? 2 : 1))
+        api(LONG ? "/api/schedule" : "/api/divisions").then((data) => {
+          const level = divisionOf(owner, LONG, data);
+          if (!gone && key === rosterKey && [1,2,3].includes(level) && level !== +division[1])
             otherDivision = level;
         }).catch(() => {});
       }
@@ -314,14 +323,15 @@ export async function mount(el) {
     const byName = new Map(s.cars.map((c) => [c.name, c]));
     const times = (qg.data && qg.data.times) || s.quali || {};
     const grid = qg.data && qg.data.grid ? qg.data.grid.map((g) => g.car)
-      : provisionalGrid(s.cars, times);
+      : LONG ? [] : provisionalGrid(s.cars, times);      // endurance: lap times of different sessions, only the server knows the order
     const out = grid.map((name, i) => ({ car: byName.get(name), name, gpos: i + 1, time: times[name] }));
     const seen = new Set(grid);
     for (const c of s.cars.filter((c) => c.pos != null && !seen.has(c.name)).sort((a, b) => a.pos - b.pos)) out.push({ car: c, name: c.name, gpos: null, time: null });
     return out;
   }
   function gridGap(r, pole, racing) {
-    const q = r.time == null ? `<span class="faint">no time</span>` : r.gpos === 1 ? lap(r.time) : "+" + (r.time - pole).toFixed(3);
+    const gap = LONG || r.gpos === 1 ? null : behindPole(r.time, pole);
+    const q = r.time == null ? `<span class="faint">no time</span>` : gap == null ? lap(r.time) : "+" + gap.toFixed(3);
     const c = r.car, d = racing && c && c.pos != null && r.gpos != null ? r.gpos - c.pos : 0;
     return q + (d ? ` <span class="${d > 0 ? "good" : "bad"}" title="${d > 0 ? "Up" : "Down"} ${Math.abs(d)} since the start">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>` : "");
   }
@@ -522,7 +532,7 @@ export async function mount(el) {
     if (requestedCamera && CAMS.some(([key]) => key === requestedCamera)) setCamMode(requestedCamera, true);
     requestedCamera = null;
     if (MOBILE.matches) {
-      showSheet(false, "car");
+      showSheet(true, "car");
       sheetBody.scrollTop = 0;
     } else {
       paintCard();
@@ -604,6 +614,7 @@ export async function mount(el) {
           ${delta == null ? "" : `<span title="Last lap compared with personal best">Δ ${delta >= 0 ? "+" : ""}${delta.toFixed(3)}</span>`}
         </div>`}
         ${decisionPanel(c, live)}
+        ${LONG && c.fuel != null ? `<div class="kv"><span class="kv__k">FUEL</span><span class="meter meter--team"><i style="width:${pct(c.fuel / 110)}%"></i></span><span class="kv__v">${c.fuel.toFixed(1)} kg${c.refueling ? " · +" + c.refueling + "s" : ""}</span></div>` : ""}
         ${c.bat != null ? `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter meter--team"><i style="width:${pct(c.bat)}%"></i></span><span class="kv__v">${pct(c.bat)}% ${ers ? C.chip(ers, "ghost") : ""}</span></div>
           <div class="kv"><span class="kv__k">ERS</span><span class="meter"><i style="width:${pct(Math.abs(c.ers || 0) / 150)}%;background:var(--text-2)"></i></span><span class="kv__v">${Math.round(c.ers || 0)} kW</span></div>`
           : `<div class="kv"><span class="kv__k">BATTERY</span><span class="meter"></span><span class="kv__v">${C.chip("v1")} no ERS</span></div>`}
@@ -734,7 +745,7 @@ export async function mount(el) {
   towerEl.append(also);
   let guide, demoFailed = false, joining = false;
   function paintCenter() {
-    const s = S.latest, ph = phase(s), now = serverNow();
+    const s = feedStale() ? null : S.latest, ph = phase(s), now = serverNow();
     let html = "", pill = "", speeds = "";
     const guestEntry = guestMode && s && !S.sample && !S.auth.token;
     if (finish.paint() && !guestEntry) return;
@@ -747,7 +758,10 @@ export async function mount(el) {
           : `${Math.round(s.cars[0].s)} / ${demo.distance} m · ${speed(s.cars[0].v)} ${speedUnit()}`;
       }
     }
-    else if (!s) html = S.conn === "offline" ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
+    else if (noEndurance(LONG, S.latest, phase())) html = `<div class="bc__panel glass bc__next"><span class="label">24 Hours of Pitwalls · ${division}</span><b>No cars on track</b>
+        <span class="muted">The New Year’s special runs from midnight Dec 31 to midnight Jan 1, 2027 Pacific.</span>
+        <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">View schedule</a><a class="btn btn--sm" href="/">Watch the normal races</a></div></div>`;
+    else if (!s) html = feedStale() ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
       const mine = myCars().length > 0;
       const btn = S.auth.user ? `<button class="btn btn--sm btn--primary" data-act="practice">${mine ? "My practice script" : "Run my bot here"}</button>` : `<button class="btn btn--sm btn--primary" data-act="login">Enter a bot</button>`;
@@ -765,7 +779,7 @@ export async function mount(el) {
         ${res?.race_id ? `<a class="btn btn--sm" href="/race/${encodeURIComponent(res.race_id)}">Full results ›</a>` : ""}
       </section>`;
     }
-    else if (RB && (ph === "break" || ph === "overnight")) {
+    else if (RB && !LONG && (ph === "break" || ph === "overnight")) {
       const res = s.race && s.race.results;
       const win = res?.rows?.[0]?.classified ? res.rows[0] : null;
       html = `<div class="bc__panel glass bc__next">
@@ -794,6 +808,11 @@ export async function mount(el) {
     let f2Link = "";
     if (!PR && !RB && !pill && rb && (rb.phase === "grid" || rb.phase === "race") && (rb.lineup || []).length)
       pill = f2Link = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
+    if (LONG && s && (ph === "grid" || ph === "race") && !pill) {
+      const left = (s.race?.flag_by || 0) - now;
+      pill = `<div class="bc__pill glass"><span class="chip">${s.race?.hours}H</span>${s.race?.event ? `<span class="hide-sm">${esc(s.race.event)}</span>` : ""}${ph === "race" && left > 0 ? `<b>${countdown(left)}</b><span class="muted">left</span>` : ""}
+        ${(s.endurance?.tiers || []).map((t) => `<a class="btn btn--sm${division === "F" + t ? ' btn--primary" aria-current="page' : ""}" href="${LONG_FEEDS[t - 1]}" data-external>F${t}</a>`).join("")}</div>`;
+    }
     if (RB && s && (ph === "grid" || ph === "race") && !pill)
       pill = `<a class="bc__pill bc__pill--link glass" href="/" data-external><span class="chip">${division}</span><b>${s.race && s.race.track ? esc(s.race.track) : ""}</b><span class="muted hide-sm">Podium earns promotion</span><span class="muted">Main race ›</span></a>`;
     if (!demo && guestEntry) {
@@ -983,11 +1002,11 @@ export async function mount(el) {
       viewBtn.setAttribute("aria-expanded", String(camBar.classList.toggle("is-open")));
     }
     const sb = e.target.closest("[data-snd]"); if (sb) { closeGfxPanel(); toggleSoundPanel(sb, el); }
-    const gb = e.target.closest("[data-gfx]"); if (gb) { closeSoundPanel(); toggleGfxPanel(gb, el); }
+    const gb = e.target.closest("[data-gfx]"); if (gb) { closeSoundPanel(); toggleGfxPanel(gb, el, layout); }
   });
   function paintMobileTop() {
     if (!MOBILE.matches) return;
-    const s = S.latest, ph = phase(s);
+    const s = feedStale() ? null : S.latest, ph = phase(s);
     viewBtn.classList.toggle("is-loading", loading3d);
     status.hidden = !s;
     if (s) {
@@ -1057,7 +1076,8 @@ export async function mount(el) {
     }
     recordSpeeds(traces, S.latest?.cars, demo?.distance || S.track?.length, !!demo);
     if (openRequested && S.auth.user && S.latest) openMyDecisions();
-    if (MOBILE.matches) { paintPreview(); updateWatch(); }
+    if (MOBILE.matches) paintPreview();
+    if (MOBILE.matches || autoWatch) updateWatch();
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) paintSheet(); else paintCard();
   };

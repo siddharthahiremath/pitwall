@@ -48,7 +48,7 @@ export function addPlayer(container, src, label, video = false, loop = false) {
   };
 }
 
-export function mountProfile(el, name) {
+export function mountProfile(el, name, { editRequested = false } = {}) {
   const draftKey = "pw_profile_draft:" + name;
   let profile, error, draft;
   try { draft = JSON.parse(local.get(draftKey)); } catch {}
@@ -77,6 +77,10 @@ export function mountProfile(el, name) {
       addPlayer(el.firstElementChild, video, "Launch video", true);
     }
     if (!mine()) return;
+    if (editRequested && (profile || error)) {
+      editRequested = false;
+      return edit();
+    }
     el.insertAdjacentHTML("beforeend", `<div class="row team-tools">
       ${error ? `<span role="status">${error}</span><button class="btn" data-retry>Retry</button>` : ""}
       ${draft && (profile || error) ? '<span class="muted">Unpublished draft on this device</span>' : ""}
@@ -91,6 +95,7 @@ export function mountProfile(el, name) {
   function edit() {
     el.innerHTML = `<form class="card card--pad stack team-intro">
       <label class="field">Team headline<input class="input" name="headline" maxlength="80"></label>
+      <small class="muted">To fill all fields, paste a single row of four tab-separated values into the headline. Review the fields before publishing.</small>
       <label class="field">Introduction<textarea class="input" name="about" rows="5" maxlength="1200"></textarea></label>
       <label class="field">Team anthem<input class="input" name="anthem" type="url" maxlength="1024" placeholder="https://example.com/anthem.mp3 or a YouTube link"></label>
       <label class="field">Launch video<input class="input" name="video" type="url" maxlength="1024" placeholder="https://example.com/launch.mp4"></label>
@@ -107,7 +112,24 @@ export function mountProfile(el, name) {
     </form>`;
     const form = el.querySelector("form");
     for (const field of form.querySelectorAll("input, textarea")) field.value = (draft || profile)?.[field.name] || "";
-    form.elements.headline.focus();
+    const headline = form.elements.headline;
+    headline.focus();
+    headline.onpaste = event => {
+      const text = event.clipboardData?.getData("text/plain");
+      if (!text?.includes("\t")) return;
+      event.preventDefault();
+      const values = text.replace(/\r?\n$/, "").split("\t");
+      const fields = [headline, form.elements.about, form.elements.anthem, form.elements.video];
+      const alert = form.querySelector("[role=alert]");
+      if (values.length !== fields.length || values.some((v, i) => /[\r\n]/.test(v) || v.length > fields[i].maxLength)) {
+        alert.textContent = "Paste one row with a headline, introduction, anthem and video. Check the length of each field.";
+        return;
+      }
+      if (fields.some((field, i) => field.value && field.value !== values[i]) &&
+          !confirm("Replace all four fields with the pasted row? Blank cells will clear existing text.")) return;
+      fields.forEach((field, i) => field.value = values[i]);
+      alert.textContent = "Row loaded for review. Nothing has been published.";
+    };
     form.querySelector("[data-cancel]").onclick = render;
     function discard() {
       local.set(draftKey, null);

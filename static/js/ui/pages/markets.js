@@ -10,7 +10,6 @@ import { page } from "./common.js";
 import { openLogin } from "../account.js";
 
 const MOBILE = matchMedia("(max-width: 760px)");
-const ROWS = 8;                         // outcome rows shown before "show all"
 const CHART_CARS = 5;
 const fmtC = (n) => Math.round(n).toLocaleString();
 const cents = (p) => { const c = p * 100; return c < 9.95 && c > 0 ? c.toFixed(1) : String(Math.round(c)); };
@@ -36,19 +35,25 @@ const sellValue = (m, pi, sh) => (m.liquidity && m.status === "open" ? -lmsr.cos
 export async function mount(el) {
   const release = want();               // the live state (the race moves on; prices come from the server)
   const main = page(el, `<div class="empty"><div class="skeleton" style="height:16px;width:200px;margin:0 auto"></div></div>`);
-  let d = null, book = null, slip = null, won = null, howOpen = localStorage.getItem("pw_mk_how") !== "seen";
+  let d = null, book = null, slip = null, won = null, howOpen = local.get("pw_mk_how") !== "seen";
   const hist = new Map();               // market id -> {t: [], p: {car: []}} (server history + live points)
-  const showAll = new Set();
   const subs = [];
 
   // ---------------------------------------------------------------- data
+  let revision = 0, owner = S.auth.token, sending = false;
   async function load() {
-    try { [d, book] = await Promise.all([api("/api/markets"), api("/api/book").catch(() => book)]); }
-    catch (e) { if (!d) main.innerHTML = `<div class="empty">Couldn't load the markets: ${esc(e.message)}</div>`; return; }
+    const request = ++revision;
+    try {
+      const result = await Promise.all([api("/api/markets"), api("/api/book").catch(() => book)]);
+      if (request !== revision) return;
+      [d, book] = result;
+    }
+    catch (e) { if (request === revision && !d) main.innerHTML = `<div class="empty">Couldn't load the markets: ${esc(e.message)}</div>`; return; }
     await Promise.all(d.markets.filter((m) => !hist.has(m.id)).map(async (m) => {
       try { const full = await api("/api/markets/" + encodeURIComponent(m.id)); hist.set(m.id, full.hist || { t: [], p: {} }); }
       catch { hist.set(m.id, { t: [], p: {} }); }
     }));
+    if (request !== revision) return;
     syncTheme();
     render();
   }
@@ -64,32 +69,45 @@ export async function mount(el) {
     if (!d) return;
     const me = S.auth.user, w = d.wallet;
     const rank = me ? d.leaderboard.findIndex((r) => r.user === me) + 1 : 0;
+    // The box controls also use .mk-send. Preserve only the transfer draft on a price refresh.
+    const draft = main.querySelector("[data-transfer]");
+    const scroll = new Map([...main.querySelectorAll("[data-m]")].map(card => [card.dataset.m, card.querySelector("[data-rows]").scrollTop]));
+    const focused = draft?.contains(document.activeElement) ? document.activeElement : null;
     main.innerHTML = `
-      <div class="title mk-title"><h1>Markets</h1><span class="muted">Back the car you think wins. The price is its live chance.</span>
-        <span class="sp"></span><button class="btn btn--ghost btn--sm" data-a="how">${howOpen ? "Hide" : "How it works"}</button></div>
+      <div class="title mk-title"><h1>Markets</h1><span class="sp"></span><button class="btn btn--ghost btn--sm" data-a="how" aria-expanded="${howOpen}">${howOpen ? "Hide rules" : "How it works"}</button></div>
       ${howOpen ? how() : ""}
-      <div class="mk-wallet" data-wallet>${wallet(w, rank)}</div>
+      <div class="mk-wallet" data-wallet>${wallet(w, rank)}${me && w ? send() : ""}</div>
       <div class="mk-grid">
         <div class="stack" data-markets>${d.markets.length ? d.markets.map(card).join("") : empty()}</div>
         <aside class="stack mk-side">
           ${me ? `<section class="card"><h2 class="card__h">Your bets<small>${w && w.open.length ? w.open.length + " open" : ""}</small></h2><div data-mine>${mine()}</div></section>` : ""}
           <section class="card"><h2 class="card__h">Leaderboard<small>net worth</small></h2>${board()}</section>
           ${me && w && d.boxes ? `<section class="card"><h2 class="card__h">Boxes<small>map themes</small></h2>${boxes(w)}</section>` : ""}
-          ${me && w ? `<section class="card"><h2 class="card__h">Send coins<small>to another player</small></h2>${send()}</section>` : ""}
           ${book && book.hall && book.hall.length ? `<section class="card"><h2 class="card__h">Hall of fame<small>season ${book.hall[0].season}</small></h2>${hall()}</section>` : ""}
           <section class="card"><h2 class="card__h">Latest trades</h2>${trades()}</section>
           ${d.settled.length ? `<section class="card"><h2 class="card__h">Results</h2>${results()}</section>` : ""}
         </aside>
       </div>`;
+    if (draft) {
+      main.querySelector("[data-transfer]")?.replaceWith(draft);
+      if (draft.isConnected) {
+        previewTransfer(draft);
+        focused?.focus({ preventScroll: true });
+      }
+    }
     live();
+    for (const card of main.querySelectorAll("[data-m]")) {
+      card.querySelector("[data-rows]").scrollTop = scroll.get(card.dataset.m) || 0;
+    }
     if (slip) paintSlip(!!host.querySelector("[data-sum]"));
   }
 
-  const how = () => `<section class="card mk-how"><ol>
-      <li><b>Pick a car.</b> Its price is its chance of winning: 34¢ means 34%. Each share pays 1 coin if that car wins, nothing if it doesn't. Sell any time before the market closes.</li>
-      <li><b>Traders set the prices.</b> A market opens at a rough first guess, then every buy pushes that car's price up and every sell pushes it down. If you think a car is underpriced, buy it; the crowd's bets are the odds.</li>
-      <li><b>Big bets cost more per share</b> because the price climbs as your bet fills. That's what stops anyone printing coins on a mispriced car: the house can lose at most a fixed amount per market.</li>
-    </ol><p class="muted">Everyone started with ${fmtC(d.start)} coins. Under ${fmtC(d.reset_to)}? Reset to ${fmtC(d.reset_to)} whenever you like. You can also send coins to any other player.</p></section>`;
+  const how = () => `<section class="card mk-how">
+    <b>Back a car with play coins.</b> A price of 34¢ means a 34% chance of winning.
+    Each winning share pays 1 coin. Other shares pay nothing.
+    Buying raises the price and selling lowers it. You can sell until trading closes.
+    <p class="muted">Start with ${fmtC(d.start)} coins. If your net worth falls below ${fmtC(d.reset_to)}, you can reset to ${fmtC(d.reset_to)}.</p>
+  </section>`;
 
   function wallet(w, rank) {
     if (!S.auth.user) return `<div class="card mk-cta"><div><b>Everyone starts with ${fmtC(d.start)} coins.</b><span class="muted">Log in or enter a bot to trade.</span></div>
@@ -126,7 +144,7 @@ export async function mount(el) {
       <header class="mk-card__h">${status(m)}<h2>${esc(m.title)}</h2><span class="sp"></span><span class="muted mk-vol">${fmtC(m.volume)} coins traded</span></header>
       <div class="mk-card__meta muted">${kind}${note ? ` · <b>${note}</b>` : ""}</div>
       <div class="mk-chart" data-chart></div>
-      <div class="mk-rows" data-rows></div>
+      <div class="mk-rows" role="region" aria-label="${esc(m.title)} · all cars" data-rows tabindex="0"></div>
     </section>`;
   }
 
@@ -170,10 +188,9 @@ export async function mount(el) {
 
   function paintRows(el, m, p) {
     const rows = listed(m).sort((a, b) => (p[b.car] || 0) - (p[a.car] || 0));
-    const all = showAll.has(m.id) || rows.length <= ROWS + 2;
     const h = hist.get(m.id);
     const open = m.status === "open";
-    const html = rows.slice(0, all ? rows.length : ROWS).map((o) => {
+    const html = rows.map((o) => {
       const pp = p[o.car] || 0, mine = m.mine && m.mine[o.car];
       const delta = o.p0 != null ? Math.round((pp - o.p0) * 100) : 0;
       const won = m.winner === o.car;
@@ -186,7 +203,7 @@ export async function mount(el) {
         ${open ? `<button class="btn btn--sm mk-buy" data-buy="${esc(o.car)}" data-mid="${esc(m.id)}">Buy ${cents(pp)}¢</button>`
           : `<span class="mk-row__end">${won ? `<span class="chip chip--good">WINNER</span>` : ""}</span>`}
       </div>`;
-    }).join("") + (rows.length > ROWS + 2 ? `<button class="mk-more" data-more="${esc(m.id)}">${all ? "Show fewer" : `Show all ${rows.length} cars`}</button>` : "");
+    }).join("");
     if (el._h !== html) { el.innerHTML = html; el._h = html; }
   }
 
@@ -250,20 +267,51 @@ export async function mount(el) {
   };
 
   // ---------------------------------------------------------------- send coins
-  const send = () => `<div class="mk-maker mk-send"><div class="row"><input class="input" placeholder="player" autocomplete="off" data-send-to>
-      <input class="input" type="number" min="1" step="1" placeholder="coins" data-send-coins></div>
-    <button class="btn btn--sm btn--block" data-a="send">Send</button>
-    <p class="muted" style="font-size:12px;margin:6px 0 0">Up to 2,000 coins a day. Accounts can send once they're 3 days old and verified with Google, and not after a reset this season.</p></div>`;
+  const send = () => `<section class="card mk-transfer" data-transfer>
+    <label for="transfer">Send coins <small>Player and amount, e.g. sid 25</small></label>
+    <div><input class="input" id="transfer" placeholder="Player and amount" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="transfer-note" data-send>
+      <button class="btn btn--sm" data-a="send" disabled>Send</button></div>
+    <small id="transfer-note">Up to 2,000 a day. Requires Google verification, a 3-day-old account and no reset this season.</small>
+  </section>`;
+
+  // Keep the amount and recipient visible together on the action that sends the coins.
+  function transfer(form) {
+    const match = /^@?([a-z][a-z0-9_]{2,15})\s+(\d+(?:\.\d{1,2})?)$/i.exec(form.querySelector("[data-send]").value.trim());
+    if (!match || !Number.isFinite(Number(match[2]))) return null;
+    return { to: match[1].toLowerCase(), coins: Number(match[2]) };
+  }
+  function previewTransfer(form) {
+    const value = transfer(form);
+    const button = form.querySelector("[data-a=send]");
+    const unavailable = !value ? "Send" : value.coins < 1 ? "Minimum 1 coin"
+      : value.coins > d.wallet.cash ? "Not enough cash" : value.to === S.auth.user ? "Choose another player" : "";
+    button.disabled = sending || !!unavailable;
+    button.textContent = unavailable || `Send ${value.coins} to ${value.to}`;
+  }
+  main.addEventListener("input", e => {
+    if (e.target.matches("[data-send]")) previewTransfer(e.target.closest("[data-transfer]"));
+  });
 
   async function sendCoins() {
-    const to = (main.querySelector("[data-send-to]") || {}).value?.trim().toLowerCase();
-    const coins = Number((main.querySelector("[data-send-coins]") || {}).value);
-    if (!to || !(coins > 0)) return C.toast("Enter a player and how many coins");
+    if (sending) return;
+    const account = owner, form = main.querySelector("[data-transfer]");
+    const payment = transfer(form);
+    if (!payment) return;
+    const { to, coins } = payment;
     try {
+      sending = true;
+      form.querySelectorAll("button,input").forEach((el) => { el.disabled = true; });
       await api("/api/wallet/transfer", { to, coins });
-      C.toast(`Sent ${fmtC(coins)} coins to ${to}`);
+      if (account !== owner) return;
+      form.querySelectorAll("input").forEach((el) => { el.value = ""; });
+      C.toast(`Sent ${coins} coins to ${to}`);
       await load();
-    } catch (x) { C.toastErr(x); }
+    } catch (x) { if (account === owner) C.toastErr(x); }
+    finally {
+      if (account === owner) sending = false;
+      form.querySelector("[data-send]").disabled = false;
+      if (form.isConnected) previewTransfer(form);
+    }
   }
 
   // ---------------------------------------------------------------- boxes (markets/boxes.py): cosmetic map themes
@@ -293,7 +341,9 @@ export async function mount(el) {
 
   async function openBox(kind) {
     try {
+      const account = owner;
       const r = await api("/api/boxes/open", { kind });
+      if (account !== owner || !d) return;
       won = r.box; d.wallet = r.wallet;
       const t = theme(won.item);
       C.toast(`${won.duplicate ? "Already had" : "Unboxed"} ${t ? t.name : won.item}`);
@@ -314,7 +364,7 @@ export async function mount(el) {
   function openSlip(mid, car, side) {
     if (!S.auth.user) { C.toast(`Log in to trade. You start with ${fmtC(d.start)} coins.`); return openLogin(false); }
     const m = d.markets.find((x) => x.id === mid);
-    if (!m || m.status !== "open") return;
+    if (!m || !d.wallet || m.status !== "open") return;
     const held = m.mine && m.mine[car] ? m.mine[car].sh : 0;
     slip = { mid, car, side: side || "buy", amount: side === "sell" ? r1(held) : Math.min(100, Math.floor(d.wallet.cash)), err: "" };
     host.hidden = false;
@@ -326,9 +376,9 @@ export async function mount(el) {
 
   function paintSlip(liveOnly = false) {
     const m = d && slip && d.markets.find((x) => x.id === slip.mid);
-    if (!m) return closeSlip();
+    if (!m || !d.wallet || !S.auth.user) return closeSlip();
     const o = m.outcomes.find((x) => x.car === slip.car);
-    if (o.out) { C.toast(`${plain(slip.car)} is out of the race`); return closeSlip(); }   // it retired while the slip was open
+    if (!o || o.out) { C.toast(`${plain(slip.car)} is out of the race`); return closeSlip(); }   // it retired while the slip was open
     const p = (m._p || {})[slip.car] ?? o.p;
     const held = m.mine && m.mine[slip.car] ? m.mine[slip.car].sh : 0, cost = m.mine && m.mine[slip.car] ? m.mine[slip.car].cost : 0;
     const cash = d.wallet.cash, a = Number(slip.amount) || 0;
@@ -380,15 +430,17 @@ export async function mount(el) {
       const held = m.mine && m.mine[slip.car] ? m.mine[slip.car].sh : 0;
       Object.assign(body, { shares: Number(slip.amount) >= held - 0.05 ? "all" : Number(slip.amount) });
     }
+    const submitted = slip;
     slip.busy = true; slip.err = ""; paintSlip(true);
     try {
       const r = await api("/api/markets/trade", body);
+      if (slip !== submitted) return;
       const t = r.trade;
       C.toast(t.side === "buy" ? `Bought ${t.shares.toFixed(1)} shares of ${plain(t.car)} at ${cents(t.price)}¢` : `Sold ${t.shares.toFixed(1)} shares for ${fmtC(t.coins)} coins`);
       closeSlip();
       await load();
     } catch (e) {
-      if (slip) { slip.busy = false; slip.err = e.message; paintSlip(); }
+      if (slip === submitted) { slip.busy = false; slip.err = e.message; paintSlip(); }
     }
   }
 
@@ -410,12 +462,10 @@ export async function mount(el) {
   main.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-buy]"); if (b) return openSlip(b.dataset.mid, b.dataset.buy, "buy");
     const s = e.target.closest("[data-sell]"); if (s) return openSlip(s.dataset.mid, s.dataset.sell, "sell");
-    const more = e.target.closest("[data-more]");
-    if (more) { showAll.has(more.dataset.more) ? showAll.delete(more.dataset.more) : showAll.add(more.dataset.more); return live(); }
     const bx = e.target.closest("[data-box]"); if (bx) return openBox(bx.dataset.box);
     const eq = e.target.closest("[data-equip]"); if (eq) return equip(eq.dataset.equip);
     const a = e.target.closest("[data-a]"); if (!a) return;
-    if (a.dataset.a === "how") { howOpen = !howOpen; localStorage.setItem("pw_mk_how", "seen"); return render(); }
+    if (a.dataset.a === "how") { howOpen = !howOpen; local.set("pw_mk_how", "seen"); return render(); }
     if (a.dataset.a === "send") return sendCoins();
     if (a.dataset.a === "login") return openLogin(false);
     if (a.dataset.a === "signup") return openLogin(true);
@@ -426,7 +476,16 @@ export async function mount(el) {
 
   let t1 = 0;
   subs.push(on("state", () => { const n = performance.now(); if (n - t1 > 900) { t1 = n; live(); } }));
-  subs.push(on("auth", () => load()));
+  subs.push(on("auth", () => {
+    if (owner !== S.auth.token) {
+      owner = S.auth.token;
+      closeSlip();
+      d = won = null;
+      sending = false;
+      main.replaceChildren();
+    }
+    load();
+  }));
   let lastLoad = 0;
   const iv = setInterval(() => {     // prices come from the server: every 3 s while a market is open
     const typing = document.activeElement && main.contains(document.activeElement) && document.activeElement.matches("input, textarea");
@@ -436,5 +495,5 @@ export async function mount(el) {
     load();
   }, 1000);
   await load();
-  return () => { release(); subs.forEach((f) => f()); clearInterval(iv); host.remove(); };
+  return () => { ++revision; release(); subs.forEach((f) => f()); clearInterval(iv); host.remove(); };
 }

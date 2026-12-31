@@ -11,6 +11,9 @@ import { carModel, buildTemplate } from "./three/livery.js";
 import { novaPreviewMats } from "./three/nova.js";
 import * as D from "./three/livery_design.js";
 import * as C from "/js/ui/components.js";
+import { S as race, local } from "./store.js";
+import { openLiveryUpload } from "./ui/livery-upload.js";
+import { liveryApi as api, uploadPNG } from "./ui/livery-api.js";
 import { esc } from "/js/fmt.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,27 +21,18 @@ const Q = new URLSearchParams(location.search);
 const MAX_DECALS = D.MAX_DECALS;
 
 // ---------------------------------------------------------------- network (the same token and helper as the site)
-const API = String(window.PITWALL_API || "").replace(/\/$/, "");
-const token = () => { try { return localStorage.getItem("pw_token"); } catch { return null; } };
-const setToken = (t) => { try { t ? localStorage.setItem("pw_token", t) : localStorage.removeItem("pw_token"); } catch {} };
-async function api(path, body) {
-  const h = {};
-  if (body != null) h["Content-Type"] = "application/json";
-  if (token()) h.Authorization = "Bearer " + token();
-  const r = await fetch(API + path, { method: body != null ? "POST" : "GET", headers: h, body: body != null ? JSON.stringify(body) : undefined, cache: "no-store" });
-  const ct = r.headers.get("Content-Type") || "";
-  const j = ct.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) throw Object.assign(new Error((j && j.error) || r.statusText), { status: r.status });
-  return j;
-}
+race.api = String(window.PITWALL_API || "").replace(/\/$/, "");
 
 // ---------------------------------------------------------------- state
 // images: [{id, e, canvas, w, h, thumb}] (what the decals show; e is the entry saved in the design: a picture, shape or text);
 // layers: [{img, p, n, r, w, h, d, o, f, m}] bottom to top (the rally designer's decals, in the NOVA car frame)
-const S = { images: [], layers: [], sel: -1, nid: 0, undo: [], redo: [], user: null, admin: false, hasLivery: false, saved: "", busy: false, base: { mode: "team", c: "#c8ccd2" }, pat: { k: "none", c: "#ffffff", c2: "#111111", a: 0.5 } };
+const S = { images: [], layers: [], sel: -1, nid: 0, undo: [], redo: [], hasLivery: false, stale: false, saved: "", busy: false, base: { mode: "team", c: "#c8ccd2" }, pat: { k: "none", c: "#ffffff", c2: "#111111", a: 0.5 } };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const editable = (im) => im.e.k !== "img";
-const snap = () => JSON.stringify({ layers: S.layers, ed: S.images.filter(editable).map((i) => [i.id, i.e]), base: S.base, pat: S.pat });
+const imgOf = (l) => S.images.find((x) => x.id === l.img);
+// Removed images can still belong to undo history, but never to a save or import quota.
+const activeImages = () => [...new Set(S.layers.map(imgOf))].filter(Boolean);
+const snap = () => JSON.stringify({ layers: S.layers, ed: activeImages().filter(editable).map((i) => [i.id, i.e]), base: S.base, pat: S.pat });
 S.saved = snap();
 
 // ---------------------------------------------------------------- scene
@@ -97,7 +91,7 @@ let dirty = true, bakeDirty = true;
 function invalidate() { dirty = true; }
 function markBake() { bakeDirty = true; dirty = true; }
 function resize() {
-  const w = innerWidth, h = innerHeight;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / h;
   camera.fov = w / h < 0.9 ? 52 : 36; camera.updateProjectionMatrix(); invalidate();
 }
@@ -118,7 +112,7 @@ function loop() {
 let atlas = null;           // {tex, rects: Map(imgId -> [x0,y0,x1,y1])}
 function rebuildAtlas() {
   atlas?.tex.dispose(); atlas = null;
-  const used = [...new Set(S.layers.map((l) => l.img))].map((id) => S.images.find((i) => i.id === id)).filter(Boolean);
+  const used = activeImages();
   if (used.length) {
     const pk = D.packAtlas(used.map((i) => i.canvas));
     atlas = { tex: D.atlasTexture(pk.canvas, renderer), rects: new Map(used.map((im, k) => [im.id, pk.rects[k]])) };
@@ -129,7 +123,7 @@ function pushDecals() {
   if (!bk) return;
   if (!atlas || !S.layers.length) bk.setDecals([], null);
   else bk.setDecals(S.layers.map((l) => ({ ...l, a: atlas.rects.get(l.img) })), atlas.tex);
-  markBake();
+  markBake(); syncButtons();
 }
 function paintChanged() { bk?.setPaint(S); markBake(); }
 
@@ -322,13 +316,12 @@ function endHandle(e) {
 // ---------------------------------------------------------------- layers
 function select(i) { S.sel = i; renderList(); syncProps(); invalidate(); }
 const sizeLabel = (l) => Math.round(l.w * 100) + " cm";
-const imgOf = (l) => S.images.find((x) => x.id === l.img);
 function renderList() {
   const list = $("#list");
   list.innerHTML = S.layers.map((l, i) => ({ l, i, im: imgOf(l) })).reverse().map(({ l, i, im }) =>
     `<button class="lv__item" role="option" data-i="${i}" aria-selected="${i === S.sel}"><img alt="" src="${im ? im.thumb : ""}"><span><b>${esc(im ? im.e.name : "Image")}</b><small>${sizeLabel(l)}${l.m ? " · mirrored" : ""}</small></span><span class="tag">${i + 1}</span></button>`).join("");
   $("#count").textContent = S.layers.length + " / " + MAX_DECALS;
-  $("#add").disabled = S.layers.length >= MAX_DECALS;
+  $("#add").disabled = $("#add-text").disabled = S.layers.length >= MAX_DECALS;
   syncButtons();
 }
 $("#list").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) select(+b.dataset.i); });
@@ -336,17 +329,18 @@ const isDirty = () => snap() !== S.saved;
 const blank = () => !S.layers.length && S.base.mode === "team" && S.pat.k === "none";
 function syncButtons() {
   $("#undo").disabled = !S.undo.length; $("#redo").disabled = !S.redo.length;
-  $("#save").disabled = S.busy || (!!S.user && !isDirty() && S.hasLivery);
-  $("#save").textContent = S.user ? "Save" : "Log in to save";
-  $("#revert").disabled = !S.user || S.busy; $("#clear").disabled = S.busy || (blank() && !S.hasLivery);
+  $("#save").disabled = S.busy || (!!race.auth.user && !isDirty() && S.hasLivery && (!S.stale || blank()));
+  $("#upng").disabled = S.busy;
+  $("#save").textContent = race.auth.user ? "Save" : "Log in to save";
+  $("#revert").disabled = !race.auth.user || S.busy; $("#clear").disabled = S.busy || (blank() && !S.hasLivery);
   setStatus();
 }
 function setStatus(msg, cls = "") {
   const el = $("#status");
   if (msg !== undefined) { el._m = msg; el._c = cls; }
   const m = el._m, dirty = isDirty();
-  el.textContent = m || (!S.user ? "Try it: sign in to keep and race it" : dirty ? "Unsaved changes" : S.hasLivery ? "Saved: this is on your car" : "No livery yet");
-  el.className = "lv__status " + (m ? el._c : !S.user ? "warn" : dirty ? "warn" : S.hasLivery ? "ok" : "");
+  el.textContent = m || (!race.auth.user ? "Try it: sign in to keep and race it" : dirty ? "Unsaved changes" : S.hasLivery ? (S.stale ? "Uploaded PNG on your car" : "Saved: this is on your car") : "No livery yet");
+  el.className = "lv__status " + (m ? el._c : !race.auth.user ? "warn" : dirty ? "warn" : S.hasLivery ? "ok" : "");
 }
 function syncProps() {
   const l = S.layers[S.sel], p = $("#props");
@@ -439,21 +433,30 @@ function newLayer(im, size = 0.5) {
   if (s) place(l, s);
   return l;
 }
-function addLayer(im, size) {
+function addLayer(im, size, mirrored = false) {
   if (S.layers.length >= MAX_DECALS) return C.toast(`That's ${MAX_DECALS} decals, the most a car can carry.`, true);
   pushUndo();
-  S.layers.push(newLayer(im, size)); S.sel = S.layers.length - 1;
+  const layer = newLayer(im, size);
+  if (mirrored) layer.m = 1;
+  S.layers.push(layer); S.sel = S.layers.length - 1;
   rebuildAtlas(); renderList(); syncProps();
+  return true;
 }
 async function importFiles(files) {
+  const session = race.auth;
   for (const file of files) {
     if (S.layers.length >= MAX_DECALS) { C.toast(`That's ${MAX_DECALS} decals, the most a car can carry.`, true); break; }
     try {
       if (file.size > 20_000_000) throw new Error("That file is too big (20 MB max).");
       if (!(await D.sniffImage(file))) throw new Error("Only PNG, JPEG or WebP images work (no SVG or GIF).");
-      if (S.images.filter((i) => i.e.k === "img").length >= D.MAX_IMAGES) throw new Error(`A livery keeps at most ${D.MAX_IMAGES} different pictures.`);
       let r;
       try { r = await D.imageFromFile(file); } catch (x) { throw /too detailed/.test(x.message) ? x : new Error("That image could not be read."); }
+      if (session !== race.auth) return;
+      const pictures = activeImages().filter((im) => !editable(im));
+      if (pictures.length >= D.MAX_IMAGES) throw new Error(`A livery keeps at most ${D.MAX_IMAGES} different pictures.`);
+      if (pictures.reduce((sum, im) => sum + im.e.d.length, r.d.length) > D.MAX_IMG_TOTAL) {
+        throw new Error("The pictures are too large together. Use smaller or simpler ones.");
+      }
       addLayer(addEntry({ k: "img", d: r.d, name: file.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 24) || "Image" }, r.canvas));
     } catch (e) { C.toastErr(e); }
   }
@@ -468,8 +471,22 @@ const shapeSvg = (k) => {
     wave: `<path d="M-10 0q2.5-7 5 0t5 0 5 0 5 0" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/>` }[k] || `<rect ${f} x="-10" y="-6" width="20" height="12"/>`;
 };
 $("#shapes").innerHTML = D.SHAPES.map(([k, n]) => `<button class="lv__shape" type="button" data-shape="${k}" title="${n}" aria-label="${n}"><svg viewBox="-12 -12 24 24" width="24" height="24" aria-hidden="true">${shapeSvg(k)}</svg></button>`).join("");
-$("#shapes").addEventListener("click", (e) => { const b = e.target.closest("[data-shape]"); if (b) addLayer(addEntry({ k: "shape", s: b.dataset.shape, c: lastColor, name: (D.SHAPES.find(([k]) => k === b.dataset.shape) || [0, "Shape"])[1] }), 0.3); });
-$("#add-text").addEventListener("click", () => addLayer(addEntry({ k: "text", s: "PITWALL", fo: "display", c: lastColor, name: "PITWALL" }), 0.6));
+for (const b of document.querySelectorAll("[data-pair]")) {
+  const icon = shapeSvg(b.dataset.pair);
+  b.insertAdjacentHTML("afterbegin", `<svg viewBox="-12 -12 48 24" width="24" height="12" aria-hidden="true">${icon}<g transform="translate(24 0) scale(-1 1)">${icon}</g></svg>`);
+}
+$("#tab-decals").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-shape],[data-pair]");
+  if (!b) return;
+  const shape = b.dataset.shape || b.dataset.pair;
+  const name = D.SHAPES.find(([k]) => k === shape)[1];
+  addLayer(addEntry({ k: "shape", s: shape, c: lastColor, name }), 0.3, !!b.dataset.pair);
+});
+$("#add-text").addEventListener("click", () => {
+  if (!addLayer(addEntry({ k: "text", s: "PITWALL", fo: "display", c: lastColor, name: "PITWALL" }), 0.6)) return;
+  $("#text").focus();
+  $("#text").select();
+});
 // swatches (a shape's or text's colour)
 const SWATCHES = ["#ffffff", "#111111", "#e10600", "#ff8700", "#ffd60a", "#1fbf6a", "#00b7ff", "#1d4ed8", "#8b5cf6", "#ff4fa3"];
 function swatchRow(host, onPick) {
@@ -485,10 +502,10 @@ $("#text").addEventListener("input", (e) => { const im = imgOf(S.layers[S.sel] |
 // drag and drop anywhere on the page
 let over = 0;
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-addEventListener("dragenter", (e) => { if (hasFiles(e)) { over++; $("#veil").hidden = false; } });
+addEventListener("dragenter", (e) => { if (!C.modalOpen() && hasFiles(e)) { over++; $("#veil").hidden = false; } });
 addEventListener("dragleave", (e) => { if (hasFiles(e) && --over <= 0) { over = 0; $("#veil").hidden = true; } });
 addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
-addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); over = 0; $("#veil").hidden = true; importFiles([...e.dataTransfer.files]); });
+addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); over = 0; $("#veil").hidden = true; if (!C.modalOpen()) importFiles([...e.dataTransfer.files]); });
 
 // ---------------------------------------------------------------- tabs: decals / paint
 function setTab(t) {
@@ -505,14 +522,13 @@ $("#tab-paint").innerHTML = `<div class="lv__grp"><b>Body</b>
   <div class="lv__grp"><b>Pattern</b><div class="lv__opts" id="pats">${D.PATTERNS.map(([k, n]) => optBtn("data-pat", k, n)).join("")}</div>
     <div id="patcfg"><div class="lv__two"><label>Colour<input type="color" id="pc"></label><label id="pc2w">Second colour<input type="color" id="pc2"></label></div>
       <label class="lv__f">Size <output id="o-pa"></output><input type="range" id="pa" min="10" max="100" step="1"></label></div></div>
-  <p class="lv__tip">Sides, engine cover, nose and wings are all painted: what you see on the car is what gets saved. Decals go on top of the paint.</p>
-  <div class="lv__grp"><b>Advanced</b>
-    <div class="lv__row2"><button class="btn btn--sm" type="button" id="tpl">Download template</button><button class="btn btn--sm" type="button" id="upng">Upload a PNG…</button></div>
-    <div class="lv__tip">Prefer an image editor? Paint inside the template's outlines and upload the PNG. An uploaded PNG replaces this design's result.</div></div>`;
+  <p class="lv__tip">Sides, engine cover, nose and wings are all painted: what you see on the car is what gets saved. Decals go on top of the paint.</p>`;
 swatchRow($("#base-sw"), (c, k) => { pushUndo(k === "col" ? "basecol" : ""); S.base.c = c; S.base.mode = "solid"; paintChanged(); syncPaintUI(); syncButtons(); });
-$("#tab-paint").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-base],[data-pat]"); if (!b) return;
-  pushUndo(); if (b.dataset.base) S.base.mode = b.dataset.base; else S.pat.k = b.dataset.pat;
+$(".lv__layers").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-base],[data-pat],[data-stripe]"); if (!b) return;
+  pushUndo();
+  if (b.dataset.base) S.base.mode = b.dataset.base;
+  else S.pat.k = b.dataset.pat || (b.dataset.stripe === S.pat.k ? "none" : b.dataset.stripe);
   paintChanged(); syncPaintUI(); syncButtons();
 });
 $("#pc").addEventListener("input", (e) => { pushUndo("pc"); S.pat.c = e.target.value; paintChanged(); syncButtons(); });
@@ -520,7 +536,7 @@ $("#pc2").addEventListener("input", (e) => { pushUndo("pc2"); S.pat.c2 = e.targe
 $("#pa").addEventListener("input", (e) => { pushUndo("pa"); S.pat.a = e.target.value / 100; paintChanged(); syncPaintUI(); syncButtons(); });
 function syncPaintUI() {
   $("#tab-paint").querySelectorAll("[data-base]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.base === S.base.mode)));
-  $("#tab-paint").querySelectorAll("[data-pat]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pat === S.pat.k)));
+  $(".lv__layers").querySelectorAll("[data-pat],[data-stripe]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.pat || b.dataset.stripe) === S.pat.k)));
   syncSwatches($("#base-sw"), S.base.c);
   $("#patcfg").hidden = S.pat.k === "none"; $("#pc2w").hidden = S.pat.k !== "fade";
   $("#pc").value = S.pat.c; $("#pc2").value = S.pat.c2;
@@ -529,62 +545,108 @@ function syncPaintUI() {
 $("#tpl").addEventListener("click", async () => {
   try { const c = await buildTemplate(); const a = Object.assign(document.createElement("a"), { href: c.toDataURL("image/png"), download: "pitwall-livery-template.png" }); document.body.append(a); a.click(); a.remove(); } catch (x) { C.toastErr(x); }
 });
-$("#upng").addEventListener("click", async () => (await import("/js/ui/account.js")).openLivery());
+function uploadSheet(chooseNow = false) {
+  if (!race.auth.user || !race.auth.token) return openLogin(false, uploadSheet);
+  const session = race.auth;
+  openLiveryUpload({
+    color: teamColor, chooseNow,
+    onChange(version) {
+      if (session !== race.auth) return;
+      S.hasLivery = S.stale = !!version;
+      note(); syncButtons();
+    },
+    onExpired: () => { if (session === race.auth) signedOut(); },
+  });
+}
+$("#upng").addEventListener("click", () => uploadSheet(true));
 
 // ---------------------------------------------------------------- save / revert / clear
 function designJSON() {
-  const used = [...new Set(S.layers.map((l) => l.img))], idx = new Map(used.map((id, k) => [id, k]));
-  return { v: 2, base: S.base, pat: S.pat, images: used.map((id) => imgOf({ img: id }).e),
+  const used = activeImages(), idx = new Map(used.map((im, k) => [im.id, k]));
+  return { v: 2, base: S.base, pat: S.pat, images: used.map((im) => im.e),
     decals: S.layers.map((l) => ({ i: idx.get(l.img), p: l.p, n: l.n, r: l.r, w: l.w, h: l.h, d: l.d, o: l.o, f: l.f, m: l.m })) };
 }
 async function save() {
-  if (!S.user) return openLogin(false);
+  if (!race.auth.user) return openLogin(false);
   if (blank()) return C.toast("Paint the car or add a decal first, or use Clear to remove your livery.", true);
+  if (S.busy) return;
+  // Capture the same revision as the synchronous pixel read in toPNG().
+  // Edits made during encoding or either request must remain unsaved.
+  const session = race.auth, submitted = snap(), design = structuredClone(designJSON());
+  if (design.images.some((im) => im.k === "text" && !im.s.trim())) return C.toast("Fill in or remove empty text decals first.", true);
+  let uploaded = false;
   S.busy = true; syncButtons(); setStatus("Saving…");
   try {
     if (bakeDirty) { bakeDirty = false; bk.bake(); }
     const { blob: png, size } = await bk.toPNG();
-    const r = await fetch(API + "/api/my/livery", { method: "POST", headers: { "Content-Type": "image/png", Authorization: "Bearer " + token() }, body: png });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(r.status === 429 ? "Give it a few seconds between saves." : j.error || r.statusText), { status: r.status });
-    S.hasLivery = true;
-    try { await api("/api/my/livery/design", { design: designJSON() }); } catch (x) { C.toast("Livery saved, but the editable design couldn't be stored: " + x.message, true); }
-    S.saved = snap();
+    if (session !== race.auth) return;
+    await uploadPNG(png);
+    if (session !== race.auth) return;
+    uploaded = S.hasLivery = S.stale = true;
+    const result = await api("/api/my/livery/design", { design });
+    if (session !== race.auth) return;
+    if (!result.ok) throw new Error("The server did not confirm the editable design.");
+    S.saved = submitted; S.stale = false;
     C.toast(`Saved${size < 1024 ? " (at " + size + " px)" : ""}. It is on your car within a second.`);
-    setStatus(undefined); note();
-  } catch (e) { setStatus(undefined); C.toastErr(e); if (e.status === 401) { setToken(null); S.user = null; paintAcct(); } }
-  S.busy = false; syncButtons();
+  } catch (e) {
+    if (session !== race.auth) return;
+    if (uploaded) C.toast("The editable design couldn't be stored. " + e.message, true);
+    else C.toastErr(e);
+    if (e.status === 401) signedOut();
+  } finally {
+    if (session === race.auth) { S.busy = false; setStatus(""); note(); syncButtons(); }
+  }
 }
 async function loadMine(quiet) {
-  if (!S.user) return;
+  if (!race.auth.user || S.busy) return;
+  const session = race.auth, initial = snap();
+  S.busy = true; syncButtons();
   try {
     const [me, got] = await Promise.all([api("/api/me"), api("/api/my/livery/design").catch((x) => (x.status === 404 ? null : Promise.reject(x)))]);
+    if (session !== race.auth) return;
     S.hasLivery = !!me.livery;
-    if (!got) { S.stale = false; if (!quiet) { resetDesign(); C.toast(S.hasLivery ? "Your livery is an uploaded PNG, so there is no design to open." : "You have no saved livery yet."); } else if (S.hasLivery) note(true); syncButtons(); return; }
+    if (!got) {
+      S.stale = S.hasLivery;
+      if (!quiet && initial === snap()) {
+        resetDesign(); S.saved = snap();
+        C.toast(S.hasLivery ? "Your livery is an uploaded PNG, so there is no design to open." : "You have no saved livery yet.");
+      }
+      return;
+    }
     const d = D.normalise(got.design);
+    const canvases = await Promise.all(d.images.map((e) => e.k === "img" ? D.decodeImage(e.d) : D.renderEntry(e)));
+    if (session !== race.auth || initial !== snap()) return;
     S.images = []; S.layers = []; S.sel = -1; S.undo = []; S.redo = [];
     S.base = d.base; S.pat = d.pat;
-    const ids = [];
-    for (const e of d.images) { const cv = e.k === "img" ? await D.decodeImage(e.d) : D.renderEntry(e); ids.push(addEntry({ ...e }, cv).id); }
+    const ids = d.images.map((e, i) => addEntry({ ...e }, canvases[i]).id);
     for (const l of d.decals) S.layers.push({ img: ids[l.i], p: l.p, n: l.n, r: l.r, w: l.w, h: l.h, d: l.d, o: l.o, f: l.f, m: l.m });
     S.saved = snap(); S.stale = !!got.stale;
-    syncPaintUI(); paintChanged(); rebuildAtlas(); renderList(); syncProps(); note();
+    syncPaintUI(); paintChanged(); rebuildAtlas(); renderList(); syncProps();
     if (!quiet) C.toast("Back to your saved livery.");
-  } catch (e) { if (!quiet) C.toastErr(e); }
-  syncButtons();
+  } catch (e) { if (session === race.auth) C.toastErr(e); }
+  finally { if (session === race.auth) { S.busy = false; note(); syncButtons(); } }
 }
 function resetDesign() { S.layers = []; S.sel = -1; S.base = { mode: "team", c: "#c8ccd2" }; S.pat = { k: "none", c: "#ffffff", c2: "#111111", a: 0.5 }; syncPaintUI(); paintChanged(); rebuildAtlas(); renderList(); syncProps(); }
 $("#save").addEventListener("click", save);
 $("#revert").addEventListener("click", () => loadMine(false));
 $("#clear").addEventListener("click", async () => {
   if (blank() && !S.hasLivery) return;
-  const m = C.modal(`<div><div class="modal__h"><h2>Clear the livery?</h2></div><p class="muted">${S.user && S.hasLivery ? "This removes every decal and your saved livery. Your cars go back to the plain team colour." : "This removes every decal and the paint from the preview."}</p>
+  const m = C.modal(`<div><div class="modal__h"><h2>Clear the livery?</h2></div><p class="muted">${race.auth.user && S.hasLivery ? "This removes every decal and your saved livery. Your cars go back to the plain team colour." : "This removes every decal and the paint from the preview."}</p>
     <div class="modal__actions"><button class="btn btn--ghost" data-close>Cancel</button><button class="btn btn--primary" data-ok>Clear</button></div></div>`, { label: "Clear livery" });
   $("[data-close]", m.el).addEventListener("click", m.close);
   $("[data-ok]", m.el).addEventListener("click", async () => {
     m.close();
     pushUndo(); resetDesign();
-    if (S.user && S.hasLivery) { try { await api("/api/my/livery/remove", {}); S.hasLivery = false; S.saved = snap(); C.toast("Livery removed."); } catch (e) { C.toastErr(e); } }
+    if (race.auth.user && S.hasLivery) {
+      const session = race.auth, submitted = snap();
+      S.busy = true; syncButtons();
+      try {
+        await api("/api/my/livery/remove", {});
+        if (session !== race.auth) return;
+        S.hasLivery = S.stale = false; S.saved = submitted; note(); C.toast("Livery removed.");
+      } catch (e) { if (session === race.auth) C.toastErr(e); }
+      finally { if (session === race.auth) S.busy = false; }
+    }
     syncButtons();
   });
 });
@@ -600,18 +662,18 @@ const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Pract
 $("#nav").innerHTML = NAV.map(([h, n]) => `<a href="${h}" data-external${h === "/livery.html" ? ' aria-current="page"' : ""}>${n}</a>`).join("");
 const acct = $("#acct");
 acct.insertAdjacentHTML("beforebegin", C.discordLink);
-function note(show) {
+function note() {
   const n = $("#mode");
-  if (!S.user) { n.hidden = false; n.innerHTML = `Try-it mode: nothing is kept. <button type="button" data-a="login">Log in</button> or <button type="button" data-a="signup">sign up</button> to save your livery and race it.`; return; }
-  n.hidden = !(show || S.stale);
-  n.textContent = S.stale ? "You uploaded a PNG after this design was saved, so the car shows the PNG. Saving here replaces it." : "Your current livery is an uploaded PNG. Anything you save here replaces it.";
+  if (!race.auth.user) { n.hidden = false; n.innerHTML = `Try-it mode: nothing is kept. <button type="button" data-a="login">Log in</button> or <button type="button" data-a="signup">sign up</button> to save your livery and race it.`; return; }
+  n.hidden = !S.stale;
+  n.textContent = "Your car uses an uploaded PNG. Saving a design here replaces it.";
 }
 function paintAcct() {
-  if (!S.user) acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
-  else acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc($("#paint").value)}"></i><span class="acct__name">${esc(S.user)}</span>${C.icon.chevronD}</button>
-    <div class="menu__list glass" hidden role="menu"><a role="menuitem" href="/team/${encodeURIComponent(S.user)}" data-external>My team</a><a role="menuitem" href="/" data-external>Grand Prix live</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
+  if (!race.auth.user) acct.innerHTML = `<button class="btn btn--ghost btn--sm" data-a="signup">Sign up</button><button class="btn btn--primary btn--sm" data-a="login">Log in</button>`;
+  else acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc($("#paint").value)}"></i><span class="acct__name">${esc(race.auth.user)}</span>${C.icon.chevronD}</button>
+    <div class="menu__list glass" hidden role="menu"><a role="menuitem" href="/team/${encodeURIComponent(race.auth.user)}" data-external>My team</a><a role="menuitem" href="/" data-external>Grand Prix live</a><hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
   note();
-  $("#admin").hidden = !S.admin;
+  $("#admin").hidden = !race.auth.admin;
   syncButtons();
 }
 document.addEventListener("click", async (e) => {
@@ -622,21 +684,27 @@ document.addEventListener("click", async (e) => {
     case "login": return openLogin(false);
     case "signup": return openLogin(true);
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
-    case "logout": await api("/api/logout", {}).catch(() => {}); setToken(null); S.user = null; S.admin = false; S.hasLivery = false; paintAcct(); return;
+    case "logout": await api("/api/logout", {}).catch(() => {}); signedOut(); return;
   }
 });
-async function openLogin(signup) {
+function signedOut() {
+  race.auth = { user: null, token: null, admin: false };
+  local.set("pw_token", null);
+  S.hasLivery = S.stale = S.busy = false;
+  S.images = []; S.undo = []; S.redo = []; lastKey = "";
+  lastColor = "#ffffff"; $("#text").value = ""; $("#admin-user").value = "";
+  $("#paint").value = "#ff2d55"; retint($("#paint").value);
+  resetDesign(); S.saved = snap(); setStatus("");
+  paintAcct();
+}
+async function openLogin(signup, afterLogin) {
   try {
-    const { S: race } = await import("./store.js");
     const { openLogin: showAccount } = await import("./ui/account.js");
-    race.api = API;
-    race.auth.token = token();
-    showAccount(signup, (session) => {
-      S.user = session.user;
-      S.admin = !!session.admin;
+    showAccount(signup, async (session) => {
       paintAcct();
       C.toast(`Logged in as ${session.user}.`);
-      if (blank()) loadMine(true);
+      if (blank()) await loadMine(true);
+      if (race.auth.token === session.token) afterLogin?.();
     });
   } catch (error) { C.toastErr(error); }
 }
@@ -648,12 +716,12 @@ async function main() {
   setView("front");
   try {
     const me = await api("/api/me");
-    if (token() && me.user) { S.user = me.user; S.admin = !!me.admin; } else if (token()) setToken(null);
+    if (race.auth.token && me.user) { race.auth.user = me.user; race.auth.admin = !!me.admin; } else if (race.auth.token) signedOut();
   } catch {}
   syncPaintUI(); paintAcct(); renderList(); syncProps(); setTab("decals");
-  if (S.user) {
+  if (race.auth.user) {
     // preview in your own car's colour when you are racing, then load your saved livery
-    try { const sn = await api("/api/snapshot"); const mine = sn.cars.find((c) => c.owner === S.user); if (mine?.color) { $("#paint").value = mine.color; retint(mine.color); paintAcct(); } } catch {}
+    try { const sn = await api("/api/snapshot"); const mine = sn.cars.find((c) => c.owner === race.auth.user); if (mine?.color) { $("#paint").value = mine.color; retint(mine.color); paintAcct(); } } catch {}
     await loadMine(true);
   }
   $("#boot").classList.add("gone");

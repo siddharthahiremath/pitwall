@@ -28,14 +28,15 @@ body.lv { --acc: var(--brand); --acc-ink: #fff; }
 .lv__layers { left: max(24px, env(safe-area-inset-left, 0px)); }
 .lv__props { right: max(24px, env(safe-area-inset-right, 0px)); }
 .lv__h { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
-.lv__h h2 { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-bold); letter-spacing: var(--label-track); text-transform: uppercase; }
+.lv__h h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0; font-size: var(--fs-16); font-weight: var(--fw-bold); letter-spacing: var(--label-track); text-transform: uppercase; }
 .lv__note { margin: 0; padding: 8px 10px; border-radius: var(--r-3); background: color-mix(in srgb, var(--caution) 14%, transparent); color: var(--text); font-size: var(--fs-13); }
 .lv__note button { background: none; border: 0; padding: 0; color: var(--caution); font: inherit; font-weight: var(--fw-bold); cursor: pointer; text-decoration: underline; }
 .lv__drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: var(--s-3); border: 1px dashed var(--line-3); border-radius: var(--r-3); text-align: center; }
+.lv__drop .lv__row2 { width: 100%; }
 .lv__drop small { color: var(--text-3); font-size: var(--fs-12); }
 .lv__drop.is-over { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); }
 .lv__list { display: flex; flex-direction: column; gap: 4px; min-height: 8px; }
-.lv__item { display: grid; grid-template-columns: 40px 1fr auto; gap: 10px; align-items: center; padding: 5px 8px 5px 5px; border-radius: var(--r-3); border: 1px solid transparent; background: rgba(255, 255, 255, .04); cursor: pointer; text-align: left; color: var(--text); font: inherit; }
+.lv__item { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 5px 8px 5px 5px; border-radius: var(--r-3); border: 1px solid transparent; background: rgba(255, 255, 255, .04); cursor: pointer; text-align: left; color: var(--text); font: inherit; }
 .lv__item:hover { background: var(--hover); }
 .lv__item[aria-selected="true"] { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
 .lv__item img { width: 40px; height: 40px; object-fit: contain; border-radius: var(--r-2); background: repeating-conic-gradient(#2a303c 0 25%, #1c212c 0 50%) 0 0 / 12px 12px; }
@@ -100,7 +101,57 @@ body.lv { --acc: var(--brand); --acc-ink: #fff; }
 .lv__shape:hover { background: var(--hover); border-color: var(--text-3); }
 .lv__f .input { grid-column: 1 / -1; height: 32px; }
 .lv__swatches .lv__sw[aria-pressed="false"] { border-color: var(--line-3); }
-.lv__two { display: flex; gap: var(--s-4); font-size: var(--fs-13); color: var(--text-2); }
+.lv__two { display: flex; flex-wrap: wrap; gap: var(--s-4); font-size: var(--fs-13); color: var(--text-2); }
 .lv__two label { display: flex; align-items: center; gap: 8px; }
 .lv__two input[type=color] { width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-3); border-radius: 50%; background: none; cursor: pointer; }
 .lv__tab[hidden], .lv [hidden] { display: none !important; }
+
+.lv__quick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+.lv__quick .lv__opt { min-height: 34px; padding-inline: 4px; }
+.lv__quick [data-stripe]::before { content: ""; display: inline-block; width: 4px; height: 12px; transform: skew(-18deg); margin-right: 8px; background: currentColor; vertical-align: -1px; }
+.lv__quick [data-stripe=twin]::before { width: 3px; margin-right: 12px; box-shadow: 5px 0 currentColor; }
+.lv__quick svg { vertical-align: -2px; margin-right: 4px; }
+@media (max-width: 530px) {
+  .lv__shapes { grid-template-columns: repeat(auto-fit, minmax(36px, 1fr)); }
+  .lv__shape { max-height: 44px; width: 100%; }
+}
+.lv__side > * { flex-shrink: 0; }
+.lv__sheet .btn { min-height: 36px; }
+.lv__props .lv__f { grid-template-columns: minmax(0, 1fr) auto; }
+.lv__props input, .lv__props select { min-width: 0; }
+@media (min-width: 861px) and (max-width: 1199px) {
+  .lv__bar { left: auto; right: 24px; transform: none; }
+  .lv__admin { bottom: 86px; }
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  /* Reserve the upper part for the car, so opening decal controls never covers the preview. */
+  body.lv { --lv-tools: 43dvh; --lv-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .lv #stage { top: 48px; bottom: calc(100dvh - var(--lv-tools) + 44px); }
+  .lv__views { bottom: calc(100dvh - var(--lv-tools) + 6px); left: 50%; transform: translateX(-50%); width: max-content; }
+  .lv__side { top: var(--lv-tools); bottom: calc(56px + var(--lv-bottom)); width: auto; max-height: none; padding: 10px; gap: 8px; }
+  .lv__layers { right: 8px; }
+  .lv__bar { bottom: var(--lv-bottom); width: calc(100vw - 16px); max-width: none; padding: 6px; gap: 6px; }
+  .lv__bar .lv__status { flex: 1; padding: 0 4px; }
+  .lv__drop { padding: 0; border: none; }
+  .lv__drop small { display: none; }
+  .lv__side .btn, .lv__tabs > button { min-height: 36px; }
+  .lv__side .lv__opt { min-height: 36px; }
+  .lv__tab { gap: 8px; overflow-anchor: none; }
+  .lv__history:has(:enabled) { order: -2; }
+  .lv__list:not(:empty) { order: -1; }
+  .lv__list:empty { display: none; }
+  .lv__props > .lv__f:not(.lv__f--txt) { order: 1; }
+  .lv__props .lv__chk { gap: 4px; }
+  .lv__props .lv__chk label { min-height: 32px; }
+  .lv__props .lv__chk input { flex-shrink: 0; }
+  .lv__props .lv__row2 { gap: 4px; }
+  .lv__props .lv__row2 .btn { padding-inline: 4px; }
+  .lv__admin { right: 8px; bottom: auto; top: 54px; }
+  .lv__props { left: calc(50% + 3px); }
+  .lv__layers:has(+ .lv__props:not([hidden])) { right: calc(50% + 3px); }
+  .lv__layers:has(+ .lv__props:not([hidden])) .lv__quick { grid-template-columns: 1fr; }
+  .lv__layers:has(+ .lv__props:not([hidden])) .lv__shapes { grid-template-columns: repeat(auto-fit, minmax(32px, 1fr)); }
+  .lv__layers:has(+ .lv__props:not([hidden])) .lv__h h2 { font-size: 13px; }
+  .lv__tabs > button { padding-inline: 2px; min-width: 0; }
+  .lv__f .input { font-size: 16px; }
+}

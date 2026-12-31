@@ -4,9 +4,11 @@ DATA_DIR/races/<race_id>/{meta.json, quali.json, results.json}
 DATA_DIR/seasons/<YYYY-MM>.json      drivers + constructors standings for the month
 DATA_DIR/history/alltime.json        all seasons together
 """
+from functools import lru_cache
 import glob
 import json
 import os
+import threading
 
 from race import standings as ST
 
@@ -25,6 +27,18 @@ def _read(path, default=None):
             return json.load(f)
     except Exception:
         return default
+
+
+@lru_cache(maxsize=8192)
+def _race_summary(path, modified_ns):
+    # Keep just the two public archive fields. Replacing results invalidates the cache key.
+    result = _read(path)
+    if not isinstance(result, dict):
+        return {}
+    return {k: result[k] for k in ("at", "name") if result.get(k) is not None}
+
+
+REBUILD = threading.Lock()     # one table at a time: an endurance result can come in while a race finishes
 
 
 class Store:
@@ -65,6 +79,10 @@ class Store:
 
     def rebuild(self, season):
         """Recompute a season's tables and the all-time table from results files."""
+        with REBUILD:
+            return self._rebuild(season)
+
+    def _rebuild(self, season):
         excluded = set(_read(os.path.join(self.dir, "history", "standings-reset.json"), []))
         allr = [r for r in self.results() if r["race_id"] not in excluded]
         res = [r for r in allr if r["race_id"].startswith(season)]
@@ -116,6 +134,13 @@ class Store:
             self.save_race(rid, "meta", meta)
             n += 1
         return n
+
+    def race_summary(self, rid):
+        path = os.path.join(self.race_dir(rid), "results.json")
+        try:
+            return _race_summary(path, os.stat(path).st_mtime_ns)
+        except OSError:
+            return {}
 
     def race_ids(self, limit=50):
         ids = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(self.dir, "races", "*", "results.json")))

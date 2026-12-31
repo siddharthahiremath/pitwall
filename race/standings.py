@@ -2,15 +2,16 @@
 
 Points: 25 18 15 12 10 8 6 4 2 1 for the top ten classified cars, +1 for the fastest lap if that car finished
 in the top ten. Constructors score the sum of all a player's cars. Ties: most wins, then podiums, then the
-best finishing positions in order (countback).
+best finishing positions in order (countback). The New Year’s endurance race multiplies its points (race/endurance.py).
 """
 POINTS = (25, 18, 15, 12, 10, 8, 6, 4, 2, 1)
 CLASSIFIED_FRACTION = 0.9
 
 
-def classify(entries, fastest=None, finish_order=()):
+def classify(entries, fastest=None, finish_order=(), points_x=1, classified=CLASSIFIED_FRACTION):
     """entries: [{car, owner, laps, time (s, None if not finished), penalty, progress}] in any order.
     Finished cars (crossed the line after the flag) rank by laps then time+penalty; the rest by progress.
+    points_x: what every point of this race counts (the endurance race: race/endurance.py).
     -> rows with pos, classified, points, fastest_lap."""
     fin = [e for e in entries if e.get("time") is not None]
     dnf = [e for e in entries if e.get("time") is None]
@@ -25,7 +26,7 @@ def classify(entries, fastest=None, finish_order=()):
     for i, e in enumerate(rows):
         r = dict(e)
         r["pos"] = i + 1
-        r["classified"] = r["laps"] >= CLASSIFIED_FRACTION * win_laps and win_laps > 0
+        r["classified"] = r["laps"] >= classified * win_laps and win_laps > 0
         r["points"] = POINTS[i] if i < len(POINTS) and r["classified"] else 0
         r["fastest_lap"] = False
         out.append(r)
@@ -34,6 +35,9 @@ def classify(entries, fastest=None, finish_order=()):
             if r["car"] == fastest and r["classified"] and r["pos"] <= 10:
                 r["points"] += 1
                 r["fastest_lap"] = True
+    if points_x != 1:
+        for r in out:
+            r["points"] *= points_x
     return out
 
 
