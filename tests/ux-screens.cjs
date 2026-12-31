@@ -59,11 +59,19 @@ async function capture(browser, side, device, role) {
     await click('#acct [data-a="menu"]');
     await shot("account");
     await click('#acct [data-a="menu"]');
-    const schedule = '#site-nav a[href="/schedule"]';
+    if (await page.locator("#garage-toggle").isVisible()) {
+      await click("#garage-toggle");
+      await page.locator("#driver-tools").waitFor();
+      await shot("garage");
+      await click("#driver-tools [data-dismiss]");
+    }
+    let schedule = '#site-nav a[href="/schedule"]:not(.nav-endurance)';
     if (phone) {
       await click("#menubtn");
       await shot("menu");
-      if (side === "after") await click("#menubtn");
+      if (await page.locator("#driver-tools").count()) await click("#menubtn");
+      const dock = '#race-dock > a[href="/schedule"]';
+      if (await page.locator(dock).isVisible()) schedule = dock;
     }
     await click(schedule);
     const listed = '.rc[href="' + race + '"]';

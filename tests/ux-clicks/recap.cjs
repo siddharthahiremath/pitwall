@@ -13,7 +13,7 @@ async function openRecap(ui, enabled = false) {
     }
     return route.fulfill({ json: { eligible: true, enabled, sending: false, report } });
   });
-  await ui.click("Race recap", '[data-tool="recap"]');
+  await ui.account("recap", "Race recap");
   await ui.page.locator(".race-recap .stat").first().waitFor();
   assert.deepEqual(writes, []);
   return writes;

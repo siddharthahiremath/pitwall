@@ -59,6 +59,7 @@ const { report, images } = __SCREEN_DATA__;
 const byId = id => document.getElementById(id);
 const views = { live: "Live race", visitor: "Signed out", account: "Account", menu: "Menu",
   schedule: "Schedule", results: "F1 results", arrival: "Find F3 qualifying", qualifying: "F3 in view" };
+if (images["phone-garage-after"]) views.garage = "Garage";
 let device = "phone", view = "live";
 const dialog = document.querySelector("dialog");
 byId("close").onclick = () => dialog.close();
@@ -85,6 +86,7 @@ function render() {
   const role = view === "visitor" ? "Public" : "Racer";
   const overflow = report.after[device][role].header.rails.flatMap(rail => rail.clipped);
   const notes = {
+    garage: "Driver tools were in the account menu. Garage now groups them by task.",
     results: "Counts include rows that fit vertically on the first screen. Check the right edge for stops and points.",
     schedule: "The same schedule and finished race are loaded on both sides.",
     arrival: "The old schedule opens the full report. The new schedule opens F3 qualifying directly. Neither page has been scrolled.",
@@ -104,7 +106,8 @@ function render() {
       ["arrival", "qualifying"].includes(view) ? "Grid at " + gridY.toLocaleString("en-US") + " px" :
       ["live","visitor"].includes(view) ? header.height + " px header" : report[side].commit.slice(0,7);
     const img = figure.querySelector("img");
-    img.src = images[device + "-" + view + "-" + side];
+    const screen = view === "garage" && !images[device + "-garage-" + side] ? "account" : view;
+    img.src = images[device + "-" + screen + "-" + side];
     img.alt = name + " · " + views[view] + " · " + device;
     figure.querySelector("button").onclick = () => {
       dialog.querySelector("b").textContent = img.alt;

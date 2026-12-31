@@ -35,9 +35,18 @@ module.exports = async function results(test) {
         const top = await panel.locator("h2").evaluate(h => Math.round(h.getBoundingClientRect().top));
         const first = await panel.locator("tr[data-href]").first().boundingBox();
         assert(first.y >= 0 && first.y + first.height <= ui.page.viewportSize().height);
+        const visible = await panel.locator("tbody tr").evaluateAll(rows => rows.filter(row => {
+          const { top, bottom, height } = row.getBoundingClientRect();
+          return height > 0 && top >= 0 && bottom <= innerHeight;
+        }).length);
+        assert(visible >= 10, "At least ten complete rows should fit above the fold");
+        assert(await panel.locator(".table-wrap").evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+          "Race tables should fit without horizontal scrolling");
+        assert.equal(await ui.page.locator(".report-nav summary").innerText(), "F" + tier);
+        assert.equal(await ui.page.locator(".report-nav > [aria-current]").getAttribute("data-kind"), quali ? "grid" : "results");
         const goal = quali ? "Check F" + tier + " qualifying times" : "See F" + tier + " classification";
         await ui.check(goal, panel.locator(quali ? "td:nth-child(3):not(:has(.faint))" : "tr[data-href]").first(),
-          "Finished race. First row in view. Heading at " + top + " px");
+          "Finished race. " + visible + " complete rows in view. Heading at " + top + " px");
       });
     }
   }

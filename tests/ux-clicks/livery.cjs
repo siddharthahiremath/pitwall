@@ -26,8 +26,7 @@ function verifySheet(request) {
 async function upload(ui, afterSignup = false) {
   const { page, click, check, file } = ui;
   if (!afterSignup) {
-    await openDesigner(ui);
-    await check("Open livery designer", "#tabs");
+    await click("Garage", "#garage-toggle");
   } else {
     assert.equal(await page.evaluate(() => performance.getEntriesByType("resource")
       .some(r => new URL(r.name).pathname.endsWith("/ui/livery-upload.js"))), false, "signup must not preload the livery viewer");
@@ -37,7 +36,7 @@ async function upload(ui, afterSignup = false) {
   page.on("request", request => {
     if (new URL(request.url()).pathname === "/api/my/livery") uploads.push(request);
   });
-  await file("Import PNG", afterSignup ? ".first-drive [data-import]" : "#upng", image);
+  await file("Import PNG", afterSignup ? ".first-drive [data-import]" : "#driver-tools [data-import]", image);
   const preview = page.locator('.modal [data-st]:has-text("ready to upload")');
   await preview.waitFor();
   assert.equal(uploads.length, 0, "choosing a file should only preview it");
@@ -79,6 +78,7 @@ module.exports = async function livery(test) {
   await test("Livery", "Racer", async ui => {
     const { page, click, check } = ui;
     await openDesigner(ui);
+    await check("Open livery designer", "#tabs");
     await check("Find the PNG import control", "#upng");
     const [download] = await Promise.all([
       page.waitForEvent("download"),

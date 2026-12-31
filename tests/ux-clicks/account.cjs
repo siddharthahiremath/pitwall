@@ -21,8 +21,8 @@ async function more({ phone, click }, label, path) {
   await click(label, ".navmore " + path);
 }
 
-async function privacy({ click }) {
-  await click("Your data", '[data-tool="privacy"]');
+async function privacy({ account }) {
+  await account("privacy", "Your data");
 }
 
 module.exports = async function account(test) {
