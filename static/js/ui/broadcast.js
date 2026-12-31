@@ -1119,7 +1119,7 @@ export async function mount(el) {
   subs.push(on("select", () => { t1 = 0; tick(); }));
   subs.push(on("conn", () => { t1 = 0; tick(); }));
   const iv = setInterval(() => { t1 = 0; tick(); }, 500);
-  const gapIv = setInterval(() => { if (!document.hidden && !hudOff && !cine) paintGaps(el); }, 100);
+  const gapIv = setInterval(() => { if (!document.hidden && !hudOff) paintGaps(el); }, 100);
   // hide the HUD: ranking, speed card, race events and the rest, so nothing blocks the map or the 3D view (H key, or the button)
   const hudBtn = camBar.querySelector("[data-hud]");
   if (cleanReplay) {
