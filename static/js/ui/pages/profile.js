@@ -48,7 +48,7 @@ export function addPlayer(container, src, label, video = false, loop = false) {
   };
 }
 
-export function mountProfile(el, name, { editRequested = false } = {}) {
+export function mountProfile(el, name, { editRequested = false, focus } = {}) {
   const draftKey = "pw_profile_draft:" + name;
   let profile, error, draft;
   try { draft = JSON.parse(local.get(draftKey)); } catch {}
@@ -79,7 +79,7 @@ export function mountProfile(el, name, { editRequested = false } = {}) {
     if (!mine()) return;
     if (editRequested && (profile || error)) {
       editRequested = false;
-      return edit();
+      return edit(focus);
     }
     el.insertAdjacentHTML("beforeend", `<div class="row team-tools">
       ${error ? `<span role="status">${error}</span><button class="btn" data-retry>Retry</button>` : ""}
@@ -90,9 +90,9 @@ export function mountProfile(el, name, { editRequested = false } = {}) {
     </div>`);
     el.querySelector("[data-script]").onclick = openScript;
     if (error) el.querySelector("[data-retry]").onclick = load;
-    if (profile || error) el.querySelector("[data-edit]").onclick = edit;
+    if (profile || error) el.querySelector("[data-edit]").onclick = () => edit();
   }
-  function edit() {
+  function edit(fieldName) {
     el.innerHTML = `<form class="card card--pad stack team-intro">
       <label class="field">Team headline<input class="input" name="headline" maxlength="80"></label>
       <small class="muted">To fill all fields, paste a single row of four tab-separated values into the headline. Review the fields before publishing.</small>
@@ -113,7 +113,7 @@ export function mountProfile(el, name, { editRequested = false } = {}) {
     const form = el.querySelector("form");
     for (const field of form.querySelectorAll("input, textarea")) field.value = (draft || profile)?.[field.name] || "";
     const headline = form.elements.headline;
-    headline.focus();
+    (fieldName === "about" ? form.elements.about : headline).focus();
     headline.onpaste = event => {
       const text = event.clipboardData?.getData("text/plain");
       if (!text?.includes("\t")) return;

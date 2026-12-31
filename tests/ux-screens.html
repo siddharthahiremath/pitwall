@@ -86,11 +86,11 @@ function render() {
   const role = view === "visitor" ? "Public" : "Racer";
   const overflow = report.after[device][role].header.rails.flatMap(rail => rail.clipped);
   const notes = {
-    garage: "Driver tools were in the account menu. Garage now groups them by task.",
+    garage: images["phone-garage-before"] ? "Compare the Garage tools for the same signed-in driver." : "The previous account menu and the new Garage tools.",
     results: "Counts include rows that fit vertically on the first screen. Check the right edge for stops and points.",
     schedule: "The same schedule and finished race are loaded on both sides.",
-    arrival: "The old schedule opens the full report. The new schedule opens F3 qualifying directly. Neither page has been scrolled.",
-    qualifying: "The old report has been scrolled to F3. The new report stays at the top."
+    arrival: report.before[device].Racer.direct ? "Both schedules open F3 qualifying directly." : "The old schedule opens the full report. The new schedule opens F3 qualifying directly. Neither page has been scrolled.",
+    qualifying: report.before[device].Racer.direct ? "F3 qualifying on arrival, without scrolling." : "The old report has been scrolled to F3. The new report stays at the top."
   };
   byId("note").textContent = notes[view] || (overflow.length
     ? "After the change, scroll sideways to see " + overflow.join(", ") + " in full."

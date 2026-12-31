@@ -130,8 +130,7 @@ module.exports = async function results(test) {
         await standings(ui);
         await ui.click("Laps", ui.page.locator(team + " [data-telemetry]").first());
       } else {
-        await ui.account("team", "My team");
-        await ui.click("Telemetry", 'main a[href*="/telemetry"]');
+        await ui.account("telemetry", "Telemetry");
       }
       const whose = role === "Public" ? "another team's" : "my";
       await ui.check("See " + whose + " lap times", "td.lt--pb", "Current F1 race");

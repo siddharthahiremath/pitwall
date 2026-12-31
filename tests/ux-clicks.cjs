@@ -25,33 +25,15 @@ function actions(page, phone, record) {
     }
   }
   async function account(key, label) {
-    if (["team", "decisions", "profile", "setup", "livery", "garage", "script", "practice", "privacy", "recap"].includes(key)) {
-      const target = page.locator('#driver-tools [data-tool="' + key + '"]');
-      if (process.env.PITWALL_TAP_MENUS === "1") {
-        await click("Garage", "#garage-toggle");
-        return click(label, target);
-      }
-      if (!phone) {
-        await page.locator("#garage-toggle").hover();
-        return click("Garage (hover) · " + label, target);
-      }
-      // Send one physical touch sequence from the Garage tab to the action.
-      // Run with PITWALL_TAP_MENUS=1 to measure separate open and select taps.
-      const trigger = await page.locator("#garage-toggle").boundingBox();
-      const x = trigger.x + trigger.width / 2, y = trigger.y + trigger.height / 2;
-      const cdp = await page.context().newCDPSession(page);
-      const touch = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
-      try {
-        await touch("touchStart", { x, y });
-        await touch("touchMove", { x, y: y - 18 });
-        await target.waitFor();
-        const box = await target.boundingBox();
-        await touch("touchMove", { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-        await page.locator('#driver-tools [data-tool="' + key + '"][data-over]').waitFor();
-        await touch("touchEnd");
-      } finally { await cdp.detach(); }
-      steps.push("Slide Garage to " + label);
-      return;
+    // Every selection is a real click or tap. No hover, drag or keyboard shortcuts.
+    if (["livery", "garage", "script", "practice"].includes(key)) {
+      const panel = phone ? "#sheetbody" : "#timing-tools";
+      return click(label, panel + ' [data-racer="' + key + '"]');
+    }
+    if (key === "setup") return click(label, '#center [data-act="setup"]');
+    if (["team", "profile", "privacy", "recap", "telemetry"].includes(key)) {
+      await click("Garage", "#garage-toggle");
+      return click(label, '#driver-tools [data-tool="' + key + '"]');
     }
     await click("Account", "#acct [data-a=menu]");
     await click(label, '#acct [data-a="' + key + '"]');

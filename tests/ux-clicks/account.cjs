@@ -104,12 +104,23 @@ module.exports = async function account(test) {
   });
 
   await test("Privacy", "Racer", async ui => {
-    await privacy(ui);
-    await ui.click("Delete my account", "[data-delete]");
+    const requests = [];
+    ui.page.on("request", req => {
+      if (new URL(req.url()).pathname === "/api/my/delete") requests.push([req.method(), req.postDataJSON()]);
+    });
+    await ui.account("delete", "Delete account…");
     await ui.page.locator(".auth-form [name=confirm]:focus").waitFor();
-    await ui.page.keyboard.type("will");
-    await ui.click("Delete forever", ".auth-form [type=submit]");
-    await ui.check("Delete a test account", ".toast:has-text('deleted')", "Local stub only. Preserve the confirmation");
+    const submit = ui.page.locator(".auth-form [type=submit]");
+    assert(await submit.isDisabled());
+    await ui.page.keyboard.type("wil");
+    assert(await submit.isDisabled());
+    await ui.page.keyboard.type("l");
+    assert(await submit.isEnabled());
+    assert.deepEqual(requests, []);
+    await ui.click("Delete forever", submit);
+    await ui.check("Delete a test account", ".toast:has-text('deleted')",
+      "Local stub only. The account menu opens a confirmation dialog. Type the username and choose Delete forever.");
+    assert.deepEqual(requests, [["POST", { confirm: "will" }]]);
   });
 
   for (const [label, path] of [["Rules", "/rules"], ["API", "/docs/api/v3"], ["Privacy", "/privacy"], ["Terms", "/terms"]]) {
@@ -136,7 +147,8 @@ module.exports = async function account(test) {
   });
 
   await test("Car setup", "Racer", async ui => {
-    await ui.account("setup", "Car setup");
+    await ui.click("Garage", "#garage-toggle");
+    await ui.click("Car setup", '#driver-tools [data-tool="setup"]');
     await ui.check("Check availability during an active session", ".modal [data-availability]:has-text('locked')",
       "The server accepts setup changes only between races. Status appears before editing");
     assert(await ui.page.locator(".modal [data-save]").isDisabled());

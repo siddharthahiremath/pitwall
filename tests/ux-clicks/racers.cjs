@@ -8,6 +8,11 @@ const script = ui => ui.account("script", "My script");
 const ownRow = ({ page, phone }) => page.locator(phone ? "#sheetbody .trow--own" : "#twl .trow--own").first();
 const carPanel = phone => phone ? "#sheet" : "#card";
 
+async function inspectFeed(click, feed, label) {
+  await click("Garage", "#garage-toggle");
+  await click(label + " decisions", '#driver-tools [data-feed="' + feed + '"]');
+}
+
 async function posted(page, path, action) {
   const [req] = await Promise.all([
     page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === path),
@@ -212,7 +217,7 @@ module.exports = async function racers(test) {
   await run(async ui => {
     await ui.nav("Practice track", "/practice");
     await ui.check("Open the live practice track", "#pill [data-act=practice]",
-      "The navigation link opens the broadcast. The driver toolbar opens the editor.");
+      "The navigation link opens the broadcast. The timing panel opens the editor.");
     await followPractice(ui, "Follow a running practice car");
   }, { running: true });
   await run(async ui => {
@@ -252,8 +257,8 @@ module.exports = async function racers(test) {
     await test("Car setup", "Racer", ui => setup(ui, count, locked), { phase: "break", cohort: count === 5 ? "Variant" : "Baseline" });
   }
 
-  await decisions(async ({ account, phone, check }) => {
-    await account("decisions", "Decisions");
+  await decisions(async ({ click, phone, check }) => {
+    await inspectFeed(click, "/", "F1");
     await check("Enable the private overlay", phone ? '#sheet [data-tab=car].on' : '#card .decision-toggle[aria-pressed=true]',
       "Requires an active owned car in this feed.");
     await check("Read live F1 decision values", carPanel(phone) + " .decision-data",
@@ -264,15 +269,13 @@ module.exports = async function racers(test) {
     await ui.click("Live decisions", carPanel(ui.phone) + " .decision-toggle");
     await ui.check("Read a specific own car’s decisions", carPanel(ui.phone) + " .decision-data");
   });
-  await decisions(async ({ account, phone, check, nav }) => {
-    await nav("F2", "/race-b");
-    await account("decisions", "Decisions");
+  await decisions(async ({ click, phone, check }) => {
+    await inspectFeed(click, "/race-b", "F2");
     await check("Read F2 decision values", carPanel(phone) + " .decision-data",
       "Requires a running car in F2. F3 uses the same steps.");
   }, { division: 2 });
-  await decisions(async ({ phone, check, nav, account }) => {
-    await nav("Practice track", "/practice");
-    await account("decisions", "Decisions");
+  await decisions(async ({ phone, check, click }) => {
+    await inspectFeed(click, "/practice", "Practice");
     await check("Read a running practice bot’s decisions", carPanel(phone) + " .decision-data", "Requires an active practice car and fresh private data.");
   }, { running: true });
 
@@ -284,11 +287,11 @@ module.exports = async function racers(test) {
     await ui.check("Publish a new headline", '.team-intro h2:has-text("Latest news")');
   });
   await team(async ui => {
-    await profile(ui);
-    await ui.click("Introduction", ".team-intro [name=about]");
+    await ui.account("intro", "Edit introduction");
+    await ui.page.locator("form.team-intro [name=about]:focus").waitFor();
     await ui.page.keyboard.insertText("Pitwall drivers");
     await publish(ui);
-    await ui.check("Publish an introduction", '.team-intro p:has-text("Pitwall drivers")', "An anthem or launch video alone takes the same number of clicks.");
+    await ui.check("Publish an introduction", '.team-intro p:has-text("Pitwall drivers")', "Opens the introduction field from Account.");
   });
   await team(async ui => {
     await profile(ui);
