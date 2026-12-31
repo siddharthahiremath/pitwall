@@ -3,16 +3,16 @@
 // The +X is worked out from the positions on screen instead of waiting for the server's number once a second.
 // A timing gap is the time since the car ahead passed the point this car is at now. Every played or waiting position is
 // kept as metres driven along the lap (`project`, the pit lane counted like race/timing.py counts it), so that moment
-// can be looked up. The server's own number (car.int / car.lead) picks the right lap for a lapped car and corrects any
-// difference; until the car ahead has been watched for long enough (the page just opened) it is used as it is, moving
-// evenly from one state to the next.
+// can be looked up. The server's own number (car.int / car.lead) only picks the right lap for a lapped car: it is from the
+// last timing point the car passed, so it stands still while the car does. Until the car ahead has been watched for long
+// enough (the page just opened) it is used as it is, moving evenly from one state to the next.
 import { S, on, renderTime, project, pitProgress } from "./store.js";
 import { gap } from "./fmt.js";
 
 const KEEP = 130;   // s of history: a bit over a lap
-let hist = new Map(), lastT = -Infinity, off = new Map();
+let hist = new Map(), lastT = -Infinity;
 
-export function resetGaps() { hist = new Map(); off = new Map(); lastT = -Infinity; }
+export function resetGaps() { hist = new Map(); lastT = -Infinity; }
 on("track", resetGaps);
 on("session", resetGaps);
 
@@ -77,9 +77,13 @@ export function gapAt(id, ahead, t, near = null, speed = S.latest?.speed || 1) {
     if (best == null || Math.abs(g - near) < Math.abs(best - near)) best = g;
     if (near == null || g > near) break;
   }
-  // side by side, the car behind on the list a nose in front on the road: no gap
-  if (near != null && near < 1 && L - (((lead % L) + L) % L) < 30 && (best == null || best > near + 2)) return 0;
-  return best;
+  // side by side, the car behind on the list a nose in front on the road: no gap (and not a whole lap)
+  if (L - (((lead % L) + L) % L) < 30) {
+    if (near == null) return null;
+    if (near < 5 && (best == null || best > near + 2)) return 0;
+  }
+  // the lap it is about is further back than the cars have been watched
+  return best != null && near != null && best < near - 30 ? null : best;
 }
 
 /** The server's number at race time t, moving evenly to the next state's (null = it has none for these two cars). */
@@ -95,15 +99,12 @@ function official(c, key, ahead, t) {
 export function liveGap(c, key = "int", t = renderTime()) {
   const s = S.latest, ahead = c && s?.cars.find((x) => x.pos === (key === "lead" ? 1 : c.pos - 1));
   if (!ahead || ahead.id === c.id) return null;
-  const said = official(c, key, ahead, t), g = gapAt(c.id, ahead.id, t, said, s.speed || 1);
-  if (g == null) return said;
-  if (said == null) return g < 60 ? g : null;
-  // lean towards the server's number, a little with every new state
-  const id = c.id + key;
-  let o = off.get(id);
-  if (!o || o.ahead !== ahead.id) off.set(id, o = { ahead: ahead.id, d: 0, full: null });
-  if (o.full !== s._full) { o.full = s._full; o.d += (Math.max(-3, Math.min(3, said - g)) - o.d) * 0.15; }
-  return Math.max(0, g + o.d);
+  const said = official(c, key, ahead, t);
+  // just passed: the last state still has these two the other way round, so they are close
+  const near = said ?? (ahead[key + "To"] === c.id ? 0 : null);
+  const g = gapAt(c.id, ahead.id, t, near, s.speed || 1);
+  if (g == null) return said == null ? null : Math.max(0, said);
+  return near != null || g < 60 ? g : null;
 }
 
 /** Seconds of its penalty car c still has to stand in its box for (0 = not serving one), at race time t. It runs down

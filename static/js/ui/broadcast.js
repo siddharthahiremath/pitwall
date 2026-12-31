@@ -1,7 +1,7 @@
 // "/" : the live broadcast. The 3D view fills the screen; these are the thin overlays on top:
 // timing tower, event banner, battle panel, selected-car card, camera picker, start lights / quali sheet,
 // and on phones a compact control bar and expandable live timing.
-import { S, guestMode, on, interpCars, renderTime, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
+import { S, guestMode, on, interpCars, renderTime, select, unlock, selectedCar, multiCar, phase, serverNow, myCars, lapsBehind } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
 import { api, want, setView, getData, feedStale, behindLive } from "../net.js";
@@ -378,7 +378,8 @@ export async function mount(el) {
     if (inPits(c)) return C.chip("pit");
     if (i === 0) return towerMode === "tyres" ? `${c.age ?? "–"} L` : "Leader";
     if (towerMode === "tyres") return `${c.age ?? "–"} L`;
-    if (c.lapsDown >= 1) return fmtGap(0, c.lapsDown);
+    const laps = towerMode === "leader" ? c.lapsDown : lapsBehind(c, rows[i - 1]);   // INT: to the car ahead, not the leader
+    if (laps >= 1) return fmtGap(0, laps);
     return gapSlot(c, towerMode === "leader" ? "lead" : "int");
   }
   const inPits = (c) => c.inPit ?? !!(c.st && c.st !== "track");   // the flag comes with every position, st once a second
