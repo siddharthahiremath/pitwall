@@ -95,6 +95,9 @@ def main():
             world = json.loads(line)
         except Exception:
             continue
+        if world.get("type") == "mem":
+            bots.set_memory(world.get("mem"))
+            continue
         active = world.get("active")
         res_all = bots.tick(world, set(active) if isinstance(active, list) else None)
         try:

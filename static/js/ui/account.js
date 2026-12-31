@@ -203,20 +203,21 @@ const deployRace = (src) => api("/api/my/bot", { code: src }).then((r) => (r && 
 export async function openScript({ editor = false } = {}) {
   if (!S.auth.user) return openLogin(false);
   const token = S.auth.token;
-  let code, queued = false, waiting = false;
+  let code, queued = false, waiting = false, relief = false;
   try {
     const mine = await api("/api/my/bot");
     if (token !== S.auth.token) return;
     // A player who closed setup can resume from My script, even after logging back in.
     if (!editor && mine.code == null) return openFirstDrive(() => openScript({ editor: true }));
     queued = !!mine.queued;
+    relief = !!mine.relief;
     waiting = !!mine.waiting;
     code = mine.code || (await api("/api/template")).code;
   } catch (e) { return toastErr(e); }
   if (token !== S.auth.token) return;
   scriptEditor({
     title: `bots/${S.auth.user}.py`, code, label: "Script editor", deployLabel: "Deploy ⌘S", setup: true,
-    note: waiting ? "Script saved. All pit boxes are in use. Your team will enter automatically as places rotate. You can still practice."
+    note: relief ? "Your new script takes over each car in the 24 Hours of Pitwalls at its next pit stop." : waiting ? "Script saved. All pit boxes are in use. Your team will enter automatically as places rotate. You can still practice."
       : queued ? "Script queued for the next available qualifying session." : "Deploy updates your running cars on the next tick. If loading fails, your current script keeps driving.",
     deploy: deployRace,
     log: () => {

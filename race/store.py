@@ -7,6 +7,7 @@ DATA_DIR/history/alltime.json        all seasons together
 import glob
 import json
 import os
+import threading
 
 from race import standings as ST
 
@@ -25,6 +26,9 @@ def _read(path, default=None):
             return json.load(f)
     except Exception:
         return default
+
+
+REBUILD = threading.Lock()     # one table at a time: an endurance result can come in while a race finishes
 
 
 class Store:
@@ -65,6 +69,10 @@ class Store:
 
     def rebuild(self, season):
         """Recompute a season's tables and the all-time table from results files."""
+        with REBUILD:
+            return self._rebuild(season)
+
+    def _rebuild(self, season):
         excluded = set(_read(os.path.join(self.dir, "history", "standings-reset.json"), []))
         allr = [r for r in self.results() if r["race_id"] not in excluded]
         res = [r for r in allr if r["race_id"].startswith(season)]

@@ -22,6 +22,10 @@ if (/^\/f3\/?$/.test(location.pathname)) S.feed = "/f3";
 route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2: the second division
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
 route("/recap", () => import("./ui/pages/recap.js"), { name: "recap" });
+for (const p of ["/endurance", "/endurance-f2", "/endurance-f3"]) {        // the 24-hour race, one feed for each division
+  route(p, () => import("./ui/broadcast.js"), { name: "live" });
+  if (location.pathname.replace(/\/$/, "") === p) S.feed = p;
+}
 route("/discord", () => import("./ui/pages/discord.js"), { name: "discord" });
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
@@ -44,7 +48,7 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/practice", "Practice track"], ["/markets", "Markets"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/endurance", "24h"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/practice", "Practice track"], ["/markets", "Markets"]];
 const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"], ["/privacy", "Privacy"], ["/terms", "Terms"]];   // rarely needed: tucked under "More" to keep the bar short
 // Keep the track unobstructed. The five-destination dock only appears on narrow live feeds.
 const navIcon = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -71,11 +75,22 @@ bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WA
     <button data-race-now hidden aria-label="Sign up &amp; race">${navIcon("M5 21V4l5-1 5 2 5-1v10l-5 1-5-2-5 1")}<span>Race now</span></button>
   </nav>`;
 const navLinks = [...bar.querySelectorAll(".topbar__nav a, #race-dock > a, .discord-link")];
+const longLink = bar.querySelector('a[href="/endurance"]');
+longLink.className = "nav-endurance";
+longLink.title = "24 Hours of Pitwalls";
+longLink.hidden = !S.feed.startsWith("/endurance");      // a server can run without the 24-hour race
+on("state", (s) => {
+  const tier = s?.endurance?.tiers?.[0];
+  longLink.hidden = !s?.endurance && !S.feed.startsWith("/endurance");
+  const path = tier ? ["/endurance", "/endurance-f2", "/endurance-f3"][tier - 1] : "/schedule";
+  if (longLink.pathname !== path) longLink.href = path;
+});
 function markNav() {
   const p = location.pathname;
   navLinks.forEach((a) => {
     const h = a.getAttribute("href");
-    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race/")) || (h.startsWith("/docs") && p.startsWith("/docs"));
+    const on = a === longLink ? p.startsWith("/endurance") : h === "/" ? p === "/"
+      : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && p.startsWith("/race/")) || (h.startsWith("/docs") && p.startsWith("/docs"));
     a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page");
   });
   const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
@@ -127,6 +142,7 @@ function paintRaceBar() {
     if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }
     return;
   }
+  if (r.flag_by) parts.push(`<div><span class="big">${r.hours}H</span></div>`);
   if (S.feed === "/f3") parts.push(`<div><span class="big">F3</span></div>`);
   if (S.feed === "/race-b") parts.push(`<div><span class="big">F2</span></div>`);
   if (ph === "race") {

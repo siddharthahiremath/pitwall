@@ -216,7 +216,7 @@ class BackToBack:
             for rid in st.race_ids(12):
                 r = st.load_race(rid, "results") or {}
                 rows = r.get("rows") or []
-                if not rows or r.get("void") or r.get("abandoned") or not r.get("length_km"):
+                if not rows or r.get("void") or r.get("abandoned") or r.get("endurance") or not r.get("length_km"):
                     continue
                 w = rows[0]
                 if w.get("time") and w.get("laps"):

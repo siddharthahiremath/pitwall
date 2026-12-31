@@ -10,7 +10,7 @@ import { page, sampleNote, teamColor, loading, errorBox } from "./common.js";
 export async function mount(el, { id }, query) {
   const main = page(el, loading());
   main.addEventListener("click", (e) => { const tr = e.target.closest("tr[data-href]"); if (tr && !e.target.closest("a")) { history.pushState(null, "", tr.dataset.href); dispatchEvent(new PopStateEvent("popstate")); } });
-  if (!/^\d{4}-\d{2}-\d{2}-\d{4}$/.test(id)) { main.innerHTML = errorBox("race ids look like 2026-12-01-1530"); return; }
+  if (!/^\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?$/.test(id)) { main.innerHTML = errorBox("race ids look like 2026-12-01-1530"); return; }
   let res, sample;
   try { ({ data: res, sample } = await getData("/api/results?race=" + id, `results/${id}.json`)); } catch (e) { main.innerHTML = errorBox(e); return; }
   const results = [res.results || (res.rows ? res : null), res.race_b, res.f3];
@@ -21,10 +21,12 @@ export async function mount(el, { id }, query) {
 
   // Divisions finish independently. A grid remains useful while another
   // division has already posted its classification.
-  const feeds = ["/", "/race-b", "/f3"];
+  const long = res.endurance || [...results, ...grids].some(r => r?.endurance);
+  const event = first?.event || grid?.event;
+  const feeds = long ? ["/endurance", "/endurance-f2", "/endurance-f3"] : ["/", "/race-b", "/f3"];
   const watch = grids.map((q, i) => q?.grid?.length && !results[i]?.rows
     ? `<a class="btn btn--sm" href="${feeds[i]}" data-external>Watch F${i + 1}</a>` : "").join("");
-  const when = first?.at ?? grid?.at ?? raceEpoch(id);
+  const when = first?.at ?? grid?.start_at ?? grid?.at ?? raceEpoch(id);
   function sessionSummary(key) {
     if (key === "control") return "Race control";
     const [division, kind] = key.split("-");
@@ -34,12 +36,14 @@ export async function mount(el, { id }, query) {
     const pole = grid?.grid?.[0];
     const detail = result
       ? [result.laps != null && result.laps + " laps",
+         result.points_x && result.points_x + "× points",
+         long && result.void && "Void after more than 12 hours of downtime",
          result.fastest?.car && `fastest lap ${esc(carParts(result.fastest.car).join(" "))} ${lap(result.fastest.time)}`].filter(Boolean).join(" · ")
       : pole ? `<b>${esc(carParts(pole.car).join(" "))}</b> on pole${grid.times?.[pole.car] != null ? " with " + lap(grid.times[pole.car]) : ""}` : "Grid";
     return division.toUpperCase() + (detail ? " · " + detail : "");
   }
   let evs = res.events || [];
-  if (first && !sample) {
+  if (first && !sample && !long) {
     try {
       const data = await api(`/api/replay/${id}/events`);
       evs = Array.isArray(data) ? data : data.events || [];
@@ -72,10 +76,10 @@ export async function mount(el, { id }, query) {
           <thead><tr><th class="c">POS</th><th class="l">CAR</th><th class="laps">LAPS</th><th class="time">TIME</th><th class="best">BEST</th><th class="stops">STOPS</th><th class="points">PTS</th></tr></thead>
           <tbody>${table(r.rows)}</tbody></table></div>
       </section>`).join("");
-  const gridCards = grids.map((q, i) => q?.grid?.length ? gridCard(q, i) : "").join("");
+  const gridCards = grids.map((q, i) => q?.grid?.length ? gridCard(q, i, long) : "").join("");
   main.innerHTML = `<header class="report-title">
     <a href="/schedule" aria-label="Back to schedule"><span aria-hidden="true">‹</span> Schedule</a>
-    <h1>${first?.type ? esc(cap(first.type)) + " · " : ""}${esc(at(when))}${first ? "" : " · live"}</h1>
+    <h1>${long ? esc(event || "Endurance race") + " · " : ""}${first?.type ? esc(cap(first.type)) + " · " : ""}${esc(at(when))}${first ? "" : " · live"}</h1>
     <p>${day(when)} · <span data-session aria-live="polite"></span> ${sampleNote(sample)}</p></header>
     ${watch ? `<div class="row" style="margin-bottom:16px">${watch}</div>` : ""}
     <nav class="report-nav" aria-label="Race sessions"></nav>
@@ -185,10 +189,10 @@ export async function mount(el, { id }, query) {
     document.removeEventListener("focusin", dismiss);
   };
 }
-function gridCard(q, i) {
+function gridCard(q, i, long) {
   const title = `F${i + 1} grid · Qualifying`;
-  const sub = "Set by each team's #1 car";
-  const pole = q.grid[0] && q.times ? q.times[q.grid[0].car] : null;
+  const sub = long ? "Latest qualifying times" : "Set by each team's #1 car";
+  const pole = !long && q.grid[0] && q.times ? q.times[q.grid[0].car] : null;
   return `<section class="card" data-report="f${i + 1}-grid"><h2 class="card__h">${esc(title)}<small>${esc(sub)}</small></h2><div class="table-wrap"><table class="tbl tbl--compact" aria-label="${esc(title)}">
     <thead><tr><th class="c">POS</th><th class="l">CAR</th><th>TIME</th><th>GAP</th></tr></thead>
     <tbody>${q.grid.map((g) => { const t = q.times && q.times[g.car]; return `<tr style="${C.teamStyle(teamColor(g.owner))}" data-href="/team/${encodeURIComponent(g.owner)}"><td class="pos">${g.pos}</td><td class="l"><div class="team"><i class="tick"></i><b>${esc(carParts(g.car).join(" "))}</b></div></td><td>${t != null ? lap(t) : '<span class="faint">no time</span>'}</td><td class="muted">${t != null && pole != null && t >= pole && g.pos > 1 ? "+" + (t - pole).toFixed(3) : ""}</td></tr>`; }).join("")}</tbody></table></div>${q.dnq && q.dnq.length && i === 0 ? `<div class="note" style="padding:8px 12px">Other divisions · ${q.dnq.map((o) => esc(String(o).toUpperCase())).join(", ")} (F2 or F3)</div>` : ""}</section>`;
