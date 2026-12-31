@@ -168,3 +168,8 @@
 "Baseline","Racer","Discord","Open the bot editor from Discord","2","2","Discord > My bot","Discord > My bot","Verified member with a bot"
 "Variant","Racer","Discord","Collect roles on return from Discord","2","2","Discord > Join Discord","Discord > Join Discord","Membership simulated. No manual refresh"
 "Baseline","Racer","Discord","Unlink Discord","3","3","Discord > Unlink > Confirm unlink","Discord > Unlink > Confirm unlink","Verified member"
+"Baseline","Racer","Race recap","Enable weekly emails","2","2","Race recap > Email me my weekly recap","Race recap > Email me my weekly recap","Eligible test account. No email sent"
+"Baseline","Racer","Race recap","Stop weekly emails","2","2","Race recap > Turn off emails","Race recap > Turn off emails","Eligible test account. No email sent"
+"Baseline","Racer","Race recap","Read my weekly championship gap","1","1","Race recap","Race recap",""
+"Baseline","Racer","Race recap","Review my best race this week · results","2","2","Race recap > Review race","Race recap > Review race","Uses the race division even when the team has since been promoted"
+"Baseline","Racer","Race recap","Review my best race this week · qualifying","2","2","Race recap > Qualifying","Race recap > Qualifying","Uses the race division even when the team has since been promoted"

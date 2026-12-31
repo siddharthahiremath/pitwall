@@ -1,12 +1,12 @@
 # Pitwall click audit
 
-[All 169 targets and paths](ux-clicks.csv) · [Previous measurements](https://github.com/siddharthahiremath/pitwall/blob/3fed8b77938c190d47a9c2f9a2bdbd5f714f77b3/docs/ux-clicks.csv) · [Browser tests](../tests/ux-clicks.cjs)
+[All 174 targets and paths](ux-clicks.csv) · [Previous measurements](https://github.com/siddharthahiremath/pitwall/blob/3fed8b77938c190d47a9c2f9a2bdbd5f714f77b3/docs/ux-clicks.csv) · [Browser tests](../tests/ux-clicks.cjs)
 
-**145 standard tasks** average **2.01 actions** across the two layouts. The median is two. **74%** finish in two actions or fewer. The longest standard path takes three. Counting every recorded path, including alternate methods and chained tasks, gives **2.16** on average and **7** at most.
+**150 standard tasks** average **2.00 actions** across the two layouts. The median is two. **75%** finish in two actions or fewer. The longest standard path takes three. Counting every recorded path, including alternate methods and chained tasks, gives **2.15** on average and **7** at most.
 
 ## Same goals before and after
 
-All 141 original standard goals are still tested. Their combined average changed from **2.85 to 1.99**. This comparison leaves out the 4 new standard tasks and gives equal weight to each goal on both screens. It includes any changes between the original audit and this branch.
+All 141 original standard goals are still tested. Their combined average changed from **2.85 to 1.99**. This comparison leaves out the 9 new standard tasks and gives equal weight to each goal on both screens. It includes any changes between the original audit and this branch.
 
 | Layout | Before | Now | Fewer | Same | More | Over 3 before | Over 3 now |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -19,16 +19,16 @@ Pairs below give **desktop clicks / phone taps** from the F1 broadcast. Public s
 
 | Start | Goals | Mean | Median | P95 | Max | ≤2 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All | 145 | 1.99 / 2.03 | 2 / 2 | 3 / 3 | 3 / 3 | 108 / 108 |
+| All | 150 | 1.98 / 2.02 | 2.0 / 2.0 | 3 / 3 | 3 / 3 | 113 / 113 |
 | Public | 63 | 1.81 / 1.94 | 2 / 2 | 3 / 3 | 3 / 3 | 53 / 53 |
-| Racer | 82 | 2.12 / 2.10 | 2.0 / 2.0 | 3 / 3 | 3 / 3 | 55 / 55 |
+| Racer | 87 | 2.10 / 2.08 | 2 / 2 | 3 / 3 | 3 / 3 | 60 / 60 |
 
 | Actions | 0 | 1 | 2 | 3 |
 | --- | ---: | ---: | ---: | ---: |
-| Desktop | 3 | 33 | 72 | 37 |
-| Phone | 1 | 31 | 76 | 37 |
+| Desktop | 3 | 34 | 76 | 37 |
+| Phone | 1 | 32 | 80 | 37 |
 
-Counting identical pairs of paths once per starting role gives **2.04 / 2.09** across 134 routes. Several answers can share a screen.
+Counting identical pairs of paths once per starting role gives **2.04 / 2.08** across 139 routes. Several answers can share a screen.
 
 ## Common routes
 
@@ -48,6 +48,9 @@ Counting identical pairs of paths once per starting role gives **2.04 / 2.09** a
 | Override all five setup levels | 9 / 9 | 3 / 3 | Setup → All levels → Apply manual setup |
 | Publish all four profile fields | 7 / 7 | 2 / 2 | Edit profile → Publish team page |
 | Delete a test account | 5 / 5 | 3 / 3 | Your data → Delete my account → Delete forever |
+| Read my weekly championship gap | — | 1 / 1 | Race recap |
+| Review my best race this week · qualifying | — | 2 / 2 | Race recap → Qualifying |
+| Stop weekly emails | — | 2 / 2 | Race recap → Turn off emails |
 
 On the phone fixture, the F3 qualifying heading moved from 4,889 px down the report to **273 px**. Each division's result and qualifying tests check that the first row fits on screen. Search uses the date or time in the Pacific race ID. Track names are available for recent races. The archive loads on demand and a division needs to have published its session.
 
@@ -84,6 +87,7 @@ These paths remain in the CSV and the all-path average. The standard setup path 
 | My script | 10 | 2.30 / 2.30 | 3 / 3 |
 | Practice | 11 | 2.09 / 2.09 | 3 / 3 |
 | Privacy | 5 | 2.20 / 2.20 | 3 / 3 |
+| Race recap | 5 | 1.80 / 1.80 | 2 / 2 |
 | Race results | 11 | 1.91 / 1.91 | 3 / 3 |
 | Standings | 7 | 1.86 / 1.86 | 2 / 2 |
 | Team profile | 7 | 2.00 / 2.00 | 3 / 3 |
@@ -94,7 +98,7 @@ These paths remain in the CSV and the all-path average. The standard setup path 
 ## What the numbers measure
 
 - Chrome runs the local client at 1440 × 900 and touch-emulated 390 × 844 with reduced motion. [Fixtures](../tests/ux-clicks/fixture.cjs) intercept requests, replace the identity provider and simulate the race and account state. No live accounts, deployments, transactions or uploads are used.
-- The 334 checks include 145 standard tasks, 16 variants, 1 chained task, 3 admin tasks and 4 tasks specific to one layout. Blank counts indicate a control exclusive to the other layout. A zero means the answer is visible on arrival.
+- The 344 checks include 150 standard tasks, 16 variants, 1 chained task, 3 admin tasks and 4 tasks specific to one layout. Blank counts indicate a control exclusive to the other layout. A zero means the answer is visible on arrival.
 - Each scenario starts in a clean context. Checkpoints within it count all actions from home. Some require an active car, a break between races, holdings or a saved script. The CSV describes the prerequisites.
 - Count clicks, taps, manual field focus, range changes, file chooser triggers and confirmations. A native select counts as opening and choosing. Exclude typing, keyboard shortcuts, scrolling, waiting, OS file selection and external provider steps. On narrow screens some shortcuts need a horizontal swipe. The Google button itself counts.
 - These are known routes with equal weight. Discovery time, live task frequency and real user completion rates are unmeasured. Repeated options use representative choices. Reports use 22 rows per division. Exact positions can vary with fonts and content. P95 uses nearest rank.
