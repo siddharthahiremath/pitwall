@@ -73,7 +73,7 @@ export async function mount(el) {
     }
     const done = r.state === "done", ended = done || r.state === "finalizing" || now >= r.flag_at;
     const grid = now < r.start_at, locked = now >= r.grid_at || r.state === "live";
-    const actions = done ? `<a class="btn btn--primary" href="/race/${encodeURIComponent(r.race_id)}">Full results</a>`
+    const actions = done ? `<a class="btn btn--primary" href="${C.resultsPath(results[r.race_id] || r)}">Full results</a>`
       : ended ? "Finalizing results"
       : locked ? (r.divisions || []).map(watch).join("") || "Forming grid"
       : `<button class="btn btn--primary" data-event-script>${S.auth.user ? "My script" : "Enter a bot"}</button>`;
@@ -112,9 +112,10 @@ export async function mount(el) {
   let previous = null;
   const render = () => {
     const finished = [...races, ...(sched.endurance || [])].filter(r => results[r.race_id] || r.state === "done");
-    const signature = finished.map(r => [r.race_id, r.name, results[r.race_id]?.at, r.quali_at]).join();
+    const signature = finished.map(r => [r.race_id, r.name, results[r.race_id]?.at, r.quali_at, results[r.race_id]?.number, resultsB[r.race_id]?.number, resultsF3[r.race_id]?.number]).join();
     if (signature !== previous) {
-      updateArchive(finished.map(r => ({ ...r, at: results[r.race_id]?.at })));
+      updateArchive(finished.map(r => ({ ...r, at: results[r.race_id]?.at,
+        numbers: { f1: results[r.race_id]?.number, f2: resultsB[r.race_id]?.number, f3: resultsF3[r.race_id]?.number } })));
       previous = signature;
     }
     renderEvent(serverNow());
@@ -161,7 +162,7 @@ export async function mount(el) {
       const hasGrid = live && ["grid", "race"].includes(ph);
       // The main feed includes qualifying times from all three divisions.
       const pole = hasGrid && (poles[r.race_id] || (s && provisionalGrid(s.cars, s.quali || {})[0]));
-      const href = res || hasGrid ? "/race/" + encodeURIComponent(r.race_id) : live ? "/" : null;
+      const href = res || hasGrid ? C.resultsPath(res || r) : live ? "/" : null;
       const tag = href ? "a" : "div";
       return `<${tag} class="rc card${live ? " card--on" : ""}"${href ? ` href="${href}"` : ""}>
         <div class="row-between"><span class="rc__tm">${live && queue && r.end_at ? "ends ~" + at(r.end_at) : ap(r, r.quali_at)}</span>${status}</div>${map}

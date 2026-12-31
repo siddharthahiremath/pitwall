@@ -1,23 +1,50 @@
-// /race/:id : results, qualifying grid, safety-car and weather timeline.
+// /results/:division/:number : results, qualifying grid, safety-car and weather timeline.
+// /race/:id, by start time, moves there once that division's results are in.
 import { raceLinks } from "./race-links.js";
 import { addPlayer, getProfile } from "./profile.js";
 import { finishGap, finishTime } from "../race-data.js";
 import { api, getData } from "../../net.js";
+import { navigate } from "../../router.js";
 import * as C from "../components.js";
 import { esc, lap, cap, carParts, raceEpoch, day, at } from "../../fmt.js";
 import { page, sampleNote, teamColor, loading, errorBox } from "./common.js";
 
-export async function mount(el, { id }, query) {
+const DIVISIONS = ["f1", "f2", "f3"];
+export async function mount(el, { id, division: asked, number }, query) {
   const main = page(el, loading());
   main.addEventListener("click", (e) => { const tr = e.target.closest("tr[data-href]"); if (tr && !e.target.closest("a")) { history.pushState(null, "", tr.dataset.href); dispatchEvent(new PopStateEvent("popstate")); } });
-  if (!/^\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?$/.test(id)) { main.innerHTML = errorBox("race ids look like 2026-12-01-1530"); return; }
+  const lost = (text, d = "f1") => { main.innerHTML = `<div class="empty">${esc(text)} <a href="/results/${d}">Latest ${d.toUpperCase()} results</a> · <a href="/schedule">Schedule</a></div>`; };
+  if (id == null && !(asked ??= "f1", DIVISIONS.includes(asked))) return lost("The divisions are F1, F2 and F3.");
+  if (id != null ? !/^\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?$/.test(id) : number != null && !/^[1-9]\d{0,6}$/.test(number)) return lost("That isn't a race.");
   let res, sample;
-  try { ({ data: res, sample } = await getData("/api/results?race=" + id, `results/${id}.json`)); } catch (e) { main.innerHTML = errorBox(e); return; }
+  try {
+    ({ data: res, sample } = id != null ? await getData("/api/results?race=" + id, `results/${id}.json`)
+      : await getData(`/api/results?division=${asked}&number=${number || "latest"}`));
+  } catch (e) { if (id == null) return lost(e.message || String(e), asked); main.innerHTML = errorBox(e); return; }
+  id ??= res.race_id;
   const results = [res.results || (res.rows ? res : null), res.race_b, res.f3];
+  const numbers = Object.fromEntries(DIVISIONS.map((d, i) => [d, results[i]?.number]));
+  // The address by number is the one to share. /race/<start time> and /results/f1 move there as soon as the race has one.
+  let want = query?.get("show");
+  const home = asked || /^f[123]/.exec(want || "")?.[0] || "f1";
+  want ||= home + "-results";
+  if (numbers[home] && !number) { navigate(C.resultsPath({ number: numbers[home] }, home, want), { replace: true }); return; }
+  let timer = 0;
+  if (!number && !sample) {           // still racing, or the results are being counted: open them when they are there
+    const wait = async () => {
+      try {
+        const now = (await getData("/api/results?race=" + id)).data, n = [now.results, now.race_b, now.f3][DIVISIONS.indexOf(home)]?.number;
+        if (!main.isConnected) return;
+        if (n) { navigate(C.resultsPath({ number: n }, home, new URLSearchParams(location.search).get("show") || undefined), { replace: true }); return; }
+      } catch {} // try again
+      timer = setTimeout(wait, 10000);
+    };
+    timer = setTimeout(wait, 10000);
+  }
   const grids = [res.quali, res.race_b_quali, res.f3_quali];
   const first = results.find(r => r?.rows);
   const grid = grids.find(q => q?.grid?.length);
-  if (!first && !grid) { main.innerHTML = `<div class="empty">No results for race ${esc(id)} yet. <a href="/schedule">Back to schedule</a></div>`; return; }
+  if (!first && !grid) { main.innerHTML = `<div class="empty">The results of this race aren't in yet. This page opens them as soon as they are. <a href="/schedule">Back to schedule</a></div>`; return () => clearTimeout(timer); }
 
   // Divisions finish independently. A grid remains useful while another
   // division has already posted its classification.
@@ -79,8 +106,9 @@ export async function mount(el, { id }, query) {
   const gridCards = grids.map((q, i) => q?.grid?.length ? gridCard(q, i, long) : "").join("");
   main.innerHTML = `<header class="report-title">
     <a href="/schedule" aria-label="Back to schedule"><span aria-hidden="true">‹</span> Schedule</a>
-    <h1>${long ? esc(event || "Endurance race") + " · " : ""}${first?.type ? esc(cap(first.type)) + " · " : ""}${esc(at(when))}${first ? "" : " · live"}</h1>
-    <p>${day(when)} · <span data-session aria-live="polite"></span> ${sampleNote(sample)}</p></header>
+    <h1>${long ? esc(event || "Endurance race") + " · " : ""}<span data-race></span>${first?.type ? esc(cap(first.type)) + " · " : ""}${esc(at(when))}${first ? "" : " · live"}</h1>
+    <p>${day(when)} · <span data-session aria-live="polite"></span> ${sampleNote(sample)}</p>
+    <nav class="row" data-turn aria-label="Other races"></nav></header>
     ${watch ? `<div class="row" style="margin-bottom:16px">${watch}</div>` : ""}
     <nav class="report-nav" aria-label="Race sessions"></nav>
     <div class="grid2 report-grid"><div class="stack">${classification || gridCards}</div>
@@ -102,18 +130,22 @@ export async function mount(el, { id }, query) {
     main.querySelector("[data-session]").innerHTML = sessionSummary(current);
     const [tier, kind] = current.split("-");
     if (kind) division = tier;
+    const n = numbers[division], last = res.last?.[division] || 0, D = division.toUpperCase();
+    main.querySelector("[data-race]").textContent = n ? `${D} race ${n} · ` : "";
+    main.querySelector("[data-turn]").innerHTML = (n > 1 ? `<a class="btn btn--sm" href="/results/${division}/${n - 1}">‹ ${D} race ${n - 1}</a>` : "") +
+      (n && n < last ? `<a class="btn btn--sm" href="/results/${division}/${n + 1}">${D} race ${n + 1} ›</a>` : "");
     // The visible tabs stay in this division. The picker retains every shareable session link.
     const direct = (type, label) => {
       const target = division + "-" + type;
       if (!options.has(target)) return "";
-      return `<a data-kind="${type}" href="/race/${id}?show=${target}"${type === kind ? ' aria-current="true"' : ""}>${label}</a>`;
+      return `<a data-kind="${type}" data-show="${target}" href="${C.resultsPath({ race_id: id, number: numbers[division] }, division, target)}"${type === kind ? ' aria-current="true"' : ""}>${label}</a>`;
     };
     tabs.innerHTML = `<details>
         <summary aria-label="Choose division and session, ${division.toUpperCase()}">${division.toUpperCase()}</summary>
-        <div class="report-picker">${raceLinks(id, options, current)}</div>
+        <div class="report-picker">${raceLinks(id, options, current, numbers)}</div>
       </details>
       ${direct("results", "Results")}${direct("grid", "Qualifying")}
-      ${options.has("control") ? `<a data-show="control" href="?show=control"${current === "control" ? ' aria-current="true"' : ""}>Race control</a>` : ""}`;
+      ${options.has("control") ? `<a data-show="control" href="${C.resultsPath({ race_id: id, number: numbers[division] }, division, "control")}"${current === "control" ? ' aria-current="true"' : ""}>Race control</a>` : ""}`;
     // The corresponding session for the same division sits alongside it on desktop.
     const rest = panels.filter(p => p !== selected);
     const peer = kind && rest.find(p => p.dataset.report.startsWith(division + "-"));
@@ -132,12 +164,12 @@ export async function mount(el, { id }, query) {
       tabs.after(msg);
     }
   }
-  show(query?.get("show"));
+  show(want);
   tabs.addEventListener("click", e => {
     const a = e.target.closest("a[href]");
     if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    const key = new URL(a.href).searchParams.get("show");
+    const key = a.dataset.show;
     history.replaceState(null, "", a.href);
     if (tabs.nextElementSibling.matches("p")) tabs.nextElementSibling.remove();
     show(key);
@@ -167,7 +199,7 @@ export async function mount(el, { id }, query) {
     const link = document.createElement("a");
     const division = row.closest("[data-report]").dataset.report.split("-")[0];
     const view = { f1: "teams", f2: "race-b", f3: "f3" }[division];
-    row.dataset.href += "?" + new URLSearchParams({ view, season: id.slice(0, 7) });
+    row.dataset.href += "?" + new URLSearchParams({ view, season: results.find(r => r?.season)?.season || id.slice(0, 7) });
     link.href = row.dataset.href;
     name.replaceWith(link);
     link.append(name);
@@ -185,6 +217,7 @@ export async function mount(el, { id }, query) {
     }).catch(() => {}); // Results remain available without profiles.
   });
   return () => {
+    clearTimeout(timer);
     document.removeEventListener("pointerdown", dismiss);
     document.removeEventListener("focusin", dismiss);
   };
