@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const open = require("./ux-clicks/fixture.cjs");
-const suites = ["shortcuts", "watch", "results", "account", "racers", "livery", "markets"];
+const suites = ["shortcuts", "watch", "results", "account", "racers", "livery", "markets", "recap"];
 
 function actions(page, phone, record) {
   const steps = [];

@@ -177,6 +177,7 @@ function paintTools() {
     <button data-tool="setup">Setup</button>
     <a data-tool="livery" href="/livery.html">Livery</a>
     <a data-tool="team" href="${team}">My team</a>
+    <a data-tool="recap" href="/recap">Race recap</a>
     <a data-tool="decisions" href="${S.feed || "/"}?decisions=1" data-external>Decisions</a>
     <a data-tool="profile" href="${team}?edit=1">Edit profile</a>
     <a data-tool="privacy" href="/privacy#your-data">Your data</a>`;
