@@ -1,15 +1,16 @@
 // Share one URL scheme across the archive and the race report.
 import { api } from "../../net.js";
 import { esc } from "../../fmt.js";
+import { resultsPath } from "../components.js";
 
-export function raceLinks(id, available, current = "") {
-  const href = "/race/" + encodeURIComponent(id);
+/** numbers: {f1, f2, f3}, each division's own number for this race, where it has one. */
+export function raceLinks(id, available, current = "", numbers = {}) {
   return ["results", "grid"].map(kind => {
     const label = kind === "grid" ? "Qualifying" : "Results";
     const items = [1, 2, 3].map(n => {
       const key = "f" + n + "-" + kind;
       if (available && !available.has(key)) return "";
-      return `<a href="${href}?show=${key}" data-show="${key}" aria-label="F${n} ${label.toLowerCase()} · ${esc(id)}"${key === current ? ' aria-current="true"' : ""}>F${n}</a>`;
+      return `<a href="${resultsPath({ race_id: id, number: numbers["f" + n] }, "f" + n, key)}" data-show="${key}" aria-label="F${n} ${label.toLowerCase()} · ${esc(id)}"${key === current ? ' aria-current="true"' : ""}>F${n}</a>`;
     }).join("");
     return items && `<div class="race-links"><span>${label}</span>${items}</div>`;
   }).join("");
@@ -42,7 +43,7 @@ export function archive(host, sample) {
       const time = date ? pad(date.getHours()) + ":" + pad(date.getMinutes()) : "";
       const search = [day, time.replace(":", ""), name].join(" ").toLowerCase();
       if (q && q !== id && !search.includes(q) && (date || !id.includes(q))) continue;
-      matches.push({ id, name, day, time, stamp: date ? stamp : 0 });
+      matches.push({ id, name, day, time, stamp: date ? stamp : 0, numbers: race?.numbers || details[id]?.numbers || {} });
     }
     matches.sort((a, b) => b.stamp - a.stamp || b.id.localeCompare(a.id));
     const rows = matches.slice(0, limit);
@@ -50,11 +51,12 @@ export function archive(host, sample) {
     more.hidden = loaded && matches.length <= limit;
     more.disabled = loading;
     more.textContent = loaded ? "More races" : "Browse archive";
-    const html = rows.map(({ id, time, day, name }) => {
-      return `<div class="archive-race"><div class="race-overview"><a class="race-time" href="/race/${id}"><b>${time || "Race ID"}</b>
+    const html = rows.map(({ id, time, day, name, numbers }) => {
+      const race = { race_id: id, number: numbers.f1 };
+      return `<div class="archive-race"><div class="race-overview"><a class="race-time" href="${resultsPath(race)}"><b>${time || "Race ID"}</b>
         <span>${day || id}</span>${name ? `<strong>${esc(name)}</strong>` : ""}</a>
-        <a class="race-incidents" href="/race/${id}?show=control" aria-label="Race incidents · ${id}">Incidents</a></div>
-        ${raceLinks(id)}</div>`;
+        <a class="race-incidents" href="${resultsPath(race, "f1", "control")}" aria-label="Race incidents · ${id}">Incidents</a></div>
+        ${raceLinks(id, null, "", numbers)}</div>`;
     }).join("");
     if (list._html !== html) { list.innerHTML = html; list._html = html; }
   };

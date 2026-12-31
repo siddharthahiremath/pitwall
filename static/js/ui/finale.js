@@ -1,6 +1,6 @@
 import { S, victoryCar } from "../store.js";
 import { carLabel, esc } from "../fmt.js";
-import { teamStyle } from "./components.js";
+import { feedDivision, resultsPath, teamStyle } from "./components.js";
 
 export function finale(root) {
   const panel = root.querySelector(".bc__finish");
@@ -29,7 +29,7 @@ export function finale(root) {
     panel.style.cssText = teamStyle(car.color);
     panel.innerHTML = `<div><span class="label">Race winner · Victory lap</span>
       <strong>${esc(carLabel(car.name))}</strong></div>
-      <a class="btn btn--team btn--sm" href="/race/${encodeURIComponent(result.race_id)}">Results ›</a>`;
+      <a class="btn btn--team btn--sm" href="${resultsPath(result, feedDivision(S.feed))}">Results ›</a>`;
     return true;
   }
   return { paint, dispose: clear };

@@ -28,6 +28,12 @@
 /team/:name/telemetry/  /  200
 /team/:name             /  200
 /team/:name/            /  200
+/results                /  200
+/results/               /  200
+/results/:division      /  200
+/results/:division/     /  200
+/results/:division/:number  /  200
+/results/:division/:number/ /  200
 /race/:id               /  200
 /race/:id/              /  200
 /rules                  /  200

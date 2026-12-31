@@ -4,7 +4,7 @@ import { smoothPipe, sharpPipe } from "./exhaust.js";
 
 export const FIELDS = ["rpm","thr","gear","v","ers","slide","surf","lim","brk",
   "dist","hh","pan","front","vr","detail","prio","seed","slot","still",
-  "pitch","rear","mount","wet","boxed","load","plank","puddle"];
+  "pitch","rear","mount","wet","boxed","load","plank","puddle","drs"];
 export const STRIDE=FIELDS.length, MAX_SLOTS=32;
 export const F=Object.fromEntries(FIELDS.map((k,i)=>[k,i]));
 const TAU=Math.PI*2;
@@ -55,6 +55,27 @@ class Resonance {
   }
 }
 
+// The DRS flap at its mount, age in seconds after the command: a carbon panel
+// struck by its actuator, so a handful of ringing modes and no noise (a burst of
+// noise sounds like paper). Opening: the latch, then the light flap taps its
+// stop. Closing: a small release, then the flap lands on the wing, low and firm.
+const FLAP=0.42;
+const LATCH=[[1240,0.4,95],[1985,0.2,150],[610,0.3,70]];
+const TAP=[[392,0.62,30],[731,0.42,42],[1130,0.22,64],[208,0.4,26]];
+const LAND=[[88,1.05,17],[163,0.95,23],[297,0.5,31],[521,0.27,46],[905,0.11,75]];
+function struck(modes,t,k) {
+  if(t<=0) return 0;
+  let y=0;
+  for(const [hz,gain,decay] of modes) y+=gain*Math.exp(-t*decay)*sin(hz*k*t);
+  return y*Math.min(1,t*700);
+}
+function actuator(age,opening,take) {
+  const k=0.96+0.08*take, land=age-(opening?0.046:0.058)-0.014*take;
+  const y=opening ? 0.8*struck(LATCH,age,k)+struck(TAP,land,k) :
+    0.35*struck(LATCH,age,0.7*k)+struck(LAND,land,k);
+  return y*Math.min(1,(FLAP-age)*25);
+}
+
 class Motor {
   constructor(rate,seed) {
     this.rate=rate;
@@ -87,6 +108,10 @@ class Motor {
     this.skip=1;
     this.period=0.064;
     this.cut=this.blip=this.lift=this.detonate=this.surge=0;
+    this.flap=0; this.flapRate=smooth(0.045,rate);
+    this.clack=FLAP; this.opening=true; this.take=this.bias;
+    this.hum=new Resonance();
+    this.deploy=this.harvest=0; this.motorRate=smooth(0.07,rate);
     this.p=new Float32Array(STRIDE);
   }
   random() {
@@ -104,6 +129,7 @@ class Motor {
     if (cut) this.splash=0;
     else if (a[offset+F.puddle]>0 && !p[F.puddle]) this.splash=a[offset+F.puddle];
     for(let j=0;j<STRIDE;j++) p[j]=a[offset+j];
+    if(cut || this.vol<0.001) { this.flap=p[F.drs]; this.clack=FLAP; }
     if(!this.rpm || cut) {
       this.rpm=p[F.rpm]*p[F.pitch];
       this.load=p[F.thr];
@@ -115,6 +141,12 @@ class Motor {
     if(dir>0) this.cut=0.046;
     if(dir<0) this.blip=0.093;
     if(dir) this.thump=1;
+  }
+  drs(dir) {
+    if(this.p[F.detail]!==2 || this.p[F.dist]>120) return;
+    this.clack=0;
+    this.opening=dir>0;
+    this.take=(this.take+0.618)%1;   // no two in a row sound the same
   }
   render(left,right,send,now) {
     const p=this.p, sr=this.rate, dt=1/sr, count=left.length;
@@ -139,7 +171,9 @@ class Motor {
     const reverberant=own ? 0.035 : 0.14+Math.min(0.5,distance/215);
     const drive=0.66+0.41*rear;
     const whine=(own?0.097:0.022)*(0.44+0.56*load)*Math.min(1,speed/12);
-    const motorGain=0.028*Math.min(1,Math.abs(kw)/120);
+    // The electric motor is geared to the crank: driving it sings high, harvesting growls lower.
+    const motor=(own?0.15:0.05)*(helmet?0.75:1)*Math.min(1,speed/15);
+    const deploy=1.35*motor*Math.min(1,Math.max(0,kw)/120)**0.6, harvest=motor*Math.min(1,Math.max(0,-kw)/120)**0.6;
     const pitchMesh=(14.7+0.62*p[F.gear])/60;
     // The gearbox already caps RPM. Reserve audible ignition cuts for
     // pit speed control so long straights sustain a continuous note.
@@ -153,6 +187,10 @@ class Motor {
     const fuel=limiter ? Math.max(load,0.41) : load;
     const idle=p[F.boxed] || p[F.still];
     const hunt=idle ? 120*sin(now*(2+this.bias))+80*sin(now*6.2) : 0;
+    // The mechanism fades out well before the engine does; the swoosh goes a little further.
+    const latch=(own?(helmet?0.8:mount===4?1.25:1):Math.exp(-distance/24))*(0.6+0.4*flow);
+    const swoosh=flow*flow*(own?1:Math.exp(-distance/45));
+    this.hum.tune((250+330*flow)*pitch,5,sr);
     const gearCut=this.cut>0 || this.blip>0;
     const rpmRate=gearCut ? this.rateRpm*1.65 : this.rateRpm;
     this.scrub.tune((830+310*this.bias+100*brake+38*sin(now*5))*pitch,7+8*slip,sr);
@@ -218,20 +256,27 @@ class Motor {
         this.turbo+=(1480+this.spool*2510)*pitch*dt;
         this.turbo-=Math.floor(this.turbo);
         const transmission=whine*(sin(this.mesh+0.055*sin(this.wheel*5))+0.51*sin(this.wheel*39))
-          +0.057*this.spool*sin(this.turbo)+motorGain*sin(cycle*24);
+          +0.057*this.spool*sin(this.turbo);
+        this.deploy+=(deploy-this.deploy)*this.motorRate;
+        this.harvest+=(harvest-this.harvest)*this.motorRate;
+        const electric=this.deploy*(sin(cycle*18)+0.5*sin(cycle*36+0.2)+0.2*sin(cycle*54))+
+          this.harvest*(sin(cycle*10)+0.6*sin(cycle*15+0.3)+0.25*sin(cycle*30));
         const scrub=this.scrub.tick(noise)*(1+0.27*sin(this.wheel*3));
         // Tyre resonance builds under steering load, then sings on a lock or slide.
         this.squeal+=(squeal-this.squeal)*this.rateGain;
         this.squealPhase+=squealHz*(1+0.06*this.low+0.026*sin(this.wheel))*dt;
         this.squealPhase-=Math.floor(this.squealPhase);
         const skid=this.squeal*(0.29*sin(this.squealPhase)+0.09*sin(2*this.squealPhase)+scrub*2.6);
-        const tread=rolling*(1.16*this.low+0.17*rush+slip*scrub*3)+skid;
+        // An open flap takes the low roar off the rear wing. The slot it opens hums softly; no extra hiss.
+        this.flap+=(p[F.drs]-this.flap)*this.flapRate;
+        const roar=1-0.6*this.flap;
+        const tread=rolling*(1.16*this.low*(1-0.35*this.flap*flow)+0.17*rush+slip*scrub*3)+skid;
         // Continuous wet tread and a short, heavier fan on puddle entry.
         this.spray+=(spray-this.spray)*this.rateGain;
         const water=this.spray*(1.4*this.low+1.13*rush+this.splash*(6*this.low+3.4*rush));
         this.splash*=this.splashDecay;
         this.gust+=(noise-this.gust)*this.gustRate;
-        const buffeting=own ? flow*flow*(this.bass*6+this.low*1.65+0.27*rush)
+        const buffeting=own ? flow*flow*((this.bass*6+this.low*1.65)*roar+0.27*(1-0.3*this.flap)*rush)
           *(1+Math.min(1,Math.abs(this.gust)*22))*(helmet?0.39:wheelCam?1.16:0.86) : 0;
         this.kerb+=(kerb-this.kerb)*this.rateGain;
         this.scrape+=(p[F.plank]-this.scrape)*this.rateGain;
@@ -239,8 +284,16 @@ class Motor {
         let verge=this.kerb*(0.92*rib+this.low*3.6+Math.max(0,rib-0.7)*rush*3);
         verge+=this.scrape*(rush*1.15+0.46*(noise-this.mid)+0.12*sin(this.wheel*73));
         if(road>1) verge+=rolling*(rush*0.83+this.low*4+(road===3 && noise>0.958?1.6:0));
+        let wing=0, gulp=0;
+        if(this.clack<FLAP) {
+          const swell=sin(this.clack*0.5/FLAP);
+          wing=latch*actuator(this.clack,this.opening,this.take)*(this.opening?1.5:1.7);
+          gulp=swell*swell;
+          this.clack+=dt;
+        }
+        if(this.flap>0.001 || gulp) wing+=swoosh*(0.5*this.flap+1.6*gulp)*this.hum.tick(noise);
         raw+=this.detail*(vent*rasp+chest*(0.39+power*0.68)+crack+clunk+
-          transmission+tread+water+buffeting+verge);
+          transmission+electric+tread+water+buffeting+verge+wing);
       }
       if(this.cut>0) this.cut-=dt;
       if(this.blip>0) this.blip-=dt;
@@ -276,7 +329,10 @@ export class RaceMix {
       if(!motor || motor.seed!==seed) motor=this.voices[slot]=new Motor(this.rate,seed);
       motor.update(msg.a,o,time,msg.snap);
     }
-    if(!msg.snap) for(const [slot,dir] of msg.ev||[]) this.voices[slot]?.shift(dir);
+    if(!msg.snap) for(const [slot,dir] of msg.ev||[]) {
+      if(Math.abs(dir)===2) this.voices[slot]?.drs(dir);
+      else this.voices[slot]?.shift(dir);
+    }
   }
   render(left,right,send,now) {
     for(const motor of this.voices) if(motor) motor.render(left,right,send,now);
