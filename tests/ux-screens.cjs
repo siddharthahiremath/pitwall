@@ -77,6 +77,7 @@ async function capture(browser, side, device, role) {
     const listed = '.rc[href="' + race + '"]';
     await page.locator(listed).first().waitFor();
     await shot("schedule");
+    const direct = await page.locator('#race-matches a[href="' + race + '?show=f3-grid"]').count() > 0;
     await click(listed);
     const grid = page.locator("main h2").filter({ hasText: /^F3 grid/ }).first();
     await grid.waitFor();
@@ -86,7 +87,7 @@ async function capture(browser, side, device, role) {
         const rect = row.getBoundingClientRect();
         return rect.top >= 0 && rect.bottom <= innerHeight;
       }).length);
-    if (side === "after") {
+    if (direct) {
       // Capture the actual Schedule shortcut, including the initial scroll position.
       await page.goBack();
       await click('#race-matches a[href="' + race + '?show=f3-grid"]');
@@ -95,13 +96,13 @@ async function capture(browser, side, device, role) {
     await page.evaluate(() => document.fonts.ready);
     const gridY = await grid.evaluate(el => Math.round(el.getBoundingClientRect().top + scrollY));
     await shot("arrival");
-    if (side === "before") {
+    if (!direct) {
       await grid.evaluate((el, height) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - height - 12), header.height);
     }
     await shot("qualifying");
     const rect = await grid.boundingBox();
     assert(rect && rect.y >= 0 && rect.y + rect.height < viewport.height, "F3 grid is off-screen");
-    return { header, gridY, resultRows };
+    return { header, gridY, resultRows, direct };
   } finally {
     await page.close();
     assert.deepEqual(errors, []);

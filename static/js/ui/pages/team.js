@@ -14,7 +14,9 @@ export async function mount(el, { name }, q = new URLSearchParams()) {
   header.innerHTML = loading();
   main.append(header, intro, stats);
   // Editing doesn't depend on the standings or a live race being available.
-  const cleanup = S.sample ? null : mountProfile(intro, name, { editRequested: q.get("edit") === "1" });
+  const cleanup = S.sample ? null : mountProfile(intro, name, {
+    editRequested: q.get("edit") === "1", focus: q.get("focus"),
+  });
   const view = q.get("view");
   const requested = view === "f3" ? 3 : view === "race-b" ? 2 :
     ["teams", "cars", "alltime", "legacy"].includes(view) ? 1 : null;

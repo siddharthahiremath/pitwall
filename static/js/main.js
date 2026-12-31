@@ -211,14 +211,18 @@ function paintTools() {
       <button data-tool="setup">${icon.sliders}Car setup</button>
       <a data-tool="livery" href="/livery.html">${navIcon("M4 21l2-6L18 3l3 3L9 18zM15 6l3 3")}Livery</a>
       <a data-tool="recap" href="/recap">${navIcon("M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h5")}Race recap</a>
-      <a data-tool="decisions" href="${S.feed || "/"}?decisions=1" data-external>${navIcon("M2 12h5l3-8 4 16 3-8h5")}Live decisions</a>
+      <a data-tool="telemetry" href="${team}/telemetry">${navIcon("M2 12h5l3-8 4 16 3-8h5")}Telemetry</a>
+    </div>
+    <div class="decision-feeds" role="group" aria-label="Live decisions">
+      <span>Decisions</span>
+      ${[["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/endurance", "24h"], ["/practice", "Practice"]]
+        .map(([path, label]) => `<a data-tool="decisions" data-feed="${path}" href="${path}?decisions=1" data-external aria-label="${label} decisions">${label}</a>`).join("")}
     </div>
     <div class="garage-links">
       <a data-tool="team" href="${team}">My team</a>
       <a data-tool="profile" href="${team}?edit=1">Edit profile</a>
       <a data-tool="privacy" href="/privacy#your-data">Your data</a>
-    </div>
-    <p class="garage-hint">Slide from Garage to a tool to open it in one move.</p>`;
+    </div>`;
   const picker = tools.querySelector("[data-sheet]");
   const session = S.auth;
   tools.querySelector("[data-import]").onclick = () => picker.click();
@@ -243,36 +247,25 @@ raceNow.addEventListener("click", () => {
   closeNav();
   openLogin(true, null, { raceNow: true });
 });
-let drag = null, hoverTimer, hoverOpen = false;
 function closeGarage() {
-  clearTimeout(hoverTimer);
-  drag = null;
-  hoverOpen = false;
   tools.hidden = true;
   garage.setAttribute("aria-expanded", "false");
-  tools.querySelector("[data-over]")?.removeAttribute("data-over");
 }
 function openGarage() {
   if (garage.hidden) return;
   closeNav();
   closeMore();
   closeAccount();
+  const endurance = tools.querySelector('[data-feed="/endurance"]');
+  const feed = S.feed.startsWith("/endurance") ? S.feed : longLink.pathname;
+  endurance.hidden = longLink.hidden || !feed.startsWith("/endurance");
+  endurance.href = feed + "?decisions=1";
   tools.hidden = false;
   garage.setAttribute("aria-expanded", "true");
 }
 const trigger = garage.parentElement;
-trigger.addEventListener("pointerenter", e => {
-  if (e.pointerType === "mouse" && tools.hidden && matchMedia("(min-width:1121px)").matches)
-    hoverTimer = setTimeout(() => { hoverOpen = true; openGarage(); }, 140);
-});
-trigger.addEventListener("pointerleave", e => {
-  clearTimeout(hoverTimer);
-  if (e.pointerType === "mouse" && !trigger.contains(document.activeElement)) closeGarage();
-});
 garage.addEventListener("click", e => {
-  clearTimeout(hoverTimer);
   if (tools.hidden) openGarage();
-  else if (hoverOpen) hoverOpen = false;
   else closeGarage();
   if (!e.detail && !tools.hidden) tools.querySelector("[data-tool]").focus();
 });
@@ -281,36 +274,6 @@ garage.addEventListener("keydown", e => {
   e.preventDefault();
   openGarage();
   tools.querySelector("[data-tool]").focus();
-});
-// Native menu-style slide selection. A tap always opens the same panel.
-// Releasing on empty space or cancelling the gesture never selects a tool.
-garage.addEventListener("pointerdown", e => {
-  if (!e.isPrimary || e.pointerType !== "touch") return;
-  garage.setPointerCapture(e.pointerId);
-  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-});
-const underPointer = e => document.elementFromPoint(e.clientX, e.clientY)?.closest("#driver-tools [data-tool]");
-garage.addEventListener("pointermove", e => {
-  if (drag?.id !== e.pointerId) return;
-  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 10) return;
-  drag.moved = true;
-  openGarage();
-  tools.querySelector("[data-over]")?.removeAttribute("data-over");
-  underPointer(e)?.setAttribute("data-over", "");
-});
-garage.addEventListener("pointercancel", closeGarage);
-garage.addEventListener("pointerup", e => {
-  if (drag?.id !== e.pointerId) return;
-  const moved = drag.moved;
-  drag = null;
-  if (!moved) return;
-  // Pointer capture sends the compatibility click back to the trigger.
-  const skip = event => { event.stopImmediatePropagation(); event.preventDefault(); };
-  garage.addEventListener("click", skip, { capture: true, once: true });
-  setTimeout(() => garage.removeEventListener("click", skip, true), 350);
-  const target = underPointer(e);
-  if (target) target.click();
-  else closeGarage();
 });
 tools.addEventListener("click", e => {
   const item = e.target.closest("[data-tool], [data-dismiss]");
@@ -327,7 +290,7 @@ document.addEventListener("keydown", e => {
   closeGarage();
   garage.focus({ preventScroll: true });
 });
-window.addEventListener("pw:route", () => { if (!drag) closeGarage(); });
+window.addEventListener("pw:route", closeGarage);
 function paintAcct() {
   paintTools();
   if (!S.auth.user) {
@@ -346,10 +309,13 @@ function paintAcct() {
       <a role="menuitem" href="/discord">Discord &amp; badges</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}?edit=1">Edit profile</a>
+      <a role="menuitem" data-a="intro" href="/team/${encodeURIComponent(S.auth.user)}?edit=1&amp;focus=about">Edit introduction</a>
       ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
       ${googleOn && verifyAction ? `<button role="menuitem" data-a="verify">${verifyAction}</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
-      <hr><a role="menuitem" href="/privacy#your-data">Privacy &amp; your data</a><button role="menuitem" data-a="logout">Log out</button></div></div>`;
+      <hr><a role="menuitem" href="/privacy#your-data">Privacy &amp; your data</a>
+      <button type="button" role="menuitem" data-a="delete" aria-haspopup="dialog">Delete account…</button>
+      <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
 }
 acct.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-a]"); if (!b) return;
@@ -360,6 +326,7 @@ acct.addEventListener("click", async (e) => {
     case "signup": return openLogin(true);
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
     case "verify": return openVerify();
+    case "delete": return import("./ui/pages/legal.js").then(m => m.confirmDelete());
     case "logout": return logout();
     case "pause": return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);
     case "speed": {

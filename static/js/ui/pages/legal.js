@@ -145,28 +145,46 @@ function mountYourData(box) {
   on("auth", () => { if (box.isConnected) paint(); });
 }
 
-function confirmDelete() {
-  const user = S.auth.user;
+export function confirmDelete() {
+  const { user, token } = S.auth;
+  if (!user || !token) return;
   const m = modal(`<form class="auth-form">
     <div class="modal__h"><h2>Delete your account?</h2><button type="button" class="btn btn--ghost btn--sm" data-close aria-label="Close">✕</button></div>
     <p style="margin:0">This permanently deletes <b>${esc(user)}</b>: your cars leave the track, and your scripts and their history, livery, profile, setup, bot memory, rally builds and market items are erased. You’re logged out everywhere.</p>
     <p class="muted" style="margin:0;font-size:14px">Past race results and standings keep the name as the league’s record, and the name is retired so nobody else can use it. This can’t be undone. You may want to <b>download your data</b> first.</p>
     <label class="field">Type <b>${esc(user)}</b> to confirm<input class="input" name="confirm" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>
     <p class="err" role="alert" hidden></p>
-    <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--danger">Delete forever</button></div></form>`, { label: "Delete your account" });
+    <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--danger" disabled>Delete forever</button></div></form>`, { label: "Delete your account" });
   const f = m.el.querySelector("form");
+  const submit = f.querySelector("[type=submit]");
+  const matches = () => f.confirm.value.trim().toLowerCase() === user;
+  f.confirm.addEventListener("input", () => { submit.disabled = !matches(); });
+  // Finishing the username on a keyboard must not trigger permanent deletion.
+  f.confirm.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.isComposing) e.preventDefault();
+  });
   f.confirm.focus();
   f.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", m.close));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = f.querySelector(".err");
-    if (f.confirm.value.trim().toLowerCase() !== user) { err.hidden = false; err.textContent = "That isn’t your username."; return; }
+    if (S.auth.user !== user || S.auth.token !== token) return m.close();
+    if (submit.disabled || !matches()) return;
+    err.hidden = true;
+    submit.disabled = true;
+    f.confirm.readOnly = true;
     try {
       await api("/api/my/delete", { confirm: f.confirm.value });
       m.close();
+      if (S.auth.token !== token) return;
       await logout();
       toast("Your account has been deleted.");
-    } catch (x) { err.hidden = false; err.textContent = x.message || String(x); }
+    } catch (x) {
+      submit.disabled = false;
+      f.confirm.readOnly = false;
+      err.hidden = false;
+      err.textContent = x.message || String(x);
+    }
   });
 }
 
