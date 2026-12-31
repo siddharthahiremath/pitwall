@@ -1296,3 +1296,16 @@ body[data-route="live"] .topbar > .xmas-lights { pointer-events: none; }
 .driver-pass li > span { width: 32px; text-align: center; font-size: 22px; }
 .driver-pass li strong { margin-left: auto; color: var(--good); font-size: 14px; }
 @media(max-width: 740px) { .driver-pass { grid-template-columns: 1fr; padding-block: 24px; } }
+
+.race-recap { display: grid; gap: var(--s-5); max-width: 920px; padding-block: var(--s-8); overflow-wrap: anywhere; }
+.race-recap .teamhead { padding: 0; }
+.race-recap .label, .race-recap [role="status"] { color: var(--caution); }
+.race-recap .card--pad .row { margin-top: auto; flex-wrap: wrap; }
+.race-recap :is(h2, p), .page .race-recap section.card { margin: 0; }
+.race-recap .grid2 { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+@media(max-width: 740px) {
+  .race-recap .grid2 { grid-template-columns: 1fr; }
+  .race-recap .teamhead > div:first-child { width: 100%; }
+  .race-recap .teamhead .sp { display: none; }
+  .race-recap .tbl :is(td, th) { padding-inline: 6px; font-size: 13px; }
+}
