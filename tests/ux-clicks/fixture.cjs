@@ -64,7 +64,10 @@ module.exports = async function open(page, role, phone, opts) {
     if (path === "/api/my/livery/remove") livery = null;
     if (path.startsWith("/api/my/livery")) return json({ ok: true, livery });
     if (path.startsWith("/api/livery/")) return route.fulfill({ path: "static/assets/car_nova_mask.png" });
-    if (path === "/api/races") return json({ races: ["2026-11-28-1100"] });
+    if (path === "/api/races") return json({
+      races: ["2026-11-28-1100"],
+      details: { "2026-11-28-1100": { at: Date.parse("2026-11-24T16:00:00Z") / 1000, name: "Altenbruck" } },
+    });
     if (path === "/api/schedule") return json(schedule);
     if (path === "/api/divisions") return json({ teams: { will: division } });
     if (path.endsWith("/standings") && path.includes("/api/")) {

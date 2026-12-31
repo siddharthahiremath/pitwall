@@ -55,9 +55,9 @@ export async function mount(el) {
   let previous = null;
   const render = () => {
     const finished = [...races, ...(sched.endurance || [])].filter(r => results[r.race_id] || r.state === "done");
-    const signature = finished.map(r => [r.race_id, r.name]).join();
+    const signature = finished.map(r => [r.race_id, r.name, results[r.race_id]?.at, r.quali_at]).join();
     if (signature !== previous) {
-      updateArchive(finished);
+      updateArchive(finished.map(r => ({ ...r, at: results[r.race_id]?.at })));
       previous = signature;
     }
     if (main.contains(document.activeElement)) return;

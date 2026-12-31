@@ -426,7 +426,14 @@ def test_races_list_keeps_all_history(server):
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "results.json"), "w") as f:
             json.dump({"race_id": rid, "rows": [{"car": "a#1"}]}, f)
+    # Back-to-back racing can finish days before the nominal slot in the ID.
+    with open(os.path.join(d, "results.json"), "w") as f:
+        json.dump({"race_id": rid, "name": "Example", "at": 1767139200, "rows": [{"car": "a#1"}]}, f)
     default = get(base, "/api/races")
+    assert "details" not in default
+    archive = get(base, "/api/races?limit=all&details=1")
+    assert archive["details"][rid] == {"at": 1767139200, "name": "Example"}
+    assert get(base, "/api/races?limit=1&details=1")["races"] == archive["races"][-1:]
     assert len(default["races"]) == 50 and default["total"] >= 60
     assert len(get(base, "/api/races?limit=5")["races"]) == 5
     everything = get(base, "/api/races?limit=all")["races"]
