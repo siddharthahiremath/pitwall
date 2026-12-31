@@ -90,7 +90,6 @@ body[data-route="standings"] .team a[data-telemetry] {
   display: inline-flex; justify-content: center; align-items: center; gap: 7px;
   padding: 0 12px; height: 34px; background: var(--ink-2); border-radius: var(--r-2);
 }
-#race-dock #garage-toggle { touch-action: none; user-select: none; -webkit-touch-callout: none; }
 #garage-toggle .ic:first-child { width: 17px; height: 17px; }
 #garage-toggle .ic:last-child { width: 14px; height: 14px; }
 #race-dock #garage-toggle:is(:hover,[aria-expanded=true]), #race-dock [data-race-now]:hover { background: var(--on); }
@@ -107,12 +106,56 @@ body[data-route="standings"] .team a[data-telemetry] {
 }
 #driver-tools [data-dismiss] { min-width: 44px; justify-content: center; }
 #driver-tools .ic { color: var(--text-2); width: 18px; height: 18px; flex: none; }
-.garage-links { margin-top: 10px; border-top: 1px solid var(--ink-3); display: flex; justify-content: space-between; }
-#driver-tools .garage-links a, .garage-hint { color: var(--text-2); font-size: var(--fs-13); }
-.garage-hint { display: none; margin: 0 10px 8px; }
-@media (pointer:coarse) { .garage-hint { display: block; } }
-#driver-tools :is(a,button):is(:hover,:focus-visible,[data-over]) { background: var(--on); color: white; }
-#driver-tools [data-over] .ic { color: var(--brand); }
+.garage-links { border-top: 1px solid var(--ink-3); display: flex; justify-content: space-between; }
+#driver-tools .garage-links a { color: var(--text-2); font-size: var(--fs-13); }
+#driver-tools :is(a,button):is(:hover,:focus-visible) { background: var(--on); color: white; }
+.decision-feeds {
+  display: flex; align-items: center; margin: 6px 0 0;
+  border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2);
+}
+.decision-feeds span { margin: 0 auto 0 7px; }
+#driver-tools .decision-feeds a { justify-content: center; min-width: 38px; padding: 0 5px; font-size: 13px; }
+#driver-tools .decision-feeds a[hidden] { display: none; }
+#topbar #acct .menu__list { max-height: calc(100dvh - 72px); overflow-y: auto; }
+#topbar #acct [data-a=delete] { color: var(--text-2); }
+
+/* The live timing panel already has one row for the driver's cars. Share
+   that space with editors so adding a tool doesn't cover a timing row. */
+.driver-editors, .driver-row {
+  display: flex; align-items: center; font-size: 13px; font-weight: 600;
+}
+.driver-editors { flex: 1; }
+.driver-editors :is(a,button), .driver-row [data-watch] {
+  display: flex; align-items: center; justify-content: center; min-height: 36px;
+  flex: 1; border: none; border-radius: 4px; padding: 0 4px; color: var(--text);
+  background: transparent; text-decoration: none; cursor: pointer; font: inherit;
+}
+.driver-editors :is(a,button):is(:hover,:focus-visible), .driver-row [data-watch]:hover {
+  background: var(--on); color: white;
+}
+.driver-editors :is(a,button):focus-visible, .driver-row [data-watch]:focus-visible { outline-offset: -2px; }
+#timing-tools .driver-editors { border-top: 1px solid var(--line-2); }
+.driver-row { padding: 4px 6px; border-bottom: 1px solid var(--line-2); }
+.driver-row .watch-team { align-items: center; font-weight: 500; color: var(--text-2); gap: 2px; padding: 0; }
+.driver-row .watch-team span { margin: 0 4px; }
+.driver-row .watch-team [data-watch] { width: 38px; min-height: 42px; background: var(--ink-2); }
+.driver-row [data-watch][aria-pressed=true] { background: var(--on); color: var(--good); }
+.driver-row [data-watch]:disabled { cursor: default; color: var(--text-2); }
+.driver-row .watch-team + .driver-editors { margin-left: 6px; }
+.driver-row .driver-editors :is(a,button) { min-height: 44px; }
+@media (max-width: 1024px) {
+  .bc__next .row .btn { min-height: 40px; padding-inline: 9px; }
+}
+.driver-row > a.watch-team { flex: 1; min-height: 44px; white-space: normal; line-height: 1.15; }
+@media (max-width:359px) {
+  .driver-row { font-size: 12px; }
+  .driver-row .watch-team span { margin-inline: 0 2px; }
+  .driver-row .watch-team [data-watch] { width: 34px; }
+  .driver-row .driver-editors :is(a,button) { padding-inline: 2px; }
+  .driver-row .watch-team + .driver-editors { margin-left: 4px; }
+  .decision-feeds span { margin-left: 0; }
+  #driver-tools .decision-feeds a { min-width: 34px; padding: 0 3px; }
+}
 @media (min-width:1025px) {
   body[data-route="live"]:not(.hud-off):not(.cine) #stage #map2d {
     top: 48px; height: calc(100% - 48px);

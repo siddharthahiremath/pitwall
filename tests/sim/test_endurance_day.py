@@ -14,7 +14,7 @@ from race import endurance as END, schedule as SC, support as RB
 from race.director import Director
 from race.store import Store
 
-DAY = dt.date(2026, 12, 30)
+DAY = dt.date(2026, 12, 31)
 BOT = "API = 3\ndef drive(s):\n    return {'throttle': 0.2}\n"
 
 
@@ -37,13 +37,13 @@ def test_the_normal_schedule_does_not_know_about_it():
 
 
 def test_midnight_to_midnight_pacific_even_with_old_lap_and_duration_settings(tmp_path):
-    code = "import json, race.endurance as e; print(json.dumps(e.event_slot()))"
-    env = dict(os.environ, PITWALL_DATA=str(tmp_path), PITWALL_ENDURANCE_HOURS="1", PITWALL_ENDURANCE_LAPS="5")
+    code = "import json, race.endurance as e; print(json.dumps(dict(e.event_slot(), **e.details(e.event_slot()))))"
+    env = dict(os.environ, PITWALL_DATA=str(tmp_path), PITWALL_ENDURANCE_HOURS="1", PITWALL_ENDURANCE_LAPS="5", PITWALL_ENDURANCE_POINTS="10")
     slot = json.loads(subprocess.check_output([sys.executable, "-c", code], cwd=S.ROOT, env=env))
-    assert slot["start_at"] == dt.datetime(2026, 12, 31, 8, tzinfo=dt.timezone.utc).timestamp()
-    assert slot["flag_at"] == dt.datetime(2027, 1, 1, 8, tzinfo=dt.timezone.utc).timestamp()
-    assert slot["flag_at"] - slot["start_at"] == 86400
-    assert slot["race_id"] == "2026-12-31-0000" and slot["event"] == "24 Hours of Pitwalls"
+    assert slot["start_at"] == dt.datetime(2027, 1, 1, 8, tzinfo=dt.timezone.utc).timestamp()
+    assert slot["flag_at"] == dt.datetime(2027, 1, 2, 8, tzinfo=dt.timezone.utc).timestamp()
+    assert slot["flag_at"] - slot["start_at"] == 86400 and slot["points_x"] == 20, "an old host's setting changes nothing"
+    assert slot["race_id"] == "2027-01-01-0000" and slot["event"] == "24 Hours of Pitwalls"
     assert slot["race_id"] not in {s["race_id"] for s in SC.day(END.DAY)}
 
 
@@ -96,7 +96,7 @@ def job(o, tier):
 def finish(o, tier, rows, **kw):
     """What a division's server leaves behind."""
     rid = o.st["race"]["race_id"]
-    Store(o.children[tier].dir).save_race(rid, "results", dict({"race_id": rid, "rows": rows, "division": "F%d" % tier}, **END.details(o.st["race"]), **kw))
+    Store(o.children[tier].dir).save_race(rid, "results", dict({"race_id": rid, "rows": rows, "division": "F%d" % tier, "endurance": True, "points_x": END.POINTS_X}, **kw))
     o.children[tier].live.update(over=o.job(tier), phase="break")
 
 
@@ -126,7 +126,7 @@ def test_one_event_while_the_normal_races_go_on(org, monkeypatch):
         assert not built and job(org, 1) is None
         card, = org.public(when)
         assert card["state"] == "next" and card["hours"] == 24 and "name" not in card
-        assert card["event"] == END.TITLE and card["refuel_kg_s"] == 8
+        assert card["event"] == END.TITLE and card["refuel_kg_s"] == 8 and card["points_x"] == 20
     go(org, at(DAY, 23, 15))
     assert built == [END.RACE_ID]
     assert "name" not in org.public(at(DAY, 23, 44))[0]
@@ -150,7 +150,7 @@ def test_one_event_while_the_normal_races_go_on(org, monkeypatch):
     final, = again.public(END.FLAG_AT)
     assert final["state"] == "finalizing" and "divisions" not in final and again.racing("ann") is None
     for tier in again.children:
-        finish(again, tier, [row("ann", 250)])
+        finish(again, tier, [row("ann", 0)])
     again.children[1].live.clear()   # results available before the child reports shutdown
     assert again.public(END.FLAG_AT + 1)[0]["state"] == "done"
     go(again, END.FLAG_AT + 120)
@@ -163,6 +163,18 @@ def test_one_event_while_the_normal_races_go_on(org, monkeypatch):
         go(after, when)
         assert after.public(when) == [] and job(after, 1) == before
     assert S.SIM.director.phase == "overnight" and S.SIM.director.slot is None
+
+
+def test_old_new_year_start_cannot_lock_a_grid(org):
+    old_start = at(DAY, 0)
+    org.st = {"event_id": "2026-12-31-0000", "race": None, "next": {"start_at": old_start}}
+    org.save()
+    again = END.Organiser(S, org.children)
+    for t in (old_start - 300, old_start, old_start + 1):
+        go(again, t)
+        card, = again.public(t)
+        assert card["grid_at"] == at(DAY, 23, 55) and card["state"] == "next"
+        assert job(again, 1) is None
 
 
 def test_old_recurring_state_cannot_launch_a_division_or_displace_the_event(org):
@@ -185,7 +197,7 @@ def test_one_local_rehearsal(org, monkeypatch):
     assert j["slot"]["flag_at"] - j["start_at"] == 720
     assert demo.public(at(DAY, 12))[0]["hours"] == 0.2
     for tier in demo.children:
-        finish(demo, tier, [row("ann", 250)])
+        finish(demo, tier, [row("ann", 0)])
     go(END.Organiser(S, org.children), at(DAY, 14))
     assert job(demo, 1) == j
 
@@ -247,27 +259,27 @@ def test_empty_grid_is_final(org, monkeypatch):
 
 
 # ---------------- results ----------------
-def test_points_count_once_in_the_division_they_were_raced_in_and_in_january(org, tmp_path):
+def test_points_count_once_in_january_in_the_division_they_were_raced_in(org, tmp_path):
     d = org.S.SIM.director
     d.last_nominal = at(dt.date(2026, 12, 31), 20)
     go(org, at(DAY, 23, 55))
     rid = org.st["race"]["race_id"]
-    assert rid == "2026-12-31-0000"
-    # during the race: cat is promoted, and the normal races move into the next season
+    assert rid == "2027-01-01-0000"
+    # A regular race and a change of division during the event still count normally.
     S.save_json(str(tmp_path / "divisions.json"), {"teams": dict(ann=1, bob=2, cat=1, dan=2, eve=3, fay=3)})
     d.store.save_race("2027-01-01-0800", "results", {"race_id": "2027-01-01-0800", "rows": [row("ann", 25)]})
     d.store.rebuild("2027-01")
-    finish(org, 1, [row("bob", 375)])
-    finish(org, 2, [row("cat", 375)])
+    finish(org, 1, [row("bob", 500)])
+    finish(org, 2, [row("cat", 500)])
     f2 = Store(str(tmp_path / "support"))
     for _ in range(3):
         go(org, END.FLAG_AT + 60)
         END.collect(f2, org.children[2].dir)
-    jan = d.store.season("2027-01")
-    assert [(x["name"], x["points"]) for x in jan["constructors"]] == [("bob", 375), ("ann", 25)] and rid in jan["races"]
-    assert d.store.rebuild("2026-12")["races"] == [], "its id is dated December, its points are January's"
-    assert {x["name"]: x["points"] for x in d.store.alltime()["constructors"]} == {"bob": 375, "ann": 25}
-    assert [(x["name"], x["points"]) for x in f2.season("2027-01")["constructors"]] == [("cat", 375)]
+    pts = lambda tab: [(x["name"], x["points"]) for x in tab["constructors"]]
+    assert pts(d.store.season("2027-01")) == pts(d.store.alltime()) == [("bob", 500), ("ann", 25)] and rid in d.store.season("2027-01")["races"]
+    assert pts(f2.season("2027-01")) == pts(f2.v3_season("2027-01")) == [("cat", 500)] and f2.alltime()["races"] == 1
+    assert d.store.load_race(rid, "results")["rows"][0]["owner"] == "bob"
+    assert f2.load_race(rid, "results")["rows"][0]["owner"] == "cat"
     assert f2.race_ids() == [rid] and not os.path.exists(os.path.join(org.children[2].dir, "races", rid))
 
 
@@ -366,6 +378,7 @@ def test_midnight_uses_completed_laps_and_penalties_even_during_a_restart(child,
         child.sim.clock.t = END.FLAG_AT
         d.update()  # the field is still reconnecting
     res = d.store.load_race(END.RACE_ID, "results")
+    assert res["points_x"] == 20 and res["rows"][0]["points"] in (500, 520) and all(r["points"] % 20 == 0 for r in res["rows"])
     assert res["at"] == END.FLAG_AT and res["laps"] == 1010 and res["event"] == END.TITLE
     assert [r["owner"] for r in res["rows"]] == ["bob", "ann", "cat", "dan"]
     assert [r["laps"] for r in res["rows"]] == [1010, 1010, 1009, 890]

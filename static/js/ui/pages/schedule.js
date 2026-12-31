@@ -82,6 +82,7 @@ export async function mount(el) {
         <div>
           <h2 id="special-title"><i class="flag flag--chequered" aria-hidden="true"></i>${esc(r.event)}</h2>
           <div class="special__dates">${when(r.start_at, false)} → ${when(r.flag_at)}</div>
+          ${locked || ended ? "" : `<div class="special__invite">${S.auth.user ? `<b>${esc(S.auth.user)}, you’re invited.</b> ` : ""}Eligible bots enter automatically.</div>`}
         </div>
         ${r.outline ? `<div class="special__track">${C.trackMap(r.outline, r.name)}<div><b>${esc(r.name)}</b><div class="muted">${r.length_km} km</div></div></div>` : ""}
         <div class="special__clock">
@@ -93,7 +94,7 @@ export async function mount(el) {
           ${done ? winner(results[r.race_id], "F1") + winner(resultsB[r.race_id], "F2") + winner(resultsF3[r.race_id], "F3")
             : ended ? "" : locked ? "<span>New scripts take over at the next pit stop</span>"
             : `<span>Deploy by <b>${when(r.grid_at)}</b></span>${r.name ? "" : `<span>Track reveal ${at(r.reveal_at)}</span>`}`}
-          ${ended ? "" : `<span>Refueling at ${r.refuel_kg_s} kg/s</span><span>${r.points_x}× points</span>`}
+          ${ended ? "" : `<span>Refueling at ${r.refuel_kg_s} kg/s</span><span>${r.points_x ? r.points_x + "× points" : "No championship points"}</span>`}
         </div>
         <div class="special__actions"><a href="/rules#endurance" data-external>Event rules</a>${actions}</div>
       </div>

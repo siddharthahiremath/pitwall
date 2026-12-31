@@ -1,25 +1,49 @@
-# Cloudflare: serve the app shell for the client-side routes in js/main.js, so a full page load of
-# one (F2, F3 and Practice always reload; refreshes and shared links too) gets index.html, not an empty 404.
+# Cloudflare must serve the app shell on direct links and full-page feed switches.
+# Mirror the optional trailing slash accepted by js/router.js. Keep unknown URLs and assets outside the app.
 /race-b                 /  200
+/race-b/                /  200
 /f3                     /  200
+/f3/                    /  200
 /practice               /  200
+/practice/              /  200
+/endurance              /  200
+/endurance/             /  200
+/endurance-f2           /  200
+/endurance-f2/          /  200
+/endurance-f3           /  200
+/endurance-f3/          /  200
 /demo                   /  200
+/demo/                  /  200
 /recap                  /  200
 /recap/                 /  200
 /discord                /  200
 /discord/               /  200
 /schedule               /  200
+/schedule/              /  200
 /standings              /  200
+/standings/             /  200
 /markets                /  200
+/markets/               /  200
 /team/:name/telemetry   /  200
+/team/:name/telemetry/  /  200
 /team/:name             /  200
+/team/:name/            /  200
 /race/:id               /  200
+/race/:id/              /  200
 /rules                  /  200
+/rules/                 /  200
 /docs/api               /  200
+/docs/api/              /  200
 /docs/api/*             /  200
 /privacy                /  200
+/privacy/               /  200
 /terms                  /  200
+/terms/                 /  200
 /cookies                /  200
+/cookies/               /  200
 /credits                /  200
+/credits/               /  200
 /accessibility          /  200
+/accessibility/         /  200
 /404                    /  200
+/404/                   /  200

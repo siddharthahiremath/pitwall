@@ -101,3 +101,18 @@ await backlog("two", 43, [43]);
 await backlog("two", 1, [1]);
 assert.deepEqual(ids, [42, 43, 43, 1]);
 """], cwd=tmp_path, check=True)
+
+
+def test_cloudflare_serves_live_and_shared_links():
+    """Full-page feed switches and shared links must reach the client router."""
+    static = Path(__file__).resolve().parents[2] / "static"
+    rewrites = set()
+    for line in (static / "_redirects").read_text().splitlines():
+        fields = line.split("#", 1)[0].split()
+        if fields[1:] == ["/", "200"]:
+            rewrites.add(fields[0])
+    feeds = ["/race-b", "/f3", "/practice", "/demo", "/endurance", "/endurance-f2", "/endurance-f3"]
+    pages = ["/schedule", "/race/:id", "/standings", "/team/:name", "/team/:name/telemetry"]
+    # Cloudflare matches the path before the query string (including ?decisions=1).
+    missing = {path + slash for path in feeds + pages for slash in ("", "/")} - rewrites
+    assert not missing, sorted(missing)

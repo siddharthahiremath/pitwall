@@ -1,13 +1,12 @@
 """24 Hours of Pitwalls, a single New Year's race alongside the normal races.
 
-The circuit and grid are prepared on Dec 30 Pacific. The event owns the whole of Dec 31, 2026.
+The circuit and grid are prepared on Dec 31 Pacific. The event runs for all of Jan 1, 2027.
 Its race ID and deadlines are independent of the accelerated calendar used by the regular race queue.
 
 F1, F2 and F3 each run their own, in a copy of this server at low priority (race/support.py, like the normal F2 and F3 races),
 with its own bot processes and bot memory. The normal schedule doesn't know about it. What is different from a normal race:
   grid        there is no qualifying: each team's latest qualifying time in the normal races decides (Organiser.ranked)
-  points      x PITWALL_ENDURANCE_POINTS (15), in the January 2027 standings (SEASON); a car is classified from 70% of the
-              winner's distance
+  points      x 20 in the January standings; a car is classified from 70% of the winner’s laps
   fuel        a tank doesn't last: the crew refuels at every stop, which takes time
   scripts     a new script is a new driver: it takes over a car at that car's next pit stop (race/relief.py)
   restarts    the race carries on from where it was after any outage, as after a red flag. If the server was down for more
@@ -25,19 +24,18 @@ import sys
 import time
 
 from race import schedule as SCHED
-from race.store import Store, _read, _write, season_of
+from race.store import Store, _read, _write
 
 ON = os.environ.get("PITWALL_ENDURANCE", "1") != "0"
 MODE = os.environ.get("PITWALL_ENDURANCE_MODE") == "1"         # this process races one division of it
 DEMO = os.environ.get("PITWALL_DEMO_ENDURANCE") == "1"         # one local rehearsal, in a separate data directory
 TITLE = "24 Hours of Pitwalls"
-DAY = dt.date(2026, 12, 31)
+DAY = dt.date(2027, 1, 1)
 START_AT = SCHED._local(DAY, (0, 0)).timestamp()
 SECONDS = 24 * 3600
 FLAG_AT = START_AT + SECONDS
-RACE_ID = "2026-12-31-0000"
-SEASON = "2027-01"                # the table its points go to: the normal races, whose dates run ahead, are in January too
-POINTS_X = int(os.environ.get("PITWALL_ENDURANCE_POINTS", "15"))
+RACE_ID = DAY.isoformat() + "-0000"
+POINTS_X = 20                    # fixed: an old host may still set PITWALL_ENDURANCE_POINTS
 TIERS = tuple(t for t in (1, 2, 3) if str(t) in os.environ.get("PITWALL_ENDURANCE_DIVISIONS", "1,2,3"))   # which divisions run one
 NICE = int(os.environ.get("PITWALL_ENDURANCE_NICE", "10"))     # its servers and bots give way to the normal races
 CLASSIFIED = 0.7                 # share of the winner's distance that counts as a finish
@@ -95,7 +93,7 @@ def details(slot):
     if "flag_at" in slot:
         out["hours"] = hours(slot)
     if slot.get("event"):
-        out.update(event=slot["event"], start_at=slot["start_at"], flag_at=slot["flag_at"], season=SEASON)
+        out.update(event=slot["event"], start_at=slot["start_at"], flag_at=slot["flag_at"])
     return out
 
 
@@ -118,7 +116,7 @@ def collect(store, src):
             obj = _read(os.path.join(d, name + ".json"))
             if obj is not None and store.load_race(rid, name) is None:
                 store.save_race(rid, name, obj)
-        store.rebuild(season_of(store.load_race(rid, "results")))
+        store.rebuild(SCHED.season_id(rid))
         shutil.rmtree(d, ignore_errors=True)
         out.append(rid)
     return out

@@ -4804,6 +4804,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, DISCORD_LINKS.summary())
             if q.get("summary") == ["activity"]:
                 return self._send(200, {"requests": ANALYTICS.activity()})
+            if q.get("summary") == ["google"]:
+                # Aggregate only. A Google sign-in is not an email subscription.
+                with ACC_LOCK:
+                    linked = [a for a in ACCOUNTS.values() if a.get("google")]
+                    saved = sum(bool(a.get("google_email")) for a in linked)
+                return self._send(200, {"linked": len(linked), "with_email": saved})
             if q.get("summary") == ["accounts"]:
                 return self._send(200, {"accounts": len(ACCOUNTS), "pit_boxes": track.max_boxes})
             day = q.get("day", [""])[0]
@@ -5222,11 +5228,9 @@ class Handler(BaseHTTPRequestHandler):
             old = dd.store.load_race(rid, "results")
             if old is not None:
                 dd.store.save_race(rid, "results.replaced-%d" % int(time.time()), old)
-                if old.get("season"):
-                    res.setdefault("season", old["season"])      # the New Year race counts in January
             dd.store.save_race(rid, "results", res)
-            from race.store import season_of
-            tab = dd.store.rebuild(season_of(res))
+            from race import schedule as SCHED
+            tab = dd.store.rebuild(SCHED.season_id(rid))
             event("info", "Race control: results for %s corrected" % rid)
             return self._send(200, {"ok": True, "season_races": tab["races"]})
         if path in ("/api/admin/color", "/api/admin/livery"):

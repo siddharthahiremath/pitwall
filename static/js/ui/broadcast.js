@@ -16,7 +16,7 @@ import { decisionPanel, inspecting, startDecisions, stopDecisions, invalidateDec
 import { wheelTemperatures } from "./wheel-temps.js";
 import { setMap, setFollow } from "../map2d.js";
 import { openFirstDrive, runGuest } from "./first-drive.js";
-import { openScript, openLogin, openPractice } from "./account.js";
+import { openScript, openLogin, openPractice, openSetup } from "./account.js";
 import { teamColor } from "./pages/common.js";
 import { act } from "../track.js";
 import { gearbox, RPM_MAX } from "../sound/model.js";
@@ -202,7 +202,7 @@ export async function mount(el) {
   let towerMode = "int", towerPicked = false, collapsed = false;
   try { collapsed = localStorage.getItem("pw_tower") === "focus"; } catch {}
   const rowEls = new Map(), flashes = new Map();
-  towerEl.innerHTML = `<div class="tower__race" id="twRace"></div><div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div>`;
+  towerEl.innerHTML = `<div class="tower__race" id="twRace"></div><div class="tower__head" id="twh"></div><div class="tower__list" id="twl"></div><div id="twt"></div><div id="timing-tools"></div>`;
   const twl = $("twl"), twh = $("twh"), twt = $("twt");
   // The rain fixture has no signed-in team. Keep a picker outside the
   // configurable HUD so even a hidden timing tower can be recovered.
@@ -239,17 +239,32 @@ export async function mount(el) {
     if (cam === "auto" || cam === "orbit" || cam === "map") setCamMode("chase", true);
     if (MOBILE.matches) showSheet(false, "car");
   }
+  // These actions belong to the signed-in driver's timing panel. Leave the
+  // public broadcast and the navigation dock alone.
+  const timingTools = $("timing-tools");
+  const editors = `<div class="driver-editors" role="group" aria-label="My team tools">
+    <button type="button" data-racer="script" aria-label="My script">Script</button>
+    <button type="button" data-racer="practice" aria-label="Practice bot">Practice</button>
+    <a data-racer="livery" href="/livery.html" data-external>Livery</a>
+  </div>`;
+  function editDriver(e) {
+    const action = e.target.closest("[data-racer]")?.dataset.racer;
+    if (action === "script") openScript();
+    if (action === "practice") openPractice();
+  }
+  towerEl.addEventListener("click", editDriver);
+  const canEdit = () => !!S.auth.user && !demo && !S.sample;
   function watchButtons() {
-    if (demo || S.sample || !S.auth.user) return "";
     const cars = myCars().sort((a,b) => a.num - b.num);
     if (!cars.length) {
       if (PR || !otherDivision) return "";
       const url = LONG ? LONG_FEEDS[otherDivision - 1] : ["", "/", "/race-b", "/f3"][otherDivision];
       return `<a class="watch-team btn btn--sm" href="${url}?watch=mine" data-external>Watch my team in F${otherDivision} ›</a>`;
     }
-    return '<div class="watch-team">' + cars.map(c => {
+    return '<div class="watch-team" role="group" aria-label="Watch my cars"><span>Watch</span>' + cars.map(c => {
       const name = cars.length > 1 ? "Car " + c.num : "my car";
-      return `<button class="btn btn--sm" data-watch="${c.id}" aria-pressed="${S.locked === c.id}" ${out(c) ? "disabled" : ""}>${out(c) ? name + " · Out" : "Watch " + name}</button>`;
+      const label = out(c) ? name + " · Out" : "Watch " + name;
+      return `<button type="button" data-watch="${c.id}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${S.locked === c.id}" ${out(c) ? "disabled" : ""}>${out(c) ? "Out" : cars.length > 1 ? esc(c.num) : "Car"}</button>`;
     }).join("") + '</div>';
   }
   function updateWatch() {
@@ -387,7 +402,13 @@ export async function mount(el) {
     if (towerMode === "grid" && !gridOk) towerMode = "int";
     const mode = gridOk && (towerMode === "grid" || (ph === "grid" && !towerPicked)) ? "grid" : towerMode;   // on the grid: the grid
     const grid = mode === "grid" && !collapsed ? gridRows(s) : null;
-    const pitch = timingPitch(innerHeight, grid?.length ?? s.cars.length);
+    const showTools = canEdit();
+    if (showTools !== timingTools._shown) {
+      timingTools.innerHTML = showTools ? editors : "";
+      timingTools._shown = showTools;
+    }
+    const timingHeight = innerHeight - (showTools ? 37 : 0);
+    const pitch = timingPitch(timingHeight, grid?.length ?? s.cars.length);
     if (rowHeight !== pitch) {
       rowHeight = pitch;
       towerEl.style.setProperty("--row-height", pitch + "px");
@@ -429,7 +450,7 @@ export async function mount(el) {
     const indices = timingRows(rows.length, rows.findIndex(c => c.id === S.selected), collapsed);
     twl.style.height = indices.length * rowHeight + "px";
     twl.classList.toggle("tower__list--split", indices[1] > 1);
-    battleEl.classList.toggle("bc__battle--inset", insetBattle(innerHeight, indices.length, rowHeight));
+    battleEl.classList.toggle("bc__battle--inset", insetBattle(timingHeight, indices.length, rowHeight));
     const seen = new Set(), now = performance.now();
     indices.forEach((i, slot) => {
       const c = rows[i];
@@ -759,7 +780,7 @@ export async function mount(el) {
       }
     }
     else if (noEndurance(LONG, S.latest, phase())) html = `<div class="bc__panel glass bc__next"><span class="label">24 Hours of Pitwalls · ${division}</span><b>No cars on track</b>
-        <span class="muted">The New Year’s special runs from midnight Dec 31 to midnight Jan 1, 2027 Pacific.</span>
+        <span class="muted">The New Year’s special runs from midnight Jan 1 to midnight Jan 2, 2027 Pacific.</span>
         <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">View schedule</a><a class="btn btn--sm" href="/">Watch the normal races</a></div></div>`;
     else if (!s) html = feedStale() ? `<div class="bc__panel glass"><span class="label">${PR ? "Practice server" : RB ? division + " server" : "Race server"}</span><b>Offline right now</b><span class="muted">Trying again in a few seconds.</span></div>` : "";
     else if (PR) {
@@ -802,7 +823,7 @@ export async function mount(el) {
       html = `<div class="bc__panel glass bc__next">
         ${win ? `<span class="label">Last race · ${esc(cap(res.type || ""))}</span><b class="bc__win">${C.tick(byName(win.car)?.color, true)}${esc(carLabel(win.car))} won</b>` : ""}
         ${nx ? `<span class="label">Next race · ${nx.name ? esc(nx.name) + " · " + (nx.length_km ? nx.length_km + " km · " : "") : ""}${esc(cap(nx.type))}</span><div class="countdown">${hold || countdown(nx.quali_at - now)}<small>until qualifying</small></div><span class="muted">${hold ? "Waiting for F2/F3 results" : "Qualifying at " + at(nx.quali_at, true)} · uploads and setup are open</span>` : `<span class="label">That's it for today</span><span class="muted">Racing resumes tomorrow morning.</span>`}
-        <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">Today's schedule</a>${S.auth.user ? `<button class="btn btn--sm" data-act="script">My script</button>` : `<button class="btn btn--sm" data-act="login">Enter a bot</button>`}</div></div>`;
+        <div class="row"><a class="btn btn--primary btn--sm" href="/schedule">Schedule</a>${S.auth.user ? `<button class="btn btn--sm" data-act="script">My script</button><button class="btn btn--sm" data-act="setup">Car setup</button>` : `<button class="btn btn--sm" data-act="login">Enter a bot</button>`}</div></div>`;
     }
     const rb = s && s.race_b;
     let f2Link = "";
@@ -869,6 +890,7 @@ export async function mount(el) {
         return openFirstDrive(null, { guest: true, passing: a.dataset.act === "passing" });
       case "practice": return openPractice();
       case "script": return openScript();
+      case "setup": return openSetup();
       default: return openLogin(true);
     }
   };
@@ -906,6 +928,7 @@ export async function mount(el) {
     if (dragged) showSheet(dy < 0);
   });
   handle.addEventListener("click", e => { if (!dragged || !e.detail) showSheet(!sheetOpen); });
+  sheet.addEventListener("click", editDriver);
   sheet.addEventListener("click", watchClick);
   sheet.addEventListener("click", decisionClick);
   sheet.addEventListener("click", e => {
@@ -952,8 +975,9 @@ export async function mount(el) {
     } else {
       html = rc.length ? `<ul class="rclog">${rc.map((e) => `<li class="k-${esc(e.kind)}">${esc(e.text)}</li>`).join("")}</ul>` : `<div class="empty">Race control messages show up here.</div>`;
     }
-    if (sheetTab === "standings" || sheetTab === "grid") html = watchButtons() + html;
     if (!html) html = '<div class="empty">Waiting for cars to join.</div>';
+    if (canEdit() && (sheetTab === "standings" || sheetTab === "grid"))
+      html = `<div class="driver-row">${watchButtons()}${editors}</div>` + html;
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
   }
   const mtop = $("mtop");
