@@ -37,7 +37,6 @@ export function hintBad() {
 
 // ---------------------------------------------------------------- measurements
 const WINDOW = 20;   // s of state latencies the delay is measured against
-let steadyFrames = 0;
 let D = 0, lastA = 0, rtt = 0, lastFrameAt = 0;
 let lags = [];       // [arrival s, arrival - server now] for the states of the last WINDOW s
 let sec = { frames: 0, late: 0, bytes: 0 };
@@ -49,8 +48,6 @@ export function noteFrame(bytes, t, interval) {
   if (t == null) return;
   const a = performance.now() / 1000;
   lastFrameAt = a;
-  steadyFrames = interval <= 0.2 && lastA && a - lastA <= 0.24 ? steadyFrames + 1 : 0;
-  S.net.steady = steadyFrames >= 15;
   sec.frames++;
   if (lastA && a - lastA > Math.max(2.2 * interval, interval + 0.5)) sec.late++;
   lastA = a;
@@ -74,7 +71,6 @@ export function notePoll(secs, bytes) {
 /** A new connection: the old one's backlog says nothing about this one. */
 export function resetQuality() {
   D = 0; lastA = 0; rtt = 0; lastFrameAt = 0; lags = [];
-  steadyFrames = 0; S.net.steady = false;
 }
 
 // ---------------------------------------------------------------- decision

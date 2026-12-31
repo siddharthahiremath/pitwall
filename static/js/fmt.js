@@ -13,12 +13,12 @@ export function lap(t) {
   return m + ":" + (t - m * 60).toFixed(3).padStart(6, "0");
 }
 
-/** Interval in seconds: +0.4, or +1 LAP when a lap or more behind. */
+/** Interval in seconds: +0.42, or +1 LAP when a lap or more behind. Two decimals, so a gap that opens or closes is seen to. */
 export function gap(s, laps = 0) {
   if (laps >= 1) return `+${laps} LAP${laps > 1 ? "S" : ""}`;
   if (s == null || !isFinite(s)) return "";
-  s = Math.max(0, s);   // a car alongside can read a hair negative: show +0.0, not +-0.0
-  return "+" + (s < 10 ? s.toFixed(1) : Math.round(s));
+  s = Math.max(0, s);   // a car alongside can read a hair negative: show +0.00, not +-0.00
+  return "+" + s.toFixed(s < 99.995 ? 2 : 1);
 }
 
 /** Race clock: 12:03.4 */

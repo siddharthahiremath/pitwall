@@ -4,11 +4,12 @@
 import { S, guestMode, on, interpCars, renderTime, select, unlock, selectedCar, multiCar, phase, serverNow, myCars } from "../store.js";
 import { getProfile } from "./pages/profile.js";
 import { finale } from "./finale.js";
-import { api, want, setView, getData, feedStale } from "../net.js";
+import { api, want, setView, getData, feedStale, behindLive } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
 import { esc, lap, gap as fmtGap, countdown, divisionHold, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
+import { liveGap, gapSlot, penSlot, penBar, owes, paintGaps } from "../gaps.js";
 import { behindPole, divisionOf, noEndurance, penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
 import { insetBattle, timingPitch, timingRows } from "./hud-geometry.js";
 import { hudLayout } from "./hud-layout.js";
@@ -374,21 +375,25 @@ export async function mount(el) {
     if (c.retired) return C.chip("OUT", "alert");
     if (demo?.finished) return (c.owner === demo.owner ? demo.time : demo.rival).toFixed(3) + " s";
     if (inQ) return qBest(c) != null ? lap(qBest(c)) : "";
-    if (c.inPit || (c.st && c.st !== "track")) return C.chip("pit");
+    if (inPits(c)) return C.chip("pit");
     if (i === 0) return towerMode === "tyres" ? `${c.age ?? "–"} L` : "Leader";
     if (towerMode === "tyres") return `${c.age ?? "–"} L`;
     if (c.lapsDown >= 1) return fmtGap(0, c.lapsDown);
-    return fmtGap(towerMode === "leader" ? c.lead : c.int);
+    return gapSlot(c, towerMode === "leader" ? "lead" : "int");
   }
+  const inPits = (c) => c.inPit ?? !!(c.st && c.st !== "track");   // the flag comes with every position, st once a second
   const out = (c) => c.retired || c.st === "retired";
   function battlePair(rows) {   // a fight for a place: cars within 3 s
     const sel = rows.find((c) => c.id === S.selected);
     if (!sel) return null;
     const i = rows.indexOf(sel);
     const ahead = rows[i - 1], behind = rows[i + 1];
-    if (ahead && sel.int != null && sel.int < 3.0 && !sel.lapsDown && !out(sel) && !out(ahead)) return [sel, ahead];
-    if (behind && behind.int != null && behind.int < 3.0 && !behind.lapsDown && !out(behind) && !out(sel)) return [behind, sel];
-    return null;
+    const fights = (a, b) => {
+      if (!a || !b || a.lapsDown || out(a) || out(b) || inPits(a) || inPits(b)) return false;
+      const g = liveGap(a);
+      return g != null && g < 3.0;
+    };
+    return fights(sel, ahead) ? [sel, ahead] : fights(behind, sel) ? [behind, sel] : null;
   }
 
   function paint() {
@@ -459,7 +464,7 @@ export async function mount(el) {
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
       const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", bestTime(c) === fastest && (inQ || ph === "race") && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
-        pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
+        pen: inQ ? 0 : c.pen, penHTML: owes(c), tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);
       if (!r) { r = document.createElement("div"); r.style.transform = `translateY(${slot * rowHeight}px)`; twl.append(r); rowEls.set(c.id, r); }
       if (r._h !== html) { r.innerHTML = html; r._h = html; }
@@ -473,6 +478,7 @@ export async function mount(el) {
       r.className = "tower__slot" + (slot%2 ? " tower__slot--alt" : "") + (r._moveUntil > now ? " is-moving" + (r._up ? " is-up" : "") : "");
     });
     for (const [id, r] of rowEls) if (!seen.has(id)) { r.remove(); rowEls.delete(id); }
+    paintGaps(twl);
     // team points (v1 style, live): only when players run several cars
     let foot = "";
     if (!collapsed && multiCar() && rows.length) {
@@ -509,10 +515,10 @@ export async function mount(el) {
   function paintBattle(pair) {
     if (!pair || PR || MOBILE.matches || phase() !== "race") { battleEl.hidden = true; return; }
     const [chaser, held] = pair;
-    const key = chaser.id + ">" + held.id;
-    if (!battleSince.has(key)) battleSince = new Map([[key, { at: performance.now(), g0: chaser.int }]]);
+    const key = chaser.id + ">" + held.id, gap = liveGap(chaser);
+    if (!battleSince.has(key)) battleSince = new Map([[key, { at: performance.now(), g0: gap }]]);
     const b = battleSince.get(key), secs = (performance.now() - b.at) / 1000;
-    const trend = secs > 8 && b.g0 != null && chaser.int != null ? b.g0 - chaser.int : 0;
+    const trend = secs > 8 && b.g0 != null && gap != null ? b.g0 - gap : 0;
     const side = (c, right) => {
       const [o, n] = driverParts(c);
       const name = `<span class="bt__name">${esc(o)} ${multiCar() ? esc(n) : ""}</span>`;
@@ -521,7 +527,8 @@ export async function mount(el) {
     };
     battleEl.hidden = false;
     battleEl.innerHTML = `<div class="bt__h"><span class="label">Battle for P${held.pos}</span><span class="label faint">${secs > 60 ? Math.round(secs / 60) + " min" : Math.round(secs) + " s"}</span></div>
-      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${chaser.int != null ? chaser.int.toFixed(2) : "–"}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "losing time" : "holding"}</span></div>${side(held, true)}</div>`;
+      <div class="bt__row">${side(chaser, false)}<div class="bt__gap"><b>${gapSlot(chaser, "int", 2)}</b><span class="${trend > 0.02 ? "good" : trend < -0.02 ? "bad" : "faint"}">${trend > 0.02 ? "closing" : trend < -0.02 ? "losing time" : "holding"}</span></div>${side(held, true)}</div>`;
+    paintGaps(battleEl);
   }
 
   // ---------------------------------------------------------------- selected-car card
@@ -606,7 +613,7 @@ export async function mount(el) {
     const path = (pts) => pts.length > 1 ? "M" + pts.map(([u, v]) => (u * 300).toFixed(1) + " " + (56 - Math.min(1, v / 95) * 50).toFixed(1)).join(" L") : "";
     const top = trace.top;
     let position = c.pos;
-    let ahead = c.pos > 1 && c.int != null ? `${fmtGap(c.int)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
+    let ahead = c.pos > 1 && liveGap(c) != null ? `${gapSlot(c)} to P${c.pos - 1}` : c.pos === 1 ? "Leading" : "";
     if (inQ) {
       const order = runningOrder(S.latest, true);
       position = order.indexOf(c) + 1 || null;
@@ -654,6 +661,7 @@ export async function mount(el) {
             ${trace.pts.length ? `<circle cx="${trace.pts.at(-1)[0] * 300}" cy="${56 - Math.min(1,trace.pts.at(-1)[1] / 95) * 50}" r="2.4"/>` : ""}</svg></div>
         ${mine ? `<div class="cc__act"><button class="btn btn--sm" data-act="script">My script</button><span class="muted">${c.err ? '<span class="err">bot error</span>' : c.alive === false ? "bot not running" : c.alive === null ? "bot parked for the break" : c.ms != null ? `drive() ${(+c.ms).toFixed(2)} ms` : ""}</span></div>` : ""}
       </div>`;
+    paintGaps(cardEl);
     if (scroll) cardEl.querySelector(".cc__bd").scrollTop = scroll;
   }
   cardEl.addEventListener("click", (e) => { if (e.target.closest('[data-act="script"]')) PR ? openPractice() : openScript(); });
@@ -680,11 +688,10 @@ export async function mount(el) {
     if (sv && sv.doneAt && (c.st !== "boxed" || performance.now() - sv.doneAt > 4000)) { serve.delete(c.id); sv = null; }
     return { left, total: sv ? sv.total : 0, justDone: !!(sv && sv.doneAt) };
   }
-  const secs = (x) => (Math.round(x * 10) / 10).toFixed(x >= 10 ? 0 : 1);
   function penRow(c) {
     if (!racing()) return "";
     const p = serveInfo(c);
-    if (p.left > 0) return `<div class="kv kv--pen"><span class="kv__k">PENALTY</span><span class="meter"><i style="width:${(100 * p.left / Math.max(p.total, 0.1)).toFixed(1)}%;background:var(--alert)"></i></span><span class="kv__v"><b>Serving</b> · ${secs(p.left)} s left</span></div>`;
+    if (p.left > 0) return `<div class="kv kv--pen"><span class="kv__k">PENALTY</span><span class="meter meter--pen">${penBar(c, p.total)}</span><span class="kv__v"><b>Serving</b> · ${penSlot(c)} s left</span></div>`;
     if (c.pen > 0.05) return `<div class="kv kv--pen"><span class="kv__k">PENALTY</span><span class="muted">next stop</span><span class="kv__v">${C.chip("+" + Math.round(c.pen) + " s", "live")} to serve</span></div>`;
     return "";
   }
@@ -695,8 +702,8 @@ export async function mount(el) {
       const p = serveInfo(c), [o, n] = carParts(c), who = `${C.tick(c.color, true)}<span>${esc(o)}${multiCar() && n ? " " + esc(n) : ""}</span>`;
       if (p.left > 0)
         html = `<div class="pc__h">${C.chip("PENALTY", "live")}${who}</div>
-          <div class="pc__row"><b class="pc__t">${secs(p.left)}</b><span>Serving a <b>${Math.round(p.total)} s</b> time penalty.<br><span class="muted">Held in the box: the crew can't touch the car until it's done.</span></span></div>
-          <div class="pc__bar"><i style="width:${(100 * p.left / Math.max(p.total, 0.1)).toFixed(1)}%"></i></div>`;
+          <div class="pc__row"><b class="pc__t">${penSlot(c)}</b><span>Serving a <b>${Math.round(p.total)} s</b> time penalty.<br><span class="muted">Held in the box: the crew can't touch the car until it's done.</span></span></div>
+          <div class="pc__bar">${penBar(c, p.total)}</div>`;
       else if (p.justDone && c.st === "boxed")
         html = `<div class="pc__h">${C.chip("SERVED", "good")}${who}</div><div class="pc__row"><span>${Math.round(p.total)} s penalty served. Crew at work.</span></div>`;
       else if (c.st === "pit_in" && c.pen > 0.05)
@@ -705,6 +712,7 @@ export async function mount(el) {
     penEl.hidden = !html;
     penEl.classList.toggle("bc__pen--on", !!html);
     if (html && penEl._h !== html) { penEl.innerHTML = html; penEl._h = html; }
+    paintGaps(penEl);
   }
 
   // ---------------------------------------------------------------- banners
@@ -715,7 +723,7 @@ export async function mount(el) {
   subs.push(on("events", (evs) => {
     if (performance.now() < ready) return;
     for (const e of evs) {
-      const b = bannerFor(e);
+      const b = !e.old && bannerFor(e);
       if (b) banners.push(b);
       pushRC(e);
     }
@@ -964,7 +972,7 @@ export async function mount(el) {
       const rows = runningOrder(s, inQ);
       html = rows.map((c, i) => {
         const [o, n] = driverParts(c);
-        return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
+        return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, penHTML: owes(c), tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
       const car = selectedCar();
@@ -979,6 +987,7 @@ export async function mount(el) {
     if (canEdit() && (sheetTab === "standings" || sheetTab === "grid"))
       html = `<div class="driver-row">${watchButtons()}${editors}</div>` + html;
     if (sheetBody._h !== html) { sheetBody.innerHTML = html; sheetBody._h = html; }
+    paintGaps(sheetBody);
   }
   const mtop = $("mtop");
   // A clean Director replay is a local preview. Leave the live viewer's
@@ -1041,7 +1050,7 @@ export async function mount(el) {
       const weather = raining ? (s.weather.kind === "heavy" ? "Heavy rain" : "Light rain") : s.weather?.wetness > 0.05 ? "Drying" : s.weather?.sky === "cloudy" ? "Cloudy" : s.weather?.sky === "sunny" ? "Sunny" : "Dry";
       const weatherIcon = raining ? C.icon.rain : weather === "Drying" || weather === "Cloudy" ? C.icon.cloud : C.icon.sun;
       const html = `<span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span><b>${RB ? division + " · " : ""}${lapTxt}</b>
-        <span class="muted">${sc ? "SC" : `<span class="weather-label">${weather}</span><span class="weather-icon" role="img" aria-label="${weather}">${weatherIcon}</span>`}</span>`;
+        <span class="muted">${sc ? "SC" : `<span class="weather-label">${weather}</span><span class="weather-icon" role="img" aria-label="${weather}">${weatherIcon}</span>`}</span>${behindLive(true)}`;
       if (status._h !== html) { status.innerHTML = html; status._h = html; }
     }
     const lock = S.locked != null ? lockHTML(true) : "";
@@ -1105,10 +1114,12 @@ export async function mount(el) {
     paint(); paintCenter(); paintMobileTop(); paintLock(); paintQuality(qBtn); paintPen();
     if (MOBILE.matches) paintSheet(); else paintCard();
   };
+  subs.push(on("cut", () => { flashes.clear(); battleSince.clear(); }));
   subs.push(on("snap", tick));
   subs.push(on("select", () => { t1 = 0; tick(); }));
   subs.push(on("conn", () => { t1 = 0; tick(); }));
   const iv = setInterval(() => { t1 = 0; tick(); }, 500);
+  const gapIv = setInterval(() => { if (!document.hidden && !hudOff && !cine) paintGaps(el); }, 100);
   // hide the HUD: ranking, speed card, race events and the rest, so nothing blocks the map or the 3D view (H key, or the button)
   const hudBtn = camBar.querySelector("[data-hud]");
   if (cleanReplay) {
@@ -1175,7 +1186,7 @@ export async function mount(el) {
   return () => {
     gone = true;
     setView("none");   // no cars on screen: the feed drops to the standings
-    release(); subs.forEach((f) => f()); clearInterval(iv); banners.clear();
+    release(); subs.forEach((f) => f()); clearInterval(iv); clearInterval(gapIv); banners.clear();
     window.removeEventListener("keydown", onKey);
     document.body.classList.remove("hud-off", "clean-replay");
     finish.dispose(); detachSound(); closeSoundPanel(); closeGfxPanel();

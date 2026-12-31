@@ -1,6 +1,6 @@
 // PITWALL client entry: top bar, routes, live feed, accounts.
 import { S, guestMode, on, phase, serverNow, myCars, local } from "./store.js";
-import { start, api, resolveApi, feedStale } from "./net.js";
+import { start, api, resolveApi, feedStale, behindLive } from "./net.js";
 import { route, startRouter } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
@@ -167,6 +167,7 @@ function paintRaceBar() {
     parts.push(`<div class="racebar__wait"><span class="muted">Waiting for F2/F3</span>${hold}</div>`);
   else if (r.next && (ph === "break" || ph === "overnight" || ph === "results"))
     parts.push(`<div class="hide-sm"><span class="muted">Qualifying</span>${at(r.next.quali_at)}<span class="muted">· ${until(r.next.quali_at - now)}</span></div>`);
+  if (behindLive()) parts.push(`<div>${behindLive()}</div>`);
   if (S.sample) parts.push(`<div class="racebar__sample"><span class="sample">${s.pitReplay ? "Pitwall replay" : "Sample data"}</span></div>`);
   const html = parts.join("");
   raceBar.hidden = false;

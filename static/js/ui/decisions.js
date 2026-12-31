@@ -24,14 +24,15 @@ export function invalidateDecisions() {
   session.revision++;
 }
 
-// Overlapping half-second windows cover normal polling jitter. Keep enough
-// history for Low quality's delayed rendering only in this private session.
+// Overlapping half-second windows cover normal polling jitter. The cars on
+// screen are up to 20 s behind live (js/playout.js): keep that much history,
+// only in this private session.
 function mergeWindows(previous, cars) {
   for (const [id, d] of Object.entries(cars || {})) {
     const old = previous?.[id]?.frames;
     if (!old || !d?.frames?.length || d.t < previous[id].t) continue;
     const first = d.frames[0].t;
-    d.frames = old.filter(f => f.t < first && f.t >= d.t - 2).concat(d.frames);
+    d.frames = old.filter(f => f.t < first && f.t >= d.t - 24).concat(d.frames);
   }
   return cars;
 }

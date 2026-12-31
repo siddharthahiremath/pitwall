@@ -1,6 +1,7 @@
 // /schedule : today's races, the live one, the next countdown and the season so far.
-import { S, on, phase, serverNow } from "../../store.js";
+import { S, on, phase, liveNow } from "../../store.js";
 import { finishGap, provisionalGrid } from "../race-data.js";
+import { gapSlot, paintGaps } from "../../gaps.js";
 import { archive } from "./race-links.js";
 import { getData, want } from "../../net.js";
 import * as C from "../components.js";
@@ -117,9 +118,9 @@ export async function mount(el) {
       updateArchive(finished.map(r => ({ ...r, at: results[r.race_id]?.at })));
       previous = signature;
     }
-    renderEvent(serverNow());
+    renderEvent(liveNow());
     if (main.contains(document.activeElement)) return;
-    const s = S.latest, now = serverNow(), ph = phase(s);
+    const s = S.latest, now = liveNow(), ph = phase(s);
     const liveId = s && s.race && s.race.race_id && ["quali", "grid", "race"].includes(ph) ? s.race.race_id
       : queue && !s?.race && (races.find((r) => r.state === "live" && r.phase !== "results") || {}).race_id || null;
     // The feed changes phase immediately. The schedule can be 15 seconds behind.
@@ -134,7 +135,7 @@ export async function mount(el) {
         <div class="live__map">${S.track ? `<svg viewBox="0 0 160 100" aria-hidden="true"><path d="${C.trackPath(S.track.centerline)}"/></svg>` : ""}</div>
         <div class="live__tl">${C.chip("live")}<span class="chip chip--lg" style="background:var(--glass)">${ph === "race" && s.race ? `LAP ${s.race.lap} / ${s.race.laps_total}` : esc(ph.toUpperCase())}</span>${s && s.sc && s.sc.on ? C.chip("sc") : ""}</div>
         <div class="live__bl"><div><h1>${queue ? esc(liveRace ? label(liveRace) : "Live") : `Race ${liveRace ? races.indexOf(liveRace) + 1 + " · " + esc(cap(liveRace.type)) : "· Classic"}`}</h1><div class="muted">${S.track ? (S.track.length / 1000).toFixed(2) + " km · " : ""}${s ? s.cars.length + " cars" : ""}${queue && liveRace && liveRace.end_at ? " · done ~" + at(liveRace.end_at) + " (" + until(liveRace.end_at - now) + ")" : ""}</div></div>
-        <div class="live__mini">${top3.map((c) => `<div class="mr" style="${C.teamStyle(c.color)}"><span class="p">${c.pos}</span><i class="tick"></i><span class="n">${C.carName(c)}</span><span class="g">${c.pos === 1 ? "Leader" : "+" + (c.lead ?? 0).toFixed(1)}</span></div>`).join("")}</div></div></a>`
+        <div class="live__mini">${top3.map((c) => `<div class="mr" style="${C.teamStyle(c.color)}"><span class="p">${c.pos}</span><i class="tick"></i><span class="n">${C.carName(c)}</span><span class="g">${c.pos === 1 ? "Leader" : gapSlot(c, "lead")}</span></div>`).join("")}</div></div></a>`
       : `<div class="live live--idle"><div class="live__bl"><div><h1>No race on track</h1><div class="muted">${hold ? "Qualifying is waiting for F2/F3 results" : next ? "Qualifying for " + esc(label(next)) + " starts at " + ap(next, next.quali_at, true) + " · " + (queue && next.est ? "in ~" : "") + until(next.quali_at - now) : "Racing resumes tomorrow morning"}</div></div></div></div>`;
     const nextCard = next ? `<aside class="card card--pad nextrace">
         <div class="row-between"><span class="label">Next race</span>${C.chip(next.type.toUpperCase())}</div>
@@ -180,6 +181,7 @@ export async function mount(el) {
         <div class="sched">${cards || '<div class="empty">No races scheduled today.</div>'}</div></section>
       ${cons.length ? `<section class="sec"><div class="sech"><h2>${esc(seasonName(season.season))}</h2><span class="muted">after ${(season.races || []).length} races</span><span class="sp"></span><a href="/standings">Full standings</a></div>
         <div class="season">${cons.map((t) => `<a class="sc2 card" href="/team/${encodeURIComponent(t.name)}" style="${C.teamStyle(teamColor(t.name))}"><span class="sc2__pos">${t.pos}</span><i class="tick tick--lg"></i><span class="sc2__nm">${esc(t.name)}</span><span class="sc2__pts">${t.points}<small>pts</small></span></a>`).join("")}</div></section>` : ""}`;
+    paintGaps(regular);
   };
   render();
   frame.addEventListener("click", (e) => {
@@ -187,6 +189,7 @@ export async function mount(el) {
     if (e.target.closest("[data-setup]")) import("../account.js").then((m) => m.openSetup());
   });
   const iv = setInterval(render, 1000);
+  const gapIv = setInterval(() => { if (!document.hidden) paintGaps(regular); }, 100);
   let refreshing = false;
   const iv2 = setInterval(async () => {
     if (sample || document.hidden || refreshing) return;
@@ -195,12 +198,12 @@ export async function mount(el) {
       const response = await getData("/api/schedule", "schedule.json");
       if (response.sample) return;
       const fresh = response.data;
-      await refresh(fresh.races || [], fresh.now || serverNow(), fresh.endurance);
+      await refresh(fresh.races || [], fresh.now || liveNow(), fresh.endurance);
       sched.endurance = fresh.endurance;
       races.splice(0, races.length, ...(fresh.races || []));
       render();
     } catch {} finally { refreshing = false; }
   }, queue ? 15000 : 30000);
   const off = on("track", render);
-  return () => { clearInterval(iv); clearInterval(iv2); off(); release(); };
+  return () => { clearInterval(iv); clearInterval(gapIv); clearInterval(iv2); off(); release(); };
 }

@@ -80,6 +80,20 @@ class Timing:
             return None
         return tb - ta
 
+    def shown_gap(self, behind, ahead, t):
+        """race_gap for the timing screens, at time t. A car in the pit lane rarely crosses a timing point, and never while
+        it stands in its box: its race_gap froze for the whole stop, then jumped, and went negative when another car
+        passed it meanwhile. So its gap is taken where it is now. (Bots keep getting race_gap.)"""
+        if behind.status not in ("pit_in", "pit_out", "boxed"):
+            return self.race_gap(behind, ahead)
+        p = self.progress(behind) * self.np / self.L
+        k = math.floor(p)
+        h = self.hist.get(ahead.id, {})
+        ta, tb = h.get(k), h.get(k + 1)
+        if ta is None:
+            return None
+        return max(0.0, t - (ta if tb is None else ta + (tb - ta) * (p - k)))
+
     def neighbours(self, cars):
         """For every car on track: the car physically ahead/behind on the road and the time gaps to them."""
         live = [c for c in cars if c.status == "track"]

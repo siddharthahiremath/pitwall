@@ -125,9 +125,10 @@ body:not(.hud-off) .bc.is-finish .bc__top:has(.bc__guest) { display: flex; }
 .bc__pen[hidden] { display: none; }
 .pc__h { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-16); font-weight: var(--fw-bold); letter-spacing: .02em; }
 .pc__row { display: flex; align-items: center; gap: var(--s-4); font-size: var(--fs-13); line-height: 1.35; }
-.pc__t { font-size: var(--fs-48, 48px); font-weight: var(--fw-bold); line-height: 1; min-width: 2.4ch; font-variant-numeric: tabular-nums; color: var(--alert); }
+.pc__t { font-size: var(--fs-48, 48px); font-weight: var(--fw-bold); line-height: 1; min-width: 3.4ch; font-variant-numeric: tabular-nums; color: var(--alert); }
 .pc__bar { height: 6px; border-radius: 3px; background: var(--hair); overflow: hidden; }
-.pc__bar > i { display: block; height: 100%; background: var(--alert); transition: width .15s linear; }
+.meter--pen > i { background: var(--alert); }
+.pc__bar > i { display: block; height: 100%; background: var(--alert); transition: width .1s linear; }
 .cc__h { display: flex; align-items: center; gap: 10px; height: 48px; padding-right: 14px; border-bottom: 1px solid var(--hair); background: rgba(0, 0, 0, .16); }
 .cc__p { width: 48px; height: 48px; display: grid; place-items: center; background: var(--text); color: var(--on-light); font-size: var(--fs-20); font-weight: var(--fw-black); border-radius: var(--r-3) 0 0 0; flex: none; }
 .cc__lap { display: flex; flex-direction: column; justify-content: center; line-height: 1.1; flex: none; margin-right: -2px; }
@@ -589,6 +590,14 @@ a.rc:hover { border-color: var(--line-3); }
   .bc__guide { max-height: calc(100dvh - var(--panel-top) - var(--sheet-height) - 8px); }
 }
 
+/* The feed was off (background tab, idle pause): the last picture is out of date, so it stays covered until there is a
+   current one (net.js setAway). The cover goes up while the tab is hidden, so coming back never shows the old one. */
+#stage.is-away::after { content: "Rejoining the race…"; position: absolute; inset: 0; z-index: 1; display: grid; place-items: center;
+  background: #0b0e13; color: var(--text-2); font-size: var(--fs-14); }
+/* how far the picture is behind live (net.js behindLive) */
+.behind { font-size: var(--fs-12); color: var(--text-2); white-space: nowrap; }
+.behind::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--brand); vertical-align: 1px; }
+
 /* live feed paused after 30 min without input (net.js) */
 .idle-pause { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: var(--z-modal); display: flex; flex-direction: column; gap: 2px;
   padding: var(--s-3) var(--s-4); background: var(--glass-strong); border: 1px solid var(--line-3); border-radius: var(--r-3); box-shadow: var(--shadow-modal);
@@ -989,7 +998,7 @@ body.hud-off [data-layout] { display: none; }
   .tower__also .bc__pill > :last-child { margin-left: auto; }
   .bc__tower .trow {
     height: var(--row-height); padding: 0 6px 0 4px; font-size: var(--fs-14);
-    grid-template-columns: 21px 3px minmax(0, 1fr) 43px 16px 18px 5px; column-gap: 4px;
+    grid-template-columns: 21px 3px minmax(0, 1fr) 45px 16px 18px 5px; column-gap: 4px;
   }
   .bc__tower .trow:has(.trow__g .good, .trow__g .bad) { grid-template-columns: 19px 3px minmax(0, 1fr) 62px 15px 18px 5px; }
   .bc__tower .trow__n { letter-spacing: .01em; }

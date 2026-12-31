@@ -3,7 +3,9 @@
 //   "track"    the track geometry changed (S.track)
 //   "snap"     a new fast frame (10 Hz): positions + the latest full state
 //   "state"    a new full state (about 1 Hz): standings, race, weather, events
-//   "events"   new server events [{id, t, kind, text, car?}]
+//   "events"   new server events [{id, t, kind, text, car?, old?}] (old: history or missed while away, not news)
+//   "cut"      playback jumped (back from a background tab, a gap in the feed): nothing moved from there to here
+//   "phase"    the session changed on the server: a few seconds before the race view shows it
 //   "select"   the selected car changed {id, by}
 //   "director" the 3D director noticed something {kind, id, other, text}
 //   "auth"     login state changed
@@ -14,9 +16,7 @@
 import { pace } from "./pace.js";
 import { lerp, lerpAngle } from "./fmt.js";
 
-export const NET_DELAY = 0.35;  // initial interpolation buffer in wall seconds
-const STABLE_DELAY = 0.24;     // one 5 Hz position interval plus 40 ms of jitter
-const NET_DELAY_LOW = 0.9;      // ...and further on Low quality, where they arrive 2x/s and late more often
+export const NET_DELAY = 0.35;  // interpolation buffer in wall seconds for frames made in the browser (demo, fixtures, replays)
 
 export const S = {
   api: "",                       // race server base URL ("" = same origin)
@@ -30,13 +30,14 @@ export const S = {
   locked: null,                  // car id the camera stays on (the viewer picked it); null = the director chooses
   opts: { lidar: true, hitbox: false, labels: false, follow: false },
   clock: { offset: 0, rate: 1, init: false },
+  playout: null,                 // the live feed's queue (js/playout.js): it decides which moment is on screen
   race: { at: 0, skew: 0, phase: "race", quali: {}, names: [] },
   auth: { token: null, user: null, admin: false },
   myStatus: null,
   sparks: [],                    // new sparks since the last frame (3D effects pick them up)
   quality: "high",               // "high" | "low": what the feed sends and how heavy the 3D view is (js/quality.js)
   qualityPref: "auto",           // the viewer's choice: "auto" | "high" | "low"
-  netDelay: NET_DELAY,           // the render delay in use: eases towards NET_DELAY or NET_DELAY_LOW
+  netDelay: NET_DELAY,
 };
 
 // ---------------------------------------------------------------- events
@@ -93,48 +94,52 @@ export function phase(s = S.latest) {
   if (!s) return "connecting";
   return (s.race && s.race.phase) || s.phase || "race";
 }
-/** Server time now (epoch s), corrected for clock skew. */
-export const serverNow = () => Date.now() / 1000 + (S.race.skew || 0);
+/** Server time now (epoch s), corrected for clock skew: for deadlines on pages that don't show the race. */
+export const liveNow = () => Date.now() / 1000 + (S.race.skew || 0);
+/** Server time at the moment on screen: the live feed plays a few seconds behind live (js/playout.js). */
+export const serverNow = (now = performance.now()) => S.playout?.serverNow(now / 1000) ?? liveNow();
+/** A fresh server clock reading, when it arrives. */
+export function noteClock(serverTime) {
+  const R = S.race;
+  if (serverTime == null || serverTime === R.lastNow) return;   // the ~1 Hz state, not the copy on position frames
+  R.lastNow = serverTime;
+  const est = serverTime - Date.now() / 1000;   // the real offset minus this message's network delay
+  // keep the least-delayed reading, drifting down slowly: the clock (and every countdown) never steps backwards
+  R.skew = R.skewInit && Math.abs(est - R.skew) < 2 ? Math.max(est, R.skew - 0.01) : est;
+  R.skewInit = true;
+}
 
 // ---------------------------------------------------------------- frames
-/** Feed one frame (full state + positions) into the buffer. Called by net.js for every frame. */
-export function ingest(s) {
+/** Show one frame (full state + positions). The live feed's frames come out of its queue (`queued`: net.js); the demo,
+ *  the fixtures and the replays hand theirs over as they make them, and S.snaps and S.clock buffer those. */
+export function ingest(s, queued = false) {
   const prev = S.latest;
   // Never interpolate a lap into a garage, a new grid or a different circuit.
   if (prev && (s.track_id !== prev.track_id || s.t < prev.t || phase(prev) !== phase(s) ||
       s.race?.race_id !== prev.race?.race_id)) {
-    S.snaps.length = S.sparks.length = 0;
-    S.clock.init = false;
+    S.sparks.length = 0;
+    if (!queued) { S.snaps.length = 0; S.clock.init = false; }
     emit("session", phase(s));
   }
   normalize(s, prev);
   S.latest = s;
   const now = performance.now();
   S.lastFrameAt = now;
-  const rate = s.paused ? 0 : (s.speed ?? 1);
-  const target = s.t - now / 1000 * rate;
-  const c = S.clock;
-  if (!c.init || rate !== c.rate || Math.abs(target - c.offset) > 0.4) { c.offset = target; c.rate = rate; c.init = true; }
-  else c.offset += (target - c.offset) * 0.08;
-  // Ease down only on a stable live stream. A late frame restores the extra
-  // margin for the next few seconds. Keep polling and Low's larger buffers.
-  const want = S.quality === "low" ? NET_DELAY_LOW :
-    S.conn === "live" && S.net?.steady ? STABLE_DELAY : NET_DELAY;
-  S.netDelay += Math.max(-0.03, Math.min(0.03, want - S.netDelay));
-  S.snaps.push(s);
-  while (S.snaps.length > 2 && (S.snaps[1].t < s.t - 2 || S.snaps.length > 100)) S.snaps.shift();
+  if (!queued) {
+    const rate = s.paused ? 0 : (s.speed ?? 1);
+    const target = s.t - now / 1000 * rate;
+    const c = S.clock;
+    if (!c.init || rate !== c.rate || Math.abs(target - c.offset) > 0.4) { c.offset = target; c.rate = rate; c.init = true; }
+    else c.offset += (target - c.offset) * 0.08;
+    S.snaps.push(s);
+    while (S.snaps.length > 2 && (S.snaps[1].t < s.t - 2 || S.snaps.length > 100)) S.snaps.shift();
+    noteClock(s.now);
+  }
   if (s.sparks && s.sparks.length) S.sparks.push(...s.sparks);
   if (S.sparks.length > 400) S.sparks.splice(0, S.sparks.length - 400);
 
   // race clock facts (v1 fields; v2 adds s.race.*)
   const R = S.race;
-  if (s.now != null && s.now !== R.lastNow) {   // a fresh server clock reading (the ~1 Hz state), not the copy on position frames
-    R.lastNow = s.now;
-    const est = s.now - Date.now() / 1000;      // the real offset minus this message's network delay
-    // keep the least-delayed reading, drifting down slowly: the clock (and every countdown) never steps backwards
-    R.skew = R.skewInit && Math.abs(est - R.skew) < 2 ? Math.max(est, R.skew - 0.01) : est;
-    R.skewInit = true;
-  }
   const r2 = s.race || {};
   R.at = r2.lights_out_at ?? (r2.phase === "quali" ? r2.quali_ends_at : null) ?? s.start_at ?? 0;
   R.phase = phase(s); R.quali = s.quali || {}; R.names = s.cars.map((x) => x.name);
@@ -147,7 +152,7 @@ export function ingest(s) {
 }
 
 /** Fill v2 fields the UI reads when a v1 server doesn't send them (gaps, battery). */
-function normalize(s, prev) {
+export function normalize(s, prev) {
   const L = (S.track && S.track.length) || 4734;
   const cars = s.cars;
   for (const c of cars) {
@@ -170,16 +175,73 @@ function normalize(s, prev) {
     // Current feeds have timed gaps but no lap deficit. Count only complete
     // circuits, including when a car has just crossed the line ahead of us.
     const lead = ranked[0];
+    const at = (c) => c.st === "track" ? c.s || 0 : pitProgress(S.track, c.s || 0);
     for (const c of ranked) {
-      const laps = (lead.laps || 0) - (c.laps || 0) - ((lead.s || 0) < (c.s || 0) ? 1 : 0);
+      const laps = (lead.laps || 0) - (c.laps || 0) - (at(lead) < at(c) ? 1 : 0);
       c.lapsDown ??= Math.max(0, laps);
     }
   }
 }
 
+// ---------------------------------------------------------------- along the track
+const PIT_TIMING_U = 550;   // m into the pit lane: the lap counts here, past all boxes (track.py pit_timing_u), not at the line
+/** Metres into the lap of a car in the pit lane, the way the race counts them (track.py pit_timing_s). */
+export function pitProgress(track, s) {
+  const pit = track?.pit;
+  if (!(pit?.length > PIT_TIMING_U)) return s;
+  const L = track.length, u = ((s - pit.entry_s) % L + L) % L;
+  if (u > pit.length + 60) return s;   // not in the lane (or a hair before its entry)
+  return u < PIT_TIMING_U ? pit.entry_s + (L - pit.entry_s) * u / PIT_TIMING_U
+    : pit.exit_s * (Math.min(u, pit.length) - PIT_TIMING_U) / (pit.length - PIT_TIMING_U);
+}
+/** A point on the lap: {i: nearest centreline sample, s, lat: metres to the left of it}. `hint` = a sample nearby. */
+export function project(track, x, y, hint = -1) {
+  const P = track.centerline, n = P.length;
+  const d2 = (i) => (P[i][0] - x) ** 2 + (P[i][1] - y) ** 2;
+  let best = -1, bd = Infinity;
+  if (hint >= 0) {
+    for (let k = -40; k <= 40; k++) { const i = ((hint + k) % n + n) % n, d = d2(i); if (d < bd) { bd = d; best = i; } }
+  }
+  if (bd > 1600) for (let i = 0; i < n; i++) { const d = d2(i); if (d < bd) { bd = d; best = i; } }
+  const h = track.heading[best], dx = x - P[best][0], dy = y - P[best][1];
+  const lat = dy * Math.cos(h) - dx * Math.sin(h), L = track.length;
+  const along = (dx * Math.cos(h) + dy * Math.sin(h)) / Math.max(0.3, 1 - lat * track.curvature[best]);
+  return { i: best, s: ((track.s[best] + along) % L + L) % L, lat };
+}
+const mapped = (track) => track?.centerline?.length > 2 && track.heading && track.curvature && track.s;
+const projected = new WeakMap();   // frame -> Map(id -> project()): once per frame
+/** From ca to cb along the road, for a hole in the data (a dropped connection, a background tab): a straight line would
+ *  cut the corner. null = it can't have driven that. */
+function drive(a, b, ca, cb, u, dt) {
+  const track = S.track;
+  if (!mapped(track) || !(dt > 0)) return null;
+  const where = (snap, c) => {
+    let m = projected.get(snap); if (!m) projected.set(snap, m = new Map());
+    let p = m.get(c.id); if (!p) m.set(c.id, p = project(track, c.x, c.y));
+    return p;
+  };
+  const pa = where(a, ca), pb = where(b, cb), L = track.length, n = track.centerline.length;
+  let d = ((pb.s - pa.s) % L + L) % L;
+  if (d > L / 2) d -= L;
+  const vmax = Math.max(Math.abs(ca.v || 0), Math.abs(cb.v || 0));
+  if (d < -20 || d > 1.5 * vmax * dt + 40) return null;
+  // its speeds at both ends, limited so that it never rolls back in between
+  const lim = (v) => Math.max(0, Math.min(Math.abs(v || 0) * dt, 3 * Math.max(0, d)));
+  const u2 = u * u, u3 = u2 * u;
+  const s = pa.s + (u3 - 2 * u2 + u) * lim(ca.v) + (3 * u2 - 2 * u3) * d + (u3 - u2) * lim(cb.v);
+  const at = (((s / L * n) % n) + n) % n, i = Math.floor(at) % n, j = (i + 1) % n, f = at - Math.floor(at);
+  const h = lerpAngle(track.heading[i], track.heading[j], f), lat = lerp(pa.lat, pb.lat, u);
+  const off = (c, p) => c.h - track.heading[p.i];
+  return { x: lerp(track.centerline[i][0], track.centerline[j][0], f) - Math.sin(h) * lat,
+    y: lerp(track.centerline[i][1], track.centerline[j][1], f) + Math.cos(h) * lat, h: h + lerpAngle(off(ca, pa), off(cb, pb), u) };
+}
+
 // ---------------------------------------------------------------- interpolation
 export function simNow(now = performance.now()) { return now / 1000 * S.clock.rate + S.clock.offset; }
-export function renderTime(now = performance.now()) { return simNow(now) - S.netDelay * Math.max(S.clock.rate, 0.0001); }
+/** The race time on screen. */
+export function renderTime(now = performance.now()) {
+  return S.playout ? S.playout.time(now / 1000) : simNow(now) - S.netDelay * Math.max(S.clock.rate, 0.0001);
+}
 
 /** Cars at sim time rt, interpolated between buffered frames (cubic Hermite, its tangents the car's velocity as measured
  *  from where the car actually was in the frames either side, not from where it is pointing: a car that is spinning or
@@ -246,7 +308,8 @@ export function interpCars(rt) {
         h: lerpAngle(ca.h, cb.h, u), v: lerp(ca.v, cb.v, u),
         thr: lerp(ca.thr || 0, cb.thr || 0, u), brk: lerp(ca.brk || 0, cb.brk || 0, u), str: lerp(ca.str || 0, cb.str || 0, u) });
     }
-    return Object.assign({}, cb, { x: lerp(ca.x, cb.x, u), y: lerp(ca.y, cb.y, u), h: lerpAngle(ca.h, cb.h, u), v: lerp(ca.v, cb.v, u) });
+    return Object.assign({}, cb, { x: lerp(ca.x, cb.x, u), y: lerp(ca.y, cb.y, u), h: lerpAngle(ca.h, cb.h, u), v: lerp(ca.v, cb.v, u) },
+      drive(a, b, ca, cb, u, dt));
   });
 }
 
