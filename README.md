@@ -37,6 +37,16 @@ Open `data/private-test/comparison.html` to compare speed, grip, hottest tyre, b
 
 The main server manages both support processes. F2 keeps the existing Race B files and URL. F3 uses `data/f3`, `/f3` and localhost port 18768 (override with `PITWALL_F3_PORT`). Keep the data volume across deployments. `divisions.json` records the current grid and pending results. Set `PITWALL_ADAPTIVE=0` to disable the new physics for the entire field on restart.
 
+## The rigid-body car (API v4)
+
+Off by default. `PITWALL_VDYN=1` puts the whole field of F1, F2, F3 and practice on it at the next restart; the 24-hour race never uses it. To try it alone:
+
+```sh
+PITWALL_VDYN=1 python3 test_drive.py examples/v4_template.py --laps 2
+```
+
+The car turns on four tyres instead of one grip number, burns fuel it has to carry, shifts eight gears, heats each tyre in two layers, drives through wind and the wake of other cars, and can aquaplane. Bots of every API drive it: `steer` still asks for a path and the aids (ABS, traction and stability control, steering servo) are on. `API = 4` bots also read `me["fuel"]`, `me["powertrain"]`, `me["wheels"]`, `me["aero"]`, `me["water_mm"]`, `me["aquaplaning"]`, `state["wind"]` and `state["vehicle_rules"]`, and may set `abs`, `tc`, `esc`, `steer_assist`, `gear`, `engine_mode` and `fuel_load`. The model is explained at the top of `race/vehicle.py` and `race/aero.py`, the controls in `Sim.apply_controls_v4`.
+
 ![cars, lidar, pit lane, standings](https://img.shields.io/badge/physics-grip%20%C2%B7%20slides%20%C2%B7%20DRS%20%C2%B7%20tyres%20%C2%B7%20collisions-ff2d3f)
 
 ## Try the guest flow on localhost

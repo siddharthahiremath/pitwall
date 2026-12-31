@@ -13,7 +13,7 @@ def safe_speed(state, margin=0.92):
     """A conservative speed for the next 400 m: corner speed from curvature and grip, plus braking distance."""
     p = state["params"]
     me = state["me"]
-    if state.get("api") == 3:
+    if state.get("api", 1) >= 3:
         return _corner_speed(state)
     mu = p["mu"] * me.get("tyre_grip_factor", 1.0) * margin
     g, kd = p["g"], p["k_down"]
@@ -105,7 +105,7 @@ def apply(state, res):
             out["throttle"], out["brake"] = 0.0, max(0.15, min(1.0, -err / 10.0))
         else:
             out["throttle"], out["brake"] = max(0.0, min(1.0, 0.45 + 0.9 * err)), 0.0
-    if state.get("api") == 3 and not any(k in res for k in ("steer", "throttle", "brake")):
+    if state.get("api", 1) >= 3 and not any(k in res for k in ("steer", "throttle", "brake")):
         _limit_inputs(me, p, out)
     out.pop("target_speed", None)
     out.pop("line", None)

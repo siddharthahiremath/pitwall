@@ -2,7 +2,7 @@
 so the tests run exactly the code that runs in production.
 
 A player's cars all run one script; each car gets its own copy of the script's globals ("space").
-The script's module-level `API` picks the bot API: 1 (default, today's state, frozen), 2 or 3.
+The script's module-level `API` picks the bot API: 1 (default, today's state, frozen), 2, 3 or 4.
 """
 import copy
 import io
@@ -51,8 +51,8 @@ class BotSpaces:
             if "drive" not in g:
                 raise LoadError("your script must define a function drive(state) -> dict")
             api = g.get("API", 1)
-            if api not in (1, 2, 3) or isinstance(api, bool):
-                raise LoadError("API must be 1, 2 or 3 (got %r)" % (api,))
+            if api not in (1, 2, 3, 4) or isinstance(api, bool):
+                raise LoadError("API must be 1, 2, 3 or 4 (got %r)" % (api,))
             self.api = api
             if callable(g.get("init")):
                 g["init"](copy.deepcopy(track), copy.deepcopy(params))
@@ -97,9 +97,12 @@ class BotSpaces:
         else:
             st = build_state(self.view, world, cid)   # world snapshot -> this car's view of it
         if st is not None:
-            if self.api == 3:
-                from botapi.v3 import sensors
-                sensors(st, world, self.view.length)
+            if self.api >= 3:
+                from botapi import v3
+                v3.sensors(st, world, self.view.length)
+            if self.api >= 4:
+                from botapi import v4
+                v4.sensors(st, world, self.view.length)
             pit = self.track["pit"]
             st["track"] = dict(self.track, pit=dict(pit, boxes=[dict(b) for b in pit["boxes"]]))
             st["params"] = dict(self.params, surface=self.params["surface"].copy())

@@ -44,7 +44,9 @@ from race.timing import Timing
 from race import setup as SETUP
 from race import weather as WX
 from botapi.controls import decision_fields, parse_v2
+from race import aero as AERO
 from race import dynamics as DYN
+from race import vehicle as VEH
 from runner_core import LINE_MAX
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -183,6 +185,7 @@ TYRES = {
     "medium": (1.00, 1.00),
     "hard":   (0.955, 0.62),
 }
+PIT_ENTRY_M = 25.0   # a car that wants to pit is taken into the lane up to this far past the entry
 WEAR_BASE = 4.0e-5   # per metre at moderate load (medium)
 SAFETY_CAR = os.environ.get("PITWALL_SAFETY_CAR") == "1"   # removed from the game; the code stays behind this switch
 # ---- v2 rules (not in P, so v1 bots' params are unchanged; v2 bots get them in state["rules"]) ----
@@ -407,6 +410,8 @@ class BotHost:
             return
         for w in ws:
             w.car.ctrl_warned = set()      # the log starts anew, and so do the explanations in it
+            if SIM.vdyn:
+                VEH.default_controls(w.car)
             with w.lock:
                 w.latest, w.error, w.log = None, None, []
         try:
@@ -440,7 +445,7 @@ class BotHost:
 
     def give_memory(self, car):
         """This car joins a process that loaded its script earlier: hand it the car's memory as it is now."""
-        if self.api in (2, 3) and self.alive and self.memory is not None:
+        if self.api in (2, 3, 4) and self.alive and self.memory is not None:
             self.mem_due[car.id] = self.memory.get("mem", {}).get(car.name, {})     # goes out with the next tick: only then
                                                                                     # is the process surely reading (send)
 
@@ -486,6 +491,8 @@ class BotHost:
         self.backoff = 0.0
         for w in list(self.workers.values()):
             w.car.ctrl_warned = set()
+            if SIM.vdyn:
+                VEH.default_controls(w.car)
             with w.lock:
                 w.latest, w.error, w.log = None, None, list(log)[-12:]
         self._listen(_drain(out_q), _drain(err_q), self.gen)
@@ -507,16 +514,16 @@ class BotHost:
                         w.error, w.latest = str(msg.get("error") or "fatal error"), None
                 continue
             if msg.get("type") == "ready":
-                if self.api is None and type(msg.get("api")) is int and msg["api"] in (1, 2, 3):
+                if self.api is None and type(msg.get("api")) is int and msg["api"] in (1, 2, 3, 4):
                     self.api = msg["api"]
                     self.busy_since = None
                 continue
             if msg.get("type") == "mem":
-                if self.api in (2, 3) and all(isinstance(msg.get(k, {}), dict) for k in ("mem", "errors")):
+                if self.api in (2, 3, 4) and all(isinstance(msg.get(k, {}), dict) for k in ("mem", "errors")):
                     self._memory(msg)
                 continue
             if msg.get("type") == "setup":
-                if not self.expect_setup or self.api not in (2, 3) or not isinstance(msg.get("cars"), dict):
+                if not self.expect_setup or self.api not in (2, 3, 4) or not isinstance(msg.get("cars"), dict):
                     continue
                 self.expect_setup = False
                 for w in list(self.workers.values()):
@@ -856,6 +863,7 @@ class Car:
         self.pit_stops = 0
         self.tyre_laps0 = 0      # lap count when the current tyres went on (tyre age = laps - this)
         self.mass = P["mass"]    # setup: v1 cars stay at exactly these neutral values
+        self.mass_dry = P["mass"]   # without fuel (Sim.vdyn: mass = mass_dry + fuel on board)
         self.k_down_m = 1.0
         self.k_drag_m = 1.0
         self.wear_m = 1.0
@@ -907,9 +915,10 @@ class Car:
         """API v2: a validated setup (race/setup.py) -> this car's physics. Fills the battery."""
         e = SETUP.effects(levels)
         self.setup = dict(levels)
-        self.mass = e["mass"]
-        self.k_down_m = e["k_down"] * (SETUP.BASE_MASS / self.mass)   # mass scales downforce and drag accel
-        self.k_drag_m = e["k_drag"] * (SETUP.BASE_MASS / self.mass)
+        self.mass_dry = e["mass"]
+        self.mass = self.mass_dry + (self.fuel if SIM.vdyn else 0.0)
+        self.k_down_m = e["k_down"] * (SETUP.BASE_MASS / self.mass_dry)   # mass scales downforce and drag accel
+        self.k_drag_m = e["k_drag"] * (SETUP.BASE_MASS / self.mass_dry)
         self.wear_m = e["wear"]
         self.ers_cap = e["ers_capacity"]
         self.soc = self.ers_cap
@@ -922,6 +931,13 @@ class Car:
         self.battery_temp = 30.
         self.ers_limit = self.road_grip = self.rubber_grip = 1.
         self.wind = self.wake = self.local_wet = 0.
+        # the air around the car (race/aero.py) and the rigid body (race/vehicle.py), both only with Sim.vdyn
+        self.wvec, self.wcross, self.gust, self.rho_rel = (0., 0.), 0., 0., 1.
+        self.dirty_f = self.dirty_r = self.tow = self.dirty = 0.
+        self.q, self.df, self.dr, self.kd, self.a_side, self.al = 0., .46, .54, P["k_drag"], 0., 0.
+        self.aero = None
+        VEH.reset(self)
+        VEH.reset_tyres(self)
 
     def wet_factor(self, w):
         """Grip multiplier for wetness w: the compound's wet grip vs its dry grip, and slippery kerbs/grass."""
@@ -980,6 +996,12 @@ class Car:
             self.reset_dynamics()
             self.compound = "medium"
             self.tyre_laps0 = self.laps
+        if SIM.vdyn:
+            VEH.reset(self)
+            if first:
+                self.fuel_lap = None    # a new session, maybe on another track: nothing is known until a lap is driven
+            if SIM.refuels() or first:          # no refuelling in a race: the grid's fuel has to last (Sim.form_grid)
+                SIM.fuel_car(self)
 
     def _pose_from_pit(self):
         bu = track.box_u(self.slot)
@@ -1033,7 +1055,9 @@ class Car:
         surf = P["surface"][self.surface]
         down = P["k_down"] * self.k_down_m * (1 - P["drs_down_cut"] * self.drs) * (1 - 0.35 * self.damage)
         v = self.speed
-        if SIM.adaptive:
+        if SIM.vdyn:       # race/aero.py: downforce from the air speed, density, both axles, ride height and the wake
+            down, v = P["k_down"] * self.k_down_m * self.rho_rel * (self.df + self.dr), math.sqrt(self.q)
+        elif SIM.adaptive:
             down *= 1 - .18 * self.wake
             v = max(0., v - self.wind)
         g = P["mu"] * surf * self.contact_grip() * (P["g"] + down * v * v)
@@ -1043,6 +1067,13 @@ class Car:
 
     # ---- physics on track ----
     def step_track(self, dt):
+        if SIM.vdyn:           # the rigid-body car on four tyres (race/vehicle.py)
+            if self.brake > 0.05 or not DRS_MASK[self.idx]:
+                self.drs_cmd = 0.0
+            rate = ALL_TYRES.get(self.compound, TYRES["medium"])[1] * self.wear_m * WEAR_BASE
+            if SIM.weather is not None:
+                rate *= WX.wet_wear(self.compound, self.local_wet)
+            return VEH.step(self, dt, P, V2, SIM, track.hd[self.idx], HALF_WIDTH, KERB, rate)
         h = self.h
         fx, fy = math.cos(h), math.sin(h)
         rx, ry = -fy, fx
@@ -1283,6 +1314,10 @@ class Car:
                 if legacy and SIM.weather is not None:
                     self.compound = SIM.weather.legacy_tyre(self.compound)
                 DYN.reset_tyres(self)
+                if SIM.vdyn:
+                    VEH.reset_tyres(self)
+                    if SIM.refuels():
+                        SIM.fuel_car(self)
                 self.tyre_laps0 = self.laps
                 self.damage = 0.0
             if self.box_timer <= 0 and not held and not RELIEF.hold(self):
@@ -1373,7 +1408,7 @@ class Car:
         marshals (to your box on the way in, to the exit on the way out), so one car can never block the lane."""
         a = V2["pit_throttle_accel"] * max(0.0, self.throttle) - V2["pit_brake_accel"] * self.brake
         v = min(max(0.0, self.pit_v + a * dt), V2["pit_max_speed"])
-        if self.api == 3 and not self.manual_pit:
+        if self.api >= 3 and not self.manual_pit:
             remaining = max(0., box - self.pit_u) if box is not None else math.inf
             target = min(PIT_SPEED, math.sqrt(16 * remaining), remaining / dt)
             v = min(V2["pit_max_speed"], clamp(target, max(0., self.pit_v - V2["pit_brake_accel"] * dt),
@@ -1475,6 +1510,11 @@ class Car:
             self.compound, self.wear, self.tyre_laps0 = comp, 0.0, self.laps
         elif tyres == 2:
             self.wear *= V2["two_tyre_wear_keep"]
+        if SIM.vdyn:
+            if tyres:                       # the new tyres come out of the blankets, without flat spots or blisters
+                VEH.reset_tyres(self, sorted(range(4), key=self.wears.__getitem__, reverse=True)[:tyres])
+            if SIM.refuels():
+                SIM.fuel_car(self)
         if SIM.adaptive:
             DYN.reset_tyres(self, tyres)
         if repair:
@@ -1842,6 +1882,7 @@ TL_REARM_S = 1.0
 class Sim:
     def __init__(self):
         self.adaptive = False  # legacy harnesses opt in explicitly, live servers enable at startup
+        self.vdyn = False      # the rigid-body car: yaw, four tyres, gears, fuel, air (race/vehicle.py); needs adaptive
         self.conditions = self.condition_key = None
         self.t = 0.0
         self.cars = {}
@@ -1929,6 +1970,8 @@ class Sim:
             c.reset_dynamics()
             c.compound = "medium"
             c.damage = 0.0
+            if self.vdyn:
+                self.fuel_car(c, "race")
             c.idx, c.s, c.lat = track.global_project(x, y)
             c.update_track_info()
             c.ghost = True
@@ -1938,6 +1981,32 @@ class Sim:
         self.start_at = math.ceil((self.clock() + 45.0) / 300.0) * 300.0   # lights out on the next 5-minute mark
         event("grid", "GRID: " + ", ".join("P%d %s %s" % (i + 1, c.name, fmt_time(times[c.name]) if c.name in times else "no time")
                                            for i, c in enumerate(order)))
+
+    def refuels(self):
+        """Rigid-body car: every stop in practice and qualifying refuels the car, none in a race. (The practice server has
+        no sessions: its phase stays "race", so the rules decide.)"""
+        return self.phase != "race" or self.rules != "race"
+
+    def fuel_car(self, c, phase=None):
+        """The crew fuels a car for the session it is in: the race distance on the grid (what is left of it after a tow), a
+        few laps in practice and qualifying, or what its v4 bot asked for (fuel_load)."""
+        phase = phase or ("practice" if PRACTICE else self.phase)
+        laps = None
+        if phase in ("race", "grid") and self.director is not None:
+            laps = max(1, self.director.laps_total - (c.laps if phase == "race" else 0))
+        VEH.fill(c, VEH.session_fuel(phase, L, laps, c.fuel_plan))
+
+    def low_fuel(self, c):
+        """Does the crew call this car in to refuel? Only where a stop refuels."""
+        return (self.vdyn and c.status == "track" and self.refuels()
+                and VEH.call_in(c, (track.pit_entry_s + PIT_ENTRY_M - c.s) % L, L))
+
+    def laps_to_go(self, c):
+        """Laps this car still has to finish, the one it is on included (None outside a race with a set distance)."""
+        d = self.director
+        if d is None or self.phase != "race" or self.rules != "race":
+            return None
+        return max(0, d.laps_total - c.laps)
 
     def team(self, owner):
         return sorted((c for c in self.cars.values() if c.owner == owner), key=lambda c: c.num)
@@ -2019,11 +2088,27 @@ class Sim:
                  "cars": [car_full(c, self) for c in cars]}
         if trial or any(c.api >= 2 for c in cars):   # v1 bots never read "x2", so their state is unchanged
             world["x2"] = self.v2_extras(cars, trial)
-        if self.conditions and (trial or any(c.api == 3 for c in cars)):
+        if self.conditions and (trial or any(c.api >= 3 for c in cars)):
             env = self.conditions
             world["x3"] = {"cell": DYN.CELL, "map": env.map, "wind": env.wind,
                            "air_temp": env.air, "track_temp": env.temp}
+        if trial or any(c.api >= 4 for c in cars):
+            world["x4"] = self.v4_extras(cars)
         return json.dumps(world, separators=(",", ":")) + "\n"
+
+    def v4_extras(self, cars):
+        """API v4: the rigid-body car's numbers (race/vehicle.py) and the air around it (race/aero.py). Empty without that car."""
+        if not self.vdyn:
+            return {}
+        env = self.conditions
+        vx, vy = env.wind if env else (0.0, 0.0)
+        return {"rules": VEH.RULES,
+                "wind": {"speed": round(math.hypot(vx, vy), 2), "dir_deg": round(math.degrees(math.atan2(vy, vx)) % 360, 1),
+                         "vx": round(vx, 2), "vy": round(vy, 2),
+                         "air_density": round(AERO.RHO_NEUTRAL * (env.rho_rel if env else 1.0), 4)},
+                "cars": {str(c.id): {"fuel": VEH.fuel_numbers(c, L), "powertrain": VEH.numbers(c), "wheels": VEH.wheel_numbers(c),
+                                     "aero": AERO.numbers(c), "water_mm": round(c.depth, 2), "aquaplaning": round(c.aqua, 3)}
+                         for c in cars}}
 
     def v2_extras(self, cars, trial=False):
         """API v2 sensors, computed once per tick for everyone (botapi/v2.py merges them into each state)."""
@@ -2056,7 +2141,7 @@ class Sim:
                             "serviced": c.serviced,
                             "penalty_left_s": c.pen_left if c.status == "boxed" else 0.0,
                             "box_busy": c.status == "pit_in" and self.box_mate(c) is not None}   # teammate in your box: wait
-            if trial or c.api == 3:
+            if trial or c.api >= 3:
                 e.update(wake=c.wake, tailwind=c.wind, road_grip=c.road_grip, wetness=c.local_wet,
                          brake_bias=c.brake_bias, optimum_temp=DYN.OPTIMUM[c.compound],
                          wheels={key: dict(temp=c.temps[j], wear=c.wears[j], load=c.loads[j], grip=c.wheel_grip[j])
@@ -2145,7 +2230,9 @@ class Sim:
         return base * 1.2 if gap is not None and gap > 2.5 else base
 
     def tow(self, car):
-        """Recovery truck: the car goes straight to its pit box; the crew fits fresh tyres and repairs it."""
+        """Recovery truck: the car goes straight to its pit box; the crew fits fresh tyres and repairs it. A car that ran dry in
+        a race is refuelled there, which costs WRECK_PENALTY_S."""
+        ran_dry = self.vdyn and car.dry
         car.cp = [False] * 3
         car.lap_start = None
         car.flying = False
@@ -2155,6 +2242,13 @@ class Sim:
             car.fuel_kg = END.refuel_need(car, self.director.laps_total, L)
             car.box_timer = max(8.0 + car.fuel_kg / END.REFUEL_KG_S, RELIEF.arrive(car))
             car.serviced = False
+        if self.vdyn:
+            VEH.reset_tyres(car)
+        if ran_dry and not self.refuels():
+            self.fuel_car(car)
+            if not car.finished():
+                car.penalty += WRECK_PENALTY_S
+                event("penalty", "%s ran out of fuel: towed to the pits and refuelled, +%.0f s" % (car.name, WRECK_PENALTY_S), car=car.id)
         car.begin_serve()
         if car.api >= 2:   # v2 cars: the crew services a towed car (fresh tyres + repair)
             comp = car.next_tyre if car.next_tyre in ALL_TYRES else car.compound
@@ -2273,7 +2367,8 @@ class Sim:
 
     def apply_controls_v2(self, car, c):
         """API v2: strict parsing; anything malformed is ignored and explained once in the bot's log."""
-        if car.api == 3:
+        notes = []
+        if car.api >= 3:
             c = dict(c)
             if self.endurance and "fuel_load" in c:
                 target = c.pop("fuel_load")
@@ -2283,10 +2378,14 @@ class Sim:
                     car.fuel_plan = float(target)
             car.manual_pit = c.pop("manual_pit", False) is True
             car.brake_bias = clamp(num(c.pop("brake_bias", .5), .5), .35, .65)
+            if car.api >= 4:
+                notes = self.apply_controls_v4(car, c)
         else:
             car.brake_bias = .5
         v, warns = parse_v2(c, tuple(ALL_TYRES))
-        if car.api == 3:
+        warns = notes + warns
+        crew = car.api < 4 or "pit" not in v        # older bots know nothing of fuel, a v4 bot may leave its stops to the crew
+        if car.api >= 3:
             if self.endurance and not car.manual_pit and "pit" not in v:
                 remaining = self.director.laps_total - car.laps - car.s / L
                 if END.laps_left(car, L) < min(2.0, remaining + 0.05) and END.refuel_need(car, self.director.laps_total, L) > 0:
@@ -2297,7 +2396,7 @@ class Sim:
         car.steer = v.get("steer", 0.0)
         car.drs_cmd = v.get("drs", 0.0) / 100.0
         car.ers_cmd = v.get("ers", 0.0)
-        car.pit_req = v.get("pit", False)
+        car.pit_req = v.get("pit", False) or crew and self.low_fuel(car)
         if "tyre" in v:
             car.next_tyre = v["tyre"]
         car.service = v.get("service", {})
@@ -2310,6 +2409,47 @@ class Sim:
             with w.lock:
                 w.log = (w.log + ["[controls] " + m for m in new])[-12:]
 
+    def apply_controls_v4(self, car, c):
+        """API v4 driver controls for the rigid-body car (race/vehicle.py), taken out of `c` before the strict v2 parse:
+          abs, tc, esc  True / False: anti-lock brakes, traction control, stability control (default on)
+          steer_assist  True / False: the steering servo that holds the path the steering asks for (default on)
+          gear          "auto" or 1..8
+          engine_mode   "lean" | "normal" | "push", or "auto" (normal, lean when the fuel would not last)
+          fuel_load     kg to fuel the car with next time the crew fuels it (the grid, a stop outside a race), or "auto"
+        The aids and fuel_load keep their last value; gear and engine_mode go back to automatic when left out.
+        -> what was wrong, for the bot's log. A wrong value is ignored."""
+        bad = []
+        for key, attr in (("abs", "abs_on"), ("tc", "tc_on"), ("esc", "esc_on"), ("steer_assist", "sas_on")):
+            v = c.pop(key, None)
+            if isinstance(v, bool):
+                setattr(car, attr, v)
+            elif v is not None:
+                bad.append("%s must be True/False, got %r" % (key, v))
+        g = c.pop("gear", None)
+        if g is None or g == "auto":
+            car.gear_cmd = None
+        elif isinstance(g, int) and not isinstance(g, bool) and 1 <= g <= 8:
+            car.gear_cmd = g
+        else:
+            bad.append("gear must be 'auto' or 1..8, got %r" % (g,))
+        mode = c.pop("engine_mode", None)
+        if mode is None or mode == "auto":
+            car.emode_auto = True
+        elif mode in VEH.MODES:
+            car.emode, car.emode_auto = VEH.MODES.index(mode), False
+        else:
+            bad.append("engine_mode must be one of %s or 'auto', got %r" % ("/".join(VEH.MODES), mode))
+        fuel, plan = c.pop("fuel_load", None), car.fuel_plan
+        if fuel == "auto":
+            car.fuel_plan = None
+        elif isinstance(fuel, (int, float)) and not isinstance(fuel, bool) and -math.inf < fuel < math.inf:
+            car.fuel_plan = float(clamp(fuel, VEH.FUEL_MIN, VEH.FUEL_TANK))
+        elif fuel is not None:
+            bad.append("fuel_load must be kg (%.0f..%.0f) or 'auto', got %r" % (VEH.FUEL_MIN, VEH.FUEL_TANK, fuel))
+        if car.fuel_plan != plan and self.vdyn and self.phase == "grid" and car.grid_hold:
+            self.fuel_car(car)      # fuelled when the grid formed, with the plan it had in qualifying: the crew is still there
+        return bad
+
     def ensure_conditions(self):
         seed = getattr(self.weather, "seed", getattr(track, "id", "classic"))
         if self.conditions is None or self.condition_key != (track, seed):
@@ -2320,6 +2460,7 @@ class Sim:
     def update_conditions(self, cars):
         env = self.ensure_conditions()
         dt = 1 / CTRL_HZ
+        env.deep = self.vdyn
         env.step(cars, self.weather, dt)
         for c in cars:
             if c.grid_hold or c.status == "retired":
@@ -2327,6 +2468,18 @@ class Sim:
             heat = abs(c.ers_now) / 1e5 if c.status == "track" else 0.
             c.battery_temp += dt * (heat - (.012 + .00013 * c.speed) * (c.battery_temp - env.air))
             c.ers_limit = clamp(1 - .035 * (c.battery_temp - 56), .35, 1.)
+            if self.vdyn:
+                if c.status == "track":
+                    VEH.tick(c, dt, env, L, self.laps_to_go(c))
+                    if c.dry and not c.dry_said:      # (the tank empties in the physics step, between two of these)
+                        c.dry_said = True
+                        event("fuel", "%s is out of fuel" % c.name, car=c.id)
+                else:
+                    VEH.roll(c)
+                c.wheel_grip = [tyre_grip(c.compound, w) * DYN.thermal_grip(t, c.compound) * VEH.tyre_state(c, i)
+                                for i, (w, t) in enumerate(zip(c.wears, c.temps))]
+                c.rubber_grip = VEH.axle_grip(c)
+                continue
             c.wheel_grip = [tyre_grip(c.compound, w) * DYN.thermal_grip(t, c.compound)
                             for w, t in zip(c.wears, c.temps)]
             c.rubber_grip = sum(g * load for g, load in zip(c.wheel_grip, c.loads))
@@ -2425,7 +2578,7 @@ class Sim:
                     # pit capture: request + near the entry
                     if car.pit_req and car.status == "track":
                         u = (car.s - track.pit_entry_s) % L
-                        if u < 25 and -HALF_WIDTH - KERB <= car.lat < 4.0 and abs(wrap_angle(car.h - track.hd[car.idx])) < 1.0:
+                        if u < PIT_ENTRY_M and -HALF_WIDTH - KERB <= car.lat < 4.0 and abs(wrap_angle(car.h - track.hd[car.idx])) < 1.0:
                             car.status = "pit_in"
                             car._rail_key = None
                             car.speeding_tier = 0
@@ -2602,6 +2755,12 @@ class Sim:
                     "int": (lambda g: round(g, 3) if g is not None else None)(self.timing.shown_gap(c, cars[len(out) - 1], self.t) if out else None),
                     "lead": (lambda g: round(g, 3) if g is not None else None)(self.timing.shown_gap(c, cars[0], self.t) if out else 0.0),
                 })
+                if self.vdyn:      # the rigid-body car (race/vehicle.py): gearbox, fuel, each tyre's two temperatures and scars
+                    out[-1].update(gear=VEH.shown_gear(c), rpm=round(c.rpm), fuel=round(c.fuel, 1), emode=c.emode,
+                                   tsf=[round(t) for t in c.tsurf], tco=[round(t) for t in c.tcore],
+                                   flat=[round(v, 2) for v in c.flat], grn=[round(v, 2) for v in c.grain],
+                                   bls=[round(v, 2) for v in c.blister], lock=c.lock_show if self.t < c.lock_t else 0,
+                                   spin=c.spin_show if self.t < c.spin_t else 0, aqua=round(c.aqua, 2))
             return {"t": round(self.t, 3), "paused": self.paused, "speed": self.speed, "rate": round(self.rate, 2), "start_at": self.start_at, "now": self.clock(), "phase": self.phase, "cars_per_player": CARS_PER_PLAYER,
                     "quali": self.director.quali if self.director is not None else self.quali, "cars": out, "sparks": [],
                     "race": self.director.snapshot() if self.director is not None else None,
@@ -2706,6 +2865,11 @@ LIVE_FIELDS = ("x", "y", "h", "vx", "vy", "status", "pit_u", "pit_v", "pit_blend
                "service_left", "serviced", "box_idle", "_plan")
 
 
+# the rigid-body car (race/vehicle.py), saved only when it is the one racing
+VDYN_FIELDS = ("fuel", "fuel0", "fuel_plan", "fuel_lap", "fuel_mark", "dry", "emode", "emode_auto", "abs_on", "tc_on", "esc_on",
+               "sas_on", "gear", "omega", "tsurf", "tcore", "flat", "grain", "blister")
+
+
 FROZEN = threading.Event()   # set while an import replaces the data files; nothing may overwrite them
 
 
@@ -2716,6 +2880,8 @@ def save_live():
         cars = dict(LIVE) if END.MODE else {}      # stopped again before every car was back: those keep their place too
         for c in SIM.cars.values():
             d = {k: getattr(c, k) for k in LIVE_FIELDS}
+            if SIM.vdyn:
+                d.update({k: getattr(c, k) for k in VDYN_FIELDS}, mass=c.mass_dry)   # without fuel, as the old car reads it
             if END.MODE:
                 d.update(laps=c.laps, last_crossing=c.last_crossing, fuel=c.fuel, fuel_kg=c.fuel_kg, fuel_plan=c.fuel_plan)
             d["lap_age"] = (SIM.t - c.lap_start) if c.lap_start is not None else None
@@ -2732,6 +2898,12 @@ def restore_live(car):
     for k in LIVE_FIELDS:
         if k in d and k != "slot":
             setattr(car, k, d[k])
+    car.mass_dry = car.mass
+    if SIM.vdyn:            # a car saved by the old model has no tank: it keeps the fuel its box has just given it
+        for k in VDYN_FIELDS:
+            if k in d:
+                setattr(car, k, d[k])
+        car.mass = car.mass_dry + car.fuel
     if END.MODE:
         for k in ("laps", "last_crossing", "fuel", "fuel_kg", "fuel_plan"):
             if k in d:
@@ -3566,7 +3738,7 @@ def try_script(path, code, init, line, ids, trial_tick):
             if msg.get("type") == "fatal":
                 raise SwapRejected("your new script failed to load:\n" + str(msg.get("error", ""))[-1500:])
             if msg.get("type") == "ready":
-                if api is not None or type(msg.get("api")) is not int or msg["api"] not in (1, 2, 3):
+                if api is not None or type(msg.get("api")) is not int or msg["api"] not in (1, 2, 3, 4):
                     raise SwapRejected("invalid runner handshake")
                 api = msg["api"]
                 log += str(msg.get("log") or "").splitlines()
@@ -6066,9 +6238,16 @@ def practice_main():
         SIM.stop_workers()
 
 
+def live_physics(sim):
+    """Which car the live servers race (a fresh Sim starts on the oldest one). PITWALL_VDYN=1 turns on the rigid-body car
+    (race/vehicle.py). The 24-hour race never uses it: it has fuel rules of its own (race/endurance.py)."""
+    sim.adaptive = os.environ.get("PITWALL_ADAPTIVE", "1") != "0"
+    sim.vdyn = sim.adaptive and os.environ.get("PITWALL_VDYN", "0") == "1" and not END.MODE
+
+
 def main():
     global DISCORD_LINKS
-    SIM.adaptive = os.environ.get("PITWALL_ADAPTIVE", "1") != "0"
+    live_physics(SIM)
     if PRACTICE:
         return practice_main()
     if SUPPORT:

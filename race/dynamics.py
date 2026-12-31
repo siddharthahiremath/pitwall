@@ -2,9 +2,12 @@
 import math
 import random
 
+from race import aero as AERO
+
 OPTIMUM = {"soft": 86, "medium": 94, "hard": 101, "inter": 75, "wet": 65}
 WHEELS = ("fl", "fr", "rl", "rr")
 CELL = 40
+WATER_CLEAR = {"soft": 0.4, "medium": 0.4, "hard": 0.4, "inter": 2.2, "wet": 4.5}   # mm of standing water the tread carries away
 
 
 def reset_tyres(car, count=4):
@@ -58,7 +61,14 @@ def wake(car, traffic):
 
 
 class Conditions:
-    """Three lines per section, ordered right to left. Traffic clears water and loose rubber."""
+    """Three lines per section, ordered right to left. Traffic clears water and loose rubber.
+
+    With the rigid-body car (deep = True, Sim.vdyn) the air and the water are modelled too. The wind drifts and gusts, the
+    air has a density, cars leave a wake along the track (race/aero.py), and every section and line has a `pool` number, how
+    much it holds water (most of the track drains, a few places are low spots), fixed per track and race. The depth there is
+        depth_mm = (1 - 0.8 cleared) (wet (1.2 + 3 pool wet) + 1.5 rain pool)
+    so a damp track is a film everywhere and a soaked one has puddles of 4 to 6 mm where the pools are; the cars running
+    through a line push it down. race/vehicle.py aquaplane() turns depth and speed into grip lost."""
     def __init__(self, length, seed):
         self.length = length
         rng = random.Random(str(seed))
@@ -71,6 +81,15 @@ class Conditions:
         self.wet = 0.
         self.elapsed = 0.
         self.map = []
+        self.deep = False
+        self.t = self.storm = 0.
+        self.winds = AERO.Wind((seed, round(length)))        # seeded per track and race
+        self.rho_rel = AERO.air_density(self.air) / AERO.RHO_NEUTRAL
+        wrng = random.Random("water:%s:%d" % (seed, n))      # its own stream: the grip map above is unchanged
+        self.pool = []
+        for _ in range(n):
+            low = wrng.random() < .16                        # a low spot across the whole road
+            self.pool.append([wrng.uniform(.55, 1.) if low or wrng.random() < .06 else wrng.uniform(0., .22) for _ in range(3)])
 
     def index(self, s):
         return int((s % self.length) // CELL)
@@ -81,9 +100,28 @@ class Conditions:
         grip = self.base[i] * (1 + rubber * (.05 - .09 * water) - .065 * marbles)
         return grip, water, rubber, marbles
 
+    def depth(self, i, lane):
+        """mm of standing water on this section and line."""
+        w = self.wet
+        if w <= 0.:
+            return 0.
+        pool = self.pool[i][lane]
+        return (1 - .8 * self.cells[i][lane][2] / .45) * (w * (1.2 + 3. * pool * w) + 1.5 * self.storm * pool)
+
+    def blow(self, weather, dt):
+        """The air now: the slow wind bots are told, how hard it rains, how dense it is."""
+        if weather and not self.map:    # the first step, maybe in the middle of a session (a restart)
+            self.t = weather.t
+        self.t += dt
+        self.storm = weather.rain(weather.t) if weather else 0.
+        self.wind = self.winds.mean(self.t, self.storm)[:2]
+        self.rho_rel = AERO.air_density(self.air - 3 * self.wet) / AERO.RHO_NEUTRAL
+
     def step(self, cars, weather, dt):
         self.wet = weather.w if weather else 0.
         self.temp = self.air + 12 - 15*self.wet
+        if self.deep:
+            self.blow(weather, dt)
         self.elapsed += dt
         if self.elapsed >= .5 or not self.map:
             for section in self.cells:
@@ -94,14 +132,29 @@ class Conditions:
             # Compact snapshot shared by all runners, refreshed twice a second.
             self.map = [[[round(v, 3) for v in self.sample(i, lane)] for lane in range(3)]
                         for i in range(len(self.cells))]
+            if self.deep:                 # a fifth number per line: mm of standing water (botapi/v4.py names it)
+                for i, rows in enumerate(self.map):
+                    for lane, row in enumerate(rows):
+                        row.append(round(self.depth(i, lane), 2))
             self.elapsed = 0.
         traffic = [c for c in cars if c.status == "track" and not c.grid_hold]
         for c in traffic:
             i = self.index(c.s)
             lane = 0 if c.lat < -2.5 else 2 if c.lat > 2.5 else 1
             c.road_grip, c.local_wet, _, _ = self.sample(i, lane)
+            if self.deep:
+                c.depth = self.depth(i, lane)
+                wx, wy, c.gust = self.winds.at(self.t, c.x, c.y, self.storm)
+                c.wvec, c.rho_rel = (wx, wy), self.rho_rel
+                c.wind = wx * math.cos(c.h) + wy * math.sin(c.h)          # tailwind along the heading, gusts included
+                c.wcross = -wx * math.sin(c.h) + wy * math.cos(c.h)       # + = air moving to the car's left
+                continue
             c.wake = wake(c, traffic)
             c.wind = self.wind[0]*math.cos(c.h) + self.wind[1]*math.sin(c.h)
+        if self.deep:
+            AERO.wake_step(traffic, self.length)                          # dirty air and tow from the cars ahead
+            for c in traffic:
+                c.wake = c.dirty
         for c in traffic:
             if c.surface != "asphalt":
                 continue

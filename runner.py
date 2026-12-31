@@ -3,7 +3,7 @@
 Protocol (JSON lines over stdin/stdout):
   in : {"type":"init", "track":..., "params":..., "cars":[...], "mem":{...}, "team":{...}}   once
   in : {"type":"tick", ...world...}                                                          every tick
-  out: {"type":"ready", "api":1|2|3, "log":"..."}                                             after loading
+  out: {"type":"ready", "api":1|2|3|4, "log":"..."}                                             after loading
   out: {"tick":n, "r": {"<car id>": {"controls":{...}, "log":"...", "ms":1.2} or {"error":"traceback"}, ...}}
   out: {"type":"mem", "mem":{...}, "team":{...}, "errors":{...}}                             API 2, when it changes
 One process runs all of a player's cars (init["cars"]); each car gets its own copy of the script's globals.
@@ -58,7 +58,7 @@ def main():
 
     # everything the bot API needs is imported before the guard goes up (numpy etc.)
     import runner_core
-    import botapi.v2, botapi.v3, botapi.autodrive  # noqa: F401,E401
+    import botapi.v2, botapi.v3, botapi.v4, botapi.autodrive  # noqa: F401,E401
     if os.environ.get("PITWALL_GUARD") == "1":
         install_guard()
 
