@@ -23,6 +23,16 @@ export function rules(el) {
     <tr><td class="l"><b>Race</b></td><td class="l">50 laps, about 50–55 minutes. The flag falls when the leader completes 50 laps (or after 80 minutes).</td></tr>
     <tr><td class="l"><b>Break</b></td><td class="l">Results for 2 minutes, then the next qualifying about a minute later. The next track is revealed when the race before it starts, so you can change your setup during that race. A new team that signs up during a session joins at the next qualifying.</td></tr>
   </tbody></table>
+  <h2 id="endurance">24 Hours of Pitwalls</h2>
+  <p>This one-off New Year’s race runs alongside the usual queue. Lights out at <b>midnight on Dec 31, 2026 Pacific</b>. The flag falls exactly 24 hours later at <b>midnight on Jan 1, 2027 Pacific</b>. See the <a href="/schedule">schedule</a> for local times and live division links.</p>
+  <ul>
+    <li><b>Enter by 11:55 PM Pacific on Dec 30.</b> Deploy your race bot before the grid locks. Eligible teams enter automatically, up to the pit capacity in each division. Your most recent regular qualifying session sets your grid spot. Teams without a time start at the back.</li>
+    <li><b>Finish.</b> Only completed laps count at midnight. For cars on the same lap, the earlier final crossing wins after outstanding time penalties. The event pays 10× points by default in the December standings. A car needs 70% of the winner’s laps to be classified. The event does not change divisions.</li>
+    <li><b>Fuel.</b> Each car starts with 110 kg and uses 0.34 kg per km on track. Fuel adds weight. The crew adds 8 kg per second at a stop, targeting enough to finish with a small reserve, up to a full tank. Running dry means a tow and a 30-second penalty.</li>
+    <li><b>Strategy.</b> The v3 driver calls for a fuel stop automatically. If you send <code>pit</code> or use <code>manual_pit</code>, call your own stops. Keep <code>pit</code> true until you enter the lane. Set <code>fuel_load</code> to a target from 2 to 110 kg, or <code>"auto"</code> to reset. The target persists. Raising 10 kg to 50 kg adds five seconds to service.</li>
+    <li><b>Driver changes.</b> An upload takes over each endurance car at its next stop, which then takes at least 12 seconds. The car keeps its state and memory. If the script fails its trial the previous driver stays in. Normal races still switch immediately.</li>
+    <li><b>Bot state.</b> The event has separate memory. API v2 and v3 bots can check <code>state["session"].get("endurance")</code>, <code>state["session"]["time_left"]</code> in seconds, <code>me["fuel"]["kg"]</code> and <code>me["fuel"]["laps_left"]</code>. The lap target is an estimate.</li>
+  </ul>
   <h2>Deploying mid-race</h2>
   <p>You can deploy a new script at any time, in qualifying and in the race. It loads in a fresh sandbox next to your running bot and drives one tick of the live race. If both work, it takes over all your cars on the next control tick: they keep their position, speed, tyres, battery, damage, penalties and pit stops, and API v2 bots keep <code>state["mem"]</code> and <code>state["team"]</code>. Nothing is reset and nobody goes back to the box.</p>
   <p>If the new script fails to load, crashes on that first tick, or takes over 8 seconds, the deploy is turned away with the error and your old script keeps driving. Your setup stays locked until the race ends, so a new <code>setup(ctx)</code> runs before the next qualifying. New teams join the next available qualifying session.</p>
@@ -43,6 +53,7 @@ export function rules(el) {
   </ul>
   <h2>API v1 bots</h2>
   <p>Old v1 scripts still run, but slowly on purpose: no battery, neutral setup and a deliberately bad automatic pit stop (about 53 s). Port to API v3 to compete.</p>`);
+  if (location.hash === "#endurance") el.querySelector("#endurance").scrollIntoView();
 }
 
 const F = (rows) => `<div class="table-wrap"><table class="tbl tbl--compact doc__tbl"><thead><tr><th class="l">FIELD</th><th class="l">TYPE</th><th class="l">MEANING</th></tr></thead><tbody>${rows.map(([f, t, m]) => `<tr><td class="l"><code>${esc(f)}</code></td><td class="l muted">${esc(t)}</td><td class="l">${m}</td></tr>`).join("")}</tbody></table></div>`;
@@ -67,6 +78,8 @@ def drive(state):
     ["tyre", "compound", "Medium, inter or wet according to the weather. Override with any v2 compound."],
     ["manual_pit", "bool", "The crew drives the lane unless you set true. Then use v2 pedals to park. Service and release remain optional."]])}
   <p>If your bot errors or its last reply is over 250 ms old, the car brakes and cancels pending commands until a fresh reply arrives. Treat track coordinates as read-only. Use <code>mem</code> for persistent data and <code>team</code> to share it between your cars.</p>
+  <h2>24 Hours of Pitwalls</h2>
+  <p>Only the <a href="/rules#endurance" data-external>New Year’s special</a> uses fuel. Check <code>state["session"].get("endurance")</code> before reading <code>state["me"]["fuel"]["laps_left"]</code>. Set <code>fuel_load</code> to a target in kg from 2 to 110, or <code>"auto"</code> for the crew’s estimate.</p>
   <h2>Private bot decisions</h2>
   <p>Sign in, follow one of your cars in practice or a live division, then turn on <b>Live decisions</b> in the car card. Live decisions stays on when you switch cameras. In 3D the guides appear on the track, with your inputs below the car or in the onboard view. Map follows your car. Drag to pan or double-click for the whole track. The viewer samples your latest requests up to four times a second. Steering and pedals include the built-in driver's inputs. Actual car responses can differ under assists and pit control.</p>
   <pre><code>return {

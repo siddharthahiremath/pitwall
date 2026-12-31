@@ -1,6 +1,7 @@
 """A real server process on a temp data dir: v2 endpoints answer, uploads are gated, nothing crashes."""
 import gzip
 import json
+import math
 import os
 import shutil
 import socket
@@ -166,7 +167,7 @@ def test_livery_upload_serve_remove(server):
 
 
 def test_practice_track(server):
-    """Practice: a script runs on its own server (Classic, one car), reachable only through the race server's
+    """Practice: a script runs on its own server (one car, the next race track), reachable only through the race server's
     relay; it never shows up in the race, and stopping it takes the car off."""
     base, tmp = server
     st, j = post(base, "/api/login", {"user": "painter", "password": "correct horse 43"})   # sign-ups are rate-limited
@@ -191,7 +192,13 @@ def test_practice_track(server):
             pass
         time.sleep(0.2)
     assert car and car["v"] > 5, car                                    # it drives
-    assert snap["race"] is None and get(base, "/practice/api/track")["length"] > 4000
+    assert snap["race"] is None
+    # Street and technical tracks can be 3.8 km. Check the full lap against the
+    # advertised distances plus the closing segment back to the starting line.
+    track = get(base, "/practice/api/track")
+    closing = math.dist(track["centerline"][-1], track["centerline"][0])
+    assert track["length"] > 3500
+    assert track["length"] == pytest.approx(track["s"][-1] + closing, abs=0.05)
     assert all(c["owner"] != "painter" for c in get(base, "/api/snapshot")["cars"])   # not in the race
     req = urllib.request.Request(base + "/api/practice/me", headers={"Authorization": "Bearer " + tok})
     me = json.loads(urllib.request.urlopen(req, timeout=5).read())
@@ -383,7 +390,7 @@ def test_wallet_transfer_api(server):
 
 def test_site_analytics_intake(server):
     base, tmp = server
-    code, r = post(base, "/api/signup", {"agree": True, "user": "watcher", "password": "correct horse 42"})
+    code, r = post(base, "/api/signup", {"agree": True, "analytics": True, "user": "watcher", "password": "correct horse 42"})
     tok = r["token"]
     body = {"tok": tok, "sid": "tab0000001", "vid": "browser001",
             "ev": [{"k": "start", "t": 1, "p": "/"}, {"k": "click", "t": 2, "p": "/", "el": "button", "txt": "Chase"}]}
@@ -419,7 +426,14 @@ def test_races_list_keeps_all_history(server):
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "results.json"), "w") as f:
             json.dump({"race_id": rid, "rows": [{"car": "a#1"}]}, f)
+    # Back-to-back racing can finish days before the nominal slot in the ID.
+    with open(os.path.join(d, "results.json"), "w") as f:
+        json.dump({"race_id": rid, "name": "Example", "at": 1767139200, "rows": [{"car": "a#1"}]}, f)
     default = get(base, "/api/races")
+    assert "details" not in default
+    archive = get(base, "/api/races?limit=all&details=1")
+    assert archive["details"][rid] == {"at": 1767139200, "name": "Example"}
+    assert get(base, "/api/races?limit=1&details=1")["races"] == archive["races"][-1:]
     assert len(default["races"]) == 50 and default["total"] >= 60
     assert len(get(base, "/api/races?limit=5")["races"]) == 5
     everything = get(base, "/api/races?limit=all")["races"]
@@ -519,15 +533,17 @@ def test_results_by_division_and_number(server):
         f1.save_race(rid, "results", race(rid, 100 + i, "ann#1"))
     f2.save_race("2026-11-01-0930", "results", race("2026-11-01-0930", 101, "bob#1"))
     want = get(base, "/api/results?race=2026-11-01-0930")
-    assert (want["results"]["number"], want["race_b"]["number"], want["f3"]) == (2, 1, None) and want["last"] == {"f1": 2, "f2": 1, "f3": 0}
-    for q in ("division=f1&number=2", "division=f1&number=latest", "division=f2&number=1"):
+    n = want["results"]["number"]                       # other tests here leave races too
+    assert n >= 2 and want["race_b"]["number"] == 1 and want["f3"] is None and want["last"] == {"f1": n, "f2": 1, "f3": 0}
+    for q in ("division=f1&number=%d" % n, "division=f1&number=latest", "division=f2&number=1"):
         assert get(base, "/api/results?" + q) == want
-    assert get(base, "/api/results?division=f1&number=1")["race_id"] == "2026-11-01-0800"
-    for q, code in (("division=f1&number=3", 404), ("division=f3&number=latest", 404), ("division=f4&number=1", 400), ("division=f1&number=0", 400),
+    assert get(base, "/api/results?division=f1&number=%d" % (n - 1))["race_id"] == "2026-11-01-0800"
+    for q, code in (("division=f1&number=%d" % (n + 1), 404), ("division=f3&number=latest", 404), ("division=f4&number=1", 400), ("division=f1&number=0", 400),
                     ("division=f1&number=../1", 400), ("race=2", 400)):
         with pytest.raises(urllib.error.HTTPError) as e:
             get(base, "/api/results?" + q)
         assert e.value.code == code, q
-    for path in ("/results/f1/2", "/results/f2", "/results", "/race/2026-11-01-0930"):      # opened directly: the site's page
+    for path in ("/results/f1/%d" % n, "/results/f2", "/results", "/race/2026-11-01-0930"):      # opened directly: the site's page
         with urllib.request.urlopen(base + path, timeout=5) as r:
             assert r.status == 200 and b"<html" in r.read(2000).lower()
+    assert get(base, "/api/races?limit=all&details=1")["details"]["2026-11-01-0930"]["numbers"] == {"f1": n, "f2": 1}

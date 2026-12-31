@@ -113,8 +113,10 @@ export function trackMap(cl, label = "Track outline") {
 
 /** Where a race's results are: /results/f1/99. A race gets its number when its results are saved, so without one (still
  *  running, or a server that doesn't number races) this is /race/<id>, which waits for them and then moves there. */
-export function resultsPath(race, division = "f1") {
-  return race.number ? `/results/${division}/${race.number}` : `/race/${encodeURIComponent(race.race_id)}${division === "f1" ? "" : "?division=" + division}`;
+export function resultsPath(race, division = "f1", show = "") {
+  if (race.number) return `/results/${division}/${race.number}${!show || show === division + "-results" ? "" : "?show=" + show}`;
+  show ||= division === "f1" ? "" : division + "-results";
+  return `/race/${encodeURIComponent(race.race_id)}${show && "?show=" + show}`;
 }
 /** The division a live feed shows. */
 export const feedDivision = (feed) => feed === "/f3" ? "f3" : feed === "/race-b" ? "f2" : "f1";
@@ -217,7 +219,13 @@ export function modal(content, { wide = false, label = "Dialog", onClose } = {})
     if (prev && prev.focus) prev.focus();
     onClose && onClose();
   };
-  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  const onKey = (e) => {
+    if (e.key !== "Escape") return;
+    const stack = document.querySelectorAll(".scrim");
+    if (stack[stack.length - 1] !== scrim) return;
+    e.stopImmediatePropagation();
+    close();
+  };
   scrim.addEventListener("mousedown", (e) => { if (e.target === scrim) close(); });
   document.addEventListener("keydown", onKey, true);
   document.body.append(scrim);
@@ -234,5 +242,8 @@ export { lap };
 /** Overview / Telemetry tabs under a team's header. */
 export function teamTabs(name, on) {
   const u = "/team/" + encodeURIComponent(name);
-  return `<nav class="tabs" aria-label="Team views"><a href="${u}"${on === "overview" ? ' class="on"' : ""}>Overview</a><a href="${u}/telemetry"${on === "telemetry" ? ' class="on"' : ""}>Telemetry</a></nav>`;
+  const q = new URLSearchParams(location.search), scope = new URLSearchParams();
+  for (const key of ["view", "season"]) if (q.has(key)) scope.set(key, q.get(key));
+  const suffix = scope.size ? "?" + esc(scope.toString()) : "";
+  return `<nav class="tabs" aria-label="Team views"><a href="${u}${suffix}"${on === "overview" ? ' class="on"' : ""}>Overview</a><a href="${u}/telemetry${suffix}"${on === "telemetry" ? ' class="on"' : ""}>Telemetry</a></nav>`;
 }

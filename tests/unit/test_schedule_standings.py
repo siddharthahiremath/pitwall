@@ -131,11 +131,12 @@ def test_links_to_results():
     root = Path(__file__).resolve().parents[2]
     js = """const C = await import(process.argv[1]);
 const r = { race_id: "2026-12-01-0800", number: 99 }, soon = { race_id: "2026-12-01-0800", number: null };
-console.log(JSON.stringify([C.resultsPath(r), C.resultsPath(r, "f3"), C.resultsPath(soon), C.resultsPath(soon, "f2"),
+console.log(JSON.stringify([C.resultsPath(r), C.resultsPath(r, "f3"), C.resultsPath(soon), C.resultsPath(soon, "f2"), C.resultsPath(r, "f2", "f2-grid"), C.resultsPath(soon, "f1", "control"),
   ["", "/race-b", "/f3"].map(C.feedDivision).join()]));"""
     p = subprocess.run(["node", "--input-type=module", "-e", js, (root / "static/js/ui/components.js").as_uri()], capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-600:]
-    assert json.loads(p.stdout) == ["/results/f1/99", "/results/f3/99", "/race/2026-12-01-0800", "/race/2026-12-01-0800?division=f2",
+    assert json.loads(p.stdout) == ["/results/f1/99", "/results/f3/99", "/race/2026-12-01-0800", "/race/2026-12-01-0800?show=f2-results",
+                                    "/results/f2/99?show=f2-grid", "/race/2026-12-01-0800?show=control",
                                     "f1,f2,f3"]
     links = [f for f in (root / "static/js").rglob("*.js") if "vendor" not in f.parts and ('"/race/' in f.read_text() or "`/race/" in f.read_text())]
-    assert {f.name for f in links} <= {"components.js", "main.js"}, "every link goes through resultsPath"
+    assert {f.name for f in links} <= {"components.js", "main.js", "recap.js"}, "every link goes through resultsPath (the recap only knows start times, which move on)"

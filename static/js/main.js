@@ -1,14 +1,13 @@
 // PITWALL client entry: top bar, routes, live feed, accounts.
 import { S, guestMode, on, phase, serverNow, myCars, local } from "./store.js";
-import { start, api } from "./net.js";
-import { route, startRouter, navigate } from "./router.js";
+import { start, api, resolveApi, feedStale } from "./net.js";
+import { route, startRouter } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
 import { at, until, divisionHold, esc, cap, pct } from "./fmt.js";
 import { icon, discordLink, launchBotLink, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./festive.js";   // the holiday look (December to Epiphany): lights, snow, see js/three/christmas.js
-import "./consent.js";   // privacy choices: the first-visit banner and the "Privacy choices" dialog
 import "./track.js";   // site analytics (what people click and watch), see analytics.py; only with consent
 
 route("/", () => import("./ui/broadcast.js"), { name: "live" });
@@ -22,6 +21,11 @@ route("/f3", () => import("./ui/broadcast.js"), { name: "live" });
 if (/^\/f3\/?$/.test(location.pathname)) S.feed = "/f3";
 route("/race-b", () => import("./ui/broadcast.js"), { name: "live" });     // F2: the second division
 if (/^\/race-b\/?$/.test(location.pathname)) S.feed = "/race-b";
+route("/recap", () => import("./ui/pages/recap.js"), { name: "recap" });
+for (const p of ["/endurance", "/endurance-f2", "/endurance-f3"]) {        // the 24-hour race, one feed for each division
+  route(p, () => import("./ui/broadcast.js"), { name: "live" });
+  if (location.pathname.replace(/\/$/, "") === p) S.feed = p;
+}
 route("/discord", () => import("./ui/pages/discord.js"), { name: "discord" });
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
@@ -47,22 +51,49 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"]];
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/endurance", "24h"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/practice", "Practice track"], ["/markets", "Markets"]];
 const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"], ["/privacy", "Privacy"], ["/terms", "Terms"]];   // rarely needed: tucked under "More" to keep the bar short
+// Keep the track unobstructed. The five-destination dock only appears on narrow live feeds.
+const navIcon = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const garageMark = navIcon("M3 21V8l9-5 9 5v13M7 21V11h10v10M7 15h10m-10 4h10");
+const dock = [
+  ["/", "Live", "M8 8a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0"],
+  ["/schedule", "Schedule", "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-12 4h2m4 0h2m-8 3h2"],
+  ["/standings", "Standings", "M3 20h18M5 16V9h3v7m3 0V4h3v12m3 0v-5h3v5"],
+  ["/markets", "Markets", "M3 17l6-7 4 4 8-9m-6 0h6v6"],
+];
+const garageButton = `<button id="garage-toggle" aria-controls="driver-tools" aria-expanded="false" hidden>
+  ${garageMark}<span>Garage</span>${icon.chevronD}</button>`;
 bar.innerHTML = `<a class="wordmark" href="/" aria-label="PITWALL home">PIT<b>WALL</b></a>
   <nav class="topbar__nav" id="site-nav" aria-label="Site"><div class="pills">${NAV.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}
     <div class="menu navmore"><button type="button" class="navmore__btn" aria-haspopup="true" aria-expanded="false">More${icon.chevronD}</button>
-      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}<a href="/privacy" data-privacy-choices>Privacy choices</a></div></div></div></nav>
+      <div class="menu__list glass" hidden>${MORE.map(([h, n]) => `<a href="${h}">${n}</a>`).join("")}</div></div></div></nav>
   <div class="topbar__sp"><div class="topbar__race glass" id="racebar" hidden></div></div>
   ${discordLink}
   <div class="topbar__acct" id="acct"></div>
-  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${icon.menu}</button>`;
-const navLinks = [...bar.querySelectorAll(".topbar__nav a, .discord-link")];
+  <button class="btn btn--icon topbar__menu" id="menubtn" aria-label="Menu" aria-controls="site-nav" aria-expanded="false">${icon.menu}</button>
+  <nav id="race-dock" aria-label="Quick navigation">
+    ${dock.map(([href, name, shape]) => `<a href="${href}">${navIcon(shape)}<span>${name}</span></a>`).join("")}
+    <div class="garage-menu">${garageButton}<nav id="driver-tools" aria-label="Driver tools" hidden></nav></div>
+    <button data-race-now hidden aria-label="Sign up &amp; race">${navIcon("M5 21V4l5-1 5 2 5-1v10l-5 1-5-2-5 1")}<span>Race now</span></button>
+  </nav>`;
+const navLinks = [...bar.querySelectorAll(".topbar__nav a, #race-dock > a, .discord-link")];
+const longLink = bar.querySelector('a[href="/endurance"]');
+longLink.className = "nav-endurance";
+longLink.title = "24 Hours of Pitwalls";
+longLink.hidden = !S.feed.startsWith("/endurance");      // a server can run without the 24-hour race
+on("state", (s) => {
+  const tier = s?.endurance?.tiers?.[0];
+  longLink.hidden = !s?.endurance && !S.feed.startsWith("/endurance");
+  const path = tier ? ["/endurance", "/endurance-f2", "/endurance-f3"][tier - 1] : "/schedule";
+  if (longLink.pathname !== path) longLink.href = path;
+});
 function markNav() {
   const p = location.pathname;
   navLinks.forEach((a) => {
     const h = a.getAttribute("href");
-    const on = h === "/" ? p === "/" : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && /^\/(race|results)(\/|$)/.test(p)) || (h.startsWith("/docs") && p.startsWith("/docs"));
+    const on = a === longLink ? p.startsWith("/endurance") : h === "/" ? p === "/"
+      : p.startsWith(h) || (h === "/standings" && p.startsWith("/team")) || (h === "/schedule" && /^\/(race|results)(\/|$)/.test(p)) || (h.startsWith("/docs") && p.startsWith("/docs"));
     a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page");
   });
   const mb = bar.querySelector(".navmore__btn"); mb.toggleAttribute("data-on", !!bar.querySelector(".navmore a[aria-current]"));
@@ -95,7 +126,12 @@ bar.querySelector("#menubtn").addEventListener("click", (e) => {
 const raceBar = bar.querySelector("#racebar");
 function paintRaceBar() {
   const s = S.latest;
-  if (!s) { raceBar.hidden = S.conn !== "offline"; raceBar.innerHTML = S.conn === "offline" ? `<div><span class="dot dot--alert"></span>Server offline</div>` : ""; return; }
+  if (!s || feedStale()) {
+    raceBar.hidden = !feedStale();
+    raceBar.innerHTML = raceBar.hidden ? "" : '<div><span class="dot dot--alert"></span>Feed offline</div>';
+    raceBar._h = null;
+    return;
+  }
   const ph = phase(s), r = s.race || {}, now = serverNow();
   const parts = [];
   if (S.demo) {
@@ -109,6 +145,7 @@ function paintRaceBar() {
     if (raceBar._h !== html) { raceBar.innerHTML = html; raceBar._h = html; }
     return;
   }
+  if (r.flag_by) parts.push(`<div><span class="big">${r.hours}H</span></div>`);
   if (S.feed === "/f3") parts.push(`<div><span class="big">F3</span></div>`);
   if (S.feed === "/race-b") parts.push(`<div><span class="big">F2</span></div>`);
   if (ph === "race") {
@@ -154,7 +191,148 @@ let googleOn = false;
 // An admin can exercise the ordinary linking flow without losing race controls.
 const testVerification = () => S.auth.admin && new URLSearchParams(location.search).get("testVerification") === "1";
 const showVerified = () => S.auth.verified && !testVerification();
+const tools = bar.querySelector("#driver-tools");
+const garage = bar.querySelector("#garage-toggle");
+const raceNow = bar.querySelector("[data-race-now]");
+function paintTools() {
+  const name = S.auth.user;
+  raceNow.hidden = !!name || guestMode;
+  garage.hidden = !name;
+  if (name === tools._owner) return;
+  tools._owner = name;
+  closeGarage();
+  if (!name) return tools.replaceChildren();
+  const team = "/team/" + encodeURIComponent(name);
+  tools.innerHTML = `
+    <div class="garage-heading"><strong>Garage</strong>
+      <button type="button" data-import>Import PNG</button>
+      <input type="file" accept="image/png,image/jpeg,image/webp" hidden data-sheet>
+      <button type="button" data-dismiss aria-label="Close garage">${icon.close}</button></div>
+    <div class="garage-actions">
+      <button data-tool="script">${icon.code}My script</button>
+      <button data-tool="practice">${navIcon("M8 4v16l12-8z")}Practice bot</button>
+      <button data-tool="setup">${icon.sliders}Car setup</button>
+      <a data-tool="livery" href="/livery.html">${navIcon("M4 21l2-6L18 3l3 3L9 18zM15 6l3 3")}Livery</a>
+      <a data-tool="recap" href="/recap">${navIcon("M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h5")}Race recap</a>
+      <a data-tool="decisions" href="${S.feed || "/"}?decisions=1" data-external>${navIcon("M2 12h5l3-8 4 16 3-8h5")}Live decisions</a>
+    </div>
+    <div class="garage-links">
+      <a data-tool="team" href="${team}">My team</a>
+      <a data-tool="profile" href="${team}?edit=1">Edit profile</a>
+      <a data-tool="privacy" href="/privacy#your-data">Your data</a>
+    </div>
+    <p class="garage-hint">Slide from Garage to a tool to open it in one move.</p>`;
+  const picker = tools.querySelector("[data-sheet]");
+  const session = S.auth;
+  tools.querySelector("[data-import]").onclick = () => picker.click();
+  picker.onchange = async () => {
+    const image = picker.files[0];
+    picker.value = "";
+    if (!image || session !== S.auth) return;
+    closeGarage();
+    try {
+      const { openLiveryUpload } = await import("./ui/livery-upload.js");
+      if (session !== S.auth || !picker.isConnected) return;
+      openLiveryUpload({
+        initialFile: image, color: myCars()[0]?.color || "#ff2d55",
+        onChange(version) { if (session === S.auth) session.livery = version; },
+        onClose() { garage.focus({ preventScroll: true }); },
+        onExpired() { if (session === S.auth) logout(); },
+      });
+    } catch (error) { toastErr(error); }
+  };
+}
+raceNow.addEventListener("click", () => {
+  closeNav();
+  openLogin(true, null, { raceNow: true });
+});
+let drag = null, hoverTimer, hoverOpen = false;
+function closeGarage() {
+  clearTimeout(hoverTimer);
+  drag = null;
+  hoverOpen = false;
+  tools.hidden = true;
+  garage.setAttribute("aria-expanded", "false");
+  tools.querySelector("[data-over]")?.removeAttribute("data-over");
+}
+function openGarage() {
+  if (garage.hidden) return;
+  closeNav();
+  closeMore();
+  closeAccount();
+  tools.hidden = false;
+  garage.setAttribute("aria-expanded", "true");
+}
+const trigger = garage.parentElement;
+trigger.addEventListener("pointerenter", e => {
+  if (e.pointerType === "mouse" && tools.hidden && matchMedia("(min-width:1121px)").matches)
+    hoverTimer = setTimeout(() => { hoverOpen = true; openGarage(); }, 140);
+});
+trigger.addEventListener("pointerleave", e => {
+  clearTimeout(hoverTimer);
+  if (e.pointerType === "mouse" && !trigger.contains(document.activeElement)) closeGarage();
+});
+garage.addEventListener("click", e => {
+  clearTimeout(hoverTimer);
+  if (tools.hidden) openGarage();
+  else if (hoverOpen) hoverOpen = false;
+  else closeGarage();
+  if (!e.detail && !tools.hidden) tools.querySelector("[data-tool]").focus();
+});
+garage.addEventListener("keydown", e => {
+  if (e.key !== "ArrowDown") return;
+  e.preventDefault();
+  openGarage();
+  tools.querySelector("[data-tool]").focus();
+});
+// Native menu-style slide selection. A tap always opens the same panel.
+// Releasing on empty space or cancelling the gesture never selects a tool.
+garage.addEventListener("pointerdown", e => {
+  if (!e.isPrimary || e.pointerType !== "touch") return;
+  garage.setPointerCapture(e.pointerId);
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+});
+const underPointer = e => document.elementFromPoint(e.clientX, e.clientY)?.closest("#driver-tools [data-tool]");
+garage.addEventListener("pointermove", e => {
+  if (drag?.id !== e.pointerId) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 10) return;
+  drag.moved = true;
+  openGarage();
+  tools.querySelector("[data-over]")?.removeAttribute("data-over");
+  underPointer(e)?.setAttribute("data-over", "");
+});
+garage.addEventListener("pointercancel", closeGarage);
+garage.addEventListener("pointerup", e => {
+  if (drag?.id !== e.pointerId) return;
+  const moved = drag.moved;
+  drag = null;
+  if (!moved) return;
+  // Pointer capture sends the compatibility click back to the trigger.
+  const skip = event => { event.stopImmediatePropagation(); event.preventDefault(); };
+  garage.addEventListener("click", skip, { capture: true, once: true });
+  setTimeout(() => garage.removeEventListener("click", skip, true), 350);
+  const target = underPointer(e);
+  if (target) target.click();
+  else closeGarage();
+});
+tools.addEventListener("click", e => {
+  const item = e.target.closest("[data-tool], [data-dismiss]");
+  if (!item) return;
+  closeGarage();
+  garage.focus({ preventScroll: true });
+  const action = { script: openScript, practice: openPractice, setup: openSetup }[item.dataset.tool];
+  if (action) action();
+});
+document.addEventListener("pointerdown", e => { if (!trigger.contains(e.target)) closeGarage(); });
+document.addEventListener("focusin", e => { if (!trigger.contains(e.target)) closeGarage(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || tools.hidden) return;
+  closeGarage();
+  garage.focus({ preventScroll: true });
+});
+window.addEventListener("pw:route", () => { if (!drag) closeGarage(); });
 function paintAcct() {
+  paintTools();
   if (!S.auth.user) {
     const hasDriver = S.demo || S.guest;
     const primary = guestMode && !hasDriver ? launchBotLink
@@ -166,12 +344,11 @@ function paintAcct() {
     : S.auth.googleEmailStatus === "pending" ? "Confirm email"
     : S.auth.googleEmailStatus === "unlinked" ? "Link Google account" : null;
   const color = myCars()[0]?.color || "var(--text-2)";
-  acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
+  acct.innerHTML = `<div class="menu"><button class="acct glass" data-a="menu" aria-label="Account · ${esc(S.auth.user)}" aria-haspopup="true" aria-expanded="false"><i style="background:${esc(color)}"></i><span class="acct__name">${esc(S.auth.user)}</span>${icon.chevronD}</button>
     <div class="menu__list glass" hidden role="menu">
-      <a role="menuitem" href="${S.feed || "/"}?decisions=1" data-external>Live decisions</a>
-      <button role="menuitem" data-a="script">My script</button><button role="menuitem" data-a="practice">Practice</button><button role="menuitem" data-a="setup">Car setup</button><button role="menuitem" data-a="livery">Livery</button><a role="menuitem" href="/markets">Markets</a>
       <a role="menuitem" href="/discord">Discord &amp; badges</a>
       <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}">${guestMode ? "My team &amp; results" : "My team"}</a>
+      <a role="menuitem" href="/team/${encodeURIComponent(S.auth.user)}?edit=1">Edit profile</a>
       ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
       ${googleOn && verifyAction ? `<button role="menuitem" data-a="verify">${verifyAction}</button>` : ""}
       ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
@@ -185,10 +362,6 @@ acct.addEventListener("click", async (e) => {
     case "login": return openLogin(false);
     case "signup": return openLogin(true);
     case "menu": list.hidden = !list.hidden; b.setAttribute("aria-expanded", String(!list.hidden)); return;
-    case "script": return openScript();
-    case "practice": return openPractice();
-    case "setup": return openSetup();
-    case "livery": location.href = "/livery.html"; return;   // the designer is a full-screen page of its own
     case "verify": return openVerify();
     case "logout": return logout();
     case "pause": return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);
@@ -207,8 +380,12 @@ on("state", () => { if (S.auth.user && !acct._colored && myCars().length) { acct
 // ---------------------------------------------------------------- boot
 paintAcct();
 lockPageZoom();
-startRouter(document.getElementById("view"));
-const ready = start().then(refreshMe);
+const ready = resolveApi().catch(() => "").then(base => {
+  // An inactive division may never return a track. Its retries must not block sign-in.
+  start(base);
+  startRouter(document.getElementById("view"));
+  return refreshMe();
+});
 ready.then(() => authConfig()).then((c) => { googleOn = !!c.google_client_id; verifyBy = c.verify_by || null; paintAcct(); paintVerify(); }).catch(() => {}); // The account form retries on open.
 
 // "verify by" banner: logged-in players who haven't linked Google yet (the site's deadline comes from the server)
@@ -256,5 +433,5 @@ if (new URLSearchParams(location.search).has("signup")) {
   history.replaceState(null, "", url);
   ready.then(() => S.auth.user ? openScript() : openLogin(true));
 }
-if (location.pathname === "/rules/" ) navigate("/rules", { replace: true });
-if (location.pathname === "/bets") navigate("/markets", { replace: true });
+if (location.pathname === "/rules/") history.replaceState(null, "", "/rules");
+if (location.pathname === "/bets") history.replaceState(null, "", "/markets");

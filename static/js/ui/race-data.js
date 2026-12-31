@@ -1,3 +1,12 @@
+/** Seconds behind pole. null: this lap is from an older session on another track (endurance grids), so there is no gap. */
+export const behindPole = (time, pole) => time >= pole ? time - pole : null;
+
+/** The division a team's cars are in. The endurance line-ups stay as they are while the normal races move teams. */
+export const divisionOf = (owner, long, data) => (long ? data.endurance?.find((r) => r.state === "live") : data)?.teams?.[owner];
+
+/** An endurance feed with no race on. Its server says "break" when the race is over, then goes away. */
+export const noEndurance = (long, state, ph) => long && (!state || ph === "break" || ph === "overnight");
+
 // Mirror race/director.py form_grid while the saved grid is loading.
 // Qualifying can include the other divisions. Only the current field
 // belongs here, in team blocks ordered by the first driver's lap.
@@ -56,4 +65,15 @@ export function penaltyHeadline(message) {
   const [,driver,metres,penalty,stop]=limits;
   return {kind:"penalty", key:penalty+" penalty",prio:3, detail:text,
     text:driver.replace(/#(\d+)$/," $1")+" · Track limits"+(stop?" · Next stop":" · "+metres+" m")};
+}
+
+// The director ranks cars by completed laps first, then by penalty-adjusted time.
+export const finishTime = row => row.time == null ? null : row.time + (row.penalty || 0);
+
+export function finishGap(winner, row, margin = false) {
+  const laps = winner.laps - row.laps;
+  if (laps > 0) return laps + (laps === 1 ? " lap" : " laps");
+  const a = finishTime(winner), b = finishTime(row);
+  if (a == null || b == null || laps < 0 || b < a) return "";
+  return margin ? (b - a).toFixed(1) + " s" : (b - a).toFixed(3);
 }

@@ -3,14 +3,13 @@
 // consent.js, server.py accounts), update the Privacy Policy here and bump UPDATED (and TERMS_VERSION in server.py
 // when the Terms change, so new sign-ups record the new version).
 import { page } from "./common.js";
-import { S, on } from "../../store.js";
+import { S, on, emit } from "../../store.js";
 import { api } from "../../net.js";
 import { esc } from "../../fmt.js";
 import { modal, toast } from "../components.js";
 import { openLogin, logout } from "../account.js";
-import { openPrivacyChoices } from "../../consent.js";
 
-const UPDATED = "December 30, 2026";
+const UPDATED = "December 31, 2026";
 const REPO = "https://github.com/siddharthahiremath/pitwall";
 // A private inbox for privacy, copyright and legal requests. Set it and every page below uses it; until then they
 // point to GitHub (with a warning not to post personal details in public).
@@ -21,12 +20,12 @@ const contact = CONTACT_EMAIL
 
 const NAV = [["/privacy", "Privacy Policy"], ["/terms", "Terms of Use"], ["/cookies", "Cookies & storage"], ["/credits", "Credits & licenses"], ["/accessibility", "Accessibility"]];
 const doc = (el, title, lede, body) => page(el, `<div class="doc legal">
-  <aside class="doc__nav">${NAV.map(([h, n]) => `<a href="${h}"${location.pathname === h ? ' aria-current="page"' : ""}>${n}</a>`).join("")}<a href="#" data-privacy-choices>Privacy choices</a></aside>
+  <aside class="doc__nav">${NAV.map(([h, n]) => `<a href="${h}"${location.pathname === h ? ' aria-current="page"' : ""}>${n}</a>`).join("")}</aside>
   <article class="doc__body"><h1>${title}</h1><p class="lede">${lede}</p>${body}</article></div>`);
 
 // ---------------------------------------------------------------- Privacy Policy
 export function privacy(el) {
-  const main = doc(el, "Privacy Policy", `Last updated ${UPDATED}. The short version: PITWALL collects what it needs to run your team, counts how the site is used with its own analytics (only with your OK where the law requires it), never sells or shares your data for advertising, and lets you download or delete your account at any time.`, `
+  const main = doc(el, "Privacy Policy", `Last updated ${UPDATED}. The short version: PITWALL collects what it needs to run your team, counts service requests and collects individual analytics only with your permission, never sells or shares your data for advertising, and lets you download or delete your account at any time.`, `
   <section class="card card--pad legal__data" id="your-data" aria-label="Your data"></section>
 
   <h2>Who we are</h2>
@@ -40,6 +39,8 @@ export function privacy(el) {
     <li><b>When you signed up</b>, which version of these terms you accepted, and a salted hash of the IP address you signed up from (to spot duplicate accounts; the address itself isn’t stored).</li>
     <li><b>If you use Sign in with Google:</b> your verified Google email address and a hashed form of your Google account ID, which Google sends us when you choose your account. We use them to log you in, to keep it to one team per person, and to contact you about your account if we need to. Google’s own <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">privacy policy</a> applies on its side.</li>
   </ul>
+  <h3>Optional race emails</h3>
+  <p>You can request a weekly <a href="/recap">race recap</a> at your verified Google address. Signing in or sharing analytics does not subscribe you. We store your choice, an unsubscribe token and the last delivery attempt with your account. Turn emails off on the recap page or use the unsubscribe link in any recap. If your verified address changes, you’ll need to opt in again.</p>
   <h3>What you make and do in the game</h3>
   <ul>
     <li>Your bot scripts (we keep every version you upload, so you can go back to one), car setup, bot memory, livery images and designs, rally builds, team profile (headline, about text, anthem and video links), and your market coins, trades and items.</li>
@@ -47,7 +48,8 @@ export function privacy(el) {
     <li><b>Public:</b> your username, team profile, livery, race results, standings, telemetry and market leaderboards are visible to everyone, and race events (results, new teams) may be posted in the PITWALL Discord server. <b>Not public:</b> your bot code, email and password. The maintainers can access bot code to run races, back up the service and investigate cheating or abuse.</li>
   </ul>
   <h3>Site analytics</h3>
-  <p>If you allow analytics (see <a href="#" data-privacy-choices>Privacy choices</a>), the site sends PITWALL’s own server: the pages you view and for how long, clicks (which button or link, never anything you type), a few keys used to control the broadcast, the camera and car you pick, connection and loading times, errors, the page that sent you here (and any campaign tags in the link), and your browser and device type (screen size, language, time zone, graphics card, approximate memory and CPU cores). Each visit is tagged with a random ID kept in your browser, plus your username if you’re logged in, and a salted hash of your IP address. Analytics are stored for 90 days, then deleted. They are never sent to advertising or tracking companies.</p>
+  <p>We count requests for features such as race results, standings and bot uploads. These daily totals contain only feature names and counts, with no account, device or network identifiers.</p>
+  <p>If you select optional analytics when creating your account, your browser sends PITWALL’s own server information about the pages you view and for how long, clicks (which button or link, never anything you type), a few keys used to control the broadcast, the camera and car you pick, connection and loading times, errors, the page that sent you here (and any campaign tags in the link), and your browser and device type (screen size, language, time zone, graphics card, approximate memory and CPU cores). Each visit has a temporary random ID, your username and a salted hash of your IP address. Analytics are stored for 90 days, then deleted. They are never sent to advertising or tracking companies.</p>
   <h3>What we don’t collect</h3>
   <p>No advertising or social-media trackers, no third-party analytics, no session recording, no payment details (there is nothing to buy), and no precise location. The race server doesn’t keep access logs. Our hosting providers may log IP addresses briefly for security and operations under their own policies.</p>
 
@@ -55,13 +57,14 @@ export function privacy(el) {
   <ul>
     <li><b>To run the game you signed up for</b> (running your bot, scoring races, showing results, keeping you logged in). Legal basis: performing our agreement with you.</li>
     <li><b>To keep it fair and safe</b> (one account per person, stopping script sharing and cheating, abuse and security). Legal basis: our legitimate interest in a fair, working game.</li>
-    <li><b>To fix bugs and improve the site</b> with analytics. Legal basis: your consent where the law requires it (EU, EEA, UK, Switzerland), otherwise our legitimate interest, which you can opt out of at any time.</li>
+    <li><b>To fix bugs and improve the site</b> using daily totals and, with your consent, account activity.</li>
   </ul>
 
   <h2>Who we share it with</h2>
   <p>We don’t sell your personal information and don’t share it for targeted advertising. We share it only with:</p>
   <ul>
     <li><b>Service providers that host PITWALL:</b> Cloudflare (the website and Discord role sync) and the provider running the race server. They process data only to provide hosting.</li>
+    <li><b>Email delivery provider</b>, only to deliver your requested recap, including your address, team name and public race results.</li>
     <li><b>Google</b>, only if you use Sign in with Google.</li>
     <li><b>YouTube or a team’s own media host</b>, only when you play a team anthem or video, or allow team anthems on the broadcast. Those sites then see your IP address and may use their own storage.</li>
     <li><b>Discord</b>, where race results and site events may be posted.</li>
@@ -81,7 +84,7 @@ export function privacy(el) {
   <ul>
     <li><b>Download your data</b> and <b>delete your account</b> with the buttons at the top of this page, any time.</li>
     <li><b>Correct</b> your team profile and livery yourself; for anything else, contact us.</li>
-    <li><b>Turn analytics and team anthems on or off</b> under <a href="#" data-privacy-choices>Privacy choices</a>. We honor <b>Global Privacy Control</b> and Do Not Track signals as an opt-out of analytics.</li>
+    <li>You can withdraw analytics consent under <a href="#your-data">Your data</a>. Global Privacy Control and Do Not Track also block individual analytics. Choose whether to play team anthems in the broadcast sound controls.</li>
     <li><b>Ask us</b> to access, correct, delete, restrict or stop using your data, or to explain anything here: contact ${contact}. We answer within 30 days and won’t treat you differently for using these rights.</li>
     <li>If you’re in the EU, EEA, UK or Switzerland you can also complain to your local data protection authority. California residents have the rights in the CCPA; we don’t sell or share personal information as the CCPA defines it.</li>
   </ul>
@@ -102,15 +105,28 @@ function mountYourData(box) {
   const paint = () => {
     if (!S.auth.user) {
       box.innerHTML = `<h2 class="card__h">Your data</h2><p class="muted" style="margin:0 0 12px">Log in to download a copy of everything PITWALL stores about your account, or to delete it.</p>
-        <div class="row"><button class="btn" data-login>Log in</button><button class="btn btn--ghost" data-privacy-choices>Privacy choices</button></div>`;
+        <div class="row"><button class="btn" data-login>Log in</button></div>`;
       return;
     }
     box.innerHTML = `<h2 class="card__h">Your data <small>${esc(S.auth.user)}</small></h2>
       <p class="muted" style="margin:0 0 12px">Download a JSON copy of your account, scripts and settings, or delete your account for good.</p>
-      <div class="row"><button class="btn" data-export>Download my data</button><button class="btn btn--ghost" data-privacy-choices>Privacy choices</button><span class="sp"></span><button class="btn btn--danger" data-delete>Delete my account</button></div>`;
+      <div class="row"><button class="btn" data-export>Download my data</button>${S.auth.analytics ? '<button class="btn btn--ghost" data-withdraw>Withdraw analytics consent</button>' : ""}<span class="sp"></span><button class="btn btn--danger" data-delete>Delete my account</button></div>`;
   };
   box.addEventListener("click", async (e) => {
     if (e.target.closest("[data-login]")) return openLogin(false);
+    const withdraw = e.target.closest("[data-withdraw]");
+    if (withdraw) {
+      withdraw.disabled = true;
+      const token = S.auth.token;
+      try {
+        await api("/api/my/analytics/withdraw", {});
+        if (token !== S.auth.token) return;
+        S.auth.analytics = false;
+        emit("auth", S.auth);
+        toast("Account analytics turned off");
+      } catch (err) { withdraw.disabled = false; toast(err.message, true); }
+      return;
+    }
     if (e.target.closest("[data-export]")) {
       try {
         const data = await api("/api/my/data");
@@ -139,6 +155,7 @@ function confirmDelete() {
     <p class="err" role="alert" hidden></p>
     <div class="modal__actions"><button type="button" class="btn btn--ghost" data-close>Cancel</button><button type="submit" class="btn btn--danger">Delete forever</button></div></form>`, { label: "Delete your account" });
   const f = m.el.querySelector("form");
+  f.confirm.focus();
   f.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", m.close));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -217,17 +234,14 @@ export function terms(el) {
 // ---------------------------------------------------------------- Cookies & storage
 const STORAGE = [
   ["pw_token", "Necessary", "Keeps you logged in", "Until you log out"],
-  ["pw_consent", "Necessary", "Remembers your privacy choices", "Until you clear it"],
+  ["pw_consent", "Necessary", "Honors earlier privacy choices on this browser", "Until you clear it"],
   ["pw_sound, pw_gfx, pw_quality, pw.units, pw.hudOff, pw_tower, HUD layout", "Necessary (your settings)", "Sound, graphics, units and layout you picked", "Until you clear it"],
   ["pw_map_theme, pw_mk_how, pw_verify_snooze, pw_email_dismissed_*", "Necessary (your settings)", "Map theme, hints and reminders you dismissed", "Until you clear it"],
   ["pw_festive", "Necessary (your settings)", "Whether you turned the holiday snow and lights on or off", "Until you clear it"],
   ["pw_guest, pw_profile_draft:*, pw_fixtures", "Necessary", "A demo driver you haven’t saved yet, unsent profile drafts, developer sample data", "Until saved or cleared"],
-  ["pw_vid", "Analytics (optional)", "A random ID for this browser, so visits can be counted", "Until you opt out or clear it"],
-  ["pw_sid (session storage)", "Analytics (optional)", "A random ID for this tab", "Until the tab closes"],
 ];
 export function cookies(el) {
-  doc(el, "Cookies & storage", `Last updated ${UPDATED}. PITWALL itself sets no cookies. It keeps a few items in your browser’s local storage, listed below. Only the analytics items are optional.`, `
-  <p><button class="btn" data-privacy-choices>Privacy choices</button></p>
+  doc(el, "Cookies & storage", `Last updated ${UPDATED}. PITWALL itself sets no cookies. It keeps a few items in your browser’s local storage, listed below.`, `
   <h2>What PITWALL stores in your browser</h2>
   <div class="table-wrap"><table class="tbl tbl--compact"><thead><tr><th class="l">NAME</th><th class="l">TYPE</th><th class="l">WHAT IT’S FOR</th><th class="l">HOW LONG</th></tr></thead><tbody>
     ${STORAGE.map((r) => `<tr>${r.map((c, i) => `<td class="l">${i === 0 ? `<code>${esc(c)}</code>` : esc(c)}</td>`).join("")}</tr>`).join("")}
@@ -239,7 +253,7 @@ export function cookies(el) {
   </ul>
   <p>Fonts and code libraries are served from PITWALL itself, not from third-party CDNs.</p>
   <h2>Your choices</h2>
-  <p>Change your choices any time with the button above or the <b>Privacy choices</b> link in the footer and the More menu. Where the law requires consent (EU, EEA, UK, Switzerland, detected from your browser’s time zone), optional storage stays off until you allow it. Elsewhere analytics are on unless you opt out or your browser sends Global Privacy Control. You can also clear this site’s storage in your browser settings, which logs you out.</p>`);
+  <p>Optional analytics are available at signup. To stop them, open <a href="/privacy#your-data">Your data</a> while signed in. Clearing browser storage logs you out.</p>`);
 }
 
 // ---------------------------------------------------------------- Credits & licenses

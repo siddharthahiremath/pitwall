@@ -77,4 +77,27 @@ S.quality = "low";
 for (let i = 1; i <= 25; i++) { now += 500; send(8.45 + i / 2); }
 assert.equal(S.netDelay, 0.9);
 assert.equal(S.net.steady, false);
+
+// A reconnect sends the most recent events again. Preserve new events and
+// allow the same IDs after a race change or a reset of the server counter.
+const { on } = await import("./store.js");
+const { feedStale } = await import("./net.js");
+const ids = [];
+on("events", events => ids.push(...events.map(e => e.id)));
+async function backlog(race_id, ev, events) {
+  const full = { ...JSON.parse(state), race: { race_id, phase: "race" }, ev, events: events.map(id => ({ id })) };
+  ws.onmessage({ data: new TextEncoder().encode("\\x04" + JSON.stringify(full) + "\\n").buffer });
+  await new Promise(setImmediate);
+  send(22);
+}
+await backlog("one", 42, [42]);
+assert.equal(feedStale(), false);
+now += 4000;
+assert.equal(feedStale(), true);
+await backlog("one", 42, [42]);
+assert.equal(feedStale(), false);
+await backlog("one", 43, [42, 43]);
+await backlog("two", 43, [43]);
+await backlog("two", 1, [1]);
+assert.deepEqual(ids, [42, 43, 43, 1]);
 """], cwd=tmp_path, check=True)

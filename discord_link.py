@@ -43,7 +43,7 @@ def push(uid, badges):
         return json.load(response)["member"]
 
 
-def standings(root):
+def standings(root, season):
     # Read each cached table once per sweep, regardless of the number of members.
     def read(file):
         return json.loads(file.read_text()) if file.exists() else {}
@@ -55,10 +55,8 @@ def standings(root):
             entry = stats.setdefault(row["name"], [0, 0])
             entry[0] += row["wins"]
             entry[1] += row["podiums"]
-    # Match the default /standings F1 teams tab, including its UTC month
-    # and the standings engine's countback order for tied points.
-    current = time.strftime("%Y-%m", time.gmtime())
-    rows = read(root / "v3" / (current + ".json")).get("constructors", [])
+    # Use the season selected by /api/standings and preserve its countback order.
+    rows = read(root / "v3" / (season + ".json")).get("constructors", [])
     podium = {row["name"]: role for row, role in zip(rows, ("champion", "second", "third"))}
     return teams, stats, podium
 
@@ -83,11 +81,13 @@ def awards(user, tables, deployed):
 
 
 class Links:
-    def __init__(self, data_dir, accounts, deployed):
+    def __init__(self, data_dir, accounts, deployed, current_season):
         self.root = Path(data_dir)
         self.file = self.root / "discord-links.json"
         self.accounts = accounts
         self.deployed = deployed
+        self.current_season = current_season
+        self.last_full_sync = None
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.pending = {}
@@ -165,7 +165,7 @@ class Links:
             self.dirty.clear()
         if not links:
             return
-        tables = standings(self.root)
+        tables = standings(self.root, self.current_season())
         for uid, user in links.items():
             if user and user not in self.accounts:
                 self.unlink(user)
@@ -187,15 +187,51 @@ class Links:
                     self.status[uid] = dict(state="ready" if member else "join", badges=badges)
             time.sleep(0.5)
 
+    def revision(self):
+        """Track changes to the live season, F1 results and division assignments between full sweeps."""
+        season = self.current_season()
+
+        def modified(path):
+            try:
+                return path.stat().st_mtime_ns
+            except FileNotFoundError:
+                return None
+
+        folders = (self.root, self.root / "support", self.root / "f3")
+        return (season, modified(self.root / "v3" / (season + ".json")), modified(self.root / "divisions.json"),
+                *(modified(folder / "history/alltime.json") for folder in folders))
+
+    def summary(self):
+        """Operator health check. Never expose the account-to-Discord mapping."""
+        season = self.current_season()
+        tables = standings(self.root, season)
+        with self.lock:
+            states, mismatches = {}, 0
+            podium = {role: "unlinked" for role in tables[2].values()}
+            for uid, user in self.links.items():
+                status = self.status.get(uid, {})
+                state = status.get("state", "pending") if user else "removing"
+                if state == "ready" and status.get("badges") != awards(user, tables, self.deployed(user)):
+                    mismatches += 1
+                    state = "stale"
+                states[state] = states.get(state, 0) + 1
+                if user in tables[2]:
+                    podium[tables[2][user]] = state
+            return dict(season=season, states=states, podium=podium, mismatches=mismatches,
+                        last_full_sync=self.last_full_sync)
+
     def run(self):
-        deadline = 0
+        deadline, previous = 0, None
         while True:
             self.wake.clear()
-            full = time.monotonic() >= deadline
-            if full:
-                deadline = time.monotonic() + 300
             try:
+                revision = self.revision()
+                full = revision != previous or time.monotonic() >= deadline
                 self.sweep(full)
+                if full:
+                    previous = revision
+                    self.last_full_sync = int(time.time())
+                    deadline = time.monotonic() + 300
             except Exception:
                 print("Discord role sync failed, will retry", flush=True)
-            self.wake.wait(max(1, deadline - time.monotonic()))
+            self.wake.wait(15)

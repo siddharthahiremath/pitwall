@@ -70,3 +70,14 @@ def test_read_from_an_offset_and_prune_old_days(an):
     assert list(an.days()) == ["2026-12-03"]
     an.clock.t += 91 * 86400
     assert an.prune() == 1 and an.days() == {}
+
+
+def test_request_totals_keep_only_daily_feature_counts(an):
+    for path in ("/api/standings", "/api/f3/standings", "/api/team/someplayer", "/api/admin/export"):
+        an.count_request("GET", path)
+    an.clock.t += 65
+    an.count_request("POST", "/api/my/bot")
+    expected = {"2026-12-03": {"standings": 2, "deploy": 1}}
+    assert an.activity() == expected
+    assert A.Analytics(an.dir).activity() == expected
+    assert an.days() == {}

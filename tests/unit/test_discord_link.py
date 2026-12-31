@@ -1,6 +1,5 @@
 import io
 import json
-import time
 import pytest
 
 import discord_link as dc
@@ -10,7 +9,7 @@ import discord_link as dc
 def links(tmp_path, monkeypatch):
     monkeypatch.setattr(dc, "identity", lambda token: "123456789123456789")
     monkeypatch.setattr(dc.time, "sleep", lambda s: None)
-    return dc.Links(tmp_path, {"sid": {}, "other": {}}, lambda user: True)
+    return dc.Links(tmp_path, {"sid": {}, "other": {}}, lambda user: True, lambda: "2026-12")
 
 
 def start(links, user="sid"):
@@ -60,7 +59,7 @@ def test_sync_retries_and_removes_after_restart(links, monkeypatch):
         assert links.handle("sid", "session", {"action": "status"})[1]["state"] == expected
     assert sent[-1] == ["linked", "engineer"]
     links.unlink("sid")
-    restored = dc.Links(links.root, links.accounts, links.deployed)
+    restored = dc.Links(links.root, links.accounts, links.deployed, links.current_season)
     restored.sweep()
     assert sent[-1] == [] and not restored.links
 
@@ -75,15 +74,15 @@ def test_badges(tmp_path):
     table("history/alltime.json", 2)
     table("support/history/alltime.json", 3)
     table("f3/history/alltime.json", 5)
-    table(time.strftime("v3/%Y-%m.json", time.gmtime()), 1)
+    table("v3/2026-12.json", 1)
     (tmp_path / "divisions.json").write_text('{"teams":{"sid":2}}')
-    tables = dc.standings(tmp_path)
+    tables = dc.standings(tmp_path, "2026-12")
     assert dc.awards("sid", tables, True) == ["linked", "engineer", "f2", "podium", "winner", "ten", "champion"]
     assert dc.awards("other", tables, False) == ["linked"]
 
 
 def test_live_podium_moves_and_expires(tmp_path):
-    current = time.strftime("%Y-%m.json", time.gmtime())
+    current = "2026-12.json"
     (tmp_path / "v3").mkdir()
     (tmp_path / "seasons").mkdir()
     for path in ["seasons/2020-02.json", "v3/2020-02.json", "seasons/" + current]:
@@ -92,7 +91,7 @@ def test_live_podium_moves_and_expires(tmp_path):
     def ranking(names):
         rows = [{"name": name, "points": 25} for name in names]
         (tmp_path / "v3" / current).write_text(json.dumps({"constructors": rows}))
-        tables = dc.standings(tmp_path)
+        tables = dc.standings(tmp_path, "2026-12")
         return {u: dc.awards(u, tables, False)[1:] for u in ["a", "b", "c", "old"]}
 
     assert ranking(["a", "b", "c", "old"]) == {"a": ["champion"], "b": ["second"], "c": ["third"], "old": []}
@@ -109,3 +108,27 @@ def test_race_server_identifies_itself_to_role_relay(monkeypatch):
     monkeypatch.setenv("PITWALL_EXPORT_TOKEN", "test-only")
     monkeypatch.setattr(dc.urllib.request, "urlopen", relay)
     assert dc.push("123456789123456789", []) is False
+
+
+def test_sync_tracks_racing_month_and_rechecks_podium_between_sweeps(links, monkeypatch):
+    folder = links.root / "v3"
+    folder.mkdir()
+    (folder / "2026-12.json").write_text('{"constructors":[{"name":"sid"}]}')
+    (folder / "2027-01.json").write_text('{"constructors":[{"name":"other"},{"name":"sid"}]}')
+    uid = "123456789123456789"
+    links.persist({uid: "sid"})
+    sent = []
+    monkeypatch.setattr(dc, "push", lambda user, badges: sent.append(badges) or True)
+    links.sweep()
+    assert sent[-1][-1] == "champion"
+    old = links.revision()
+    links.current_season = lambda: "2027-01"
+    assert links.revision() != old and links.summary()["mismatches"] == 1
+    links.sweep()
+    assert sent[-1] == ["linked", "engineer", "second"]
+    summary = links.summary()
+    assert summary["podium"] == {"champion": "unlinked", "second": "ready"}
+    assert uid not in json.dumps(summary)
+    (folder / "2027-01.json").unlink()
+    links.sweep()
+    assert sent[-1] == ["linked", "engineer"]

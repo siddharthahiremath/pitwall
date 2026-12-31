@@ -106,19 +106,21 @@ export function mount(el) {
   };
   // Discord opens in another tab or app. Check membership when the driver comes back.
   async function onReturn() {
-    if (!waitingForJoin || !S.auth.user) return;
+    if (document.hidden || !waitingForJoin || !S.auth.user) return;
     waitingForJoin = false;
     const run = generation;
     try { await send("refresh"); } catch { /* render still offers a manual retry */ }
     if (generation === run) render();
   }
   window.addEventListener("focus", onReturn);
+  document.addEventListener("visibilitychange", onReturn);
   const off = on("auth", render);
   render();
   return () => {
     generation++;
     clearTimeout(timer);
     window.removeEventListener("focus", onReturn);
+    document.removeEventListener("visibilitychange", onReturn);
     off();
   };
 }

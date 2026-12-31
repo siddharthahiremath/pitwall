@@ -29,21 +29,35 @@
   <section class="lv__side lv__layers glass" aria-label="Layers">
     <div class="lv__h"><h2>Livery</h2><span class="chip chip--ghost" id="count">0 / 24</span></div>
     <p class="lv__note" id="mode" hidden></p>
+    <div class="lv__row2 lv__sheet" id="sheet" role="group" aria-label="Full car livery">
+      <button class="btn btn--primary btn--sm" type="button" id="upng">Import PNG</button>
+      <button class="btn btn--sm" type="button" id="tpl">Download template</button>
+    </div>
     <div class="lv__tabs" id="tabs" role="tablist" aria-label="What to customise">
       <button type="button" role="tab" data-t="decals" aria-selected="true">Decals</button><button type="button" role="tab" data-t="paint" aria-selected="false">Paint</button>
     </div>
     <div class="lv__tab" id="tab-decals">
+    <div class="lv__grp"><b>Quick styles</b>
+      <div class="lv__quick">
+        <button class="lv__opt" type="button" data-stripe="stripe" aria-pressed="false">Centre stripe</button>
+        <button class="lv__opt" type="button" data-stripe="twin" aria-pressed="false">Twin stripes</button>
+        <button class="lv__opt" type="button" data-pair="star">Mirrored stars</button>
+        <button class="lv__opt" type="button" data-pair="bolt">Mirrored bolts</button>
+      </div>
+    </div>
     <div class="lv__drop" id="drop">
-      <button class="btn btn--primary btn--block" id="add" type="button">Add image</button>
-      <small>or drop a PNG, JPEG or WebP here</small>
+      <div class="lv__row2">
+        <button class="btn btn--sm" id="add" type="button">Add image decal</button>
+        <button class="btn btn--sm" id="add-text" type="button">Add text</button>
+      </div>
+      <small>or drop a PNG, JPEG or WebP decal here</small>
       <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
     </div>
-    <div class="lv__grp"><b>Shapes and text</b>
+    <div class="lv__grp"><b>Shapes</b>
       <div class="lv__shapes" id="shapes"></div>
-      <div class="lv__row2"><button class="btn btn--sm" id="add-text" type="button">Add text</button></div>
     </div>
     <div class="lv__list" id="list" role="listbox" aria-label="Decal layers"></div>
-    <div class="lv__row2">
+    <div class="lv__row2 lv__history">
       <button class="btn btn--sm" id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
       <button class="btn btn--sm" id="redo" type="button" title="Redo (Ctrl+Y)">Redo</button>
     </div>
@@ -79,7 +93,7 @@
   </div>
 
   <div class="lv__bar glass" id="bar">
-    <span class="lv__status" id="status"></span>
+    <span class="lv__status" role="status" id="status"></span>
     <button class="btn btn--ghost btn--sm" id="clear" type="button">Clear</button>
     <button class="btn btn--sm" id="revert" type="button">Revert</button>
     <button class="btn btn--primary btn--sm" id="save" type="button">Save</button>

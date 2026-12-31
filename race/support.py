@@ -1,4 +1,5 @@
 """F2 and F3 each run a separate grid with their own results. F2 keeps the Race B paths.
+The endurance special runs the same way, one such server for each division (race/endurance.py): last paragraph.
 
 It runs in its own process (server.py in support mode, started and watched by the race server, like practice),
 on the same track, with the same weather, at the same time as the Grand Prix: lights out on the same second.
@@ -15,13 +16,17 @@ The first weekend has no divisions yet: one shared qualifying seeds them, and th
 Results and standings go to DATA_DIR/support/{races,seasons,history}, the same files as the Grand Prix's, so the
 race server serves them with a plain Store. A quick restart of either server mid-race carries on (live.json +
 director.json, as for the Grand Prix).
+
+An endurance server (END.MODE) gets a single job, straight for the grid: its bots choose their setups there. It has its own
+track, weather and times, carries on after any outage and is stopped when its race is over (`over`: that job's id).
 """
 import os
 
+from race import endurance as END
 from race.director import DIVISION_QUALI_WAIT_S, LIGHTS_S, QUALI_RUNOFF_S, Director
 
 NAME = os.environ.get("PITWALL_TIER", "F2")
-SERIES = "f3" if NAME == "F3" else "race_b"
+SERIES = {"F1": "grand_prix", "F3": "f3"}.get(NAME, "race_b")
 JOB = "job.json"
 CALL = "call.json"      # {"job": id}: the race server wants that race classified now
 QUALI_JOB_MAX_S = QUALI_RUNOFF_S + DIVISION_QUALI_WAIT_S + 60.0   # after the flag: give up waiting for the grid
@@ -46,7 +51,9 @@ class SupportDirector(Director):
         self.main_dir = main_dir           # the race server's data: pregenerated tracks, manual setups
         self.phase = "break"
         self.rejoin_until = 0.0
+        self.absent = []                   # after a restart: the last saved order, until every team is back
         self.job = None                    # the race we are running (or ran last)
+        self.over = None                   # the job whose session has ended: nothing more to run for it
         self.lineup = []                   # teams in qualifying order
         self.quali_done = False            # no lap that counts is running any more
         self.no_setup = set()              # cars the race server had no setup for: their bot's setup() answers here
@@ -72,7 +79,7 @@ class SupportDirector(Director):
         c.apply_setup(lv or SETUP.NEUTRAL)
 
     def setup_open(self, owner):
-        return self.phase == "quali" and any(name.split("#")[0] == owner for name in self.no_setup)
+        return self.phase in ("quali", "grid") and any(name.split("#")[0] == owner for name in self.no_setup)
 
     def late_setups(self):
         """Apply each missing setup once, when that bot's answer arrives."""
@@ -93,6 +100,8 @@ class SupportDirector(Director):
         self.rejoin_until = 0.0
         slot = dict(job["slot"])
         stay = self.phase == "quali" and phase == "grid" and self.slot and self.slot["race_id"] == slot["race_id"]
+        if not stay:
+            S.RELIEF.finish()         # straight from an endurance race into the next session
         self.job = job
         self.lineup = list(job["lineup"])
         self.slot = slot
@@ -123,17 +132,17 @@ class SupportDirector(Director):
             sim.weather = None
             if wx:
                 from race.weather import Weather
-                sim.weather = Weather(wx["seed"], cells=[tuple(c) for c in wx["cells"]])
-                sim.weather.t, sim.weather.w = wx["t"], wx["w"]
+                sim.weather = Weather.load(wx)
             sim.sc_on, sim.sc, sim.spins, sim.sc_last_end_lap, sim.drs_from_lap = False, {}, [], -99, 0
             self.quali = dict(job.get("quali") or {})
             self.lap_bad, self.quali_end, self.quali_done = {}, None, False
             self.no_setup = {"%s#%d" % (owner, n + 1) for owner in self.lineup for n in range(S.CARS_PER_PLAYER)} \
-                - set(job.get("setups") or {}) if phase == "quali" else set()
+                - set(job.get("setups") or {}) if phase == "quali" or END.MODE else set()
             self.phase = phase
             self.t_phase = sim.clock()
             self.finish, self.finish_laps, self.flag_t, self.race_t0 = {}, {}, None, None
             self.fastest = (None, 1e9)
+            self.down = 0.0
         for owner in self.lineup:
             path = os.path.join(S.BOT_DIR, owner + ".py")
             if os.path.exists(path):
@@ -141,6 +150,8 @@ class SupportDirector(Director):
 
     def lights_out(self, job):
         """With the Grand Prix; a late start, e.g. after a restart, still gets a proper grid."""
+        if job["slot"].get("event"):
+            return job["slot"]["start_at"]
         return max(float(job.get("start_at") or 0), self.S.SIM.clock() + 20.0 + LIGHTS_S)
 
     def start_quali_job(self, job):
@@ -175,9 +186,11 @@ class SupportDirector(Director):
                 c.soc = c.ers_cap
             self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
         self.store.save_race(slot["race_id"], "quali", {
-            "race_id": slot["race_id"], "times": self.quali,
+            "race_id": slot["race_id"], "times": self.quali, "endurance": bool(END.MODE), **END.details(slot),
             "grid": [{"pos": i + 1, "car": c.name, "owner": c.owner} for i, c in enumerate(order)]})
-        S.event("grid", "%s %s: %d teams race alongside the Grand Prix" % (NAME.upper(), slot["race_id"], len(self.lineup)))
+        S.event("grid", "%s %s: %d teams race alongside the Grand Prix" % (NAME.upper(), slot["race_id"], len(self.lineup)) if not END.MODE else
+                "%s ENDURANCE RACE %s: %d teams, %g hours. A new script takes over a car at its next pit stop" % (
+                    NAME, slot.get("event", slot["race_id"]), len(self.lineup), END.hours(slot)))
         self.save()
 
     def call_race(self):
@@ -229,19 +242,23 @@ class SupportDirector(Director):
             if now - self.t_phase > self.quali_s + QUALI_JOB_MAX_S:
                 self.to_break()                       # no grid came: the race server restarted or called it off
         elif self.phase == "grid":
-            if sim.phase == "race":
+            if sim.phase != "race":
+                self.late_setups()                    # endurance: the bots' setup() answers come in on the grid
+            else:
                 self.phase = "race"
                 self.race_t0 = sim.t
                 self.t_phase = now
                 self.save()
         elif self.phase == "race":
+            if self.close_event(now):
+                return
             # The simulator starts before the script scanner. Do not replace a valid checkpoint
             # or classify an empty field while the restored teams are still joining.
             if now < self.rejoin_until and self.rejoin - {c.owner for c in sim.cars.values()}:
                 return
-            self.rejoin_until = 0.0
-            from race.director import MAX_RACE_S, RACE_RUNOFF_S
-            if self.flag_t is None and self.race_t0 is not None and sim.t - self.race_t0 > MAX_RACE_S + RACE_RUNOFF_S:
+            self.rejoin_until, self.absent = 0.0, []
+            from race.director import RACE_RUNOFF_S
+            if self.flag_t is None and self.time_up(RACE_RUNOFF_S):
                 self.flag_t = sim.t - RACE_RUNOFF_S - 1
                 S.event("flag", "CHEQUERED FLAG: the race is over (time limit)")
             self.checkpoint()
@@ -249,17 +266,14 @@ class SupportDirector(Director):
                 live = [c for c in sim.cars.values() if c.name not in self.finish and c.status != "retired"]
                 if (sim.cars and not live) or sim.t - self.flag_t > RACE_RUNOFF_S:
                     self.results()
-            elif not sim.cars and now - self.t_phase > 60:
+            elif not self.timed_event and not sim.cars and now - self.t_phase > 60:
                 self.results()                   # nobody's left (every script gone)
         elif self.phase == "results":
             if now >= self.t_phase + self.results_s:
                 self.to_break()
 
-    def results(self):
-        super().results()
-        if self.last_results is not None:
-            self.last_results["series"] = SERIES
-            self.store.save_race(self.last_results["race_id"], "results", self.last_results)
+    def kind(self, slot):
+        return dict(super().kind(slot), series=SERIES)
 
     def to_break(self):
         """Empty the track: the teams go back to the Grand Prix at the next qualifying."""
@@ -280,12 +294,14 @@ class SupportDirector(Director):
                 h.kill()
             except Exception:
                 pass
+        S.RELIEF.finish()
         for owner in self.lineup:
             try:
                 os.remove(os.path.join(S.BOT_DIR, owner + ".py"))
             except OSError:
                 pass
         self.phase = "break"
+        self.over = (self.job or {}).get("id")
         self.t_phase = sim.clock()
         sim.phase = "break"
         sim.weather = None
@@ -297,7 +313,15 @@ class SupportDirector(Director):
     def state(self):
         st = super().state()
         st["job_id"] = (self.job or {}).get("id")
+        if self.phase == "race":           # stopped again while teams were still coming back: the race still has them
+            st["order"] += [o for o in self.absent if o["car"] not in self.S.SIM.cars]
         return st
+
+    def stale(self, job, now):
+        """A job this server didn't get to in time: its race isn't started any more."""
+        if END.is_one(job["slot"]):        # without a flag time: a race of the version before the 24-hour one
+            return "flag_at" not in job["slot"] or END.too_late(job["slot"], now)
+        return now - job.get("created", 0) >= 1800
 
     def restore(self, st, job):
         """After a restart: the job we were on, if it is still this one."""
@@ -306,7 +330,7 @@ class SupportDirector(Director):
         self.job = job
         self.lineup = list(job.get("lineup") or [])
         self.meta = dict(job.get("meta") or {})
-        if st.get("phase") in ("quali", "grid"):
+        if st.get("phase") in ("quali", "grid") and not (END.is_one(job["slot"]) and self.stale(job, self.S.SIM.clock())):
             self.start_job(job)             # the same session again, flag or lights out with the Grand Prix if it still can
             if st["phase"] == "quali":
                 self.quali = dict(st.get("quali") or {})
@@ -314,7 +338,9 @@ class SupportDirector(Director):
         super().restore(st)
         if self.phase == "race":
             self.rejoin_until = self.S.SIM.clock() + 60.0
+            self.absent = list(st["order"])
         if self.phase != "race":            # abandoned or classified: nothing more to run for this job
+            self.over = job.get("id")
             self.lineup = []
             self.phase = "break"
             self.S.SIM.phase = "break"
