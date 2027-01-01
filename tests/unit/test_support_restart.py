@@ -1,4 +1,9 @@
 """The support sim can tick before the script scanner restores the cars."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -49,3 +54,29 @@ def test_only_a_call_for_this_race_ends_it(tmp_path):
     d.results.assert_not_called()
     d.check_call({"job": "job"})
     d.results.assert_called_once()
+
+
+def test_second_termination_cannot_interrupt_division_checkpoint(tmp_path):
+    """The service manager and the parent can both stop the same division."""
+
+    code = """
+import os, signal
+import server as S
+
+def stop(server):
+    os.kill(os.getpid(), signal.SIGTERM)
+
+def save():
+    os.kill(os.getpid(), signal.SIGTERM)
+    original()
+
+original = S.save_stats
+S.save_stats = save
+S.ThreadingHTTPServer.serve_forever = stop
+S.main()
+"""
+    env = dict(os.environ, PORT="0", PITWALL_SUPPORT_MODE="1", PITWALL_ENDURANCE_MODE="1",
+               PITWALL_DATA=str(tmp_path), PITWALL_MAIN_DATA=str(tmp_path))
+    subprocess.run([sys.executable, "-c", code], env=env, cwd=Path(__file__).resolve().parents[2], check=True, timeout=15)
+    for name in ("stats.json", "live.json", "director.json"):
+        assert isinstance(json.loads((tmp_path / name).read_text()), dict)
