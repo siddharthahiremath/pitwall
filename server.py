@@ -2027,6 +2027,10 @@ class Sim:
 
     def v2_extras(self, cars, trial=False):
         """API v2 sensors, computed once per tick for everyone (botapi/v2.py merges them into each state)."""
+        d = self.director
+        # Bots run on the grid too. Supply every sensor promised by session.endurance
+        # without turning on fuel consumption or race physics before lights out.
+        endurance = d is not None and d.endurance
         nb = self.timing.neighbours(cars)
         ranked = sorted(cars, key=lambda c: -self.timing.progress(c))
         lead_laps = max((c.laps for c in cars), default=0)
@@ -2062,20 +2066,19 @@ class Sim:
                          wheels={key: dict(temp=c.temps[j], wear=c.wears[j], load=c.loads[j], grip=c.wheel_grip[j])
                                  for j, key in enumerate(DYN.WHEELS)})
                 e["ers"].update(temp=c.battery_temp, limit=c.ers_limit)
-            if self.endurance:
+            if endurance:
                 e.update(fuel={"kg": c.fuel, "laps_left": END.laps_left(c, L), "capacity": END.TANK_KG}, stint=RELIEF.stint(c))
             ext[str(c.id)] = e
-        d = self.director
         time_left = None
         if d is not None and d.phase == "quali":
             time_left = max(0.0, d.t_phase + d.quali_s - self.clock())
-        elif self.endurance and d.race_t0 is not None:
-            time_left = max(0.0, d.slot["flag_at"] - self.clock())
+        elif endurance:
+            time_left = max(0.0, d.slot["flag_at"] - max(d.slot["start_at"], self.clock()))
         session = {"type": "practice" if PRACTICE else self.phase, "race_id": d.slot["race_id"] if d is not None and d.slot else None,
                    "lap": ranked[0].laps if ranked else 0, "laps_total": d.laps_total if d is not None else None,
                    "time_left": time_left, "flag": "chequered" if d is not None and d.flag_t is not None else "green",
                    "lights": 0, "t": self.t, "series": {"F1": "grand_prix", "F3": "f3"}.get(os.environ.get("PITWALL_TIER"), "race_b") if SUPPORT else "practice" if PRACTICE else "grand_prix"}
-        if d is not None and d.endurance:
+        if endurance:
             session.update(endurance=True, points_x=END.POINTS_X)
         pit_lane = [{"id": c.id, "status": c.status, "u": c.pit_u, "speed": c.speed}
                     for c in cars if c.status in ("pit_in", "boxed", "pit_out")]
@@ -2700,7 +2703,7 @@ def save_json(path, obj):
 
 
 LIVE_FIELDS = ("x", "y", "h", "vx", "vy", "status", "pit_u", "pit_v", "pit_blend", "capture_u", "box_timer", "s", "idx", "lat",
-               "temps", "wears", "battery_temp", "wear", "compound", "next_tyre", "damage", "ghost", "slot", "cp", "drs", "dist",
+               "temps", "wears", "battery_temp", "wear", "tyre_laps0", "compound", "next_tyre", "damage", "ghost", "slot", "cp", "drs", "dist",
                "setup", "mass", "k_down_m", "k_drag_m", "wear_m", "ers_cap", "soc", "deploy_lap",   # v2 setup + battery
                "penalty", "pen_left", "pen_served", "track_limits", "speeding_tier", "tl_armed", "tl_on_t",
                "service_left", "serviced", "box_idle", "_plan")
@@ -4377,9 +4380,15 @@ def support_main():
     if END.MODE and SIM.director.phase != "race":     # a new grid starts with fresh cars
         LIVE.clear()
         STATS.clear()
+
+    def stop_division(signum, frame):
+        # Both systemd and the parent send SIGTERM. Finish the checkpoint on the first request.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
     # Only save a fully restored director. Cover termination during startup too.
     try:
-        signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+        signal.signal(signal.SIGTERM, stop_division)
         threading.Thread(target=SIM.run, daemon=True).start()
         threading.Thread(target=scan_support, daemon=True).start()
         threading.Thread(target=stats_saver, daemon=True).start()

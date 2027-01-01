@@ -209,6 +209,44 @@ def test_restart_keeps_the_driver_and_the_end_puts_everyone_back(race):
     assert not os.path.exists(S.RELIEF.file)
 
 
+def test_grid_bots_can_read_the_advertised_endurance_sensors(race):
+    from botapi.v2 import build_state_v2
+    from botview import TrackView
+
+    sim, cars = race
+    d = sim.director
+    d.slot = END.event_slot()
+    sim.clock = lambda: END.START_AT - 120
+    sim.phase = d.phase = "grid"
+    d.race_t0 = None
+    world = json.loads(sim.world_line(cars, trial=True))
+    state = build_state_v2(TrackView(S.GEOM), world, cars[0].id, {}, {})
+    assert state["session"]["endurance"]
+    assert state["me"]["fuel"]["laps_left"] == pytest.approx(END.laps_left(cars[0], S.L))
+    assert state["me"]["stint"] == 1
+    assert state["session"]["time_left"] == END.SECONDS
+    assert not sim.endurance  # race physics stays off until lights out
+
+    sim.phase = "race"  # the first tick can precede the director's update
+    sim.clock = lambda: END.START_AT + 1
+    assert sim.v2_extras(cars)["session"]["time_left"] == END.SECONDS - 1
+    d.slot = SC.day(DAY)[0]
+    normal = sim.v2_extras(cars)
+    assert "endurance" not in normal["session"] and "fuel" not in normal["cars"][str(cars[0].id)]
+
+
+def test_restart_keeps_the_age_of_used_tyres(race, monkeypatch, tmp_path):
+    sim, (car, _) = race
+    monkeypatch.setattr(END, "MODE", True)
+    monkeypatch.setattr(S, "LIVE_FILE", str(tmp_path / "live.json"))
+    car.laps, car.tyre_laps0 = 901, 880
+    S.save_live()
+    monkeypatch.setattr(S, "LIVE", S.load_json(S.LIVE_FILE, {})["cars"])
+    monkeypatch.setattr(S, "STATS", {car.name: {"laps": car.laps}})
+    restored = S.Car(car.id, car.owner, car.num, car.path, car.slot, car.color)
+    assert sim.v2_extras([restored])["cars"][str(car.id)]["tyre_age_laps"] == 21
+
+
 def test_refuelling_takes_time_and_only_in_the_endurance_race(race):
     sim, (a, b) = race
     a.fuel = 10.0
