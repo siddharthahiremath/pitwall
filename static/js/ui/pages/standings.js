@@ -2,21 +2,33 @@
 import { S } from "../../store.js";
 import { api, getData } from "../../net.js";
 import * as C from "../components.js";
-import { esc, seasonName, carParts } from "../../fmt.js";
+import { esc, SEASON, seasonName, carParts } from "../../fmt.js";
 import { page, sampleNote, teamColor, teamApi, loading, errorBox } from "./common.js";
 
 export async function mount(el, _p, q) {
-  let tab = q.get("view") || "teams", season = q.get("season") || "";   // none: the server picks the season being raced (it can run ahead of the calendar)
+  let tab = q.get("view") || "teams";
+  let selected = SEASON.test(q.get("season")) ? q.get("season") : "";
   const main = page(el, loading());
+  const href = view => "/standings?" + new URLSearchParams({
+    view, ...(view !== "alltime" && selected ? { season: selected } : {}),
+  });
+  let timer, disposed = false;
   async function load() {
+    clearTimeout(timer);
     main.innerHTML = loading();
     const roster = S.sample ? {} : await api("/api/divisions").catch(() => ({}));
-    const sid = tab === "alltime" ? "all" : season;
+    const sid = tab === "alltime" ? "all" : selected;
     const RB = tab === "race-b" || tab === "f3";
     let data, sample;
     try { ({ data, sample } = await getData((RB ? "/api/" + tab + "/standings?season=" : "/api/standings?season=") + sid + (tab === "legacy" ? "" : "&era=v3"), sid === "all" ? "standings-alltime.json" : "standings.json")); }
     catch (e) { main.innerHTML = errorBox(e); return; }
-    if (data.season && sid !== "all") season = data.season;
+    if (disposed) return;
+    const season = data.season || sid;
+    const months = [...new Set([...(data.seasons || []), season])].filter(s => SEASON.test(s));
+    const archived = data.current && data.current !== season;
+    // Keep explicitly opened archive links pinned. The default view follows the server at midnight.
+    if (!selected && data.reset_in > 0)
+      timer = setTimeout(load, Math.min(2147483647, data.reset_in * 1000 + 500));
     const nRaces = sid === "all" ? data.races : (data.races || []).length;
     const me = S.auth.user;
     const cons = data.constructors || [], drv = data.drivers || [];
@@ -40,9 +52,11 @@ export async function mount(el, _p, q) {
       </tbody></table></div></section>`;
     main.innerHTML = `<div class="title"><h1>${tab === "alltime" ? "All-time" : RB ? (tab === "f3" ? "F3 · " : "F2 · ") + esc(seasonName(season)) : (tab === "legacy" ? "Full season · " : "F1 · ") + esc(seasonName(season))}</h1>
         <span class="muted">${RB ? "A classified podium by either car promotes the team one division. " : ""}${nRaces || 0} races</span>${sampleNote(sample)}
-        <span class="sp"></span><a href="/recap" class="btn btn--sm">My race recap</a>${tab !== "alltime" ? `<label class="season-pick"><span class="sr-only">Season</span><input class="input" type="month" value="${esc(season)}"></label>` : ""}</div>
-      <nav class="tabs" aria-label="Standings views">${[["teams", "F1 teams"], ["cars", "F1 cars"], ["race-b", "F2"], ["f3", "F3"], ["legacy", "Full season"], ["alltime", "All-time"]].map(([k, n]) => `<a href="/standings?view=${k}${k !== "alltime" ? "&season=" + season : ""}" data-tab="${k}" class="${tab === k ? "on" : ""}">${n}</a>`).join("")}</nav>
-      ${roster.teams && !["alltime", "legacy"].includes(tab) ? `<section class="card gridstrip"><b class="label">Current grid</b><div>${Object.entries(roster.teams).filter(([,tier]) => tier === (tab === "f3" ? 3 : RB ? 2 : 1)).map(([name]) => `<a href="${esc(teamUrl(name))}">${esc(name)}${roster.changes?.[name] ? " (moved)" : ""}</a>`).join("") || "No teams yet"}</div></section>` : ""}
+        <span class="sp"></span><a href="/recap" class="btn btn--sm">My race recap</a>${tab !== "alltime" ? `<label class="season-pick"><select class="input" data-season aria-label="Season">
+          ${months.map(key => `<option value="${esc(key)}"${season === key ? " selected" : ""}${key === data.current ? " data-current" : ""}>${esc(seasonName(key))}</option>`).join("")}
+        </select></label>` : ""}</div>
+      <nav class="tabs" aria-label="Standings views">${[["teams", "F1 teams"], ["cars", "F1 cars"], ["race-b", "F2"], ["f3", "F3"], ["legacy", "Full season"], ["alltime", "All-time"]].map(([k, n]) => `<a href="${esc(href(k))}" data-tab="${k}" class="${tab === k ? "on" : ""}">${n}</a>`).join("")}</nav>
+      ${roster.teams && !archived && !["alltime", "legacy"].includes(tab) ? `<section class="card gridstrip"><b class="label">Current grid</b><div>${Object.entries(roster.teams).filter(([,tier]) => tier === (tab === "f3" ? 3 : RB ? 2 : 1)).map(([name]) => `<a href="${esc(teamUrl(name))}">${esc(name)}${roster.changes?.[name] ? " (moved)" : ""}</a>`).join("") || "No teams yet"}</div></section>` : ""}
       ${tab === "cars" ? carsTable(drv) : `<div class="grid2">${teamsTable(cons)}${carsTable(drv, 12)}</div>`}`;
   }
   main.addEventListener("click", (e) => {
@@ -51,6 +65,12 @@ export async function mount(el, _p, q) {
     const tr = e.target.closest("tr[data-href]");
     if (tr && !e.target.closest("a")) { history.pushState(null, "", tr.dataset.href); dispatchEvent(new PopStateEvent("popstate")); }
   });
-  main.addEventListener("change", (e) => { if (e.target.type === "month" && e.target.value) { season = e.target.value; history.replaceState(null, "", `/standings?view=${tab}&season=${season}`); load(); } });
+  main.addEventListener("change", (e) => {
+    if (!e.target.matches("[data-season]")) return;
+    selected = e.target.selectedOptions[0].hasAttribute("data-current") ? "" : e.target.value;
+    history.replaceState(null, "", href(tab));
+    load();
+  });
   await load();
+  return () => { disposed = true; clearTimeout(timer); };
 }

@@ -90,10 +90,9 @@ module.exports = async function results(test) {
   await test("Standings", "Public", async ui => {
     await standings(ui);
     await ui.check("See F1 team standings", "main h1:has-text('F1')");
-    await ui.click("Season", "input[type=month]");
-    await ui.page.locator("input[type=month]").fill("2026-11");
-    await ui.check("Request a different F1 season", 'input[type=month][value="2026-11"]',
-      "Focus plus month entry. Excludes native date picker interactions");
+    await ui.select("Season", "[data-season]", "November 2026", "2026-11");
+    await ui.check("Request a different F1 season", "main h1:has-text('November 2026')");
+    assert.equal(new URL(ui.page.url()).searchParams.get("season"), "2026-11");
   });
 
   await test("Team results", "Public", async ui => {

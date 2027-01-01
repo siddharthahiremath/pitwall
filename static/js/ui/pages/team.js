@@ -3,7 +3,7 @@ import { mountProfile } from "./profile.js";
 import { S } from "../../store.js";
 import { api, getData, want } from "../../net.js";
 import * as C from "../components.js";
-import { esc, seasonName, carParts, raceTime, lap, tyreName, pct, day, at } from "../../fmt.js";
+import { esc, SEASON, seasonName, carParts, raceTime, lap, tyreName, pct, day, at } from "../../fmt.js";
 import { page, sampleNote, teamColor, teamApi, loading, errorBox } from "./common.js";
 
 export async function mount(el, { name }, q = new URLSearchParams()) {
@@ -20,7 +20,7 @@ export async function mount(el, { name }, q = new URLSearchParams()) {
   const view = q.get("view");
   const requested = view === "f3" ? 3 : view === "race-b" ? 2 :
     ["teams", "cars", "alltime", "legacy"].includes(view) ? 1 : null;
-  const season = view === "alltime" ? "all" : /^\d{4}-(0[1-9]|1[0-2])$/.test(q.get("season")) ? q.get("season") : "";
+  const season = view === "alltime" ? "all" : SEASON.test(q.get("season")) ? q.get("season") : "";
   const query = requested || season ? "?season=" + season + (view === "legacy" ? "" : "&era=v3") : "";
   const roster = S.sample ? {} : await api("/api/divisions").catch(() => ({}));
   const tier = Number(roster.teams?.[name]) || 1;

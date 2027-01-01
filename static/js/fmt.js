@@ -62,8 +62,10 @@ export function until(sec) {
 /** Epoch seconds -> "15:30" in Pacific time (race ids are Pacific; use at() for anything a viewer reads). */
 export function hhmm(epoch) { return epoch == null ? "—" : hm.format(new Date(epoch * 1000)); }
 export function day(epoch) { return dayFmt.format(new Date(epoch * 1000)); }
+export const SEASON = /^(?:\d{4}-(?:0[1-9]|1[0-2])|2026-12-2027-01)$/;
 /** "2026-12" -> "December 2026" */
 export function seasonName(id) {
+  if (id === "2026-12-2027-01") return "Dec 2026–Jan 2027";
   const m = /^(\d{4})-(\d{2})$/.exec(id || "");
   return m ? monthFmt.format(new Date(Date.UTC(+m[1], +m[2] - 1, 1))) : "All-time";
 }

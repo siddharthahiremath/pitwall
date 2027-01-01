@@ -86,6 +86,7 @@ def test_short_race_day_end_to_end():
     assert rows[0]["laps"] == 3 and rows[0]["time"] is not None
     # when it really ran (back to back, a race can run days ahead of its id's slot time)
     assert q["at"] <= res["at"] <= S.SIM.clock() + 1 and res["at"] > SC.day(dt.date(2026, 12, 1))[0]["quali_at"]
+    assert res["season"] == d.slot["season"] == "2026-12"
     season = d.store.season("2026-12")
     assert season["constructors"][0]["history"][-1]["at"] == res["at"]
     assert sum(t["points"] for t in season["constructors"]) == sum(r["points"] for r in rows)
@@ -142,6 +143,7 @@ def test_restart_mid_race_resumes_or_abandons():
     d.save()
     st = S.load_json(os.path.join(tmp, "director.json"), {})
     assert st["phase"] == "race" and st["race_elapsed"] > 60
+    st["slot"]["season"] = "2026-11"  # qualifying started in a different month than the slot ID
     # quick restart: carries on
     d2 = Director(S, tmp, laps_total=6)
     S.SIM.director = d2
@@ -154,6 +156,7 @@ def test_restart_mid_race_resumes_or_abandons():
     d3.restore(st)
     assert d3.phase in ("break", "overnight")
     res = d3.store.load_race("2026-12-01-0800", "results")
+    assert res["season"] == "2026-11"
     assert res.get("void") or res.get("abandoned")
 
 
@@ -199,6 +202,7 @@ def test_restart_after_the_flag_still_classifies():
         if d.flag_t is not None:
             break
     assert d.flag_t is not None and d.phase == "race"
+    d.slot["season"] = "2026-11"
     d.save()
     st = S.load_json(os.path.join(tmp, "director.json"), {})
     with S.SIM.lock:
@@ -211,6 +215,7 @@ def test_restart_after_the_flag_still_classifies():
     res = d2.store.load_race("2026-12-01-0800", "results")
     assert res["rows"] and len(res["rows"]) == len(st["order"]) and res["rows"][0]["points"] >= 25
     assert res["rows"][0]["car"] in st["finish"]
+    assert d2.store.season("2026-11")["races"] == [res["race_id"]]
 
 
 def test_next_track_is_announced_on_time_even_mid_race():

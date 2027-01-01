@@ -186,9 +186,9 @@ export async function mount(el) {
       <section class="sec"><div class="sech">${queue ? `<h2>Race queue</h2><span class="muted">Races run back to back, so start times are live estimates: they come from the race on track (the leader's pace, laps left, the time limit) and recent race pace, and tighten as it runs. Each track is revealed when the race before it starts.</span>`
         : `<h2>Today</h2><span class="muted">${races.length} races, ${races.length ? at(races[0].quali_at) + " to " + at(races[races.length - 1].quali_at, true) : ""} · races run back to back, so times are estimates; each track is revealed when the race before it starts</span>`}${sampleNote(sample)}</div>
         <div class="sched">${cards || '<div class="empty">No races scheduled today.</div>'}</div></section>
-      ${cons.length ? `<section class="sec"><div class="sech"><h2>${esc(seasonName(season.season))}</h2><span class="muted">after ${(season.races || []).length} races</span><span class="sp"></span><a href="/standings">Full standings</a></div>
+      ${season ? `<section class="sec"><div class="sech"><h2>${esc(seasonName(season.season))}</h2><span class="muted">after ${(season.races || []).length} races</span><span class="sp"></span><a href="/standings">Full standings</a></div>
         <div class="season">${cons.map((t) => `<a class="sc2 card" href="/team/${encodeURIComponent(t.name)}" style="${C.teamStyle(teamColor(t.name))}"><span class="sc2__pos">${t.pos}</span><i class="tick tick--lg"></i><span class="sc2__nm">${esc(t.name)}</span><span class="sc2__pts">${t.points}<small>pts</small></span></a>`).join("")}</div></section>` : ""}`;
-    paintGaps(regular);
+    paintGaps(main);
   };
   render();
   frame.addEventListener("click", (e) => {
@@ -196,7 +196,7 @@ export async function mount(el) {
     if (e.target.closest("[data-setup]")) import("../account.js").then((m) => m.openSetup());
   });
   const iv = setInterval(render, 1000);
-  const gapIv = setInterval(() => { if (!document.hidden) paintGaps(regular); }, 100);
+  const gapIv = setInterval(() => { if (!document.hidden) paintGaps(main); }, 100);
   let refreshing = false;
   const iv2 = setInterval(async () => {
     if (sample || document.hidden || refreshing) return;
