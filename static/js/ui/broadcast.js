@@ -36,7 +36,77 @@ if (sceneMode(new URLSearchParams(location.search)) === "broadcast") {
   CAMS.splice(3,0,["tcam", "T-cam"],["rear", "Rear"]);
 }
 
+// Each feed has its own store. Close the old broadcast before the countdown,
+// then use a full navigation when the corresponding qualifying server is ready.
 export async function mount(el) {
+  if (S.demo || S.sample || S.feed === "/practice") return mountFeed(el);
+  const target = ({ "": "/endurance", "/race-b": "/endurance-f2", "/f3": "/endurance-f3" })[S.feed] || S.feed;
+  const stop = await mountFeed(el);
+  let disposed = false, timer, event, offset, waiting = false;
+  const now = () => Date.now() / 1000 + offset;
+  const refresh = async () => {
+    try {
+      const sched = await api("/api/schedule");
+      if (disposed) return;
+      offset = sched.now - Date.now() / 1000;
+      event = sched.endurance?.[0];
+      if (event && !event.pause_at && event.state === "next") {
+        // A cached schedule from before the race server updated.
+        timer = setTimeout(refresh, 60000);
+        return;
+      }
+      if (!event?.pause_at || now() >= event.flag_at) {
+        if (waiting && !C.modalOpen()) location.reload();
+        else if (waiting) timer = setTimeout(refresh, 2000);
+        return;
+      }
+      tick();
+    } catch {
+      if (!disposed) timer = setTimeout(refresh, 5000);
+    }
+  };
+  function tick() {
+    const t = now();
+    if (t < event.pause_at) {
+      timer = setTimeout(refresh, Math.min(60000, 1000 * (event.pause_at - t)));
+      return;
+    }
+    const feeds = event.divisions || [];
+    const live = feeds.find(d => d.url === target) || feeds.find(d => /^\/endurance(?:-f[23])?$/.test(d.url));
+    if (live && t >= event.quali_at && !C.modalOpen()) {
+      if (live.url !== S.feed || waiting) location.replace(live.url + location.search);
+      return;
+    }
+    if (!waiting) {
+      waiting = true;
+      stop();
+      document.body.classList.add("event-wait");
+      el.innerHTML = `<section class="event-clock">
+        <h1>${esc(event.event)}</h1>
+        <div class="label">F1 · F2 · F3 qualifying</div>
+        <div class="event-clock__time" role="timer"></div>
+        <div class="event-clock__track"></div>
+        <div class="muted">Grid lock ${at(event.grid_at)} · Lights out ${at(event.start_at, true)}</div>
+        <a class="btn btn--sm" href="/schedule">Event schedule</a>
+      </section>`;
+    }
+    const remaining = event.quali_at - t;
+    el.querySelector(".event-clock__time").textContent = remaining > 0 ? countdown(remaining) : countdown(event.start_at - t);
+    if (remaining <= 0) el.querySelector(".label").textContent = "Lights out";
+    el.querySelector(".event-clock__track").textContent = event.name || (t < event.reveal_at ? "Track reveal " + at(event.reveal_at) : "Revealing track…");
+    const retry = remaining <= 0 || (!event.name && t >= event.reveal_at);
+    timer = setTimeout(retry ? refresh : tick, retry ? 2000 : 500);
+  }
+  refresh();
+  return () => {
+    disposed = true;
+    clearTimeout(timer);
+    if (!waiting) stop();
+    document.body.classList.remove("event-wait");
+  };
+}
+
+async function mountFeed(el) {
   const demo = S.demo;
   const PR = S.feed === "/practice";   // the practice track: lap times, no race
   const LONG = S.feed.startsWith("/endurance"), LONG_FEEDS = ["/endurance", "/endurance-f2", "/endurance-f3"];      // the 24-hour race
@@ -340,7 +410,7 @@ export async function mount(el) {
     if (qg.rid === rid && (qg.data || Date.now() - qg.at < 15000)) return;
     if (qg.rid !== rid) qg = { rid, data: null, at: 0 };
     qg.at = Date.now();
-    getData("/api/results?race=" + rid, `results/${rid}.json`).then(({ data: j }) => { const q = F3 ? j.f3_quali : RB ? j.race_b_quali : j.quali; if (q && q.grid && qg.rid === rid) { qg.data = q; paint(); paintSheet(); } }).catch(() => {});
+    getData("/api/results?race=" + rid, `results/${rid}.json`).then(({ data: j }) => { const q = F3 ? j.f3_quali : division === "F2" ? j.race_b_quali : j.quali; if (q && q.grid && qg.rid === rid) { qg.data = q; paint(); paintSheet(); } }).catch(() => {});
   }
   const hasGrid = (s) => !PR && ["grid", "race", "results"].includes(phase(s)) && (!!qg.data || Object.keys(s.quali || {}).length > 0);
   /** The cars in grid order: [{car (live, may be missing), name, gpos, time}], then cars that weren't on it. */
@@ -348,7 +418,7 @@ export async function mount(el) {
     const byName = new Map(s.cars.map((c) => [c.name, c]));
     const times = (qg.data && qg.data.times) || s.quali || {};
     const grid = qg.data && qg.data.grid ? qg.data.grid.map((g) => g.car)
-      : LONG ? [] : provisionalGrid(s.cars, times);      // endurance: lap times of different sessions, only the server knows the order
+      : provisionalGrid(s.cars, times);
     const out = grid.map((name, i) => ({ car: byName.get(name), name, gpos: i + 1, time: times[name] }));
     const seen = new Set(grid);
     for (const c of s.cars.filter((c) => c.pos != null && !seen.has(c.name)).sort((a, b) => a.pos - b.pos)) out.push({ car: c, name: c.name, gpos: null, time: null });
@@ -847,9 +917,12 @@ export async function mount(el) {
     let f2Link = "";
     if (!PR && !RB && !pill && rb && (rb.phase === "grid" || rb.phase === "race") && (rb.lineup || []).length)
       pill = f2Link = `<a class="bc__pill bc__pill--link glass" href="/race-b" data-external><span class="chip chip--live">F2</span><b>${rb.phase === "race" && rb.lap ? "Lap " + rb.lap + "<span class=\"muted\">/" + (rb.laps_total || 50) + "</span>" : "Grid"}</b>${rb.leader ? `<span class="hide-sm">${esc(rb.leader.split("#")[0])} <span class="muted">leads</span></span>` : ""}<span class="muted">Watch ›</span></a>`;
-    if (LONG && s && (ph === "grid" || ph === "race") && !pill) {
+    if (LONG && s && (ph === "quali" || ph === "grid" || ph === "race") && !s.race?.flag) {
       const left = (s.race?.flag_by || 0) - now;
-      pill = `<div class="bc__pill glass"><span class="chip">${s.race?.hours}H</span>${s.race?.event ? `<span class="hide-sm">${esc(s.race.event)}</span>` : ""}${ph === "race" && left > 0 ? `<b>${countdown(left)}</b><span class="muted">left</span>` : ""}
+      const qLeft = s.race?.quali_ends_at - now;
+      const lockLeft = s.race?.grid_at - now;
+      const label = ph === "quali" ? `<span class="chip chip--live">Qualifying</span><b>${qLeft > 0 ? countdown(qLeft) : lockLeft > 0 ? "Grid in " + countdown(lockLeft) : "Grid lock"}</b>` : `<span class="chip">${s.race?.hours}H</span>`;
+      pill = `<div class="bc__pill glass">${label}${s.race?.event ? `<span class="hide-sm">${esc(s.race.event)}</span>` : ""}${ph === "race" && left > 0 ? `<b>${countdown(left)}</b><span class="muted">left</span>` : ""}
         ${(s.endurance?.tiers || []).map((t) => `<a class="btn btn--sm${division === "F" + t ? ' btn--primary" aria-current="page' : ""}" href="${LONG_FEEDS[t - 1]}" data-external>F${t}</a>`).join("")}</div>`;
     }
     if (RB && s && (ph === "grid" || ph === "race") && !pill)

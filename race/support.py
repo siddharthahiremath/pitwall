@@ -17,7 +17,7 @@ Results and standings go to DATA_DIR/support/{races,seasons,history}, the same f
 race server serves them with a plain Store. A quick restart of either server mid-race carries on (live.json +
 director.json, as for the Grand Prix).
 
-An endurance server (END.MODE) gets a single job, straight for the grid: its bots choose their setups there. It has its own
+An endurance server (END.MODE) qualifies its teams, then receives a separate fixed grid job. It has its own
 track, weather and times, carries on after any outage and is stopped when its race is over (`over`: that job's id).
 """
 import os
@@ -99,7 +99,7 @@ class SupportDirector(Director):
         S, sim = self.S, self.S.SIM
         self.rejoin_until = 0.0
         slot = dict(job["slot"])
-        stay = self.phase == "quali" and phase == "grid" and self.slot and self.slot["race_id"] == slot["race_id"]
+        stay = not END.MODE and self.phase == "quali" and phase == "grid" and self.slot and self.slot["race_id"] == slot["race_id"]
         if not stay:
             S.RELIEF.finish()         # straight from an endurance race into the next session
         self.job = job
@@ -227,6 +227,9 @@ class SupportDirector(Director):
                 self.seen_laps = {c.id: c.laps for c in sim.cars.values()}
 
     # ---------------- the clock ----------------
+    def idle(self):
+        return super().idle() or (self.timed_event and self.phase == "quali" and self.quali_done)
+
     def update(self):
         S, sim = self.S, self.S.SIM
         now = sim.clock()
@@ -237,7 +240,7 @@ class SupportDirector(Director):
         if self.phase == "quali":
             self.late_setups()
             self.quali_done = self.quali_over()       # the race server collects the times, then sends the grid
-            if not self.quali_done:
+            if self.timed_event or not self.quali_done:
                 return
             if now - self.t_phase > self.quali_s + QUALI_JOB_MAX_S:
                 self.to_break()                       # no grid came: the race server restarted or called it off
@@ -320,6 +323,8 @@ class SupportDirector(Director):
     def stale(self, job, now):
         """A job this server didn't get to in time: its race isn't started any more."""
         if END.is_one(job["slot"]):        # without a flag time: a race of the version before the 24-hour one
+            if job.get("stage") == "quali":
+                return now >= job["slot"]["grid_at"]
             return "flag_at" not in job["slot"] or END.too_late(job["slot"], now)
         return now - job.get("created", 0) >= 1800
 
@@ -331,9 +336,8 @@ class SupportDirector(Director):
         self.lineup = list(job.get("lineup") or [])
         self.meta = dict(job.get("meta") or {})
         if st.get("phase") in ("quali", "grid") and not (END.is_one(job["slot"]) and self.stale(job, self.S.SIM.clock())):
-            self.start_job(job)             # the same session again, flag or lights out with the Grand Prix if it still can
-            if st["phase"] == "quali":
-                self.quali = dict(st.get("quali") or {})
+            # Preserve the times even if another restart follows immediately.
+            self.start_job(dict(job, quali=st.get("quali") or {}) if st["phase"] == "quali" else job)
             return
         super().restore(st)
         if self.phase == "race":

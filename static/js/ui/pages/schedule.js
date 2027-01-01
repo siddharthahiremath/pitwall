@@ -73,11 +73,11 @@ export async function mount(el) {
       return;
     }
     const done = r.state === "done", ended = done || r.state === "finalizing" || now >= r.flag_at;
-    const grid = now < r.start_at, locked = now >= r.grid_at || r.state === "live";
+    const grid = now < r.start_at, locked = now >= r.grid_at;
     const actions = done ? `<a class="btn btn--primary" href="${C.resultsPath(results[r.race_id] || r)}">Full results</a>`
       : ended ? "Finalizing results"
       : locked ? (r.divisions || []).map(watch).join("") || "Forming grid"
-      : `<button class="btn btn--primary" data-event-script>${S.auth.user ? "My script" : "Enter a bot"}</button>`;
+      : `${(r.divisions || []).map(watch).join("")}<button class="btn btn--primary" data-event-script>${S.auth.user ? "My script" : "Enter a bot"}</button>`;
     const html = `<section class="special card" aria-labelledby="special-title">
       <div class="special__head">
         <div>
@@ -94,7 +94,7 @@ export async function mount(el) {
         <div class="special__details${ended ? " special__results" : ""}">
           ${done ? winner(results[r.race_id], "F1") + winner(resultsB[r.race_id], "F2") + winner(resultsF3[r.race_id], "F3")
             : ended ? "" : locked ? "<span>New scripts take over at the next pit stop</span>"
-            : `<span>Deploy by <b>${when(r.grid_at)}</b></span>${r.name ? "" : `<span>Track reveal ${at(r.reveal_at)}</span>`}`}
+            : `${r.quali_at ? `<span>Qualifying <b>${at(r.quali_at)}–${at(r.quali_ends_at)}</b></span><span>Late entries start at the back</span>` : ""}<span>Deploy by <b>${when(r.grid_at)}</b></span>${r.name ? "" : `<span>Track reveal ${at(r.reveal_at)}</span>`}`}
           ${ended ? "" : `<span>Refueling at ${r.refuel_kg_s} kg/s</span><span>${r.points_x ? r.points_x + "× points" : "No championship points"}</span>`}
         </div>
         <div class="special__actions"><a href="/rules#endurance" data-external>Event rules</a>${actions}</div>
@@ -120,6 +120,11 @@ export async function mount(el) {
       previous = signature;
     }
     renderEvent(liveNow());
+    const special = sched.endurance?.[0];
+    if (special?.pause_at <= liveNow() && liveNow() < special.flag_at) {
+      main.innerHTML = `<p class="muted">Regular races resume after the 24-hour flag on ${when(special.flag_at)}.</p>`;
+      return;
+    }
     if (main.contains(document.activeElement)) return;
     const s = S.latest, now = liveNow(), ph = phase(s);
     const liveId = s && s.race && s.race.race_id && ["quali", "grid", "race"].includes(ph) ? s.race.race_id

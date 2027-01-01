@@ -1362,3 +1362,16 @@ body[data-route="live"] .topbar > .xmas-lights { pointer-events: none; }
   .race-recap .teamhead .sp { display: none; }
   .race-recap .tbl :is(td, th) { padding-inline: 6px; font-size: 13px; }
 }
+
+/* The regular feeds hand over to the three New Year’s qualifying sessions. */
+.event-wait #racebar { display: none; }
+.event-clock {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 100dvh; padding: 84px 12px; text-align: center; gap: 8px;
+  background: radial-gradient(ellipse at 50% 40%, var(--ink-2), var(--ink-0) 70%);
+}
+.event-clock h1 { font-size: clamp(24px, 4vw, 48px); margin: 0 0 12px; }
+.event-clock .label { color: var(--brand); letter-spacing: .16em; }
+.event-clock__time { font-size: clamp(72px, min(22vw, 24vh), 196px); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.event-clock__track { margin-top: 12px; font-size: 20px; font-weight: 600; }
+.event-clock .btn { margin-top: 16px; }

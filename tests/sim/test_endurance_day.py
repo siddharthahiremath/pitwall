@@ -104,11 +104,13 @@ def row(owner, pts):
     return {"car": owner + "#1", "owner": owner, "pos": 1, "points": pts, "laps": 900, "classified": True}
 
 
-def test_viewers_only_get_live_links_between_grid_lock_and_the_flag(org):
+def test_viewers_get_live_links_from_qualifying_to_the_flag(org):
     def feed():
         return org.S.SIM._snapshot(time.perf_counter()).get("endurance")
 
     assert feed() == {"start_at": END.START_AT, "tiers": []}
+    go(org, at(DAY, 23, 35))
+    assert feed()["tiers"] == [1, 2, 3]
     go(org, END.START_AT - END.GRID_S)
     assert feed()["tiers"] == [1, 2, 3]
     org.children[1].live.update(over=org.job(1))
@@ -117,27 +119,37 @@ def test_viewers_only_get_live_links_between_grid_lock_and_the_flag(org):
     assert feed() is None
 
 
-def test_one_event_while_the_normal_races_go_on(org, monkeypatch):
+def test_one_event_on_a_fixed_pacific_clock(org, monkeypatch):
     org.S.SIM.director.last_nominal = at(dt.date(2027, 1, 31), 20)
     built = []
     monkeypatch.setattr(org, "build_track", lambda slot: built.append(slot["race_id"]))
-    for when in (at(DAY, 12), at(DAY, 21, 55), at(DAY, 22), at(DAY, 23, 14)):
+    for when in (at(DAY, 12), at(DAY, 21, 55), at(DAY, 22), at(DAY, 22, 59)):
         go(org, when)
         assert not built and job(org, 1) is None
         card, = org.public(when)
         assert card["state"] == "next" and card["hours"] == 24 and "name" not in card
         assert card["event"] == END.TITLE and card["refuel_kg_s"] == 8 and card["points_x"] == 20
-    go(org, at(DAY, 23, 15))
+    go(org, at(DAY, 23))
     assert built == [END.RACE_ID]
-    assert "name" not in org.public(at(DAY, 23, 44))[0]
-    go(org, at(DAY, 23, 45))
-    assert org.public(at(DAY, 23, 45))[0]["name"] and job(org, 1) is None
+    assert "name" not in org.public(at(DAY, 23, 29))[0]
+    go(org, at(DAY, 23, 30))
+    card, = org.public(at(DAY, 23, 30))
+    assert card["name"] and job(org, 1) is None
+    assert [card[k] for k in ("pause_at", "reveal_at", "quali_at", "quali_ends_at", "grid_at")] == [
+        at(DAY, 23, m) for m in (0, 30, 35, 50, 55)]
+    go(org, at(DAY, 23, 35))
+    for tier in org.children:
+        j = job(org, tier)
+        assert j["stage"] == "quali" and j["quali"] == {}
+        assert j["t_phase"] == card["quali_at"] and j["quali_s"] == 900
+    assert len(org.public(at(DAY, 23, 40))[0]["divisions"]) == 3
     again = END.Organiser(S, org.children)
     go(again, at(DAY, 23, 55))
     assert job(again, 1)["lineup"] == ["ann", "bob"]
     assert job(again, 2)["lineup"] == ["cat", "dan"] and job(again, 3)["lineup"] == ["eve", "fay"]
     for t in again.children:
         j = job(again, t)
+        assert j["stage"] == "grid"
         assert j["slot"]["race_id"] == END.RACE_ID and j["weather"]["cells"] is not None
         assert j["start_at"] == END.START_AT and j["slot"]["flag_at"] == END.FLAG_AT
         assert j["slot"]["tiers"] == [1, 2, 3] and j["meta"]["event"] == END.TITLE
@@ -202,15 +214,24 @@ def test_one_local_rehearsal(org, monkeypatch):
     assert job(demo, 1) == j
 
 
-def test_the_grid_comes_from_each_teams_latest_qualifying(org):
+def test_only_event_laps_count_and_late_entries_start_last(org):
     quali(org, "2026-12-30-0800", ann=80.0, bob=50.0, cat=70.0, dan=60.0)
     quali(org, "2026-12-30-0930", ann=99.0, dan=98.0, eve=97.5)
-    org.S.SIM.director.store.save_race("2026-12-30-2200", "quali", {"times": {"fay#1": 1.0}})       # an endurance grid is no qualifying
-    order, times = org.ranked(list(S.ACCOUNTS))
-    assert order == ["eve", "dan", "ann", "bob", "cat", "fay"], "the newest session first, then the one before, then nobody's time"
-    assert times == {"eve#1": 97.5, "dan#1": 98.0, "ann#1": 99.0, "bob#1": 50.0, "cat#1": 70.0}
-    go(org, at(DAY, 23, 55))
-    assert job(org, 2)["lineup"] == ["dan", "cat"] and job(org, 2)["quali"] == {"dan#1": 98.0, "cat#1": 70.0}
+    go(org, at(DAY, 23, 35))
+    for tier, times in [(1, {"bob#1": 60, "ann#1": 60}), (2, {"cat#1": 74, "dan#1": 81}), (3, {"eve#1": 1})]:
+        S.save_json(os.path.join(org.children[tier].dir, "director.json"),
+                    dict(job_id=org.job(tier) if tier != 3 else "stale", quali=times))
+    again = END.Organiser(S, org.children)
+    go(again, at(DAY, 23, 51))
+    assert job(again, 2)["stage"] == "quali" and again.wanted(2)
+    S.ACCOUNTS["late"] = {"created": -1}
+    S.write_script(S.BOT_DIR, "late", BOT)
+    quali(again, "2026-12-31-2300", late=12)
+    S.save_json(os.path.join(S.DATA_DIR, "divisions.json"), {"teams": dict(ann=2, bob=2, dan=1, cat=1)})
+    go(again, at(DAY, 23, 55))
+    assert job(again, 1)["lineup"] == ["bob", "ann"]
+    assert job(again, 2)["lineup"] == ["cat", "dan"] and job(again, 2)["quali"] == {"cat#1": 74, "dan#1": 81}
+    assert job(again, 3)["lineup"] == ["eve", "fay", "late"] and not job(again, 3)["quali"]
 
 
 def test_line_up_newest_script_and_locked_setup_at_the_start(org):
@@ -238,7 +259,7 @@ def test_fewer_divisions_and_no_divisions(org, monkeypatch, support, expected):
 
 
 def test_no_fresh_grid_after_the_start_or_the_following_year(org):
-    go(org, at(DAY, 23, 45))
+    go(org, at(DAY, 23, 30))
     for when in (END.START_AT, END.START_AT + 1800, END.FLAG_AT, at(dt.date(2027, 12, 30), 23, 55)):
         go(org, when)
         assert org.public(when) == [] and job(org, 1) is None
@@ -504,3 +525,54 @@ def test_the_switches(env, want, tmp_path):
     code = "import json, server as S; print(json.dumps([u for u in S.CHILDREN if 'endurance' in u]))"
     out = subprocess.run([sys.executable, "-c", code], cwd=S.ROOT, env=dict(os.environ, PITWALL_DATA=str(tmp_path), **env), capture_output=True, text=True)
     assert json.loads(out.stdout.splitlines()[-1]) == want, out.stderr[-500:]
+
+
+def test_regular_queue_finishes_then_waits_without_consuming_slots(org, monkeypatch):
+    sim = org.S.SIM
+    d = sim.director
+    d.pause_window = (at(DAY, 23), END.FLAG_AT)
+    d.schedule = SC.BackToBack(SC, d)
+    sim.clock.t = at(DAY, 23)
+    d.phase = "results"
+    d.t_phase = sim.clock.t - d.results_s
+    d.last_nominal = SC.day(DAY)[-1]["quali_at"]
+    monkeypatch.setattr(d, "park_bots", lambda: setattr(d, "parked", True))
+    d.update()
+    assert d.phase == "break" and d.parked
+    d.quali_now = True
+    nxt = d.schedule.next_slot(sim.clock.t)
+    assert nxt["quali_at"] == END.FLAG_AT + d.schedule.gap_s and nxt["reveal_at"] >= END.FLAG_AT
+    for t in (at(DAY, 23), END.START_AT, END.FLAG_AT - 1):
+        sim.clock.t = t
+        d.update()
+        assert d.phase == "break" and d.slot is None
+        assert d.schedule.next_slot(t)["race_id"] == nxt["race_id"]
+    sim.clock.t = END.FLAG_AT
+    revealed = []
+    monkeypatch.setattr(d, "announce", lambda slot: revealed.append(slot["race_id"]))
+    monkeypatch.setattr(d, "reveal", lambda slot: setattr(d, "slot", slot))
+    d.update()
+    assert revealed == [nxt["race_id"]] and d.slot["quali_at"] == END.FLAG_AT + d.schedule.gap_s
+
+
+def test_endurance_runoff_persists_clean_flying_laps_and_waits_for_grid(child):
+    slot = END.event_slot()
+    job = dict(child.job, slot=slot, stage="quali", t_phase=slot["quali_at"], quali_s=900, lineup=[])
+    d = child.restore(slot["quali_at"], job=job, phase="quali", slot=slot, quali={"bob#1": 90})
+    assert d.quali == {"bob#1": 90}
+    sim = child.sim
+    car = NS(id=1, name="ann#1", flying=True, last_lap_flying=True, status="track", lap_start=890, last_lap=80, ers_cap=1)
+    sim.cars[car.name] = car
+    sim.t = 900
+    sim.clock.t = slot["quali_ends_at"]
+    assert not d.quali_over()
+    sim.t = car.lap_start = 970
+    d.lap_done(car)
+    car.lap_start, car.last_lap = 1040, 70
+    d.lap_done(car)
+    assert d.quali["ann#1"] == 80
+    assert S.load_json(os.path.join(d.store.dir, "director.json"), {})["quali"] == d.quali
+    sim.clock.t = slot["grid_at"] - 1
+    d.update()
+    assert d.quali_done and d.idle() and d.phase == "quali"
+    assert d.stale(job, slot["grid_at"])
