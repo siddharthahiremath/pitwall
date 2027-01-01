@@ -56,3 +56,22 @@ To pause automatic deployments, run `systemctl disable --now pitwall-deploy.time
 and let any ongoing deployment finish. To retry a rejected commit after
 fixing the underlying problem, remove the failed-revision file and run
 `systemctl start pitwall-deploy.service`. Re-enable the timer when ready.
+
+## Google sign-in on the public site
+
+The production web client authorizes `https://pitwalls.live`. In Cloudflare,
+keep the Single Redirect from `http://pitwalls.live/*` to `https://pitwalls.live/${1}`
+enabled with status 308 and **Preserve query string**. This runs before the
+Worker serves HTML, including on a browser's first visit. The rule lives in
+the zone, outside Wrangler and the base server deployment.
+
+Run `node tools_web/check_google_origin.mjs` after routing changes. Then log
+in with a linked test account and confirm the team appears after account
+selection. Google's account chooser alone does not verify the origin.
+
+Before changing domains, match the race API's `/api/auth/config` field
+`google_client_id` to the web client in Google Auth Platform → Clients.
+Add the exact HTTPS site origin under **Authorized JavaScript origins** and
+update `PITWALL_GOOGLE_ORIGIN` in `static/config.js` together with the
+redirect and smoke test. This popup flow uses the browser site's origin.
+Keep the API host and callback paths out of that field.
