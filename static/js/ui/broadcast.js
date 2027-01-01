@@ -73,7 +73,7 @@ export async function mount(el) {
     }
     const feeds = event.divisions || [];
     const live = feeds.find(d => d.url === target) || feeds.find(d => /^\/endurance(?:-f[23])?$/.test(d.url));
-    if (live && t >= event.quali_at && !C.modalOpen()) {
+    if (live && live.ready !== false && t >= event.quali_at && !C.modalOpen()) {
       if (live.url !== S.feed || waiting) location.replace(live.url + location.search);
       return;
     }
@@ -92,7 +92,7 @@ export async function mount(el) {
     }
     const remaining = event.quali_at - t;
     el.querySelector(".event-clock__time").textContent = remaining > 0 ? countdown(remaining) : countdown(event.start_at - t);
-    if (remaining <= 0) el.querySelector(".label").textContent = "Lights out";
+    if (remaining <= 0) el.querySelector(".label").textContent = live?.ready === false ? "Opening " + live.name + " · Lights out in" : "Lights out";
     el.querySelector(".event-clock__track").textContent = event.name || (t < event.reveal_at ? "Track reveal " + at(event.reveal_at) : "Revealing track…");
     const retry = remaining <= 0 || (!event.name && t >= event.reveal_at);
     timer = setTimeout(retry ? refresh : tick, retry ? 2000 : 500);

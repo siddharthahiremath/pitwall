@@ -60,6 +60,7 @@ export async function mount(el) {
     return w?.classified ? `<span>${C.tick(teamColor(w.owner))} ${name} · ${esc(carLabel(w.car))}</span>` : "";
   };
   const watch = d => {
+    if (d.ready === false) return `<span class="muted">Opening ${esc(d.name)}…</span>`;
     const lap = d.phase === "race" && d.lap ? `<span class="muted">Lap ${d.lap}</span>` : "";
     const lead = d.leader ? ` title="${esc(carLabel(d.leader))} leads"` : "";
     return `<a class="btn btn--sm" href="${esc(d.url)}"${lead}>Watch ${esc(d.name)}${lap}</a>`;
