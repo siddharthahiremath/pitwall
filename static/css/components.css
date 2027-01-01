@@ -141,11 +141,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .meter--thin { height: 4px; border-radius: 2px; }
 .meter--team > i { background: var(--team); }
 
-/* battery bar (tower, battle, card) */
+/* thin bar at the end of a tower row: tyre wear in the compound's colour */
 .bat { display: block; height: 4px; border-radius: 2px; background: var(--hair-2); overflow: hidden; }
 .bat > i { display: block; height: 100%; background: var(--text); border-radius: 2px; transition: width var(--t-med) linear; }
-.bat--deploy > i { background: var(--team); box-shadow: 0 0 8px var(--team); }
-.v1tag { font-size: 10px; font-weight: var(--fw-bold); color: var(--text-3); letter-spacing: .04em; text-align: center; }
+.wear > i { background: var(--tc); }
 
 /* DRS dot */
 .drsdot { width: 6px; height: 6px; border-radius: 50%; }

@@ -391,7 +391,7 @@ a.rc:hover { border-color: var(--line-3); }
   .bc__tower { top: 60px; left: max(12px, env(safe-area-inset-left, 0px)); width: 210px; }
   .bc__tower .tower__head { display: none; }
   .bc__tower .trow { grid-template-columns: 22px 3px minmax(0, 1fr) 44px 16px; column-gap: 6px; }
-  .bc__tower .bat, .bc__tower .v1tag, .bc__tower .drsdot { display: none; }
+  .bc__tower .bat, .bc__tower .drsdot { display: none; }
   .bc__card, .bc__cam, .bc__credit { display: none; }
   .bc__top { top: auto; bottom: calc(184px + env(safe-area-inset-bottom, 0px)); width: calc(100vw - 24px); max-width: none; }
   .bc__center { top: 34%; width: calc(100vw - 24px); }
@@ -973,7 +973,7 @@ body.hud-off [data-layout] { display: none; }
   .bc__tower .drsdot--on { background: #66e8a7; box-shadow: none; }
   .bc__tower .trow .bat { height: 5px; }
   .bc__tower .trow .bat > i { background: #c6cbd3; }
-  .bc__tower .trow .bat--deploy > i { background: #51e5ac; box-shadow: none; }
+  .bc__tower .trow .wear > i { background: var(--tc); }
   .bc__tower .tower__list { background: linear-gradient(90deg,#090a11a1 0 29px,transparent 29px); }
   .bc__tower .tower__foot { border-top: 1px solid #ffffff1f; }
   .bc__tower .tower__also .bc__pill { background: #0b0c14; }

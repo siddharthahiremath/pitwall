@@ -13,17 +13,17 @@ const type = [[48, "287", "speed, countdown"], [32, "0.41", "gaps, page titles"]
 
 const row = (r, note) => C.towerRow(r).replace(/<\/div>$/, `<span class="cap">${note}</span></div>`);
 const tower = `<div class="tw-demo">
-  ${row({ id: 1, pos: 1, color: TEAMS.sid, owner: "SID", num: 3, gapHTML: "Leader", tyre: "medium", soc: 0.74 }, "default")}
-  ${row({ id: 2, pos: 3, color: TEAMS.sid, owner: "SID", num: 1, gapHTML: "+0.9", tyre: "medium", soc: 0.55, cls: "own" }, "your car")}
-  ${row({ id: 3, pos: 5, color: TEAMS.nathan, owner: "NATHAN", num: 2, gapHTML: "+1.1", tyre: "medium", soc: 0.42, drs: "on" }, "DRS open")}
-  ${row({ id: 4, pos: 6, color: TEAMS.logan, owner: "LOGAN", num: 1, gapHTML: "+0.3", tyre: "medium", soc: 0.66, drs: "avail" }, "DRS window")}
-  ${row({ id: 5, pos: 11, color: TEAMS.sshd, owner: "SSHD", num: 2, gapHTML: "+5.6", tyre: "medium", soc: 0.33, cls: "battle" }, "battle")}
-  ${row({ id: 6, pos: 12, color: TEAMS.ohhorizon, owner: "OHHORIZON", num: 1, gapHTML: "+0.4", tyre: "soft", soc: 0.68, drs: "on", cls: "sel battle" }, "selected")}
-  ${row({ id: 7, pos: 13, color: TEAMS.riaan, owner: "RIAAN", num: 1, gapHTML: "+0.8", tyre: "hard", soc: 0.92, deploying: true }, "full deploy")}
-  ${row({ id: 8, pos: 16, color: TEAMS.pyzerest, owner: "PYZEREST", num: 2, gapHTML: "+2.7", tyre: "medium", soc: null }, "v1 bot, no ERS")}
-  ${row({ id: 9, pos: 22, color: TEAMS.ohhorizon, owner: "OHHORIZON", num: 2, gapHTML: "+1 LAP", tyre: "medium", soc: 0.58, cls: "out" }, "lapped")}
-  ${row({ id: 10, pos: 23, color: TEAMS.pyzerest, owner: "PYZEREST", num: 3, gapHTML: C.chip("pit"), tyre: "hard", soc: null }, "in the pits")}
-  ${row({ id: 11, pos: 4, color: TEAMS.will, owner: "WILL", num: 3, gapHTML: "+2.4", tyre: "hard", soc: 0.8, cls: "up" }, "just gained")}
+  ${row({ id: 1, pos: 1, color: TEAMS.sid, owner: "SID", num: 3, gapHTML: "Leader", tyre: "medium", wear: 0.74 }, "default")}
+  ${row({ id: 2, pos: 3, color: TEAMS.sid, owner: "SID", num: 1, gapHTML: "+0.9", tyre: "medium", wear: 0.55, cls: "own" }, "your car")}
+  ${row({ id: 3, pos: 5, color: TEAMS.nathan, owner: "NATHAN", num: 2, gapHTML: "+1.1", tyre: "medium", wear: 0.42, drs: "on" }, "DRS open")}
+  ${row({ id: 4, pos: 6, color: TEAMS.logan, owner: "LOGAN", num: 1, gapHTML: "+0.3", tyre: "medium", wear: 0.66, drs: "avail" }, "DRS window")}
+  ${row({ id: 5, pos: 11, color: TEAMS.sshd, owner: "SSHD", num: 2, gapHTML: "+5.6", tyre: "medium", wear: 0.33, cls: "battle" }, "battle")}
+  ${row({ id: 6, pos: 12, color: TEAMS.ohhorizon, owner: "OHHORIZON", num: 1, gapHTML: "+0.4", tyre: "soft", wear: 0.68, drs: "on", cls: "sel battle" }, "selected")}
+  ${row({ id: 7, pos: 13, color: TEAMS.riaan, owner: "RIAAN", num: 1, gapHTML: "+0.8", tyre: "hard", wear: 0.92 }, "worn tyres")}
+  ${row({ id: 8, pos: 16, color: TEAMS.pyzerest, owner: "PYZEREST", num: 2, gapHTML: "+2.7", tyre: "medium", wear: 0 }, "new tyres")}
+  ${row({ id: 9, pos: 22, color: TEAMS.ohhorizon, owner: "OHHORIZON", num: 2, gapHTML: "+1 LAP", tyre: "medium", wear: 0.58, cls: "out" }, "lapped")}
+  ${row({ id: 10, pos: 23, color: TEAMS.pyzerest, owner: "PYZEREST", num: 3, gapHTML: C.chip("pit"), tyre: "hard", wear: 0.05 }, "in the pits")}
+  ${row({ id: 11, pos: 4, color: TEAMS.will, owner: "WILL", num: 3, gapHTML: "+2.4", tyre: "hard", wear: 0.8, cls: "up" }, "just gained")}
 </div>
 <div class="row"><button class="btn btn--sm" id="flash">Replay the gain flash</button></div>`;
 
@@ -51,7 +51,7 @@ const meters = `<div class="kv"><span class="kv__k">BATTERY</span><span class="m
 <div class="kv"><span class="kv__k">TYRE</span><span class="meter"><i style="width:22%;background:var(--tyre-soft)"></i></span><span class="kv__v">Soft · 22% worn</span></div>
 <div class="row" style="gap:16px">${[["DF", 6], ["DRAG", 4], ["BATT", 6], ["TYRE", 5], ["MASS", 4]].map(([k, v]) => `<div style="display:flex;flex-direction:column;gap:4px;width:52px"><span class="label">${k} ${v}</span>${C.pips(v)}</div>`).join("")}</div>
 <div class="row"><div class="pedals" aria-label="Throttle 100%, brake 0%"><span><i style="height:100%"></i></span><span><i style="height:0%"></i></span></div><div class="pedals" aria-label="Throttle 0%, brake 80%"><span><i style="height:0%"></i></span><span><i style="height:80%"></i></span></div>
-<span style="--team:#d1f425;width:84px">${C.bat(0.68, true)}</span><span style="width:84px">${C.bat(0.33)}</span>${C.drsDot("on")}${C.drsDot("avail")}${C.drsDot("")}</div>`;
+<span style="--team:#d1f425;width:84px">${C.wearBar(0.68, "soft")}</span><span style="width:84px">${C.wearBar(0.33, "hard")}</span>${C.drsDot("on")}${C.drsDot("avail")}${C.drsDot("")}</div>`;
 
 const counts = `<div class="countdown" id="cd">49:58<small>to qualifying</small></div>
 <div id="lights">${C.lights(3)}</div>
@@ -93,7 +93,7 @@ const cardTable = `<div class="cardcol">
 
 const sheet = `<div class="sheet-demo"><div class="sheet" style="position:absolute"><div class="sheet__handle"></div>
   <div class="sheet__tabs" role="tablist"><button role="tab">Car</button><button class="on" role="tab" aria-selected="true">Standings</button><button role="tab">Race control</button></div>
-  <div class="sheet__body">${C.towerRow({ id: 1, pos: 1, color: TEAMS.sid, owner: "SID", num: 3, gapHTML: "Leader", tyre: "medium", soc: 0.74 })}${C.towerRow({ id: 2, pos: 2, color: TEAMS.will, owner: "WILL", num: 2, gapHTML: "+1.8", tyre: "hard", soc: 0.61 })}${C.towerRow({ id: 3, pos: 8, color: TEAMS.riaan, owner: "RIAAN", num: 2, gapHTML: "+4.2", tyre: "hard", soc: 0.52, cls: "own" })}</div>
+  <div class="sheet__body">${C.towerRow({ id: 1, pos: 1, color: TEAMS.sid, owner: "SID", num: 3, gapHTML: "Leader", tyre: "medium", wear: 0.74 })}${C.towerRow({ id: 2, pos: 2, color: TEAMS.will, owner: "WILL", num: 2, gapHTML: "+1.8", tyre: "hard", wear: 0.61 })}${C.towerRow({ id: 3, pos: 8, color: TEAMS.riaan, owner: "RIAAN", num: 2, gapHTML: "+4.2", tyre: "hard", wear: 0.52, cls: "own" })}</div>
 </div></div><p class="note">Mobile only: the tower shrinks to the top 3 plus your cars, and everything else lives in this sheet.</p>`;
 
 document.getElementById("gal").innerHTML = [
