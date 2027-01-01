@@ -3096,7 +3096,7 @@ def mk_tick():
                 MARKETS.set_outcomes(mid, mk_entries(m["kind"] == "pole"))
                 m["info"]["L"] = L
                 snap = snap if snap is not None else SIM.snapshot()
-                MARKETS.update(mid, mk_probs(m, snap))      # the model only flags cars that are out
+                MARKETS.update(mid, mk_probs(m, snap))
             else:
                 MARKETS.close(mid)
         if m["status"] == "closed":
@@ -3251,7 +3251,7 @@ def mk_trade(user, data):
         if not m:
             raise MKE.TradeError("no such market", 404)
         if m["status"] == "open" and m["kind"] != "race_b":   # Race B: rb_markets keeps it current
-            MARKETS.update(mid, mk_probs(m))        # only flags cars that are out; trading sets the prices
+            MARKETS.update(mid, mk_probs(m), retirements_only=True)
         rec = MARKETS.trade(user, mid, car, side, coins=coins, shares=shares, limit=limit)
     return rec
 

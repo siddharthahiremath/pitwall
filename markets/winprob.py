@@ -2,7 +2,7 @@
 
 One small neural net scores every car from its own numbers and its place in the field; a softmax over the
 field turns the scores into probabilities that sum to 1. The same features and weights run in the browser
-(static/js/winprob.js), so the odds on the site are exactly the odds the server trades at.
+(static/js/winprob.js), so both sides agree on the raw estimate. markets/engine.py smooths it and handles trading.
 
 Inputs are snapshot-shaped dicts (what /api/snapshot and the live socket carry), so they can be built from
 the live sim, from the browser's copy of the state, or from a race replay (ml/extract.py):

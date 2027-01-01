@@ -83,6 +83,57 @@ def test_opens_at_the_model_odds_and_trading_moves_the_price(mk):
     assert o["b#1"]["p"] == pytest.approx(rec["p_after"], abs=1e-4)
 
 
+def test_untraded_market_tracks_the_forecast_in_elapsed_time(mk):
+    m = mk.markets["r1-win"]
+    changed = {"a#1": 0.1, "b#1": 0.5, "c#1": 0.4}
+    mk.clock.t += E.FORECAST_HALF_LIFE
+    mk.update(m["id"], changed, retirements_only=True)
+    assert mk.prices(m) == pytest.approx(P)
+    mk.update(m["id"], changed)
+    assert mk.prices(m) == pytest.approx({"a#1": 0.3, "b#1": 0.4, "c#1": 0.3})
+    for i in range(4):
+        mk.clock.t += E.FORECAST_HALF_LIFE / 4
+        mk.update(m["id"], changed)
+    assert mk.prices(m) == pytest.approx({"a#1": 0.2, "b#1": 0.45, "c#1": 0.35})
+    assert m["outcomes"]["a#1"]["p0"] == P["a#1"]
+    assert m["volume"] == m["trades"] == 0
+    assert mk.wallet("sid")["cash"] == 1000
+
+
+def test_first_fill_locks_the_base_even_after_selling_everything(mk):
+    m = mk.markets["r1-win"]
+    mk.trade("sid", m["id"], "a#1", "buy", coins=100)
+    prices = mk.prices(m)
+    mk.clock.t += E.FORECAST_HALF_LIFE
+    mk.update(m["id"], {"a#1": 0.9, "b#1": 0.05, "c#1": 0.05})
+    assert mk.prices(m) == prices
+    assert m["outcomes"]["a#1"]["forecast"] == pytest.approx(0.7)
+    assert mk.trade("sid", m["id"], "a#1", "sell", shares="all")["coins"] == 100
+    again = E.Markets(mk.dir, clock=mk.clock)
+    again.load()
+    again.clock.t += E.FORECAST_HALF_LIFE
+    again.update(m["id"], {"a#1": 0.8, "b#1": 0.1, "c#1": 0.1})
+    m = again.markets["r1-win"]
+    assert again.prices(m) == pytest.approx(P)
+    assert again.public(m, hist=True)["hist"]["forecast"]["a#1"][-1] == pytest.approx(0.75)
+
+
+def test_forecast_handles_old_history_late_entries_and_retirements(mk):
+    m = mk.markets["r1-win"]
+    m["hist"].pop("forecast")
+    for o in m["outcomes"].values():
+        o.pop("forecast")
+    mk.set_outcomes(m["id"], [{"car": "d#1", "owner": "d"}])
+    mk.clock.t += 15
+    mk.update(m["id"], {"b#1": 0.2, "c#1": 0.8, "d#1": 1e-10})
+    assert m["outcomes"]["a#1"]["out"]
+    assert m["outcomes"]["d#1"]["p"] > 0.004
+    assert sum(mk.prices(m).values()) == pytest.approx(1)
+    assert sum(o["forecast"] for o in m["outcomes"].values()) == pytest.approx(1)
+    assert m["hist"]["forecast"]["b#1"] == [None, 0.2]
+    assert all(len(row) == len(m["hist"]["t"]) for key in ("p", "forecast") for row in m["hist"][key].values())
+
+
 def test_net_worth_is_what_you_could_sell_for(mk):
     mk.trade("sid", "r1-win", "c#1", "buy", coins=500)
     assert mk.net_worth("sid") == pytest.approx(1000, abs=0.05)    # buying doesn't pump your net worth

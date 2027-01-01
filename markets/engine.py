@@ -4,12 +4,10 @@ Every market is a question with one outcome per car ("Who wins Glacier Raceway?"
 outcome pays 1 coin if that car wins and 0 otherwise. Players can't open markets: the server opens one "who wins" and
 one "who takes pole" market per race.
 
-Prices are set by trading (the LMSR idea from TurtlesMaster1's PR #1). Each market is a logarithmic market scoring
-rule market maker: a car's price is softmax(ln p0 + q / b) over the shares traders hold (q), so every buy pushes that
-car's price up and every sell pushes it down, and prices always sum to 1. A market opens at the win-probability
-model's odds (p0); after that the model only says which cars are out of the race (they can't be bought, and drop out
-of the price). The house funds the market maker, and its worst case is b ln n coins per market: no fixed price for
-anyone to farm, so no more printing coins. The maths is in markets/book.py.
+Each car starts at the model's estimate. Until the first fill the book follows a smoothed forecast. The first
+trade locks the base weights for the rest of the market, even if every position is sold. Trades then move the price
+via LMSR (from TurtlesMaster1's PR #1), with retired cars removed. The live forecast remains available for comparison
+but never reprices player inventory. See markets/book.py for the cost of a fill.
 
 Pure bookkeeping: no sim or HTTP here. server.py decides when markets open, close and settle; everything is persisted
 under DATA_DIR/markets/.
@@ -32,10 +30,10 @@ MIN_TRANSFER = 1.0      # coins
 SEND_MIN_AGE = 3 * 86400  # an account can send coins once it's this old (stops new alts funnelling START to a main)
 SEND_DAY_CAP = 2000.0     # coins a player can send in any 24 hours
 HIST_EVERY = 10.0       # seconds between price-history points
+FORECAST_HALF_LIFE = 12.0  # seconds, four normal race updates
 KEEP = 40               # markets kept in markets.json (older ones are archived to their own file)
 COSMETIC = ("items", "theme", "box_day")   # wallet keys from boxes (markets/boxes.py): kept across seasons
-LIQUIDITY = 1000.0      # LMSR b: bigger = prices move less per coin. The house can lose at most b ln(cars) a market
-                        # (~3,100 with 22 cars). PR #1 used 400 for 1,000-coin wallets; wallets are 10,000 now.
+LIQUIDITY = 1000.0      # LMSR depth. Higher values move the price less per coin.
 
 
 def _save_json(path, obj):
@@ -333,23 +331,53 @@ class Markets:
             o["out"] = car in m.get("out", [])
             o["p"] = round(pr.get(car, 0.0), 6)
 
-    def update(self, mid, probs=None, force_hist=False):
-        """Record the price history. Prices come only from trading; the model just says which cars are out of the
-        race (a car it gives 0 can't be bought any more and drops out of the price)."""
+    def _forecast(self, m, probs, now):
+        """Blend the last estimate with this snapshot in elapsed time. Redistribute retired
+        cars' weight immediately. A new car can enter even between two ticks."""
+        cars = self.live_cars(m)
+        total = sum(probs[c] for c in cars)
+        if not total:
+            return
+        previous = {c: m["outcomes"][c].get("forecast", 0.0) for c in cars}
+        weight = sum(previous.values())
+        elapsed = max(0.0, now - m.get("forecast_at", now))
+        keep = 2 ** (-elapsed / FORECAST_HALF_LIFE) if weight else 0.0
+        forecast = {c: keep * previous[c] / (weight or 1.0) + (1 - keep) * probs[c] / total
+                    for c in cars}
+        for car, o in m["outcomes"].items():
+            o["forecast"] = forecast.get(car, 0.0)
+        m["forecast_at"] = now
+        if not m["trades"] and not m["mm"].get("legacy"):
+            m["mm"]["p"].update(B.normalise(forecast, cars))
+
+    def update(self, mid, probs=None, force_hist=False, *, retirements_only=False):
+        """Only scheduled race updates advance the forecast. An incoming order may check
+        for retirements without moving the quote just by requesting a trade."""
         with self.lock:
             m = self.markets.get(mid)
             if not m or m["status"] != "open":
                 return
+            now = self.clock()
             if probs is not None:
                 m["out"] = [c for c in m["outcomes"] if float(probs.get(c, 0.0)) <= 0.0]
+                if not retirements_only:
+                    self._forecast(m, probs, now)
             self._reprice(m)
-            now = self.clock()
             h = m["hist"]
+            # Coalesce fills from the same second to keep busy markets bounded.
+            if force_hist and len(h["t"]) > 1 and int(now) == int(h["t"][-1]):
+                h["t"].pop()
+                for key in ("p", "forecast"):
+                    for row in h.get(key, {}).values():
+                        row.pop()
             if force_hist or not h["t"] or now - h["t"][-1] >= HIST_EVERY:
                 n = len(h["t"])
                 h["t"].append(round(now, 1))
                 for car, o in m["outcomes"].items():
-                    h["p"].setdefault(car, [None] * n).append(round(o["p"], 4))
+                    h["p"].setdefault(car, [None] * n).append(round(o["p"], 6))
+                    f = o.get("forecast")
+                    h.setdefault("forecast", {}).setdefault(car, [None] * n).append(
+                        None if f is None else round(f, 6))
                 self._dirty = True
 
     def close(self, mid, reason=None):
@@ -474,9 +502,9 @@ class Markets:
                 raise TradeError("side must be buy or sell")
             net = coins if side == "buy" else -coins
             mm["paid"][user] = round(mm["paid"].get(user, 0.0) + net, 6)
-            self._reprice(m)
             m["volume"] = round(m["volume"] + coins, 2)
             m["trades"] += 1
+            self.update(mid, force_hist=True)
             rec = {"t": round(self.clock(), 2), "user": user, "market": mid, "car": car, "side": side,
                    "shares": round(sh, 4), "price": round(price, 4), "coins": coins, "p": round(p_before, 4),
                    "p_after": round(o["p"], 4)}
@@ -529,6 +557,8 @@ class Markets:
     def public(self, m, user=None, hist=False):
         out = {k: m[k] for k in ("id", "kind", "race_id", "title", "status", "opened_at", "closed_at", "settled_at",
                                  "winner", "volume", "trades", "info")}
+        if m["status"] == "open":
+            out["quoted_at"] = round(self.clock(), 1)
         out["outcomes"] = [dict(o, holders=sum(1 for u in m["pos"].values() if (u.get(o["car"]) or {}).get("sh", 0) > 1e-9))
                            for o in sorted(m["outcomes"].values(), key=lambda o: -o["p"])]
         out["liquidity"] = None if m["mm"].get("legacy") else m["mm"]["b"]

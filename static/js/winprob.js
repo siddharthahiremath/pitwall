@@ -1,5 +1,5 @@
 // Win-probability model: the browser's copy of markets/winprob.py. Same features, same weights
-// (models/winprob.json), same snapshot input, so the chance you see is the price the server trades at.
+// (models/winprob.json), same snapshot input, same raw estimate. Markets smooths it separately from trade prices.
 // tests/unit/test_winprob_parity.py runs this file through node against the Python version.
 
 export const TYPES = ["classic", "power", "technical", "street", "flowing", "mixed"];
