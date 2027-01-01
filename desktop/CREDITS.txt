@@ -1,0 +1,119 @@
+PITWALL for Windows
+
+Engine, circuit layout, shading and sound are made by the app itself.
+Typeface: Saira Condensed, SIL Open Font License 1.1 (see Saira-OFL.txt)
+Cars: new model with proportions taken from "F1 - 2022" by timo74, CC BY 4.0 (changed: rebuilt surfaces, new parts and pictures)
+Car artwork is made for this app and every brand on the cars is invented. Lettering drawn with fonts under the SIL Open Font License 1.1:
+  Michroma, Russo One, Racing Sans One, Bebas Neue, Archivo Black, Krona One, Goldman, Kanit, DM Serif Display, Poppins, Cinzel, Orbitron,
+  Zilla Slab, Teko, Righteous, Barlow Condensed, Lexend Zetta, Syne, Pacifico (github.com/google/fonts)
+Structures (stands, buildings, signs). All CC0 1.0 unless noted.
+ambientCG.com (Lennart Demes), CC0: Facade001, Facade006, Facade018A, Facade019A, Facade020A, Facade021A, Facade022A, Facade023A, Facade024A, Facade025A, Concrete042A
+Poly Haven (polyhaven.com), CC0: white_plaster_02, box_profile_metal_sheet, corrugated_iron, painted_metal_shutter, brick_wall_006, sandstone_blocks_08, clay_roof_tiles_02, bitumen, roof_slates_03
+Sign lettering: Google Fonts families under the SIL Open Font License 1.1, drawn into a picture. All company, team and shop names are invented.
+Ground, walls and boards: Poly Haven, CC0 (asphalt_04, corrugated_iron); ambientCG, CC0 (Asphalt015, Concrete034, Concrete042A, Concrete044A, Grass004, Gravel041,
+  Ground037, Leaking001, Leaking003, PaintedMetal002, Rubber004, Scratches003, Scratches004, SurfaceImperfections008). Lettering: Google Fonts, SIL Open Font License 1.1.
+Sky: Poly Haven, CC0 (kloofendal_48d_partly_cloudy_puresky, evening_road_01_puresky, belfast_sunset_puresky, mud_road_puresky).
+Woods (woods_c/e/n.dds): own trees, grown and photographed by build scripts, with leaves, twigs and bark from Poly Haven (polyhaven.com), CC0: tree_small_02, island_tree_01, jacaranda_tree, shrub_01, fir_sapling_medium.
+Spectators (crowd_c.dds, crowd_n.dds): rendered from generated people made with MakeHuman data through MPFB 2 in Blender.
+Body, base clothes, skins and eyes: the MakeHuman team, CC0 (static.makehumancommunity.org/about/license.html).
+Changed by us: recoloured, posed, covered with our own ponchos, umbrellas, phones and prints, rendered to small pictures.
+
+Creative Commons Attribution (creativecommons.org/licenses/by/3.0 and /by/4.0):
+  callharvey3d_sittingdefault by callharvey3d (http://www.makehumancommunity.org/node/596), CC BY, no version given
+  callharvey3d_sittinglegscrossed by callharvey3d (http://www.makehumancommunity.org/node/598), CC BY, no version given
+  callharvey3d_sittingnatural by callharvey3d (http://www.makehumancommunity.org/node/597), CC BY, no version given
+  culturalibre_cl_don_quixote_hat by culturalibre (http://www.makehumancommunity.org/node/3037), CC BY, no version given
+  culturalibre_sneakers by culturalibre, original by yanix (http://www.makehumancommunity.org/node/2555), CC BY, no version given
+  elvs_ashley_may_hair by Elvaerwyn (http://www.makehumancommunity.org/node/1861), CC BY, no version given
+  elvs_charity_veil1 by Elvaerwyn (http://www.makehumancommunity.org/node/2610), CC BY, no version given
+  elvs_disco_pants_skinny by Elvaerwyn (http://www.makehumancommunity.org/node/2583), CC BY, no version given
+  elvs_hooded_sweat_jacket1 by Elvaerwyn (http://www.makehumancommunity.org/node/1450), CC BY, no version given
+  elvs_jeans_bootcut by Elvaerwyn (http://www.makehumancommunity.org/node/1798), CC BY, no version given
+  elvs_jeans_straight_leg by Elvaerwyn (http://www.makehumancommunity.org/node/1802), CC BY, no version given
+  elvs_ladies_sunglass1 by Elvaerwyn (http://www.makehumancommunity.org/node/1414), CC BY, no version given
+  elvs_male_logo_tshirt1 by Elvaerwyn (http://www.makehumancommunity.org/node/1661), CC BY 4.0
+  elvs_male_shirt_untucked_bd1 by Elvaerwyn (http://www.makehumancommunity.org/node/1800), CC BY, no version given
+  elvs_male_trouser_short_1 by Elvaerwyn (http://www.makehumancommunity.org/node/1801), CC BY, no version given
+  elvs_male_trouser_short_2 by Elvaerwyn (http://www.makehumancommunity.org/node/1806), CC BY, no version given
+  janexx_old_female_sweater by janexx (http://www.makehumancommunity.org/node/2767), CC BY, no version given
+  mindfront_fishing_hat_01 by Mindfront (http://www.makehumancommunity.org/node/337), CC BY 4.0
+  mindfront_knitted_hat_01 by Mindfront (http://www.makehumancommunity.org/node/745), CC BY 4.0
+  mindfront_male_swimming_trunks_01 by Mindfront (http://www.makehumancommunity.org/node/329), CC BY 4.0
+  mindfront_male_trousers_1 by Mindfront (http://www.makehumancommunity.org/node/746), CC BY 4.0
+  mindfront_male_trousers_2 by Mindfront (http://www.makehumancommunity.org/node/1497), CC BY 4.0
+  mindfront_patrol_cap by Mindfront (http://www.makehumancommunity.org/node/841), CC BY 4.0
+  o4saken_long01 by punkduck (http://www.makehumancommunity.org/node/1471), CC BY 4.0
+  punkduck_female_short_jeans by punkduck (http://www.makehumancommunity.org/node/392), CC BY 4.0
+  punkduck_female_tight_jeans by punkduck (http://www.makehumancommunity.org/node/391), CC BY 3.0
+  punkduck_glasses_modern_form by punkduck (http://www.makehumancommunity.org/node/427), CC BY 3.0
+  punkduck_handbag01 by punkduck (http://www.makehumancommunity.org/node/959), CC BY 4.0
+  punkduck_male_classic_jeans by punkduck (http://www.makehumancommunity.org/node/1655), CC BY 4.0
+  punkduck_running_shoes_01 by punkduck (http://www.makehumancommunity.org/node/570), CC BY 3.0
+  punkduck_sport-sunglasses by punkduck (http://www.makehumancommunity.org/node/695), CC BY 3.0
+  punkduck_sun_visor_sports_visor by punkduck (http://www.makehumancommunity.org/node/694), CC BY 3.0
+  punkduck_tennis_shoes by punkduck (http://www.makehumancommunity.org/node/748), CC BY 3.0
+  punkduck_wireless_headset by punkduck (http://www.makehumancommunity.org/node/1428), CC BY 4.0
+
+CC0, thanks to:
+  aethelraed_unraed_cloche_hat by Aethelraed_Unraed (http://www.makehumancommunity.org/node/582)
+  afro01 by makehuman_system (http://www.makehumancommunity.org)
+  anrico_sitting03 by Anrico (http://www.makehumancommunity.org/node/2217)
+  anrico_sitting04 by Anrico (http://www.makehumancommunity.org/node/2218)
+  anrico_sitting07 by Anrico (http://www.makehumancommunity.org/node/2228)
+  bob01 by makehuman_system (http://www.makehumancommunity.org)
+  bob02 by makehuman_system (http://www.makehumancommunity.org)
+  braid01 by makehuman_system (http://www.makehumancommunity.org)
+  cortu_cargo_pants by Cortu (http://www.makehumancommunity.org/node/2798)
+  cortu_jeans_shorts by Cortu (http://www.makehumancommunity.org/node/2800)
+  eyebrow001 by makehuman_system (http://www.makehumancommunity.org)
+  eyebrow006 by makehuman_system (http://www.makehumancommunity.org)
+  eyebrow009 by makehuman_system (http://www.makehumancommunity.org)
+  eyebrow011 by makehuman_system (http://www.makehumancommunity.org)
+  female_casualsuit01 by makehuman_system (http://www.makehumancommunity.org)
+  female_casualsuit02 by makehuman_system (http://www.makehumancommunity.org)
+  joepal_crude_t-shirt_female by Joel Palmius (http://www.makehumancommunity.org/node/894)
+  long01 by makehuman_system (http://www.makehumancommunity.org)
+  male_casualsuit01 by makehuman_system (http://www.makehumancommunity.org)
+  male_casualsuit02 by makehuman_system (http://www.makehumancommunity.org)
+  male_casualsuit03 by makehuman_system (http://www.makehumancommunity.org)
+  male_casualsuit04 by makehuman_system (http://www.makehumancommunity.org)
+  male_casualsuit05 by makehuman_system (http://www.makehumancommunity.org)
+  male_casualsuit06 by makehuman_system (http://www.makehumancommunity.org)
+  middleage_african_female by makehuman_system (http://www.makehumancommunity.org)
+  middleage_african_male by makehuman_system (http://www.makehumancommunity.org)
+  middleage_asian_female by makehuman_system (http://www.makehumancommunity.org)
+  middleage_asian_male by makehuman_system (http://www.makehumancommunity.org)
+  middleage_caucasian_female by makehuman_system (http://www.makehumancommunity.org)
+  middleage_caucasian_male by makehuman_system (http://www.makehumancommunity.org)
+  milkman_sit_01a by milkman (http://www.makehumancommunity.org/node/778)
+  namuhekam_male_polo_shirt by namuhekam (http://www.makehumancommunity.org/node/2909)
+  old_african_female by makehuman_system (http://www.makehumancommunity.org)
+  old_african_male by makehuman_system (http://www.makehumancommunity.org)
+  old_asian_female by makehuman_system (http://www.makehumancommunity.org)
+  old_asian_male by makehuman_system (http://www.makehumancommunity.org)
+  old_caucasian_female by makehuman_system (http://www.makehumancommunity.org)
+  old_caucasian_male by makehuman_system (http://www.makehumancommunity.org)
+  ponytail01 by makehuman_system (http://www.makehumancommunity.org)
+  shoes04 by makehuman_system (http://www.makehumancommunity.org)
+  short01 by makehuman_system (http://www.makehumancommunity.org)
+  short02 by makehuman_system (http://www.makehumancommunity.org)
+  short03 by makehuman_system (http://www.makehumancommunity.org)
+  short04 by makehuman_system (http://www.makehumancommunity.org)
+  spamrakuen_tbm_glasses_frames_01 by spamrakuen (http://www.makehumancommunity.org/node/3330)
+  sweetan008_sitting-pose by sweetan008 (http://www.makehumancommunity.org/node/317)
+  toigo_blunt_bob by MargaretToigo (http://www.makehumancommunity.org/node/1669)
+  toigo_curled_under_bob by MargaretToigo (http://www.makehumancommunity.org/node/1677)
+  toigo_fisherman_sweater by MargaretToigo (http://www.makehumancommunity.org/node/1187)
+  baseball cap, only its shape, plain colours of our own, by MargaretToigo (http://www.makehumancommunity.org/node/652)
+  young_african_female by makehuman_system (http://www.makehumancommunity.org)
+  young_african_male by makehuman_system (http://www.makehumancommunity.org)
+  young_asian_female by makehuman_system (http://www.makehumancommunity.org)
+  young_asian_male by makehuman_system (http://www.makehumancommunity.org)
+  young_caucasian_female by makehuman_system (http://www.makehumancommunity.org)
+  young_caucasian_male by makehuman_system (http://www.makehumancommunity.org)
+Grass, thistle, nettle, fern and bramble pictures: painted by tools/plants.py, own work.
+Broken car parts (car_dmg.pwm, damage.h, cardmg.hlsl): own work, made from our own car model by tools/car_damage/make.py. No outside models or pictures.
+lawn.dds, blades.dds (mown and long grass): put together by tools/lawn.py from the scans Grass004, Grass005, Grass006, Grass007 and Grass008 by ambientCG (ambientcg.com, CC0 1.0) and "Withered Grass" by Charlotte Baglioni, Poly Haven (polyhaven.com, CC0 1.0). The long grass and the upright blades are drawn by the script, with colours taken from these scans.
+Film grain (noise3 in post.hlsl): after "Hash without Sine" by David Hoskins, Copyright (c) 2014, MIT licence.
+Tyre marks: painted by tools/skids.py, own work.
+Wear of the road: painted by tools/road.py, own work.

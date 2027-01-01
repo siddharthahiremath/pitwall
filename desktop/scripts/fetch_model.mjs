@@ -1,0 +1,4 @@
+// one Poly Haven model (CC0) as gltf with its textures, into its own folder
+import fs from "fs";import path from "path";const [id,res,out]=process.argv.slice(2);const UA={headers:{"User-Agent":"asset-fetch/1.0"}};
+const j=await (await fetch("https://api.polyhaven.com/files/"+id,UA)).json();const g=j.gltf[res].gltf;const get=async(u,p)=>{const r=path.resolve(out,p);if(!r.startsWith(path.resolve(out)))throw new Error("bad path");fs.mkdirSync(path.dirname(r),{recursive:true});if(fs.existsSync(r))return;for(let k=0;;k++){try{fs.writeFileSync(r,Buffer.from(await (await fetch(u,UA)).arrayBuffer()));return;}catch(e){if(k>4)throw e;}}};
+await get(g.url,id+".gltf");for(const [p,v] of Object.entries(g.include)) await get(v.url,p);console.log(id,fs.readdirSync(out).join(" "));
