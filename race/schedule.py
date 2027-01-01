@@ -321,9 +321,14 @@ class BackToBack:
                 if nom is None and s["quali_at"] + self._cycle() < now and not out:
                     continue                        # fresh start: skip slots long gone
                 km = self.km_for(s["race_id"])
+                pause = getattr(d, "pause_window", None)
+                if pause and pause[0] <= t < pause[1]:
+                    t = pause[1] + self.gap_s
                 lights = t + d.quali_s + self.QUALI_RUNOFF_EST + d.grid_s + 5.0
                 race_end = lights + self.race_est(km)
                 prev_lights = out[-1]["start_at"] if out else t - self._cycle() + d.quali_s + d.grid_s
+                if pause and t >= pause[1]:
+                    prev_lights = max(prev_lights, pause[1])
                 out.append(dict(s, nominal=s["quali_at"], quali_at=t, reveal_at=min(prev_lights, t - 60.0),
                                 start_at=lights, end_at=race_end + d.results_s, est=True))
                 t = race_end + d.results_s + self.gap_s

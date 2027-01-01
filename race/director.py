@@ -173,6 +173,15 @@ class Director:
                     for c in out:
                         c.put_in_box(first=True, wait=0.0)
                         c.grid_hold = False
+        pause = getattr(self, "pause_window", None)
+        if pause and pause[0] <= now < pause[1] and self.phase in ("break", "overnight"):
+            sim.phase = self.phase
+            self.quali_now = False
+            self.hold_until = None
+            if self.slot and self.slot["quali_at"] < pause[1]:
+                self.slot = dict(self.slot, quali_at=pause[1] + 60)
+                self.save()
+            return
         nxt = self.schedule.next_slot(now)
         if nxt and now >= nxt["reveal_at"] and self.announced != nxt["race_id"]:
             self.announce(nxt)              # published on time, even while the race before it is running
@@ -240,10 +249,15 @@ class Director:
                 return False
             self.quali_end = sim.t
             S.event("quali", "CHEQUERED FLAG: qualifying is over (laps already started still count)")
+        runoff = QUALI_RUNOFF_S
+        if self.timed_event:
+            if sim.clock() >= self.slot["grid_at"]:
+                return True
+            runoff = self.slot["grid_at"] - self.slot["quali_ends_at"]
         running = [c for c in sim.cars.values() if c.status == "track" and c.lap_start is not None
                    and c.lap_start < self.quali_end and c.flying and not self.lap_bad.get(c.id)
-                   and sim.t - c.lap_start < self.quali.get(c.name, QUALI_RUNOFF_S)]
-        return not running or sim.t - self.quali_end > QUALI_RUNOFF_S
+                   and sim.t - c.lap_start < self.quali.get(c.name, runoff)]
+        return not running or sim.t - self.quali_end > runoff
 
     # ---------------- the other divisions (server.py connects these to the F2 and F3 servers) ----------------
     def divisions_racing(self):
@@ -330,11 +344,15 @@ class Director:
             started = (c.lap_start if c.lap_start is not None else sim.t) - (lt or 0)   # lap_start: this crossing
             flying = c.last_lap_flying if c.last_lap_flying is not None else c.flying
             ok = lt is not None and flying and not self.lap_bad.get(c.id) and (self.quali_end is None or started < self.quali_end)
+            if self.timed_event and sim.clock() >= self.slot["grid_at"]:
+                ok = False
             if ok:
                 lt = round(lt, 3)              # laps are whole ticks: drop the float noise so equal laps tie exactly
             if ok and lt < self.quali.get(c.name, 1e9):
                 self.quali.pop(c.name, None)   # re-insert: self.quali stays in the order the times were set (tie-break)
                 self.quali[c.name] = lt
+                if self.timed_event:
+                    self.save()  # grid lock reads this job's best laps, including after a restart
                 S.event("quali", "QUALI %s: %s" % (c.name, S.fmt_time(lt)), car=c.id)
             elif lt is not None and self.lap_bad.get(c.id):
                 S.event("quali", "%s: lap deleted (track limits)" % c.name, car=c.id)

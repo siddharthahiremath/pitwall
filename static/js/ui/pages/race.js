@@ -224,7 +224,7 @@ export async function mount(el, { id, division: asked, number }, query) {
 }
 function gridCard(q, i, long) {
   const title = `F${i + 1} grid · Qualifying`;
-  const sub = long ? "Latest qualifying times" : "Set by each team's #1 car";
+  const sub = long ? "Endurance qualifying · #1 cars" : "Set by each team's #1 car";
   const pole = !long && q.grid[0] && q.times ? q.times[q.grid[0].car] : null;
   return `<section class="card" data-report="f${i + 1}-grid"><h2 class="card__h">${esc(title)}<small>${esc(sub)}</small></h2><div class="table-wrap"><table class="tbl tbl--compact" aria-label="${esc(title)}">
     <thead><tr><th class="c">POS</th><th class="l">CAR</th><th>TIME</th><th>GAP</th></tr></thead>

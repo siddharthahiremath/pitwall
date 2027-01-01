@@ -2565,10 +2565,10 @@ class Sim:
             nb = self.timing.neighbours(cars)
             # The 24h link opens the schedule until a division has a grid to watch.
             tiers, special = [], None
-            if END.MODE and self.director and self.director.timed_event and self.phase in ("grid", "race"):
+            if END.MODE and self.director and self.director.timed_event and self.phase in ("quali", "grid", "race"):
                 tiers = [t for t in self.director.slot.get("tiers", []) if t in ENDURANCE]
             elif ORGANISER is not None:
-                race = ORGANISER.st["race"]
+                race = ORGANISER.st["race"] or ORGANISER.st.get("qualifying")
                 if race and self.clock() < race["flag_at"]:
                     tiers = [t for t in ORGANISER.children if ORGANISER.wanted(t)]
                 elif start := ORGANISER.upcoming(self.clock()):
@@ -4256,7 +4256,7 @@ def send_job(ch, scripts, job):
     """Hand a division's server its next session: `scripts` {team: its script file} in grid order. -> the job's id"""
     from race import support as RB
     for owner, src in scripts.items():
-        if (job["stage"] == "grid" and ch.live.get("race_id") == job["slot"]["race_id"]
+        if (job["stage"] == "grid" and not END.is_one(job["slot"]) and ch.live.get("race_id") == job["slot"]["race_id"]
                 and owner in rb_teams(ch.live) and os.path.isfile(os.path.join(ch.bots, owner + ".py"))):
             continue   # already qualified here; the live script may have changed during qualifying
         with open(src) as f:
@@ -6132,6 +6132,8 @@ def main():
         if renamed:
             print("tracks: %d past races renamed" % renamed, flush=True)
         if not demo:
+            if END.ON and ENDURANCE and not END.DEMO:
+                SIM.director.pause_window = (END.START_AT - END.PAUSE_S, END.FLAG_AT)
             if os.environ.get("PITWALL_SHIFT_FROM") and os.environ.get("PITWALL_SHIFT_MIN"):   # race control delay
                 SIM.director.schedule = SCHED.ShiftedSchedule(SIM.director.schedule, parse_when(os.environ["PITWALL_SHIFT_FROM"]),
                                                               60.0 * float(os.environ["PITWALL_SHIFT_MIN"]))

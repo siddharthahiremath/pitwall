@@ -1,11 +1,11 @@
-"""24 Hours of Pitwalls, a single New Year's race alongside the normal races.
+"""24 Hours of Pitwalls, a single New Year's race with its own qualifying.
 
 The circuit and grid are prepared on Dec 31 Pacific. The event runs for all of Jan 1, 2027.
 Its race ID and deadlines are independent of the accelerated calendar used by the regular race queue.
 
 F1, F2 and F3 each run their own, in a copy of this server at low priority (race/support.py, like the normal F2 and F3 races),
-with its own bot processes and bot memory. The normal schedule doesn't know about it. What is different from a normal race:
-  grid        there is no qualifying: each team's latest qualifying time in the normal races decides (Organiser.ranked)
+with its own bot processes and bot memory. The regular queue waits for the event to finish.
+  grid        each division qualifies on this circuit with its #1 cars. Late entries go to the back
   points      x 20 in the January standings; a car is classified from 70% of the winner’s laps
   fuel        a tank doesn't last: the crew refuels at every stop, which takes time
   scripts     a new script is a new driver: it takes over a car at that car's next pit stop (race/relief.py)
@@ -40,9 +40,12 @@ TIERS = tuple(t for t in (1, 2, 3) if str(t) in os.environ.get("PITWALL_ENDURANC
 NICE = int(os.environ.get("PITWALL_ENDURANCE_NICE", "10"))     # its servers and bots give way to the normal races
 CLASSIFIED = 0.7                 # share of the winner's distance that counts as a finish
 COUNTS_FROM = 0.5                # share of the race the server must have been up for the result to count
-REVEAL_S = 15 * 60.0
+PAUSE_S = 60 * 60.0
+REVEAL_S = 30 * 60.0
+QUALI_BEFORE_S = 25 * 60.0
+QUALI_S = 15 * 60.0
 GRID_S = 45.0 if DEMO else 5 * 60.0      # the line-up is fixed and the cars are on the grid this long before lights out
-PREP_S = 45 * 60.0               # the track is built (in its own process) this long before
+PREP_S = PAUSE_S               # the track is built (in its own process) this long before
 PACE_S_KM = 15.0                 # the winner's seconds per km before any race has been run
 TANK_KG = 110.0
 KG_PER_M = 0.00034               # 0.34 kg per km of track distance for this event
@@ -79,7 +82,11 @@ def slot_for(rid, day, start, flag):
 
 
 def event_slot():
-    return dict(slot_for(RACE_ID, DAY, START_AT, FLAG_AT), event=TITLE)
+    slot = dict(slot_for(RACE_ID, DAY, START_AT, FLAG_AT), event=TITLE)
+    if not DEMO:
+        q = START_AT - QUALI_BEFORE_S
+        slot.update(pause_at=START_AT - PAUSE_S, quali_at=q, quali_ends_at=q + QUALI_S, grid_at=START_AT - GRID_S)
+    return slot
 
 
 def hours(slot):
@@ -94,6 +101,8 @@ def details(slot):
         out["hours"] = hours(slot)
     if slot.get("event"):
         out.update(event=slot["event"], start_at=slot["start_at"], flag_at=slot["flag_at"])
+        if "grid_at" in slot:
+            out["grid_at"] = slot["grid_at"]
     return out
 
 
@@ -135,7 +144,7 @@ class Organiser:
             self.st = {"event_id": key, "race": None, "next": None}
         # A completed division needn't boot again just to tell us that it finished.
         for tier, child in self.children.items():
-            if self.job(tier) and self.has_result(tier):
+            if self.st["race"] and self.job(tier) and self.has_result(tier):
                 child.live["over"] = self.job(tier)
 
     def has_result(self, tier):
@@ -152,7 +161,7 @@ class Organiser:
 
     # ---------------- the race that is on ----------------
     def job(self, tier):
-        return ((self.st["race"] or {}).get("jobs") or {}).get(str(tier))
+        return ((self.st["race"] or self.st.get("qualifying") or {}).get("jobs") or {}).get(str(tier))
 
     def wanted(self, tier):
         """Does this division's server have a race to run? (It is stopped in between: memory is the hosting bill.)"""
@@ -175,6 +184,10 @@ class Organiser:
         tier = self.racing(user)
         if tier is not None:
             self.S.write_script(self.children[tier].bots, user, code)
+        elif self.st.get("qualifying"):
+            for group, owners in self.st["qualifying"]["lineups"].items():
+                if user in owners:
+                    self.S.write_script(self.children[int(group)].bots, user, code)
         return tier is not None
 
     def waiting(self, user):
@@ -216,13 +229,19 @@ class Organiser:
                 nxt.update(day=SCHED.local_date(start).isoformat(), quali_at=start, start_at=start, flag_at=start + duration)
             self.st["next"] = nxt
             self.save()
+        if not DEMO and "quali_ends_at" not in nxt:  # prepared by the previous server version
+            nxt.update(event_slot())
         if now >= nxt["start_at"]:       # never open a fresh grid after lights out
+            if self.st.pop("qualifying", None):
+                self.save()
             return
         if not nxt.get("name") and now >= nxt["start_at"] - REVEAL_S:
             self.reveal(nxt)
             now = self.S.SIM.clock()     # a fallback track build can take time
         if nxt["start_at"] - GRID_S <= now < nxt["start_at"]:
             self.start(nxt)
+        elif not DEMO and not self.st.get("qualifying") and nxt["quali_at"] <= now < nxt["quali_ends_at"]:
+            self.start(nxt, qualifying=True)
 
     def build_track(self, slot):
         """In its own process: working out a circuit would hold up the race this server is running."""
@@ -246,27 +265,6 @@ class Organiser:
             slot["event"], meta["name"], meta["length_km"],
             dt.datetime.fromtimestamp(slot["start_at"], SCHED.TZ).strftime("%H:%M"), hours(slot), POINTS_X))
 
-    def ranked(self, owners):
-        """(teams in grid order, {car: time}). Times of different sessions can't be compared (another track), so a team counts
-        with the last session it set a time in: first everyone with a time in the newest session, by time, then those whose
-        last time is a session older, and so on. Teams that never set one start at the back, the oldest account first."""
-        store, first, best = self.S.SIM.director.store, {}, {}
-        sessions = []
-        for rid in sorted(os.listdir(os.path.join(store.dir, "races")), reverse=True) if os.path.isdir(os.path.join(store.dir, "races")) else ():
-            q = store.load_race(rid, "quali")
-            if q and "divisions" in q:                  # a normal qualifying (all divisions); an endurance grid has none
-                sessions.append(q.get("times") or {})
-            if len(sessions) >= 40:                     # two days of them
-                break
-        for age, got in enumerate(sessions):
-            for i, (car, t) in enumerate(got.items()):
-                owner = car.split("#")[0]
-                if owner in owners and (owner not in first or (first[owner][0] == age and t < first[owner][1])):
-                    first[owner], best[owner] = (age, t, i), {car: t}
-        created = {o: (self.S.ACCOUNTS.get(o) or {}).get("created") or 0 for o in owners}
-        order = sorted(owners, key=lambda o: (0,) + first[o] if o in first else (1, created[o], o))
-        return order, {car: t for o in order for car, t in best.get(o, {}).items()}
-
     def entrants(self):
         """Every team with a script that may race: {team: its newest script, also when that still waits for the next break}."""
         S, out = self.S, {}
@@ -276,22 +274,41 @@ class Organiser:
                     out[fn[:-3]] = os.path.join(folder, fn)
         return out
 
-    def start(self, slot):
-        """The grid forms: fix the line-up and hand every division its race."""
+    def grid_order(self, session, tier, eligible):
+        """Use only this division's saved flying laps. Insertion order breaks ties."""
+        group = str(tier)
+        entered = [o for o in session["lineups"].get(group, []) if o in eligible]
+        saved = _read(os.path.join(self.children[tier].dir, "director.json")) or {}
+        times = {}
+        if saved.get("job_id") and saved["job_id"] == session["jobs"].get(group):
+            times = {k: t for k, t in (saved.get("quali") or {}).items()
+                     if k.endswith("#1") and k[:-2] in entered and 0 < t < float("inf")}
+        timed = [k[:-2] for k in sorted(times, key=times.get)]
+        return timed + [o for o in entered if o not in timed] + [o for o in eligible if o not in entered], times
+
+    def start(self, slot, qualifying=False):
+        """Issue distinct qualifying and grid jobs. A restart never repeats a completed stage."""
         from race.director import RACE_TEAMS
         from race.weather import Weather
         S, d = self.S, self.S.SIM.director
         scripts = self.entrants()
-        order, quali = self.ranked(list(scripts))
+        # A stable order for untimed entries, independent of regular results.
+        order = sorted(scripts, key=lambda o: ((S.ACCOUNTS.get(o) or {}).get("created") or 0, o))
         levels = (S.load_json(os.path.join(S.DATA_DIR, "divisions.json"), {}).get("teams") or {}) if S.SUPPORT_ON else {}
         if not levels:                                  # no divisions (yet): the same split as the first qualifying makes
             levels = {o: min(3, 1 + i // RACE_TEAMS) for i, o in enumerate(order)}
+        session = self.st.get("qualifying")
+        if session:
+            levels.update({o: int(group) for group, owners in session["lineups"].items() for o in owners})
         wx = Weather(SCHED.seed_for("wx-" + slot["race_id"]), length_s=slot["flag_at"] - slot["start_at"],
                      chance=d.rain_chance, cells=d.weather_cells)
         meta = {k: v for k, v in (d.store.load_race(slot["race_id"], "meta") or {}).items() if k != "outline"}
-        jobs, lineups = {}, {}
+        jobs, lineups, times = {}, {}, {}
         for tier in self.children:
-            owners = [o for o in order if levels.get(o, 3) == tier][:slot.get("boxes") or None]
+            owners = [o for o in order if levels.get(o, 3) == tier]
+            if session:
+                owners, times[tier] = self.grid_order(session, tier, owners)
+            owners = owners[:slot.get("boxes") or None]
             if owners:
                 lineups[str(tier)] = owners
         slot["tiers"] = sorted(map(int, lineups))
@@ -299,13 +316,20 @@ class Organiser:
             owners = lineups[str(tier)]
             manual = {o: S.load_json(os.path.join(S.DATA_DIR, "setups", o + ".json"), {}) for o in owners}
             jobs[str(tier)] = S.send_job(self.children[tier], {o: scripts[o] for o in owners}, {
-                "id": "%s-F%d" % (slot["race_id"], tier), "stage": "grid", "slot": slot, "laps": slot.get("laps"),
-                "start_at": slot["start_at"], "meta": meta, "quali": {k: v for k, v in quali.items() if k.split("#")[0] in owners},
+                "id": "%s-F%d" % (slot["race_id"], tier) + ("-quali" if qualifying else ""),
+                "stage": "quali" if qualifying else "grid", "slot": slot, "laps": slot.get("laps"),
+                "t_phase": slot["quali_at"], "quali_s": QUALI_S,
+                "start_at": slot["start_at"], "meta": meta, "quali": times.get(tier, {}),
                 "setups": {"%s#%d" % (o, n + 1): m["levels"] for o, m in manual.items() if m.get("locked") and m.get("levels")
                            for n in range(S.CARS_PER_PLAYER)},      # the others' bots choose theirs on the grid
                 "weather": wx.dump()})
+        if qualifying:
+            self.st["qualifying"] = dict(slot, jobs=jobs, lineups=lineups)
+            self.save()
+            return
         # An empty grid is final too. A late upload can't change the entry list.
         self.st.update(race=dict(slot, jobs=jobs, lineups=lineups), next=None)
+        self.st.pop("qualifying", None)
         self.save()
         S.event("info", "%s: grid locked. The flag falls at %s Pacific." % (
             TITLE, dt.datetime.fromtimestamp(slot["flag_at"], SCHED.TZ).strftime("%b %d %H:%M")) if jobs else
@@ -333,7 +357,10 @@ class Organiser:
             return []
         r = self.st["race"]
         live = [t for t in self.children if self.wanted(t)]
-        if r is None:
+        if r is None and live and self.st.get("qualifying"):
+            r = self.st["qualifying"]
+            state = "live"
+        elif r is None:
             if not self.upcoming(now):
                 return []
             r = self.st["next"] or event_slot()
@@ -353,6 +380,8 @@ class Organiser:
         row = {k: r[k] for k in ("event", "race_id", "start_at", "flag_at")}
         row.update(state=state, hours=hours(r), points_x=POINTS_X, reveal_at=r["start_at"] - REVEAL_S,
                    grid_at=r["start_at"] - GRID_S, refuel_kg_s=REFUEL_KG_S)
+        if "pause_at" in r:
+            row.update({k: r[k] for k in ("pause_at", "quali_at", "quali_ends_at")})
         if r.get("name"):
             meta = self.S.SIM.director.store.load_race(r["race_id"], "meta") or {}
             row.update({k: meta[k] for k in ("name", "type", "length_km", "turns", "laps", "outline") if k in meta})
