@@ -42,10 +42,11 @@ export function chip(text, kind) {
   return `<span class="chip${k ? " chip--" + k : ""}">${esc(CHIP[text] && !kind ? CHIP[text] : text)}</span>`;
 }
 
-/** Battery bar from a 0..1 state of charge; a v1 tag for cars with no battery. */
-export function bat(soc, deploying = false) {
-  if (soc == null) return '<span class="v1tag" title="API v1 bot: no battery">v1</span>';
-  return `<span class="bat${deploying ? " bat--deploy" : ""}" title="Battery ${Math.round(soc * 100)}%"><i style="width:${(Math.max(0, Math.min(1, soc)) * 100).toFixed(1)}%"></i></span>`;
+/** Tyre wear bar in the compound's colour: empty on new tyres (0), full when they are worn out (1). */
+export function wearBar(wear, compound) {
+  if (wear == null) return "<span></span>";
+  const w = Math.round(Math.max(0, Math.min(1, wear)) * 100);
+  return `<span class="bat wear tyre--${tyreCode(compound)}" title="Tyres ${w}% worn"><i style="width:${w}%"></i></span>`;
 }
 
 /** DRS: "on" (flap open), "avail" (in the window), or off. */
@@ -59,7 +60,7 @@ export function pips(level, max = 10) {
 
 /**
  * One timing-tower row.
- * r = {id, pos, color, owner, num, gapHTML, pen, penHTML (instead of the rounded pen), tyre, soc, deploying, drs:"on"|"avail"|"", cls:"own sel battle out up down"}
+ * r = {id, pos, color, owner, num, gapHTML, pen, penHTML (instead of the rounded pen), tyre, wear (0..1), drs:"on"|"avail"|"", cls:"own sel battle out up down"}
  */
 export function towerRow(r) {
   const cls = (r.cls || "").split(/\s+/).filter(Boolean).map((c) => " trow--" + c).join("");
@@ -67,7 +68,7 @@ export function towerRow(r) {
     + `<span class="trow__p">${r.pos ?? "–"}</span><i class="tick"></i>`
     + `<span class="trow__n" title="${esc(r.owner)}${r.num ? " "+esc(r.num) : ""}"><span>${esc(r.owner)}</span>${r.num ? `<em>${esc(r.num)}</em>` : ""}`
     + (r.pen > 0 ? `<b class="trow__pen" title="Time penalties">+${r.penHTML ?? esc(Math.round(r.pen))}s</b>` : "") + "</span>"
-    + `<span class="trow__g">${r.gapHTML ?? ""}</span>${r.tyre ? tyre(r.tyre) : "<span></span>"}${bat(r.soc, r.deploying)}${drsDot(r.drs)}</div>`;
+    + `<span class="trow__g">${r.gapHTML ?? ""}</span>${r.tyre ? tyre(r.tyre) : "<span></span>"}${wearBar(r.wear, r.tyre)}${drsDot(r.drs)}</div>`;
 }
 
 /**

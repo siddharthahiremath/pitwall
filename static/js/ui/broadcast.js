@@ -7,7 +7,7 @@ import { finale } from "./finale.js";
 import { api, want, setView, getData, feedStale, behindLive } from "../net.js";
 import { setQualityPref, nextPref } from "../quality.js";
 import * as C from "./components.js";
-import { esc, lap, gap as fmtGap, countdown, divisionHold, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
+import { esc, lap, gap as fmtGap, countdown, divisionHold, speed, speedUnit, temp, tempUnit, isImperial, toggleUnits, pct, tyreName, tyreCode, carParts, carLabel, hhmm, cap, inkFor, at, until } from "../fmt.js";
 import { v3ready } from "../three/boot.js";
 import { liveGap, gapSlot, penSlot, penBar, owes, paintGaps } from "../gaps.js";
 import { behindPole, divisionOf, noEndurance, penaltyHeadline, provisionalGrid, recordSpeeds } from "./race-data.js";
@@ -474,7 +474,7 @@ export async function mount(el) {
       const f = flashes.get(c.id), fl = f && now - f.at < 1600 ? f.dir : "";
       const cls = [mine.has(c.id) && "own", c.id === S.selected && "sel", pair && pair.some((p) => p.id === c.id) && "battle", (c.lapsDown >= 1 || c.retired) && "out", bestTime(c) === fastest && (inQ || ph === "race") && "fastest", fl].filter(Boolean).join(" ");
       const html = C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ),
-        pen: inQ ? 0 : c.pen, penHTML: owes(c), tyre: c.tyre, soc: c.bat, deploying: c.deploying || (c.ers > 100), drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
+        pen: inQ ? 0 : c.pen, penHTML: owes(c), tyre: c.tyre, wear: c.wear, drs: c.drsOpen || c.drs > 40 ? "on" : c.drs_available ? "avail" : "", cls });
       let r = rowEls.get(c.id);
       if (!r) { r = document.createElement("div"); r.style.transform = `translateY(${slot * rowHeight}px)`; twl.append(r); rowEls.set(c.id, r); }
       if (r._h !== html) { r.innerHTML = html; r._h = html; }
@@ -532,7 +532,7 @@ export async function mount(el) {
     const side = (c, right) => {
       const [o, n] = driverParts(c);
       const name = `<span class="bt__name">${esc(o)} ${multiCar() ? esc(n) : ""}</span>`;
-      const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} ${c.age === 1 ? "lap" : "laps"}</span>` : "", c.bat != null ? `<span class="meter"><i style="width:${pct(c.bat)}%"></i></span><span>${pct(c.bat)}%</span>` : C.chip("v1"), c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
+      const meta = [C.tyre(c.tyre), c.age != null ? `<span>${c.age} ${c.age === 1 ? "lap" : "laps"}</span>` : "", c.wear != null ? `<span class="meter wear tyre--${tyreCode(c.tyre)}" title="Tyres ${pct(c.wear)}% worn"><i style="width:${pct(c.wear)}%"></i></span><span>${pct(c.wear)}%</span>` : "", c.drsOpen || c.drs > 40 ? C.chip("drs") : ""];
       return `<div class="bt__side${right ? " r" : ""}" style="${C.teamStyle(c.color)}"><div class="bt__who">${right ? `<span class="bt__p">P${c.pos}</span>${name}${C.tick(c.color, true)}` : `${C.tick(c.color, true)}${name}<span class="bt__p">P${c.pos}</span>`}</div><div class="bt__meta">${(right ? meta.slice().reverse() : meta).join("")}</div></div>`;
     };
     battleEl.hidden = false;
@@ -982,7 +982,7 @@ export async function mount(el) {
       const rows = runningOrder(s, inQ);
       html = rows.map((c, i) => {
         const [o, n] = driverParts(c);
-        return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, penHTML: owes(c), tyre: c.tyre, soc: c.bat, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
+        return C.towerRow({ id: c.id, pos: inQ ? i + 1 : c.pos, color: c.color, owner: o, num: multiCar() ? n : "", gapHTML: gapHTML(c, i, rows, inQ), pen: inQ ? 0 : c.pen, penHTML: owes(c), tyre: c.tyre, wear: c.wear, drs: c.drsOpen || c.drs > 40 ? "on" : "", cls: [mine.has(c.id) && "own", c.id === S.selected && "sel"].filter(Boolean).join(" ") });
       }).join("");
     } else if (sheetTab === "car") {
       const car = selectedCar();
