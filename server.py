@@ -2570,7 +2570,9 @@ class Sim:
             elif ORGANISER is not None:
                 race = ORGANISER.st["race"] or ORGANISER.st.get("qualifying")
                 if race and self.clock() < race["flag_at"]:
-                    tiers = [t for t in ORGANISER.children if ORGANISER.wanted(t)]
+                    tiers = [t for t in ORGANISER.children if ORGANISER.ready(t)]
+                    if not tiers:
+                        special = {"start_at": race["start_at"], "tiers": []}
                 elif start := ORGANISER.upcoming(self.clock()):
                     special = {"start_at": start, "tiers": []}
             if tiers:

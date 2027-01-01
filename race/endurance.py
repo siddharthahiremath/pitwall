@@ -168,6 +168,12 @@ class Organiser:
         job = self.job(tier)
         return ON and bool(job) and self.children[tier].live.get("over") != job
 
+    def ready(self, tier):
+        """send_job is optimistic. Wait for the child's first report with cars before sending viewers."""
+        live = self.children[tier].live
+        return (self.wanted(tier) and live.get("job") == self.job(tier)
+                and live.get("phase") in ("quali", "grid", "race") and bool(live.get("cars")))
+
     def racing(self, user):
         """The division whose endurance race this team is in right now, or None."""
         if self.st["race"] and self.S.SIM.clock() >= self.st["race"]["flag_at"]:
@@ -387,7 +393,7 @@ class Organiser:
             row.update({k: meta[k] for k in ("name", "type", "length_km", "turns", "laps", "outline") if k in meta})
         if live:
             row["teams"] = {o: t for t in live for o in r["lineups"][str(t)]}
-            row["divisions"] = [dict({"name": c.name, "url": c.url},
+            row["divisions"] = [dict({"name": c.name, "url": c.url, "ready": self.ready(t)},
                                      **{k: c.live.get(k) for k in ("phase", "lap", "laps_total", "leader", "flag")})
                                 for t, c in self.children.items() if t in live]
         return [row]

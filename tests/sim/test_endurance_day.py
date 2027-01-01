@@ -110,8 +110,15 @@ def test_viewers_get_live_links_from_qualifying_to_the_flag(org):
 
     assert feed() == {"start_at": END.START_AT, "tiers": []}
     go(org, at(DAY, 23, 35))
+    assert feed()["tiers"] == []
+    assert not any(d["ready"] for d in org.public(at(DAY, 23, 35))[0]["divisions"])
+    for tier, child in org.children.items():
+        child.live.update(job=org.job(tier), cars=2)
     assert feed()["tiers"] == [1, 2, 3]
     go(org, END.START_AT - END.GRID_S)
+    assert feed()["tiers"] == []  # the last qualifying report cannot open the grid
+    for tier, child in org.children.items():
+        child.live.update(job=org.job(tier), cars=4)
     assert feed()["tiers"] == [1, 2, 3]
     org.children[1].live.update(over=org.job(1))
     assert feed()["tiers"] == [2, 3]
