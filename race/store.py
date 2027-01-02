@@ -30,6 +30,10 @@ def _read(path, default=None):
         return default
 
 
+REBUILD = threading.Lock()     # one table at a time: an endurance result can come in while a race finishes
+NUMBERS = threading.Lock()     # race-numbers.json: one race at a time
+
+
 @lru_cache(maxsize=8192)
 def _race_summary(path, modified_ns):
     # Keep just the two public archive fields. Replacing results invalidates the cache key.
@@ -37,10 +41,6 @@ def _race_summary(path, modified_ns):
     if not isinstance(result, dict):
         return {}
     return {k: result[k] for k in ("at", "name") if result.get(k) is not None}
-
-
-REBUILD = threading.Lock()     # one table at a time: an endurance result can come in while a race finishes
-NUMBERS = threading.Lock()     # race-numbers.json: one race at a time
 
 
 class Store:

@@ -15,15 +15,13 @@ export function decodeReplay(data) {
     const cars = c.map(row => {
       const car = { ...data.cars[row[0]] };
       data.fields.forEach((key,i) => { car[key] = row[i]; });
-      // build_frame stores the actuator fraction. The live snapshot,
-      // cockpit and wing rig use percentage points.
-      if(Number.isFinite(car.drs))car.drs=Math.round(100*car.drs);
+      if (car.drs) car.drs *= 100;   // archived as 0..1, live states send 0..100
       return car;
     });
     // Archive clips without the pit sequence run the normal race director.
     const snapshot={ t, cars, events, track_id: data.track.id, track_name:data.track.name,
       race: { phase:"race", race_id:data.race, type:data.track.type }, cars_per_player:2,
-      weather:{rain:wx[0], wetness:wx[1]}, _full:Math.floor(t*2) };
+      weather:{rain:wx[0], wetness:wx[1], ...(wx.length>2 ? {snow:wx[2]} : {})}, _full:Math.floor(t*2) };
     if(first && second) {
       const stop = t < first.t + 3.5 ? first : second;
       const elapsed = t - stop.t;
@@ -34,8 +32,8 @@ export function decodeReplay(data) {
   });
 }
 
-export async function playPitReplay(director = false) {
-  const response = await fetch(director ? "/fixtures/director-replay.json" : "/fixtures/pit-replay.json");
+export async function playPitReplay() {
+  const response = await fetch("/fixtures/pit-replay.json");
   if (!response.ok) throw new Error("Pitwall replay unavailable");
   const data = await response.json();
   const frames = decodeReplay(data);

@@ -38,6 +38,7 @@ def drive(t, bot="examples/template.py", laps=2, max_t=None):
     S.set_world(t)
     try:
         S.SIM.__init__()
+        S.SIM.adaptive = S.SIM.parts_damage = S.SIM.vdyn = S.SIM.tyre_barriers = True   # the car that will race here, hills and all
         S.SIM.cars = {}
         S.EVENTS.clear()
         path = os.path.join(ROOT, bot)

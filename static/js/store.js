@@ -34,6 +34,7 @@ export const S = {
   race: { at: 0, skew: 0, phase: "race", quali: {}, names: [] },
   auth: { token: null, user: null, admin: false },
   myStatus: null,
+  radio: [],                     // team radio so far [{id, t, car, n, k, d: "d"|"p"|"b", x, pr, lap, at}] (js/ui/radio.js)
   sparks: [],                    // new sparks since the last frame (3D effects pick them up)
   quality: "high",               // "high" | "low": what the feed sends and how heavy the 3D view is (js/quality.js)
   qualityPref: "auto",           // the viewer's choice: "auto" | "high" | "low"
@@ -119,6 +120,7 @@ export function ingest(s, queued = false) {
       s.race?.race_id !== prev.race?.race_id)) {
     S.sparks.length = 0;
     if (!queued) { S.snaps.length = 0; S.clock.init = false; }
+    if (S.radio.length) { S.radio.length = 0; emit("radio", []); }
     emit("session", phase(s));
   }
   normalize(s, prev);
@@ -149,6 +151,7 @@ export function ingest(s, queued = false) {
   emit("snap", s);
   if (!prev || s._full !== prev._full) emit("state", s);
   if (s.events && s.events.length) emit("events", s.events);
+  if (s.radio && s.radio.length) { S.radio.push(...s.radio.map((m) => Object.assign({ at: performance.now() }, m))); if (S.radio.length > 80) S.radio.splice(0, S.radio.length - 80); emit("radio", s.radio); }
 }
 
 /** Complete laps car c is behind car `ahead`. */
@@ -325,7 +328,7 @@ let route;
 export function victoryCar(now = serverNow()) {
   const r = S.latest?.race, track = S.track;
   if (S.latest?.track_id && S.latest.track_id !== S.trackId) return null;
-  if (r?.phase !== "results" || !track?.centerline?.length || !r.results_s) return null;
+  if (r?.phase !== "results" || !track?.centerline?.length || !r.results_s || r.victory === false) return null;   // no lap of honour (fast local testing)
   const win = r.results?.rows?.[0];
   const car = win?.classified && S.latest.cars.find(c => c.name === win.car);
   if (!car) return null;

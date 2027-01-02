@@ -4,7 +4,7 @@ import { prefs, setPref, soundState, onSound } from "./index.js";
 import { icon } from "../ui/components.js";
 import { act } from "../track.js";
 
-const ROWS = [["master", "Volume"], ["engines", "Engines"], ["fx", "Effects"], ["music", "Music"]];
+const ROWS = [["master", "Volume"], ["engines", "Engines"], ["fx", "Effects"], ["music", "Music"], ["radio", "Radio voice"]];
 
 /** Paint a sound button (an element with [data-snd]) for the current state. */
 export function paintSoundBtn(b) {

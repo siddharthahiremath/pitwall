@@ -1,8 +1,10 @@
 // Signed-in F1 journeys. Each test starts with the director showing another team.
 const assert = require("node:assert/strict");
 
+const { readFile } = require("node:fs/promises");
+const path = require("node:path");
 const editor = ".ed__code";
-const fileCode = "API = 3\n\ndef drive(state):\n    return {'line': 0}\n";
+const fileCode = "API = 4\n\ndef drive(state):\n    return {'line': 0}\n";
 const practice = ui => ui.account("practice", "Practice bot");
 const script = ui => ui.account("script", "My script");
 const ownRow = ({ page, phone }) => page.locator(phone ? "#sheetbody .trow--own" : "#twl .trow--own").first();
@@ -44,13 +46,37 @@ async function save(ui, label = "Deploy", upload = false) {
   await page.locator(".ed__status").filter({ hasText: race ? /swapped|deployed|queued/ : /running/ }).waitFor();
 }
 
-async function loadVersion(ui, starter = false) {
+async function loadVersion(ui, api) {
   const { page, click } = ui;
   const before = await page.locator(editor).inputValue();
-  if (starter) await click("API v3 starter", "[data-load=starter]");
+  let code;
+  if (api) {
+    code = await readFile(path.resolve(__dirname, "../../examples/v" + api + "_template.py"), "utf8");
+    await page.route(url => url.pathname === "/api/template" && (url.searchParams.get("api") || "3") === String(api),
+      route => route.fulfill({ json: { code } }));
+  }
+  if (api) await click("API v" + api + " starter", api === 3 ? "[data-load=starter3]" : "[data-load=starter]");
   else await click("Saved version", page.locator(".ed__history [data-load]").first());
   await page.locator(".ed__status").filter({ hasText: "Loaded for review" }).waitFor();
-  assert.notEqual(await page.locator(editor).inputValue(), before);
+  const loaded = await page.locator(editor).inputValue();
+  assert.notEqual(loaded, before);
+  if (api) assert.equal(loaded, code);
+}
+
+// Extend only these scenarios with optional v4 telemetry and an active endurance race.
+async function liveSnapshot(page) {
+  const live = require("../../static/fixtures/state.json");
+  await page.route(url => url.pathname.endsWith("/api/snapshot"), route => {
+    const now = Date.now() / 1000;
+    const long = new URL(route.request().url()).pathname.startsWith("/endurance/");
+    const cars = live.cars.map(c => c.owner !== "will" ? c : {
+      ...c, api: 4, parts: { front_wing_l: 0.4 }, et: 133, fuel: 32.5, fuel0: 105, emode: 2,
+    });
+    return route.fulfill({ json: { ...live, now, cars, endurance: { tiers: [1, 2, 3] },
+      race: long ? { ...live.race, hours: 24, flag_by: now + 3600 } : live.race } });
+  });
+  // Wait for the next poll to offer the event in the navigation, even under the phone menu.
+  await page.locator('#site-nav a[href="/endurance"]:not([hidden])').waitFor({ state: "attached" });
 }
 
 async function followPractice(ui, goal) {
@@ -137,9 +163,26 @@ module.exports = async function racers(test) {
   });
   await race(async ui => {
     await script(ui);
-    await loadVersion(ui, true);
+    await loadVersion(ui, 3);
     await save(ui);
     await ui.check("Deploy the API v3 starter", ".ed__status", "Existing race script. Stop one click earlier to review.");
+  });
+  await race(async ui => {
+    await script(ui);
+    await loadVersion(ui, 4);
+    await ui.check("Review the API v4 damage starter", ".ed__status", "The editor loads the damage-aware template.");
+    await save(ui);
+    await ui.check("Deploy the API v4 starter", ".ed__status", "Existing race script.");
+  });
+  await race(async ui => {
+    await ui.page.route("**/api/my/bot", route => route.request().method() === "POST"
+      ? route.fulfill({ json: { swapped: true, relief: true } }) : route.fallback());
+    await script(ui);
+    await ui.page.locator(".ed__code:focus").waitFor();
+    await ui.page.keyboard.insertText("# endurance update\n");
+    await save(ui);
+    await ui.check("Queue a replacement driver for the endurance race", '.ed__status:has-text("next pit stop")',
+      "Team entered in both events. The main race swaps immediately. Each endurance car changes at its next stop.");
   });
   await race(async ui => {
     await script(ui);
@@ -202,6 +245,12 @@ module.exports = async function racers(test) {
     await loadVersion(ui);
     await save(ui, "Run in practice");
     await ui.check("Test an archived race version", ".ed [data-stop]", "The picker shows race history. Practice has no separate version list.");
+  });
+  await run(async ui => {
+    await practice(ui);
+    await loadVersion(ui, 4);
+    await save(ui, "Run in practice");
+    await ui.check("Test the API v4 starter in practice", ".ed [data-stop]", "The race script stays unchanged.");
   });
   await run(async ui => {
     await practice(ui);
@@ -278,6 +327,28 @@ module.exports = async function racers(test) {
     await inspectFeed(click, "/practice", "Practice");
     await check("Read a running practice bot’s decisions", carPanel(phone) + " .decision-data", "Requires an active practice car and fresh private data.");
   }, { running: true });
+
+  await decisions(async ({ phone, page, check, click }) => {
+    await liveSnapshot(page);
+    const poll = page.waitForRequest(r => {
+      const url = new URL(r.url());
+      return url.pathname === "/api/my/decisions" && url.searchParams.get("feed") === "/endurance";
+    });
+    await inspectFeed(click, "/endurance", "24h");
+    await check("Read live endurance decisions", carPanel(phone) + " .decision-data",
+      "The server offers the 24h event and an owned car is active in its first division.");
+    await poll;
+  });
+
+  await test("Live racing", "Racer", async ui => {
+    await liveSnapshot(ui.page);
+    await ui.click("Own timing row", ownRow(ui));
+    const panel = carPanel(ui.phone);
+    await ui.check("Inspect damage and engine heat on my car", panel + ' .cc__dmg:has-text("OVERHEATING")',
+      "Requires a live feed with per-part telemetry. Fuel and engine mode are in the same panel.");
+    await ui.page.locator(panel + ' .cc__dml li:has-text("Front wing L"):has-text("40%")').waitFor();
+    await ui.page.locator(panel + ' .kv:has-text("32.5 kg"):has-text("PUSH")').waitFor();
+  });
 
   await team(async ui => {
     await profile(ui);

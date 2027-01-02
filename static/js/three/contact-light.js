@@ -66,7 +66,7 @@ const gather=`
     light+=0.98*(returned-vec3(dot(returned,vec3(0.25,0.56,0.19))))/16.0;
     light=clamp(light,vec3(-0.46),vec3(0.14))*smoothstep(1.2,4.0,scale);
     vec4 world=invVP*vec4(uv*2.0-1.0,z*2.0-1.0,1.0);
-    vec4 old=prevVP*priorSurface(world/world.w,movingSurface(texture2D(tDiffuse,uv).a));
+    vec4 old=prevVP*priorSurface(world/world.w,texture2D(tDiffuse,uv).a<6.0);
     vec2 prev=old.xy/old.w*0.5+0.5;
     if(valid && old.w>0.0 && all(lessThan(abs(prev-0.5),vec2(0.5)))) {
       vec4 history=texture2D(previous,prev);
@@ -120,9 +120,6 @@ export class ContactLight extends ShaderPass {
     this.result=u.contact;
   }
   setSize(w,h) {
-    // A resized half-resolution buffer has no usable samples, even when
-    // the full-resolution colour history survived an adaptive step.
-    this.resized=true;
     for(const target of [this.front,this.back])target.setSize(Math.ceil(w/2),Math.ceil(h/2));
   }
   prepare(camera,frame) {
@@ -130,8 +127,7 @@ export class ContactLight extends ShaderPass {
     this.uniforms.phase.value=((frame*5)%8)/8;
   }
   render(renderer,scene) {
-    this.uniforms.previous.value=this.resized ? null : this.back.texture;
-    this.resized=false;
+    this.uniforms.previous.value=this.back.texture;
     super.render(renderer,this.front,scene);
     this.result.value=this.front.texture;
     [this.front,this.back]=[this.back,this.front];

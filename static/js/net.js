@@ -76,7 +76,7 @@ function noteColors(res) {
 let ws = null, polling = false, lastEv = 0, fullSeq = 0, version = 4;
 let wanted = 0, idleTimer = 0, hiddenTimer = 0, closedForIdle = false, lidarFor = null, stepDown = false;
 const serveFrom = new Map();   // car id -> race time of the first position that says it serves a penalty
-let slow = null, slowMap = new Map(), pendEv = [], slowQ = Promise.resolve();
+let slow = null, slowMap = new Map(), pendEv = [], pendRd = [], slowQ = Promise.resolve();
 let view = "none", sndOn = false;   // what this viewer shows: "3d" | "map" | "none" (no moving cars), and the sound
 
 function setConn(c) { if (S.conn !== c) { S.conn = c; emit("conn", c); } }
@@ -162,14 +162,18 @@ function present() {
   let frames = due;
   if (jumped || due.length > 3) {
     const last = due.at(-1);
-    last.events = due.flatMap((f) => f.events || []);
+    for (const key of ["events", "radio"]) last[key] = due.flatMap((f) => f[key] || []);
     frames = [last];
   }
   for (const f of frames) {
     const quiet = document.hidden || jumped;
     if (quiet) f.sparks = [];
-    for (const e of f.events || []) {
-      if (quiet || (e.t != null && (f.t - e.t) / (f.speed || 1) > OLD)) e.old = true;   // no banner or sound for it
+    for (const list of [f.events, f.radio]) {
+      for (const e of list || []) {
+        const age = e.t == null ? 0 : (f.t - e.t) / (f.speed || 1);
+        if (quiet || age > OLD) e.old = true;   // no banner, sound or spoken radio for it
+        if (e.old) e.at = performance.now() - Math.max(OLD, age) * 1000;
+      }
     }
     ingest(f, true);
   }
@@ -260,10 +264,10 @@ function streamInflater() {
   };
 }
 
-// Car keys only the 3D view gets (server.py SCENE_KEYS). The frames
-// in the queue may have been made for another view: without these a car would lose its livery for as
+// Car keys only the 3D view gets (server.py SCENE_KEYS), except the pit crew's clock, which is no use late. The frames
+// in the queue may have been made for another view: without these a car would lose its livery and its scars for as
 // long as the buffer lasts after a switch from the map, or on coming back to the tab.
-const SCENE = ["liv", "next", "surf"];
+const SCENE = ["liv", "gar", "next", "surf", "mk", "dfm"];
 function fillScene(s) {
   const has = s.cars.some((c) => "liv" in c);
   if (!has) {
@@ -284,8 +288,9 @@ function onState(s, sock) {
   fillScene(s);
   s.st = s.t;   // this state's own moment: the positions merged into it later have a newer t
   slow = s; slowMap = new Map(s.cars.map((c) => [c.id, c]));
-  // Events travel with positions, once: with the waiting frame that shows their moment, else the next one.
+  // Events and team radio travel with positions, once: with the waiting frame that shows their moment, else the next one.
   if (s.events && s.events.length) pendEv.push(...(S.playout?.attach(s.events, "events", s.t) ?? s.events));
+  if (s.radio && s.radio.length) pendRd.push(...(S.playout?.attach(s.radio, "radio", s.t) ?? s.radio));
   sock.pwState = true;
   // The first positions can arrive while the initial state is inflating.
   // Pair them now instead of waiting another 200–1000 ms for the next frame.
@@ -310,8 +315,10 @@ function onFull(s) {   // a complete state (polling, JSON socket, or a type-2 fr
       eventRace = race;
       lastEv = 0;
       pendEv.length = 0;
+      pendRd.length = 0;
     }
     if (s.events) s.events = s.events.filter(e => e.id == null || e.id > lastEv);
+    if (s.radio) s.radio = s.radio.filter(m => m.id == null || m.id > lastEv);
     lastEv = s.ev;
   }
   checkTrack(s);
@@ -381,7 +388,7 @@ function onBinary(buf, sock) {
     for (let r = 0; r < 36; r++, o += 2) lidar.push(dv.getUint16(o, true) / 10);
     if (c) { c.lidar = lidar; c.lhit = new TextDecoder().decode(new Uint8Array(buf, o, 36)); }
   }
-  const s = Object.assign({}, slow, { t, cars, sparks, events: pendEv.splice(0) });
+  const s = Object.assign({}, slow, { t, cars, sparks, events: pendEv.splice(0), radio: pendRd.splice(0) });
   delete s.ev;
   enqueue(s, at);
   if (ws && lidarFor !== ws.pwSel && ws.readyState === 1) { ws.send(JSON.stringify({ sel: lidarFor })); ws.pwSel = lidarFor; }

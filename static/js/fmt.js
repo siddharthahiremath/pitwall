@@ -64,12 +64,12 @@ export function day(epoch) { return dayFmt.format(new Date(epoch * 1000)); }
 /** "v3" -> "v3 leaderboard" */
 export function seasonName(id) { return !id || id === "all" ? "All-time" : id + " leaderboard"; }
 /** "2026-12-01-1530" -> "15:30" */
-export function raceTime(rid) { const m = /-(\d{2})(\d{2})$/.exec(rid || ""); return m ? m[1] + ":" + m[2] : rid; }
+export function raceTime(rid) { const m = /-(\d{2})(\d{2})(\d{2})?$/.exec(rid || ""); return m ? m.slice(1).filter(Boolean).join(":") : rid; }
 /** "2026-12-01-1530" -> epoch seconds of 2026-12-01 15:30 Pacific (DST-aware). */
 export function raceEpoch(rid) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})$/.exec(rid || "");
+  const m = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})?$/.exec(rid || "");
   if (!m) return null;
-  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 1000;
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], Number(m[6] || 0)) / 1000;
   for (const off of [8, 7]) {   // PST, then PDT
     const t = guess + off * 3600;
     if (hhmm(t) === m[4] + ":" + m[5]) return t;
@@ -135,3 +135,10 @@ export function youtubeEmbed(src, loop = false) {
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, u) => a + (b - a) * u;
 export function lerpAngle(a, b, u) { const d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * u; }
+
+/** What falls on the track right now, or lies on it: "Heavy rain", "Light snow", "Snow on track", or "" when neither. */
+export function falling(w) {
+  if (!w) return "";
+  if (w.rain > 0.1) return `${w.kind === "heavy" ? "Heavy" : "Light"} ${w.snow != null ? "snow" : "rain"}`;
+  return w.snow > 0.05 ? "Snow on track" : "";
+}

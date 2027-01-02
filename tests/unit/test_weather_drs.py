@@ -87,3 +87,41 @@ def test_drs_gate():
     S.SIM.phase = "quali"
     car.idx = next(i for i, m in enumerate(S.DRS_MASK) if m)
     assert ok(5.0)                                           # quali: free on DRS straights
+
+
+def test_weather_waits_while_its_lead_runs():
+    w = WX.Weather(3, cells=[(120, 600, 1.0)], sky="fair")
+    w.lead = 300.0                                   # five minutes of qualifying left, then rain two minutes in
+    assert all(f["intensity"] < 0.75 for f in w.forecast()[:7])
+    assert w.forecast()[9]["intensity"] > 0.25 and w.rain(w.t) == 0.0
+    w.lead = 0.0
+    assert w.rain(120 + WX.RAMP) == 1.0
+
+
+def test_forecast_shows_the_rain_that_stays_through_qualifying():
+    w = WX.Weather(3, cells=[(-200, 400, 1.0)], sky="fair")
+    w.open(0.0)
+    w.lead = 900.0                                   # it falls for the 15 minutes left, then stops 200 s into the grid
+    f = w.forecast()
+    assert all(x["intensity"] > 0.2 for x in f[:15]) and f[19]["intensity"] < 0.8
+    assert all(x["rain_p"] > 0.6 for x in f[:15]) and all(x["rain_p"] < 0.4 for x in f[18:])
+
+
+def test_qualifying_opens_dry_or_in_rain_that_has_been_falling():
+    wet = 0
+    for seed in range(3000):
+        w = WX.Weather("wx-%d" % seed)
+        cells = list(w.cells)
+        w.open()
+        r = w.rain(0.0)
+        assert w.t == 0.0
+        if r:
+            wet += 1
+            assert r >= 0.3 and w.w > 0.03 and len(w.cells) == len(cells), "full strength, on a wet track"
+            assert abs(w.rain(1.0) - r) < 0.02, "and not a shower that is just starting or stopping"
+        else:
+            assert w.w == 0.0 and w.cells == cells
+    assert 0.12 < wet / 3000 < 0.18                  # a quarter of the 60% of weekends that have rain
+    a, b = WX.Weather("wx-7"), WX.Weather("wx-7")
+    a.open(1.0), b.open(1.0)
+    assert (a.cells, a.w) == (b.cells, b.w)

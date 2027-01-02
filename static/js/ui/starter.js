@@ -6,7 +6,7 @@ export const passDistance = { early: 44, normal: 32, late: 22 };
 export function starterCode(setup, pass) {
   const wing = wings[setup], efficiency = 10 - wing;
   const gap = passDistance[pass];
-  return `API = 3
+  return `API = 4
 
 # Change these settings, then try another lap in Practice.
 PASS_DISTANCE = ${gap}  # metres

@@ -49,10 +49,10 @@ export async function mount(el, { id, division: asked, number }, query) {
   // Divisions finish independently. A grid remains useful while another
   // division has already posted its classification.
   const long = res.endurance || [...results, ...grids].some(r => r?.endurance);
-  const event = first?.event || grid?.event;
   const feeds = long ? ["/endurance", "/endurance-f2", "/endurance-f3"] : ["/", "/race-b", "/f3"];
   const watch = grids.map((q, i) => q?.grid?.length && !results[i]?.rows
     ? `<a class="btn btn--sm" href="${feeds[i]}" data-external>Watch F${i + 1}</a>` : "").join("");
+  const event = first?.event || grid?.event;
   const when = first?.at ?? grid?.start_at ?? grid?.at ?? raceEpoch(id);
   function sessionSummary(key) {
     if (key === "control") return "Race control";
@@ -64,7 +64,7 @@ export async function mount(el, { id, division: asked, number }, query) {
     const detail = result
       ? [result.laps != null && result.laps + " laps",
          result.points_x === 0 ? "No championship points" : result.points_x && result.points_x + "× points",
-         long && result.void && "Void after more than 12 hours of downtime",
+         long && result.void && "Doesn't count because the server was down for more than half the race",
          result.fastest?.car && `fastest lap ${esc(carParts(result.fastest.car).join(" "))} ${lap(result.fastest.time)}`].filter(Boolean).join(" · ")
       : pole ? `<b>${esc(carParts(pole.car).join(" "))}</b> on pole${grid.times?.[pole.car] != null ? " with " + lap(grid.times[pole.car]) : ""}` : "Grid";
     return division.toUpperCase() + (detail ? " · " + detail : "");
@@ -94,7 +94,7 @@ export async function mount(el, { id, division: asked, number }, query) {
       <td class="stops">${row.stops ?? "–"}<span> ${row.stops === 1 ? "stop" : "stops"}</span></td>
       ${scoring ? `<td class="points"><b>${row.points || "–"}</b></td>` : ""}</tr>`;
   }).join("");
-  const marks = evs.filter((e) => /sc|safety|rain|weather|fastest|crash|retired|penalty|flag|start/i.test((e.kind || "") + " " + (e.text || ""))).slice(0, 40);
+  const marks = evs.filter((e) => e.kind !== "radio" && /sc|safety|rain|weather|fastest|crash|retired|penalty|flag|start/i.test((e.kind || "") + " " + (e.text || ""))).slice(0, 40);
   const classification = results.map((r, i) => !r?.rows ? "" : `
       <section class="card classification" data-report="f${i + 1}-results">
         <div class="card__h"><h2>F${i + 1} results</h2><small>${r.rows.filter(x => x.classified).length} classified</small>

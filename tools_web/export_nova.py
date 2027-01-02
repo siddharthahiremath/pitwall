@@ -3,18 +3,6 @@
 Run (Blender 5.1 as a Python module: python3.13 -m venv v && v/bin/pip install bpy==5.1.2 pillow):
     v/bin/python tools_web/export_nova.py -- "f1 nova v1.blend" static/assets ["F1 Nova Livery/NOVA_Livery_Mask.png"]
 
-Run each shaping step once on a fresh export. Rebuild visibility last
-with static/ served locally, as described in README.md.
-    v/bin/pip install scipy DracoPy==2.2.0 fast-simplification==0.2.0
-    v/bin/python tools_web/shape_nova_tail.py static/assets static/assets
-    v/bin/python tools_web/shape_nova_hoop.py static/assets static/assets
-    v/bin/python tools_web/shape_nova_flap.py static/assets static/assets
-    v/bin/python tools_web/shape_nova_outlets.py static/assets static/assets
-    v/bin/python tools_web/shape_nova_foils.py static/assets static/assets
-    v/bin/python tools_web/shape_nova_endplates.py static/assets static/assets
-    v/bin/python tools_web/shape_nova_links.py static/assets static/assets
-    node tools_web/bake_nova_visibility.cjs
-
 What it does (the model's own guide, F1_NOVA_Technical_Guide_v1.md, sections 4, 8 and 12):
 - groups every mesh by the rig bone that carries it (Wheel_* spin, Steer_* steer, Hub_* unsprung, DRS, SteeringWheel,
   else the sprung body); the carbon tub (IN_SurvivalCell) is its own part so X-ray mode can turn it to glass
@@ -108,11 +96,6 @@ def bake(lod, which):
         mw = e.matrix_world.copy()
         if dec: o.modifiers.remove(dec)
         me.transform(mw)
-        # A reflected object loses the sign of its scale when its world
-        # transform is baked. Restore the outside face before joining it
-        # to the other side of the car (notably the left halo rail).
-        if mw.to_3x3().determinant() < 0:
-            me.flip_normals()
         me.transform(mathutils.Matrix.Translation(-ORIGIN + mathutils.Vector((XOFF, 0, 0))))
         if WING.match(o.name):   # wings take the player's livery too: own material names so the game can tell
             for k, m in enumerate(me.materials):

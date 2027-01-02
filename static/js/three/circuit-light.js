@@ -2,7 +2,7 @@
 // The hyper renderer is also used outside Broadcast, where these stay off.
 import * as THREE from "three";
 import { cloudGLSL } from "./cycle.js";
-import { bakeIrradiance, bakeTreeCover, diffuseFieldGLSL } from "./irradiance.js";
+import { bakeIrradiance, diffuseFieldGLSL } from "./irradiance.js";
 
 export const circuitLight = {
   probeLight:{value:new THREE.Vector3()},
@@ -10,49 +10,17 @@ export const circuitLight = {
   workLine:{value:new THREE.Vector4()},
   workSize:{value:new THREE.Vector3()},
   groundFlux:{value:new THREE.Vector3()},
-  roadBeam:{value:new THREE.Vector4(0,0,0,1)},
-  roadStone:{value:new THREE.Color()},
   fieldSpace:{value:new THREE.Vector4()},
   fieldMap:{value:null},
-  treeSpace:{value:new THREE.Vector4()},
-  treeCover:{value:null},
+  fieldIsCity:{value:false},
 };
 
-// Both the road material and the light that bounces off it use the
-// same mix of dark binder and pale aggregate.
-export function roadTint(seed) {
-  return .49+1.30*((seed>>>4)&255)/255;
-}
-
-// The local stone can run from iron-rich quartzite to cool basalt.
-// Vary its hue separately from surface age, holding linear luminance
-// constant. Use the same stone under the tyres and in the car's bounce.
-export function roadStone(seed,out=new THREE.Color()) {
-  const hash=Math.imul(seed,0x9e3779b1)>>>0;
-  const iron=-.003+.074*(((hash>>>16)&255)/127.5-1);
-  const olive=.012+.027*((hash&255)/127.5-1);
-  const level=1-(.2126-.0722)*iron-.7152*olive;
-  return out.setRGB(level+iron,level+olive,level-iron);
-}
-
-export function pavementLight(key,sun,seed,wet) {
-  // Direct horizontal irradiance divided by pi, before the albedo of
-  // the surface. Leave the diffuse sky and pit lights to groundFlux.
-  const flux=key.intensity*Math.max(sun.y,0)*sun.day/Math.PI;
-  const {r,g,b}=key.color;
-  roadStone(seed,circuitLight.roadStone.value);
-  circuitLight.roadBeam.value.set(r*flux,g*flux,b*flux,roadTint(seed)*(1-.56*wet));
-}
-
-export function lightCircuit(track,bounds,sections,crowns,low,trees=[]) {
-  const {map,transform}=bakeIrradiance(track,bounds,sections,crowns,low);
+export function lightCircuit(track,bounds,sections,crowns,low,buildings=null) {
+  const {map,transform}=bakeIrradiance(track,bounds,sections,crowns,low,buildings);
+  circuitLight.fieldIsCity.value=!!buildings;
   circuitLight.fieldMap.value?.dispose();
   circuitLight.fieldMap.value=map;
   circuitLight.fieldSpace.value.copy(transform);
-  const cover=bakeTreeCover(bounds,trees,low);
-  circuitLight.treeCover.value?.dispose();
-  circuitLight.treeCover.value=cover.map;
-  circuitLight.treeSpace.value.copy(cover.transform);
 }
 
 export function lightBoxes(boxes=[]) {
@@ -72,8 +40,6 @@ export function moveClouds(sun,angle,cover) {
   const light=day*(1-0.48*cover), warm=sun.dusk*(1-0.62*cover);
   circuitLight.probeLight.value.set(0.18+1.18*light+0.32*warm,0.20+1.16*light,0.26+1.06*light);
   circuitLight.groundFlux.value.set(0.08+1.02*light+0.24*warm,0.1+0.94*light,0.15+0.9*light);
-  // The reflected pavement sees the same reduction in diffuse sky.
-  circuitLight.groundFlux.value.multiplyScalar(1-.27*(sun.open ?? 0));
   const altitude=Math.max(0,y)+0.105;
   circuitLight.cloudPlane.value.set(
     x*1.2/altitude+Math.sin(angle)*1.27,
@@ -94,18 +60,11 @@ export const circuitGLSL=`
   float sunTransmission(vec3 p) {
     if (cloudPlane.z<=0.001) return 1.0;
     vec2 uv=cloudPlane.xy+p.xz*(vec2(1.2,1.68)/640.0);
-    // Project the same cloud edges as the visible deck. Average the
-    // last octave over the solar disc instead of casting a hard edge.
-    mat2 drift=mat2(1.68,1.17,-1.17,1.68);
-    float thick=0.52*skyNoise(uv);
-    uv=drift*uv+vec2(13.51,7.76);
-    thick+=0.26*skyNoise(uv);
-    uv=drift*uv+vec2(13.51,7.76);
-    thick+=0.13*skyNoise(uv)+0.065*skyNoise(drift*uv+vec2(13.51,7.76));
-    // Thin high cloud already attenuates the beam. Only dense patches
-    // cast the second, local shadow across the course.
-    float shadow=smoothstep(.60,.757,thick+.34*cloudPlane.w);
-    return 1.0-cloudPlane.z*0.73*shadow;
+    // The two largest octaves resolve on the ground. Integrate the rest
+    // over the solar disc so fast pans don't flicker through noisy specks.
+    float thick=0.52*skyNoise(uv)+0.26*skyNoise(mat2(1.68,1.17,-1.17,1.68)*uv+vec2(13.51,7.76));
+    float shadow=smoothstep(0.41,0.65,thick+0.105*cloudPlane.w);
+    return 1.0-cloudPlane.z*0.49*shadow;
   }
 
   // Integrate a run of short overhead strips and a softer row inside

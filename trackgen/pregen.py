@@ -1,7 +1,7 @@
 """Pre-generate a day's tracks with drivability checks (the director just loads them at reveal time).
 
     python3 -m trackgen.pregen 2026-12-02        (the server runs this in a subprocess overnight)
-    python3 -m trackgen.pregen 2026-12-31-0000 street        one race: the endurance race (race/endurance.py)
+    python3 -m trackgen.pregen 2026-12-02-2200 street        one race: the endurance race (race/endurance.py)
 Writes DATA_DIR/tracks/<race_id>.json; existing files are kept.
 """
 import datetime as dt

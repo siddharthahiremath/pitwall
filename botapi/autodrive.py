@@ -13,7 +13,7 @@ def safe_speed(state, margin=0.92):
     """A conservative speed for the next 400 m: corner speed from curvature and grip, plus braking distance."""
     p = state["params"]
     me = state["me"]
-    if state.get("api") == 3:
+    if state.get("api", 1) >= 3:
         return _corner_speed(state)
     mu = p["mu"] * me.get("tyre_grip_factor", 1.0) * margin
     g, kd = p["g"], p["k_down"]
@@ -37,18 +37,37 @@ def _corner_speed(state):
     # Leave extra room in dirty air, in the wet and near the tyre wear cliff.
     wear = min(1., max(0., (me["tyre_wear"] - .67) * 10))
     margin = .80 - .15 * me["wake"] - .16 * wear - .08 * me["wetness"]
+    margin -= .006 * max(0., me.get("tailwind", 0.))   # a tailwind makes the braking zones longer
     mu = p["mu"] * me["tyre_grip_factor"] * margin
     down = p["k_down"] * (1 - .35 * me["damage"]) * (1 - .18 * me["wake"])
+    down *= 296.15 / ((state.get("weather") or {}).get("air_temp", 23.0) + 273.15)   # hot thin air has less downforce
+    if state.get("api", 1) >= 4:
+        aero = me.get("aero")
+        if aero:   # v4: dirty air in front
+            mu -= p["mu"] * me["tyre_grip_factor"] * .10 * aero.get("dirty_air", 0.)
+        if any(me.get("damage_parts", {}).values()):
+            # v4: drive to the car you have. A lost wing, a bent corner, a deflating tyre: less downforce, less grip
+            from race.damage import effects_of
+            e = effects_of(me["damage_parts"])
+            down *= e["down"]
+            mu *= e["mech"] * min(1.0, e["bal_f"], e["bal_r"])
 
     # Leave room for the control delay. A tyre already turning the car has
     # less grip left to brake with, especially through consecutive bends.
     lead = 6 + .15 * me["speed"]
     distance = state["ahead"][-1]["d"]
     speed2 = 120.0 ** 2
+    tr = state.get("track") or {}
+    grades, curvs = tr.get("grade"), tr.get("vertical_curvature")     # hills (only on tracks that have them)
+    flat_down = down
     for point in reversed(state["ahead"]):
         k = abs(point["curvature"])
+        climb = 0.
+        if grades:      # brake earlier downhill, slower over crests where the tyres carry less
+            i = int(((me["s"] + point["d"]) % tr["length"]) / tr["length"] * len(grades))
+            climb, down = p["g"] * grades[i], flat_down + curvs[i]
         grip = mu * (p["g"] + down * speed2)
-        braking = math.sqrt(max(0., grip ** 2 - (k * speed2) ** 2)) + p["k_drag"] * speed2
+        braking = max(1., math.sqrt(max(0., grip ** 2 - (k * speed2) ** 2)) + p["k_drag"] * speed2 + climb)
         segment = max(0., distance - max(lead, point["d"]))
         speed2 = min(120.0 ** 2, speed2 + 2 * braking * segment)
         if k > mu * down:
@@ -105,7 +124,7 @@ def apply(state, res):
             out["throttle"], out["brake"] = 0.0, max(0.15, min(1.0, -err / 10.0))
         else:
             out["throttle"], out["brake"] = max(0.0, min(1.0, 0.45 + 0.9 * err)), 0.0
-    if state.get("api") == 3 and not any(k in res for k in ("steer", "throttle", "brake")):
+    if state.get("api", 1) >= 3 and not any(k in res for k in ("steer", "throttle", "brake")):
         _limit_inputs(me, p, out)
     out.pop("target_speed", None)
     out.pop("line", None)

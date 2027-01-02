@@ -16,7 +16,7 @@ export function teamColor(owner) {
 export const teamApi = (owner) => { const c = S.latest && S.latest.cars.find((x) => x.owner === owner); return c ? `API v${c.api || 1}` : ""; };
 
 export function page(el, inner) {
-  el.innerHTML = `<div class="page"><main class="wrap">${inner}</main><footer class="foot"><div class="wrap">PITWALL · write a bot, race it · <a href="/discord">Discord &amp; badges</a> · <a href="/rules">Rules</a> · <a href="/docs/api/v3">API v3 docs</a>
+  el.innerHTML = `<div class="page"><main class="wrap">${inner}</main><footer class="foot"><div class="wrap">PITWALL · write a bot, race it · <a href="/discord">Discord &amp; badges</a> · <a href="/rules">Rules</a> · <a href="/docs/api/v4">API v4 docs</a>
     <span class="foot__legal"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/cookies">Cookies</a> · <a href="/credits">Credits</a> · <a href="/accessibility">Accessibility</a></span>
     <small class="foot__note">An independent fan project, not affiliated with Formula 1, the FIA or any team, driver or brand.</small></div></footer></div>`;
   return el.querySelector("main");

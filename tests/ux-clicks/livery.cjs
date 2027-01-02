@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 
 async function openDesigner({ page, account }) {
-  await account("livery", "Livery");
+  await account("livery", "Customizer");
   // The static tabs are visible behind the loading overlay before the car and account are ready.
   await page.locator('body[data-ready="1"] #tabs').waitFor();
 }
@@ -72,13 +72,35 @@ async function save({ page, click, check }, goal, verifyDesign) {
   await check(goal, '#status.ok:has-text("Saved")');
 }
 
+async function openGarage(ui, garage = {}) {
+  await ui.page.route("**/api/my/garage", route => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: { garage, variants: 8, max_banner: 18 } });
+    const body = request.postDataJSON();
+    return route.fulfill({ json: body.clear ? { ok: true, gv: null } : { ok: true, garage: body.garage } });
+  });
+  await ui.account("garage", "Garage");
+  await ui.page.locator('body[data-ready="1"] #g-prev').waitFor();
+}
+
+async function saveGarage(ui, goal, garage) {
+  const [request] = await Promise.all([
+    ui.page.waitForRequest("**/api/my/garage"),
+    ui.click("Save garage", "#g-save"),
+  ]);
+  assert.equal(request.method(), "POST");
+  assert.equal(request.headers().authorization, "Bearer test");
+  assert.deepEqual(request.postDataJSON(), garage ? { garage } : { clear: true });
+  await ui.check(goal, garage ? '#g-status.ok:text-is("Saved: on your garage")' : '#g-status:text-is("Default garage")');
+}
+
 module.exports = async function livery(test) {
   await test("Livery", "Racer", upload, { livery: false });
 
   await test("Livery", "Racer", async ui => {
     const { page, click, check } = ui;
     await openDesigner(ui);
-    await check("Open livery designer", "#tabs");
+    await check("Open the Customizer", "#tabs");
     await check("Find the PNG import control", "#upng");
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -145,6 +167,58 @@ module.exports = async function livery(test) {
     assert.equal(request.method(), "POST");
     await ui.check("Remove a saved livery", '#status:text-is("No livery yet")');
   }, { livery: true });
+
+  await test("Garage", "Racer", async ui => {
+    await openGarage(ui);
+    await ui.check("Open the pit garage preview", "#g-prev");
+    await ui.click("Workshop", '#g-var [data-gv="2"]');
+    await ui.check("Preview the workshop layout", '#g-var [data-gv="2"][aria-pressed=true]');
+    await saveGarage(ui, "Save the workshop layout", { variant: 2 });
+  });
+
+  await test("Garage", "Racer", async ui => {
+    await openGarage(ui);
+    await ui.click("Banner text", "#g-banner");
+    await ui.page.locator("#g-banner").fill("PIT CREW");
+    await saveGarage(ui, "Save a garage banner", { banner: "PIT CREW" });
+  });
+
+  await test("Garage", "Racer", async ui => {
+    await openGarage(ui);
+    await ui.click("Midnight colour set", '[data-palette="Midnight"]');
+    await ui.check("Preview a three-colour garage set", '[data-palette="Midnight"][aria-pressed=true]');
+    await saveGarage(ui, "Save all three garage colours", { main: "#1d4ed8", accent: "#ffd60a", floor: "#111111" });
+  });
+
+  await test("Garage", "Racer", async ui => {
+    await openGarage(ui, { banner: "PIT CREW", variant: 2 });
+    assert.equal(await ui.page.locator("#g-banner").inputValue(), "PIT CREW");
+    let posted = false;
+    ui.page.on("request", req => {
+      if (req.method() === "POST" && req.url().endsWith("/api/my/garage")) posted = true;
+    });
+    await ui.click("Defaults", "#g-reset");
+    await ui.check("Preview garage defaults", '#g-status:text-is("Unsaved changes")');
+    assert.equal(posted, false);
+    assert.equal(await ui.page.locator("#g-banner").inputValue(), "");
+    await saveGarage(ui, "Restore garage defaults", null);
+  });
+
+  await test("Garage", "Racer", async ui => {
+    await openGarage(ui, { accent: "#ffd60a" });
+    await ui.page.locator('#g-acc [data-c="#ffd60a"][aria-pressed=true]').waitFor();
+    await ui.page.locator("#g-save:disabled").waitFor();
+    await ui.click("Use my car colour", "#g-acc-team");
+    await saveGarage(ui, "Restore car colour for a saved accent", null);
+  });
+
+  await test("Garage", "Racer", async ui => {
+    await openGarage(ui);
+    await ui.click("Garage colour", '#g-main [data-c="#1d4ed8"]');
+    await ui.click("Accent", '#g-acc [data-c="#ffd60a"]');
+    await ui.click("Floor", '#g-floor [data-c="#111111"]');
+    await saveGarage(ui, "Save three individually chosen garage colours", { main: "#1d4ed8", accent: "#ffd60a", floor: "#111111" });
+  }, { cohort: "Variant" });
 };
 
 module.exports.upload = upload;

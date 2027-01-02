@@ -6,9 +6,10 @@ import { createFleet } from "./fleet.js";
 import { makeShared, service, contact, Ambience, gainN } from "./synth.js";
 import { BroadcastMusic } from "./music.js";
 import { allowedAnthems } from "../consent.js";
+import { createRadioVoice } from "./voice.js";
 
 const MOBILE = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
-const DEFAULTS = { anthems: allowedAnthems(), on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.32 };
+const DEFAULTS = { anthems: allowedAnthems(), on: true, master: 0.8, engines: 0.8, fx: 0.8, music: 0.32, radio: 0.8, voice: true };
 export const prefs = (() => {
   try { return Object.assign({}, DEFAULTS, JSON.parse(local.get("pw_sound") || "{}")); } catch { return { ...DEFAULTS }; }
 })();
@@ -40,6 +41,7 @@ export const toggleSound = () => setPref("on", !prefs.on);
 /** Silence everything (music, engines, a team anthem) while the first-drive film and setup are open. */
 export function hushSound(on) {
   hushed = on;
+  if (on) A?.radioVoice?.clear();
   if (!on) resume();
   mix(); notify();
 }
@@ -50,9 +52,11 @@ function mix() {
   const audible = prefs.on && live && !hushed;
   if (!audible || !prefs.music || !prefs.master) live?.music?.reset();
   A.master.gain.setTargetAtTime(audible ? prefs.master : 0, t, 0.08);
-  b.engines.gain.setTargetAtTime(prefs.engines * 1.48, t, 0.05);
-  b.fx.gain.setTargetAtTime(prefs.fx * 0.9, t, 0.05);
-  b.music.gain.setTargetAtTime(prefs.music * 1.25, t, 0.05);        // ~0.06 RMS racing: under the engines, still heard
+  const dk = A.duck || 1;                                           // the rest of the sound steps back while a radio line plays
+  b.engines.gain.setTargetAtTime(prefs.engines * 1.48 * dk, t, 0.05);
+  b.fx.gain.setTargetAtTime(prefs.fx * 0.9 * Math.max(dk, 0.6), t, 0.05);
+  b.music.gain.setTargetAtTime(prefs.music * 1.25 * dk, t, 0.05);   // ~0.06 RMS racing: under the engines, still heard
+  b.radio.gain.setTargetAtTime(prefs.radio * 1.4, t, 0.05);         // ~0.06 RMS racing: under the engines, still heard
   if (!audible) setTimeout(() => { if (A && (!prefs.on || !live || hushed) && A.ctx.state === "running") A.ctx.suspend().then(notify); }, 400);
 }
 function resume() {
@@ -73,7 +77,7 @@ function build() {
   hp.type="highpass"; hp.frequency.value=32; hp.Q.value=0.62;
   master.connect(hp); hp.connect(comp); comp.connect(ctx.destination);
   const bus=()=>{ const g=gainN(ctx); g.connect(master); return g; };
-  const buses={engines:bus(),fx:bus(),music:bus()};
+  const buses={engines:bus(),fx:bus(),music:bus(),radio:bus()};
   const verb=ctx.createConvolver();
   verb.buffer=sh.reverb;
   // Both the direct signal and its outdoor reflections obey Engines mute.
@@ -84,6 +88,8 @@ function build() {
     .then(fleet=>{ A.fleet=fleet; })
     .catch(e=>console.warn("Race audio unavailable",e));
   A.amb = new Ambience(A);
+  A.duck = 1;
+  A.radioVoice = createRadioVoice({ ctx, bus: buses.radio, duck: (on) => { A.duck = on ? 0.5 : 1; mix(); } }, prefs);
   ctx.onstatechange = notify;
   mix();
 }
@@ -103,7 +109,7 @@ export function attachSound(v3, host, getProfile) {
   const vis = () => { if (!A) return; if (document.hidden) { live.music?.reset(); A.ctx.suspend().then(notify); } else resume(); };
   for (const ev of ["pointerdown", "keydown", "touchend"]) window.addEventListener(ev, gesture, true);
   document.addEventListener("visibilitychange", vis);
-  const subs = [on("cut", () => { live.prev.clear(); live.stops.clear(); live.L = null; }), on("events", onEvents), on("snap", onSnap)];
+  const subs = [on("cut", () => { live.prev.clear(); live.stops.clear(); live.L = null; }), on("events", onEvents), on("snap", onSnap), on("radio", onRadio)];
   live.raf = requestAnimationFrame(frame);
   resume(); mix(); notify();
   return () => {
@@ -113,7 +119,7 @@ export function attachSound(v3, host, getProfile) {
     document.removeEventListener("visibilitychange", vis);
     live.music?.dispose();
     live = null;
-    if (A) { A.fleet?.silence(); mix(); }
+    if (A) { A.radioVoice?.clear(); A.fleet?.silence(); mix(); }
     notify();
   };
 }
@@ -155,7 +161,7 @@ function frame(now) {
     stands=Math.max(stands,Math.exp(-d/85));
   }
   const selected=cars.find(c=>c.id===S.selected);
-  A.amb.set(session ? stands : 0,s?.weather?.rain || 0,L.mount,selected?.v || 0);
+  A.amb.set(session ? stands : 0,s?.weather?.snow != null ? 0 : s?.weather?.rain || 0,L.mount,selected?.v || 0);
   for(const c of running) {
     if(c.st==="boxed" && live.prev.has(c.id) && live.prev.get(c.id)!=="boxed") {
       const stop=live.stops.get(c.id);
@@ -186,8 +192,6 @@ function listener(cars) {
   const p = live.L;
   L.mount=cam ? mounts[live.v3.audioShot] || 0 : 0;
   L.puddles=cam ? live.v3.puddles : null;
-  L.rigs=cam ? live.v3.cars : null;
-  L.clock=live.time;
   L.wet=S.latest?.weather?.wetness || 0;
   L.pitSpeed=S.track?.pit?.speed_limit;
   L.halfWidth=S.track?.half_width;
@@ -206,6 +210,11 @@ function placeListener(L, t) {
   } else { l.setPosition(L.x, L.y, L.z); l.setOrientation(L.fx, L.fy, L.fz, L.ux, L.uy, L.uz); }
 }
 
+/** Team radio lines: the watched car's are spoken (js/sound/voice.js), not the backlog that arrives with the page. */
+function onRadio(msgs) {
+  if (!A || !live || hushed || A.ctx.state !== "running" || !A.radioVoice || performance.now() - live.t0 < 4000) return;
+  for (const m of msgs) if (!m.old) A.radioVoice.offer(m);
+}
 // Distant contact is heard at the microphone after propagation. Do not
 // play a global crash for another sector, or a second one for the ticker.
 function onSnap(s) {

@@ -11,6 +11,30 @@ function applied(ui, selector) {
 }
 
 module.exports = async function watch(test) {
+  for (const [label, path] of [["F1", "/endurance"], ["F2", "/endurance-f2"], ["F3", "/endurance-f3"]]) {
+    await test("Endurance", "Public", async ui => {
+      await ui.nav("24h", "/endurance");
+      if (label !== "F1") await ui.click(label, '#pill a[href="' + path + '"]');
+      await ui.page.waitForURL(url => url.pathname === path);
+      await ui.page.locator(ui.phone ? "#sheet .trow" : "#tower .trow").first().waitFor();
+      await ui.check("Watch the " + label + " endurance race", '#pill [aria-current=page]:text-is("' + label + '")',
+        "All three endurance divisions live");
+    }, { endurance: true });
+  }
+  await test("Live racing", "Public", async ui => {
+    if (ui.phone) await ui.click("Radio", "#sheet [data-tab=radio]");
+    await ui.check("Read the selected car's radio", (ui.phone ? "#sheet" : "#radio") + " .rd__x:has-text('Radio check')");
+  }, { radio: true });
+  await test("Live racing", "Public", async ui => {
+    if (ui.phone) return;
+    await ui.click("Collapse radio", "#radio .rdp__c");
+    await ui.check("Minimize team radio", "#radio.is-min");
+  }, { radio: true, cohort: "Single layout" });
+  await test("Broadcast", "Public", async ui => {
+    await view(ui);
+    await ui.click("Cinematic", "[data-cine]");
+    await ui.check("Switch to cinematic mode", applied(ui, "body.cine"));
+  });
   for (const [label, path] of [["F1", "/"], ["F2", "/race-b"], ["F3", "/f3"]]) {
     await test("Live racing", "Public", async ({ page, phone, nav, click, check }) => {
       if (path !== "/") {

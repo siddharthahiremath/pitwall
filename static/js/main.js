@@ -4,8 +4,8 @@ import { start, api, resolveApi, feedStale, behindLive } from "./net.js";
 import { route, startRouter } from "./router.js";
 import { refreshMe, openLogin, openScript, openSetup, openPractice, openVerify, logout } from "./ui/account.js";
 import { authConfig } from "./ui/google.js";
-import { at, until, divisionHold, esc, cap, pct } from "./fmt.js";
-import { icon, discordLink, launchBotLink, toastErr } from "./ui/components.js";
+import { at, until, divisionHold, esc, cap, pct, falling } from "./fmt.js";
+import { icon, discordLink, launchBotLink, toast, toastErr } from "./ui/components.js";
 import { lockPageZoom } from "./gestures.js";
 import "./festive.js";   // the holiday look (December to Epiphany): lights, snow, see js/three/christmas.js
 import "./track.js";   // site analytics (what people click and watch), see analytics.py; only with consent
@@ -29,6 +29,7 @@ for (const p of ["/endurance", "/endurance-f2", "/endurance-f3"]) {        // th
 route("/discord", () => import("./ui/pages/discord.js"), { name: "discord" });
 route("/schedule", () => import("./ui/pages/schedule.js"), { name: "schedule" });
 route("/standings", () => import("./ui/pages/standings.js"), { name: "standings" });
+route("/benchmarks", () => import("./ui/pages/benchmarks.js"), { name: "benchmarks" });
 route("/markets", () => import("./ui/pages/markets.js"), { name: "markets" });
 route("/team/:name/telemetry", () => import("./ui/pages/telemetry.js"), { name: "team" });
 route("/team/:name", () => import("./ui/pages/team.js"), { name: "team" });
@@ -36,10 +37,12 @@ route("/results/:division/:number", () => import("./ui/pages/race.js"), { name: 
 route("/results/:division", () => import("./ui/pages/race.js"), { name: "race" });     // its latest race
 route("/results", () => import("./ui/pages/race.js"), { name: "race" });
 route("/race/:id", () => import("./ui/pages/race.js"), { name: "race" });               // by start time: moves to /results/...
-route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });   // the livery designer
+route("/customizer", () => import("./ui/pages/livery.js"), { name: "customizer" });   // the Customizer (was the livery designer; /livery stays as an alias)
+route("/livery", () => import("./ui/pages/livery.js"), { name: "livery" });
 route("/rules", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.rules })), { name: "rules" });
-route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
+route("/docs/api", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV4 })), { name: "docs" });
 route("/docs/api/v3", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV3 })), { name: "docs" });
+route("/docs/api/v4", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV4 })), { name: "docs" });
 route("/docs/api/v2", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV2 })), { name: "docs" });
 route("/docs/api/v1", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.apiV1 })), { name: "docs" });
 route("/privacy", () => import("./ui/pages/legal.js").then((m) => ({ mount: m.privacy })), { name: "legal" });
@@ -51,8 +54,8 @@ route("/404", () => import("./ui/pages/docs.js").then((m) => ({ mount: m.notFoun
 
 // ---------------------------------------------------------------- top bar
 const bar = document.getElementById("topbar");
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/endurance", "24h"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/practice", "Practice track"], ["/markets", "Markets"]];
-const MORE = [["/rules", "Rules"], ["/docs/api/v3", "API"], ["/privacy", "Privacy"], ["/terms", "Terms"]];   // rarely needed: tucked under "More" to keep the bar short
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/endurance", "24h"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/practice", "Practice track"], ["/benchmarks", "Benchmarks"], ["/markets", "Markets"]];
+const MORE = [["/rules", "Rules"], ["/docs/api/v4", "API"], ["/privacy", "Privacy"], ["/terms", "Terms"]];   // rarely needed: tucked under "More" to keep the bar short
 // Keep the track unobstructed. The five-destination dock only appears on narrow live feeds.
 const navIcon = d => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const garageMark = navIcon("M3 21V8l9-5 9 5v13M7 21V11h10v10M7 15h10m-10 4h10");
@@ -148,6 +151,7 @@ function paintRaceBar() {
   if (r.flag_by) parts.push(`<div><span class="big">${r.hours}H</span></div>`);
   if (S.feed === "/f3") parts.push(`<div><span class="big">F3</span></div>`);
   if (S.feed === "/race-b") parts.push(`<div><span class="big">F2</span></div>`);
+  if (r.flag_by) parts.push(`<div><span class="big">${r.hours}h</span></div>`);
   if (ph === "race") {
     const circuit = s.track_name || S.track?.name || (r.type && cap(r.type));
     if (circuit) parts.push(`<div class="racebar__circuit"><b>${esc(circuit)}</b></div>`);
@@ -160,11 +164,12 @@ function paintRaceBar() {
   parts.push(`<div><span class="flag${sc ? " flag--sc" : flag ? " flag--chequered" : ""}"></span>${sc ? (s.sc.ending ? "SC in this lap" : "Safety car") : flag ? "Chequered" : "Green"}</div>`);
   if (s.weather) {
     const w = s.weather, wet = w.wetness > 0.05;
-    const rain = w.rain > 0.1, sky = !rain && (w.sky === "cloudy" || w.sky === "sunny") ? cap(w.sky) : "";
-    parts.push(`<div class="hide-sm">${rain ? icon.rain : w.sky === "sunny" ? icon.sun : icon.cloud}${rain ? (w.kind === "heavy" ? "Heavy rain" : "Light rain") : wet ? "Drying" : "Dry"}${sky ? `<span class="muted">· ${sky}</span>` : ""}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
+    const fall = falling(w), rain = !!fall, sky = !rain && (w.sky === "cloudy" || w.sky === "sunny") ? cap(w.sky) : "";
+    parts.push(`<div class="hide-sm">${rain ? icon.rain : w.sky === "sunny" ? icon.sun : icon.cloud}${rain ? fall : wet ? "Drying" : "Dry"}${sky ? `<span class="muted">· ${sky}</span>` : ""}${wet ? `<span class="muted">· ${pct(w.wetness)}% wet</span>` : ""}</div>`);
   }
   if (!S.feed && s.race_b && ["quali", "grid", "race"].includes(s.race_b.phase))
     parts.push(`<div class="hide-sm racebar__other"><a class="plain" href="/race-b" data-external><span class="muted">F2</span>${s.race_b.phase === "race" && s.race_b.lap ? "L" + s.race_b.lap : s.race_b.phase === "quali" ? "Quali" : "Grid"}</a></div>`);
+  if (r.flag_by && r.flag_by > now) parts.push(`<div class="hide-sm">${until(r.flag_by - now)}<span class="muted">left</span></div>`);
   const hold = divisionHold(r.next, now);
   if (hold)
     parts.push(`<div class="racebar__wait"><span class="muted">Waiting for F2/F3</span>${hold}</div>`);
@@ -213,7 +218,8 @@ function paintTools() {
       <button data-tool="script">${icon.code}My script</button>
       <button data-tool="practice">${navIcon("M8 4v16l12-8z")}Practice bot</button>
       <button data-tool="setup">${icon.sliders}Car setup</button>
-      <a data-tool="livery" href="/livery.html">${navIcon("M4 21l2-6L18 3l3 3L9 18zM15 6l3 3")}Livery</a>
+      <a data-tool="livery" href="/customizer.html">${navIcon("M4 21l2-6L18 3l3 3L9 18zM15 6l3 3")}Livery</a>
+      <a data-tool="garage" href="/customizer.html?tab=garage">${garageMark}Pit garage</a>
       <a data-tool="recap" href="/recap">${navIcon("M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h5")}Race recap</a>
       <a data-tool="telemetry" href="${team}/telemetry">${navIcon("M2 12h5l3-8 4 16 3-8h5")}Telemetry</a>
     </div>
@@ -316,7 +322,10 @@ function paintAcct() {
       <a role="menuitem" data-a="intro" href="/team/${encodeURIComponent(S.auth.user)}?edit=1&amp;focus=about">Edit introduction</a>
       ${showVerified() ? `<span role="menuitem" class="muted" aria-disabled="true">Verified ✓</span>` : ""}
       ${googleOn && verifyAction ? `<button role="menuitem" data-a="verify">${verifyAction}</button>` : ""}
-      ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>` : ""}
+      ${S.auth.admin ? `<hr><button role="menuitem" data-a="pause">Pause / resume</button><button role="menuitem" data-a="speed">Sim speed…</button>
+        <button role="menuitem" data-a="setting" data-value="auto">Next tracks: automatic setting</button>
+        <button role="menuitem" data-a="setting" data-value="city">Next tracks: city</button>
+        <button role="menuitem" data-a="setting" data-value="forest">Next tracks: forest</button>` : ""}
       <hr><a role="menuitem" href="/privacy#your-data">Privacy &amp; your data</a>
       <button type="button" role="menuitem" data-a="delete" aria-haspopup="dialog">Delete account…</button>
       <hr><button role="menuitem" data-a="logout">Log out</button></div></div>`;
@@ -333,6 +342,10 @@ acct.addEventListener("click", async (e) => {
     case "delete": return import("./ui/pages/legal.js").then(m => m.confirmDelete());
     case "logout": return logout();
     case "pause": return api("/api/control", { action: S.latest && S.latest.paused ? "resume" : "pause" }).catch(toastErr);
+    case "setting": {
+      const value = b.dataset.value, done = { auto: "Street circuits run through a city, the rest through forest.", city: "The next tracks run through a city.", forest: "The next tracks run through forest." };
+      return api("/api/control", { action: "setting", value }).then(() => toast(done[value])).catch(toastErr);
+    }
     case "speed": {
       const v = Number(window.prompt ? window.prompt("Sim speed (0.1 to 50)", "1") : 1);
       if (isFinite(v) && v > 0) api("/api/control", { action: "speed", value: Math.min(50, Math.max(0.1, v)) }).then(() => api("/api/control", { action: "resume" })).catch(toastErr);

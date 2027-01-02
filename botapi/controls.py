@@ -5,7 +5,7 @@ v2 controls (every key optional; a missing key means "off", exactly like v1):
   drs       bool or 0..100                   ers    -1..1 (-1 = full harvest, +1 = full deploy)
   pit       bool  (keep True until you're in the pit lane)
   tyre      "soft" | "medium" | "hard" | "inter" | "wet"   (fitted at your next stop)
-  service   {"tyres": 0|2|4, "compound": str, "repair": bool}   what the crew does at the stop
+  service   {"tyres": 0|2|4, "compound": str, "repair": bool | [component names]}   what the crew does at the stop
   release   bool or "auto"   leave the box (v2 bots drive their own pit stop)
   target_speed, line         the built-in driver (handled inside your bot process, see autodrive.py)
 """
@@ -77,10 +77,18 @@ def parse_v2(c, compounds=COMPOUNDS):
                 else:
                     warn.append("service.compound must be one of %s" % "/".join(compounds))
             if "repair" in sv:
-                if isinstance(sv["repair"], bool):
-                    s2["repair"] = sv["repair"]
+                rep = sv["repair"]
+                if isinstance(rep, bool):
+                    s2["repair"] = rep
+                elif isinstance(rep, (list, tuple)):
+                    from race.damage import REPAIRABLE
+                    good = [n for n in rep if isinstance(n, str) and n in REPAIRABLE]
+                    bad = [n for n in rep if not (isinstance(n, str) and n in REPAIRABLE)]
+                    if bad:
+                        warn.append("service.repair: unknown component(s) ignored: %s" % ", ".join(map(str, bad[:6])))
+                    s2["repair"] = list(dict.fromkeys(good))
                 else:
-                    warn.append("service.repair must be True/False")
+                    warn.append("service.repair must be True/False or a list of component names")
             out["service"] = s2
     if "release" in c:
         v = c["release"]

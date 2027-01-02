@@ -28,16 +28,22 @@ def team(monkeypatch, tmp_path):
     return host, sim.team(owner)
 
 
-def test_handshake_and_first_world(team):
+@pytest.mark.parametrize("api", [3, 4])
+def test_handshake_and_first_world(team, api):
     host, cars = team
-    host.alive = True
+    host.alive, host.memory = True, {}
     sim = S.SIM
     sim.adaptive = True
     assert not host.ready()
 
     def messages():
-        yield json.dumps({"type": "ready", "api": 3})
-        assert host.ready()
+        yield json.dumps({"type": "ready", "api": api})
+        assert host.ready() and host.api == api
+        host.expect_setup = True
+        yield json.dumps({"type": "setup", "cars": {"1": S.SETUP.NEUTRAL}})
+        assert cars[0].name in host.setups
+        yield json.dumps({"type": "mem", "mem": {"1": {"lap": 3}}, "team": {}})
+        assert host.memory["mem"][cars[0].name] == {"lap": 3}
         sim.update_conditions(cars)
         world = json.loads(sim.world_line(cars))
         assert world["x3"]["map"] and world["x2"]["cars"]["1"]["wheels"]
@@ -65,6 +71,7 @@ def test_stale_controls_fail_safe_then_recover(team, failure):
     c.update_track_info()
     cmd = {"throttle": 1, "drs": True, "ers": 1, "pit": True, "release": True, "manual_pit": True}
     S.SIM.apply_controls(c, cmd)
+    c.gear_cmd = 3
     c.worker.result({"controls": cmd})
     if failure == "error":
         c.worker.result({"error": "bad decision"})
@@ -72,7 +79,7 @@ def test_stale_controls_fail_safe_then_recover(team, failure):
         c.worker.decision_at = time.monotonic() - S.CONTROL_TIMEOUT - .01
     S.SIM.step(1 / S.CTRL_HZ)
     assert c.throttle == c.drs_cmd == c.ers_cmd == 0 and c.brake == .4
-    assert not (c.release or c.pit_req or c.manual_pit)
+    assert not (c.release or c.pit_req or c.manual_pit) and c.gear_cmd is None
     c.worker.result({"controls": {"throttle": .7}})
     S.SIM.step(1 / S.CTRL_HZ)
     assert c.throttle == .7 and c.brake == 0
@@ -85,11 +92,14 @@ def test_garaged_team_does_not_restart_on_swap(team):
     assert not host.alive
 
 
-def test_static_and_tick_data_are_isolated_but_team_memory_is_shared(team):
+@pytest.mark.parametrize("api", [3, 4])
+def test_static_and_tick_data_are_isolated_but_team_memory_is_shared(team, api):
     host, cars = team
-    host.api = 3
+    host.api = api
+    if api == 4:
+        S.SIM.adaptive = S.SIM.parts_damage = S.SIM.vdyn = True
     init = host.init_msg()
-    bots = BotSpaces("API = 3\ndef drive(s): return {}", "test", init["cars"],
+    bots = BotSpaces("API = %d\ndef drive(s): return {}" % api, "test", init["cars"],
                      init["track"], init["params"], init["tyres"])
     S.SIM.update_conditions(cars)
     world = json.loads(S.SIM.world_line(cars))
@@ -102,6 +112,16 @@ def test_static_and_tick_data_are_isolated_but_team_memory_is_shared(team):
     one["pit_lane"].clear()
     one["rules"].clear()
     one["me"]["hitbox"]["corners"].clear()
+    v4 = ("fuel", "powertrain", "wheels", "aero", "damage_parts", "punctures") if api == 4 else ()
+    for key in v4:
+        assert one["me"][key]
+        for value in one["me"][key].values():
+            if isinstance(value, dict):
+                value.clear()
+        one["me"][key].clear()
+    if api == 4:
+        one["vehicle_rules"].clear()
+        one["damage_rules"]["repair_s"].clear()
     one["team"]["shared"] = True
     one["mem"]["private"] = True
     for cid in (2, 1):
@@ -110,4 +130,8 @@ def test_static_and_tick_data_are_isolated_but_team_memory_is_shared(team):
         assert fresh["params"]["surface"] and fresh["tyres"]["hard"]
         assert fresh["session"] and fresh["weather"]["wind"] and fresh["pit_lane"] and fresh["rules"]
         assert all(c["hitbox"]["corners"] for c in [fresh["me"], *fresh["cars"]])
+        for key in v4:
+            assert fresh["me"][key] and all(v != {} for v in fresh["me"][key].values())
+        if api == 4:
+            assert fresh["vehicle_rules"] and fresh["damage_rules"]["repair_s"]
         assert fresh["team"]["shared"] and ("private" in fresh["mem"]) == (cid == 1)

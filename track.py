@@ -131,6 +131,8 @@ class Track:
         self.wall_left = off(WALL)
         self.wall_right = off(-WALL)
 
+        self.set_hills(self.meta.get("hills"))
+
         # pit lane: offset function of s, entry before the line, exit after it
         L = self.length
         self.pit_entry_s = L - 400.0
@@ -141,6 +143,20 @@ class Track:
         self.box_start_u = 120.0   # pit-path distance of first box
         self.pit_timing_u = 550.0  # all boxes and pushbacks are before the pit timing loop
         self.max_boxes = 42         # last box at u=530: its pull-in (+-22 m) ends before the exit ramp (u=555)
+
+    def set_hills(self, meta):
+        """Hills (race/hills.py), or None for flat land. Per centreline point: height, grade, how the road curves up or
+        down, and `slope` = what the physics needs (the land's gradient in x and y, vertical curvature)."""
+        self.hills = self.elevation = self.grade = self.vcurv = self.slope = None
+        if not meta:
+            self.meta.pop("hills", None)
+            return
+        from race.hills import Hills
+        self.meta["hills"] = meta
+        self.hills = Hills.load(meta)
+        z, grade, curv, gx, gy = self.hills.profile(self)
+        self.elevation, self.grade, self.vcurv = z.tolist(), grade.tolist(), curv.tolist()
+        self.slope = list(zip(gx.tolist(), gy.tolist(), self.vcurv))
 
     # ---- helpers ----
     def wrap(self, s):
@@ -308,6 +324,9 @@ class Track:
             "sectors": [0.0, round(self.length / 3, 2), round(2 * self.length / 3, 2)],
             **({k: self.meta[k] for k in ("id", "type", "seed", "name", "scenery_seed") if k in self.meta}
                if self.id != "classic" else {}),   # (the Classic geometry stays byte-identical)
+            **({"elevation": [round(v, 3) for v in self.elevation], "grade": [round(v, 5) for v in self.grade],
+                "vertical_curvature": [round(v, 7) for v in self.vcurv], "hills": self.meta["hills"]} if self.hills else {}),
+            **({"setting": "city"} if self.meta.get("setting") == "city" else {}),   # what surrounds it (scenery only); absent = forest
         }
 
 

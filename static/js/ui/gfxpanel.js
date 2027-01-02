@@ -1,5 +1,5 @@
-// Graphics preferences are local. The race supplies the weather.
-import { detected, prefs, setLevel, onGraphics, LEVELS } from "../graphics.js";
+// Performance is local. Lighting and weather always follow the race.
+import { detected, prefs, setLevel, setPace, onGraphics, LEVELS, PACES, frame } from "../graphics.js";
 import { icon } from "./components.js";
 import { act } from "../track.js";
 
@@ -34,7 +34,12 @@ export function toggleGfxPanel(anchor,host,layout) {
     </div>
     <p class="snd__hint muted" data-description></p>
     <div data-fixed hidden><div class="gfx__row"><span>Fixed 4K</span><label class="sw"><input type="checkbox" data-uhd aria-label="Fixed 4K"><i></i></label></div></div>
-    <p class="snd__hint muted">The server clock sets the light. Rain and track wetness follow the race.</p>`;
+    <div class="gfx__row gfx__row--head"><span>Frame rate</span></div>
+    <div class="gfx__choices" role="radiogroup" aria-label="Frame rate">
+      ${PACES.map(key=>`<label><input type="radio" name="pace" value="${key}"><span>${name(key)}</span></label>`).join("")}
+    </div>
+    <p class="snd__hint muted" data-pace></p>
+    <p class="snd__hint muted">Everyone shares the 20-minute day and night cycle and race weather.</p>`;
   if (layout && !layout.editing()) {
     const shortcuts = document.createElement("div");
     shortcuts.className = "gfx__row";
@@ -61,9 +66,21 @@ export function toggleGfxPanel(anchor,host,layout) {
       (prefs.level==="auto" ? "Auto selected "+name(detected)+" for this device. " : "")+
       (prefs.uhd ? "Fixed 4K disables adaptive resolution and can reduce frame rate." :
         "Resolution adapts during the race. Changing detail levels reloads the view.");
+    for(const input of el.querySelectorAll("[name=pace]")) input.checked=input.value===prefs.pace;
+    paintPace();
     paintGfxBtn(anchor);
   }
+  // The processor's share of the 3D scene is per frame drawn, so a fast display costs more.
+  function paintPace() {
+    const hz=Math.round(frame.hz), fps=Math.round(frame.hz/frame.every);
+    el.querySelector("[data-pace]").textContent=!hz ? "Balanced and Saver draw fewer frames on fast displays to spare the processor." :
+      frame.every>1 ? `Drawing ${fps} frames a second on this ${hz} Hz display. Smooth draws as many of the ${hz} as it can, for up to ${frame.every}× the processor load.` :
+      prefs.pace==="smooth" ? `Drawing every frame the display asks for, about ${hz} a second. Balanced and Saver draw fewer on fast displays to spare the processor.` :
+      `Drawing every frame, about ${hz} a second.`;
+  }
+  const paceTimer=setInterval(paintPace,1000);
   el.addEventListener("change",e=>{
+    if(e.target.name==="pace") return setPace(e.target.value);
     if (e.target.hasAttribute("data-car-panel")) return;
     const level=e.target.name==="level" ? e.target.value : prefs.level;
     const uhd=e.target.hasAttribute("data-uhd") && e.target.checked;
@@ -83,5 +100,5 @@ export function toggleGfxPanel(anchor,host,layout) {
   const esc = (e) => { if (e.key === "Escape") closeGfxPanel(); };
   document.addEventListener("pointerdown", away, true);
   document.addEventListener("keydown", esc);
-  open = { el, anchor, off: [onGraphics(repaint), () => document.removeEventListener("pointerdown", away, true), () => document.removeEventListener("keydown", esc)] };
+  open = { el, anchor, off: [onGraphics(repaint), () => clearInterval(paceTimer), () => document.removeEventListener("pointerdown", away, true), () => document.removeEventListener("keydown", esc)] };
 }

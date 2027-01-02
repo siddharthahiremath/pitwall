@@ -185,6 +185,7 @@ body:not(.hud-off) .bc.is-finish .bc__top:has(.bc__guest) { display: flex; }
 .cc__tel { border: 1px solid var(--hair); border-radius: var(--r-3); padding: 10px; background: rgba(0, 0, 0, .12); }
 .cc__telh { display: flex; justify-content: space-between; font-size: var(--fs-12); color: var(--text-2); margin-bottom: 8px; }
 .cc__tel svg { width: 100%; height: 70px; display: block; }
+.cc__tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
 .cc__tel .grid { stroke: rgba(255, 255, 255, .06); stroke-width: 1; }
 .cc__tel .prev { fill: none; stroke: rgba(255, 255, 255, .22); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .cc__tel .cur { fill: none; stroke: var(--team); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
@@ -746,6 +747,7 @@ a.rc:hover { border-color: var(--line-3); }
 .bc__gfx.is-custom::after, .bc__msnd[data-gfx].is-custom::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand); }
 .gfx { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .gfx__row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); font-size: var(--fs-13); }
+.gfx__row--head { margin-top: var(--s-2); color: var(--text-2); }
 .gfx__choices { display: flex; background: var(--ink-1); border: 1px solid var(--line-2); padding: 2px; border-radius: var(--r-3); }
 .gfx__choices label { position: relative; flex: 1; cursor: pointer; }
 .gfx__choices input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
@@ -1161,6 +1163,15 @@ body.clean-replay .replay-reveal:focus-visible {
   outline-offset: -5px; color: var(--text); text-shadow: 0 1px 4px #000;
 }
 
+/* Cinematic (C): every menu gone, only the picture. The exit chip and the cursor come back for a moment when the mouse moves or the screen is tapped. */
+.bc__cinex { display: none; }
+body.cine .topbar, body.cine .bc > :not(.bc__cinex), body.cine .verify-strip, body.cine .toasts, body.cine .snd, body.cine .gfx, body.cine .consent { display: none !important; }
+body.cine .bc__cinex { display: flex; align-items: center; gap: 8px; position: absolute; top: max(16px, env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+  padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 999px; color: inherit; font: inherit; font-size: var(--fs-14); cursor: pointer;
+  transition: opacity .5s var(--ease-out); }
+body.cine.cine-idle .bc__cinex { opacity: 0; pointer-events: none; }
+body.cine.cine-idle, body.cine.cine-idle * { cursor: none !important; }
+
 .team-intro { border-top: 3px solid var(--team); overflow-wrap: anywhere; }
 .team-intro h2, .team-intro p { margin: var(--s-3) 0 0; }
 .team-intro p { white-space: pre-wrap; max-width: 75ch; line-height: 1.6; }
@@ -1349,6 +1360,65 @@ body[data-route="live"] .topbar > .xmas-lights { pointer-events: none; }
 .driver-pass li > span { width: 32px; text-align: center; font-size: 22px; }
 .driver-pass li strong { margin-left: auto; color: var(--good); font-size: 14px; }
 @media(max-width: 740px) { .driver-pass { grid-template-columns: 1fr; padding-block: 24px; } }
+
+/* damage diagram on the car card */
+.cc__dmg { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--hair); padding-top: 8px; }
+.cc__dmgh { display: flex; justify-content: space-between; font-size: var(--fs-12); font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.cc__warm { color: #f0b429; }
+.cc__dmgb { display: flex; flex-direction: column; gap: 6px; }
+.dg { width: 100%; height: auto; display: block; overflow: visible; }
+.dg__p path, .dg__p rect { stroke: rgba(0, 0, 0, .6); stroke-width: 1.3; stroke-linejoin: round; }
+.dg__body { fill: rgba(20, 23, 29, .9); stroke: rgba(255, 255, 255, .32); stroke-width: 1.3; stroke-linejoin: round; }
+.dg__floor { fill-opacity: .5; }
+.dg__pod { fill-opacity: .5; }
+.dg__fuel { fill: #4a566b; }
+.dg__ext { fill: #c8302c; }
+.dg__helmet { fill: #e6e8ec; }
+.dg__tyre path { stroke-width: 1.8; }
+.dg__disc rect { stroke: rgba(0, 0, 0, .75); stroke-width: 1.2; }
+.dg__gone { fill: none !important; fill-opacity: 0 !important; }
+.dg__gone path { fill: none; stroke: rgba(255, 255, 255, .45) !important; stroke-dasharray: 6 5; stroke-width: 1.6; }
+.dg__x { stroke: #fff; stroke-width: 3.2; stroke-linecap: round; fill: none; }
+.dg__t { font: 800 15px/1 system-ui, sans-serif; letter-spacing: .06em; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, .75); stroke-width: 3.5px; pointer-events: none; }
+.dg__vs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; font-variant-numeric: tabular-nums; }
+.dg__v { display: grid; grid-template-columns: 8px 1fr; align-items: center; column-gap: 5px; padding: 3px 7px; border-radius: var(--r-2, 6px); background: rgba(255, 255, 255, .05); color: var(--text-2); font-size: 10px; letter-spacing: .06em; line-height: 1.25; }
+.dg__v i { width: 8px; height: 8px; border-radius: 50%; grid-row: span 2; }
+.dg__v b { color: var(--text); font-weight: var(--fw-semi); font-size: var(--fs-13); letter-spacing: 0; }
+.cc__dml { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; font-size: var(--fs-13); }
+.cc__dml li { display: flex; justify-content: space-between; gap: 10px; }
+
+/* ---------------------------------------------------------------- benchmarks (/benchmarks) */
+.bench { list-style: none; margin: 0; padding: var(--s-2) 0; }
+.bench__row { display: grid; grid-template-columns: 28px 150px minmax(0, 1fr) 64px; gap: var(--s-3); align-items: center; width: 100%; min-height: 44px; padding: 4px var(--s-4); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bench__row:hover, .bench__row.own { background: var(--wash); }
+.bench__row[aria-pressed="true"] { background: var(--on); }
+.bench__row small { display: block; font-size: var(--fs-12); color: var(--text-2); }
+.bench__pos, .bench__val { text-align: right; font-variant-numeric: tabular-nums; }
+.bench__pos { color: var(--text-2); }
+.bench__name { min-width: 0; line-height: 1.2; }
+.bench__name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench__val { line-height: 1.2; }
+.bench__bar { position: relative; height: 14px; border-radius: 0 var(--r-2) var(--r-2) 0; background: linear-gradient(90deg, transparent calc(50% - .5px), var(--line-2) 0 calc(50% + .5px), transparent 0) var(--ink-2); }
+.bench__bar i { position: absolute; inset: 0 auto 0 0; background: var(--team); border-radius: 0 var(--r-2) var(--r-2) 0; }
+.bench__bar u { position: absolute; top: 50%; height: 2px; margin-top: -1px; background: var(--text); box-shadow: 0 0 0 1px var(--ink-0); }
+.bench__note { margin: 0; padding: var(--s-3) var(--s-4); border-top: 1px solid var(--ink-3); font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; }
+.bench__vers { display: flex; flex-wrap: wrap; gap: var(--s-2); padding: var(--s-3) var(--s-4) 0; }
+.bench__vers [aria-pressed="true"] { background: var(--text); color: var(--ink-0); }
+.bench__up { color: var(--good); }
+.bench__down { color: var(--alert); }
+.bench__card { scroll-margin-top: 72px; }
+.bench__facts { margin: 0; padding: var(--s-3) var(--s-4) var(--s-4); display: grid; gap: 6px; border-top: 1px solid var(--ink-3); }
+.bench__facts div { display: flex; justify-content: space-between; gap: var(--s-3); }
+.bench__facts dt { color: var(--text-2); }
+.bench__facts dd { margin: 0; font-weight: var(--fw-semi); text-align: right; }
+.bench__duels { max-height: 420px; overflow-y: auto; }
+.bench__grid + .muted { padding-bottom: var(--s-6); }
+@media (max-width: 760px) {
+  .bench__row { grid-template-columns: 20px 96px minmax(0, 1fr) 52px; gap: var(--s-2); padding-inline: 12px; }
+  body[data-route="benchmarks"] .tabs { display: grid; grid-template-columns: repeat(3, 1fr); border: 0; margin-bottom: 16px; }
+  body[data-route="benchmarks"] .tabs a { text-align: center; padding: 12px 2px; border: 0; background: var(--ink-1); border-radius: var(--r-3); }
+  body[data-route="benchmarks"] .tabs a.on { background: var(--line-2); color: var(--text); }
+}
 
 .race-recap { display: grid; gap: var(--s-5); max-width: 920px; padding-block: var(--s-8); overflow-wrap: anywhere; }
 .race-recap .teamhead { padding: 0; }

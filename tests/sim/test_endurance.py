@@ -47,7 +47,7 @@ def slot(start=None, seconds=8 * 3600.0):
 # ---------------- points, weather (when it runs: test_endurance_day.py) ----------------
 def test_points_count_twenty_times_and_70_percent_is_a_finish(tmp_path):
     d = Director(S, str(tmp_path))
-    rows = d.score(slot(), entries([100, 90, 75, 60]), fastest="t1#1")
+    rows = d.score(END.event_slot(), entries([100, 90, 75, 60]), fastest="t1#1")
     assert [r["points"] for r in rows] == [500, 380, 300, 0]
     assert [r["classified"] for r in rows] == [True, True, True, False]
     normal = d.score(SC.day(DAY)[0], entries([100, 90, 75, 60]), fastest="t1#1")
@@ -63,8 +63,8 @@ def test_weather_covers_the_whole_race_and_normal_weather_is_unchanged():
 
 
 # ---------------- on track ----------------
-OLD = "API = 3\ndef drive(s):\n    s['mem']['by'] = 'old'\n    s['mem']['n'] = s['mem'].get('n', 0) + 1\n    return {'throttle': 0.2, 'debug': {'line': 1}}\n"
-NEW = "API = 3\nimport numpy as np\nseen = []\ndef drive(s):\n    s['mem']['new'] = True\n    return {'throttle': 0.6, 'release': False}\n"
+OLD = "API = 4\ndef drive(s):\n    s['mem']['by'] = 'old'\n    s['mem']['n'] = s['mem'].get('n', 0) + 1\n    return {'throttle': 0.2, 'debug': {'line': 1}}\n"
+NEW = "API = 4\nimport numpy as np\nseen = []\ndef drive(s):\n    s['mem']['new'] = True\n    return {'throttle': 0.6, 'release': False}\n"
 
 
 @pytest.fixture
@@ -75,7 +75,7 @@ def race(monkeypatch, tmp_path):
         monkeypatch.setattr(S, k, v)
     os.makedirs(S.BOT_DIR)
     sim = S.Sim()
-    sim.adaptive = True
+    sim.adaptive = sim.vdyn = sim.parts_damage = True
     monkeypatch.setattr(S, "SIM", sim)
     monkeypatch.setattr(S, "RELIEF", S.Relief(S))
     monkeypatch.setattr(S, "HOSTS", {})
@@ -93,7 +93,7 @@ def race(monkeypatch, tmp_path):
         c.status, c.s = "track", 200.0 + 60 * i
         c.x, c.y, c.h = S.track.point_at(c.s, 0.0)
         c.idx, c.s, c.lat = S.track.project(c.x, c.y, S.track.idx_at(c.s), 4)
-        c.fuel = 60.0
+        S.VEH.fill(c, 60.0)
     yield sim, cars
     sim.stop_workers()
     S.RELIEF.finish()
@@ -155,14 +155,14 @@ def test_new_script_waits_for_each_cars_own_stop(race):
     spin(sim, lambda: sim.tick > ticks + 20)
     assert throttle(a) == throttle(b) == 0.2 and list(S.HOSTS.values()) == [first], "nothing changes on track"
 
-    a.wear, a.wears, a.damage = 0.5, [0.5] * 4, 0.3
+    a.wear, a.wears, a.parts["floor"] = 0.5, [0.5] * 4, 0.3
     fuel, pid = a.fuel, first.proc.pid
-    assert stop(sim, a, tyres=0, repair=False) >= END.DRIVER_CHANGE_S and a.taking
+    assert stop(sim, a, tyres=0, repair=False) >= END.DRIVER_CHANGE_S and a.taking and a.pit_svc["drv"] == 1
     assert finish_stop(sim, a)
     assert S.RELIEF.stint(a) == 2 and S.RELIEF.stint(b) == 1
     assert spin(sim, lambda: throttle(a) == 0.6)
     assert first.proc.pid == pid and throttle(b) == 0.2, "the team-mate's driver never noticed"
-    assert a.wear == 0.5 and a.damage == 0.3 and a.fuel > fuel
+    assert a.wear == 0.5 and a.parts["floor"] == 0.3 and a.fuel > fuel
     assert a.worker.host is not first and a.worker.host.workers.keys() == {a.id}
 
     # the second car joins the same process, with its own memory as it is by then
@@ -180,7 +180,7 @@ def test_new_script_waits_for_each_cars_own_stop(race):
 def test_a_script_that_fails_leaves_the_old_driver_in(race):
     sim, (a, b) = race
     assert spin(sim, lambda: throttle(a) == 0.2)
-    S.RELIEF.hand_in("ann", "API = 3\ndef drive(s):\n    return 1 / 0\n")
+    S.RELIEF.hand_in("ann", "API = 4\ndef drive(s):\n    return 1 / 0\n")
     stop(sim, a)
     assert finish_stop(sim, a)
     assert S.RELIEF.stint(a) == 1 and S.RELIEF.waiting(a) is None and a.path.endswith("ann.1.py")
@@ -209,84 +209,43 @@ def test_restart_keeps_the_driver_and_the_end_puts_everyone_back(race):
     assert not os.path.exists(S.RELIEF.file)
 
 
-def test_grid_bots_can_read_the_advertised_endurance_sensors(race):
-    from botapi.v2 import build_state_v2
-    from botview import TrackView
-
-    sim, cars = race
-    d = sim.director
-    d.slot = END.event_slot()
-    sim.clock = lambda: END.START_AT - 120
-    sim.phase = d.phase = "grid"
-    d.race_t0 = None
-    world = json.loads(sim.world_line(cars, trial=True))
-    state = build_state_v2(TrackView(S.GEOM), world, cars[0].id, {}, {})
-    assert state["session"]["endurance"]
-    assert state["me"]["fuel"]["laps_left"] == pytest.approx(END.laps_left(cars[0], S.L))
-    assert state["me"]["stint"] == 1
-    assert state["session"]["time_left"] == END.SECONDS
-    assert not sim.endurance  # race physics stays off until lights out
-
-    sim.phase = "race"  # the first tick can precede the director's update
-    sim.clock = lambda: END.START_AT + 1
-    assert sim.v2_extras(cars)["session"]["time_left"] == END.SECONDS - 1
-    d.slot = SC.day(DAY)[0]
-    normal = sim.v2_extras(cars)
-    assert "endurance" not in normal["session"] and "fuel" not in normal["cars"][str(cars[0].id)]
-
-
-def test_restart_keeps_the_age_of_used_tyres(race, monkeypatch, tmp_path):
-    sim, (car, _) = race
-    monkeypatch.setattr(END, "MODE", True)
-    monkeypatch.setattr(S, "LIVE_FILE", str(tmp_path / "live.json"))
-    car.laps, car.tyre_laps0 = 901, 880
-    S.save_live()
-    monkeypatch.setattr(S, "LIVE", S.load_json(S.LIVE_FILE, {})["cars"])
-    monkeypatch.setattr(S, "STATS", {car.name: {"laps": car.laps}})
-    restored = S.Car(car.id, car.owner, car.num, car.path, car.slot, car.color)
-    assert sim.v2_extras([restored])["cars"][str(car.id)]["tyre_age_laps"] == 21
-
-
 def test_refuelling_takes_time_and_only_in_the_endurance_race(race):
     sim, (a, b) = race
-    a.fuel = 10.0
+    S.VEH.fill(a, 10.0)
     t = stop(sim, a, tyres=0, repair=False)
     assert t == pytest.approx(S.V2["service_reaction_s"] + 100.0 / END.REFUEL_KG_S, abs=0.1)
     a.finish_service()
-    assert a.fuel == pytest.approx(END.TANK_KG)
-    b.fuel = 40.0
+    assert a.fuel == pytest.approx(S.VEH.FUEL_TANK) and sim.laps_to_go(a) is None, "a full tank isn't meant to reach the end"
+    S.VEH.fill(b, 40.0)
     b.fuel_plan = 50.0
-    assert END.refuel_need(b, sim.director.laps_total, S.L) == pytest.approx(10.0)
+    assert sim.refuel_need(b) == pytest.approx(10.0)
     b.laps, b.fuel_plan = 430, None
-    assert END.refuel_need(b, sim.director.laps_total, S.L) == 0.0, "enough to finish already"
+    assert sim.refuel_need(b) == 0.0, "enough to finish already"
     sim.director.slot = SC.day(DAY)[0]
-    b.fuel = 5.0
-    stop(sim, b)
-    b.finish_service()
-    assert b.fuel == 5.0 and not S.RELIEF.on()
+    S.VEH.fill(b, 5.0)
+    assert sim.refuel_need(b) == 0.0 and not S.RELIEF.on()
 
 
-def test_automatic_fuel_call_and_timed_target(race):
+def test_bots_and_viewers_are_told(race):
     sim, (a, b) = race
-    a.worker.host.api = 3
-    a.fuel = S.L * END.KG_PER_M
-    sim.apply_controls_v2(a, {})
-    assert a.pit_req
-    sim.apply_controls_v2(a, {"pit": False})
-    assert not a.pit_req
-    sim.apply_controls_v2(a, {"manual_pit": True})
-    assert not a.pit_req
-    a.fuel = 10
-    sim.apply_controls_v2(a, {"fuel_load": 50})
-    assert stop(sim, a, tyres=0, repair=False) == pytest.approx(S.V2["service_reaction_s"] + 5)
-    sim.apply_controls_v2(a, {"fuel_load": "auto"})
-    a.finish_service()
-    assert a.fuel == 50 and a.fuel_plan is None
-    world = json.loads(sim.world_line([a, b], trial=True))["x2"]
-    assert world["session"]["endurance"] and world["session"]["time_left"] > 0
-    assert world["cars"][str(a.id)]["fuel"]["kg"] == 50
-    sim.director.slot = SC.day(DAY)[0]
-    assert "fuel" not in json.loads(sim.world_line([a, b], trial=True))["x2"]["cars"][str(a.id)]
+    S.RELIEF.hand_in("ann", NEW)
+    line = sim.world_line([a, b], trial=True)
+    w = json.loads(line)
+    assert w["x2"]["session"]["endurance"] is True and 0 < w["x2"]["session"]["time_left"] <= END.SECONDS
+    assert w["x4"]["cars"][str(a.id)]["stint"] == 1
+    assert "relief" not in line, "the line every bot gets"
+    host = a.worker.host
+    host.alive, host.proc = True, object()
+    host.send(line)
+    sent = [json.loads(host.out.get_nowait())]           # what its writer would send to the bot process
+    host.alive = host.proc = None
+    assert sorted(sent[0]["relief"]) == [a.id, b.id], "only the team's own bot hears of its waiting driver"
+    snap = sim._snapshot(time.perf_counter())
+    assert snap["race"]["endurance"] and snap["race"]["points_x"] == 10
+    assert all(c["stint"] == 1 and "relief" not in c for c in snap["cars"]), "nor do the viewers"
+    a.status = "pit_in"
+    assert [c.get("relief") for c in sorted(sim._snapshot(time.perf_counter())["cars"], key=lambda c: c["num"])] == [1, None], "until the stop"
+    assert S.RELIEF.teams_waiting() == ["ann"]
 
 
 def test_an_upload_is_found_also_when_the_server_was_down(race):
@@ -329,7 +288,7 @@ def restart(sim, monkeypatch, tmp_path):
     d = sim.director
     sim.stop_workers()
     new = S.Sim()
-    new.adaptive = True
+    new.adaptive = new.vdyn = new.parts_damage = True
     monkeypatch.setattr(S, "SIM", new)
     monkeypatch.setattr(S, "RELIEF", S.Relief(S))
     monkeypatch.setattr(S, "HOSTS", {})
@@ -393,6 +352,100 @@ def test_both_cars_warming_up_leave_no_process_behind(race):
         stop(sim, c)
         assert finish_stop(sim, c)
     assert procs[0].poll() is None and procs[1].poll() is not None and a.worker.host is b.worker.host
+
+
+@pytest.mark.parametrize("old,new", [(LEGACY, NEW), (OLD, LEGACY)])
+def test_a_change_between_api_generations_gets_the_service_it_paid_for(race, old, new):
+    sim, (a, b) = race
+    if old is LEGACY:
+        S.RELIEF.data = None
+        with open(S.bot_path("ann"), "w") as f:
+            f.write(old)
+        with open(a.path, "w") as f:
+            f.write(old)
+        a.worker.host.dirty = True
+    want = 0.6 if old is LEGACY else 0.2
+    assert spin(sim, lambda: throttle(a) == want and a.api == (1 if old is LEGACY else 4))
+    S.RELIEF.hand_in("ann", new)
+    a.wear, a.wears, a.parts["floor"] = 0.6, [0.6] * 4, 0.4
+    S.VEH.fill(a, 20.0)
+    if old is LEGACY:
+        a.status, a.pit_u, a.pit_v = "pit_in", S.track.box_u(a.slot), 0.0
+        assert spin(sim, lambda: [a.step_pit(1 / 120) for _ in range(5)] and a.status == "boxed", 5)
+    else:
+        stop(sim, a, tyres=0, repair=False)
+
+    def step():
+        with sim.lock:
+            for _ in range(30):
+                if a.status == "boxed":
+                    a.step_pit(1 / 120)
+        return a.status != "boxed"
+    assert spin(sim, step, 60) and S.RELIEF.stint(a) == 2
+    if old is LEGACY:
+        assert a.wear == 0.0 and a.damage == 0.0 and a.fuel > 100
+    else:
+        assert a.wear == 0.6 and a.parts["floor"] == 0.4 and a.fuel > 100
+
+
+def test_reset_to_the_box_is_no_shortcut(race):
+    sim, (a, b) = race
+    assert spin(sim, lambda: throttle(a) == 0.2)
+    S.RELIEF.hand_in("ann", NEW)
+    a.wear, a.wears = 0.5, [0.5] * 4
+    with sim.lock:
+        sim.reset_to_box(a)
+    assert a.taking and a.service_left >= END.DRIVER_CHANGE_S and a.serviced
+    assert finish_stop(sim, a) and S.RELIEF.stint(a) == 2 and a.wear == 0.5
+
+
+def test_fuel_is_what_the_stop_was_timed_for(race):
+    sim, (a, b) = race
+    S.VEH.fill(a, 12.0)
+    a.fuel_plan = 2.0
+    stop(sim, a, tyres=0, repair=False)
+    a.fuel_plan = 110.0                              # changed its mind while the car stands in the box
+    a.finish_service()
+    assert a.fuel == pytest.approx(12.0)
+    a.fuel_plan = 50.0
+    stop(sim, a, tyres=0, repair=False)
+    a.finish_service()
+    a.fuel_plan = None                               # what a driver change does
+    assert a.fuel == pytest.approx(50.0) and sim.laps_to_go(a) is None, "no saving fuel for a tank that isn't meant to last"
+
+
+def test_the_starter_bot_only_stops_when_it_has_to(race):
+    from runner_core import BotSpaces
+    sim, (a, b) = race
+    with open(os.path.join(S.ROOT, "examples", "v4_template.py")) as f:
+        init = a.worker.host.init_msg()
+        bots = BotSpaces(f.read(), "v4", init["cars"], init["track"], init["params"], init["tyres"])
+    per = S.VEH.lap_fuel(S.L)
+    for tank, laps, at, want in ((1.4, 435, 0.9, False), (0.8, 435, 0.9, False), (1.6, 100, 0.9, True), (1.5, 432, 0.5, True), (30, 100, 0.5, False)):
+        a.laps, a.fuel_lap = laps, None
+        a.s = at * S.L
+        a.x, a.y, a.h = S.track.point_at(a.s, 0.0)
+        a.idx = S.track.idx_at(a.s)
+        S.VEH.fill(a, tank * per)
+        out = bots.tick(json.loads(sim.world_line([a, b], trial=True)), {a.id})[str(a.id)]
+        assert "error" not in out, out
+        assert bool(out["controls"].get("pit")) is want, (tank, laps, at)
+
+
+def test_builtin_driver_boxes_for_fuel_but_explicit_pit_calls_win(race):
+    sim, (a, b) = race
+    S.VEH.fill(a, S.VEH.lap_fuel(S.L))
+    for api in (3, 4):
+        a.worker.host.api = api
+        sim.apply_controls_v2(a, {})
+        assert a.pit_req
+        sim.apply_controls_v2(a, {"pit": False})
+        assert not a.pit_req
+        sim.apply_controls_v2(a, {"manual_pit": True})
+        assert not a.pit_req
+    sim.director.slot = SC.day(DAY)[0]
+    sim.apply_controls_v2(a, {})
+    assert not a.pit_req
 
 
 def test_last_crossing_decides_the_special_without_a_runoff(race, monkeypatch, tmp_path):

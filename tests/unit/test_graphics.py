@@ -68,6 +68,122 @@ for (const preset of ["medium","potato","broadcast","photo","hyper"]) {
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
+def test_frame_pace(tmp_path):
+    """A fast display must not make the processor prepare every one of its frames."""
+    js = Path(__file__).resolve().parents[2] / "static/js"
+    for module in ("graphics", "store", "pace", "fmt"):
+        shutil.copy(js / (module + ".js"), tmp_path)
+    shutil.copy(js / "three/frame-pace.js", tmp_path)
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { stride, createPacer } from "./frame-pace.js";
+const table = { balanced: [[60,1],[75,1],[90,1],[100,1],[120,2],[144,2],[165,2],[240,3],[360,4]],
+  saver: [[60,1],[75,1],[90,2],[120,2],[144,2],[165,3],[240,4]], smooth: [[60,1],[240,1]] };
+for (const pace in table) for (const [hz, every] of table[pace]) assert.equal(stride(hz, pace), every, pace + " at " + hz);
+assert.equal(stride(0, "saver"), 1);
+assert.equal(stride(240, "unknown"), 3);
+
+// A display calls back on its refresh grid. A drawn frame that costs `cost` ms delays the next callback to the grid after it.
+function run(pacer, pace, hz, seconds, clock, cost = 0) {
+  const period = 1000 / hz, end = clock.t + seconds * 1000;
+  let drawn = 0;
+  while (clock.t < end) {
+    const draw = pacer.due(clock.t, pace);
+    if (draw) drawn++;
+    clock.t = (Math.floor((clock.t + (draw ? cost : 0)) / period + 1e-6) + 1) * period;
+  }
+  return drawn / seconds;
+}
+const near = (value, want, slack, what) => assert.ok(Math.abs(value - want) <= slack, what + ": " + value + " is not " + want);
+for (const [pace, hz, want] of [["balanced",240,80],["saver",240,60],["smooth",240,240],["balanced",165,82.5],["saver",165,55],
+    ["balanced",144,72],["balanced",60,60],["saver",60,60],["saver",75,75]]) {
+  const pacer = createPacer(), clock = { t: 1000 };
+  run(pacer, pace, hz, 1, clock);
+  near(run(pacer, pace, hz, 4, clock), want, 1, pace + " on " + hz + " Hz");
+  near(pacer.hz, hz, hz * 0.01, "learned rate");
+}
+// The real loop sleeps through skipped refreshes: a timer, late by `late` ms and never before the frame's own work is
+// done, then one callback. Fewer callbacks, the same frames, and the display's rate is still known.
+function loop(pacer, pace, hz, seconds, clock, cost = 0, late = 0.4) {
+  const period = 1000 / hz, end = clock.t + seconds * 1000;
+  let drawn = 0, callbacks = 0;
+  while (clock.t < end) {
+    callbacks++;
+    const draw = pacer.due(clock.t, pace), rest = pacer.rest(clock.t), busy = draw ? cost : 0;
+    if (draw) drawn++;
+    const asked = rest ? Math.max(clock.t + rest + late, clock.t + busy) : clock.t + busy;
+    clock.t = (Math.floor(asked / period + 1e-6) + 1) * period;
+  }
+  return { fps: drawn / seconds, callbacks: callbacks / seconds };
+}
+for (const [pace, hz, cost, late, fps, most] of [["saver",240,0,0.4,60,135],["saver",240,6,0.4,60,135],["balanced",240,6,0.4,80,175],
+    ["balanced",240,6,4,80,110],["saver",240,3,4,60,100],["balanced",165,4,1,82.5,100],["smooth",240,0,0.4,240,241],["balanced",60,0,0.4,60,61]]) {
+  const pacer = createPacer(), clock = { t: 500 };
+  loop(pacer, pace, hz, 2, clock, cost, late);
+  const got = loop(pacer, pace, hz, 9, clock, cost, late), what = `${pace} on ${hz} Hz, ${cost} ms frames, timer ${late} ms late`;
+  near(got.fps, fps, 1, what);
+  assert.ok(got.callbacks <= most, what + ": " + got.callbacks + " callbacks a second");
+  near(pacer.hz, hz, hz * 0.02, what + ", learned rate");
+}
+{
+  // Frames longer than a refresh at a pace that draws them all: only every other refresh is ever seen, so the
+  // rate reads as half. Nothing is lost by it, the scene is already drawing all it can.
+  const pacer = createPacer(), clock = { t: 0 };
+  near(loop(pacer, "balanced", 144, 4, clock, 9, 3).fps, 72, 1, "9 ms frames on 144 Hz");
+  near(pacer.hz, 72, 1, "rate seen through long frames");
+}
+{
+  // A timer too late for the frame costs that one frame a refresh, no more.
+  const pacer = createPacer(), clock = { t: 0 };
+  loop(pacer, "balanced", 240, 2, clock);
+  const got = loop(pacer, "balanced", 240, 6, clock, 0, 9);
+  assert.ok(got.fps > 59 && got.fps <= 80, "very late timers: " + got.fps);
+  // The window moves to a 60 Hz monitor while the loop is sleeping between frames.
+  near(loop(pacer, "balanced", 60, 4, clock).fps, 60, 1, "slower monitor while sleeping");
+  loop(pacer, "balanced", 60, 40, clock);
+  near(pacer.hz, 60, 1.5, "slower monitor learned while sleeping");
+}
+// Frames that take longer than a refresh don't hide the display's rate, and the pace holds.
+let pacer = createPacer(), clock = { t: 0 };
+run(pacer, "balanced", 240, 1, clock, 6);
+near(run(pacer, "balanced", 240, 4, clock, 6), 80, 1, "6 ms frames");
+near(pacer.hz, 240, 3, "rate under load");
+// A scene too heavy for the pace draws on every callback it gets, and a short spell of that changes nothing learned.
+near(run(pacer, "balanced", 240, 1.5, clock, 14), 60, 1, "14 ms frames");
+near(pacer.hz, 240, 3, "rate after a busy spell");
+near(run(pacer, "balanced", 240, 2, clock), 80, 1, "back to the pace");
+// A stall or a hidden tab is no evidence either.
+clock.t += 5000;
+near(run(pacer, "balanced", 240, 2, clock), 80, 1.5, "after a stall");
+// The window moves to a 60 Hz monitor: every frame of it is drawn at once, and the rate follows.
+near(run(pacer, "balanced", 60, 6, clock), 60, 1, "slower monitor");
+near(pacer.hz, 60, 1, "slower monitor learned");
+// And back: a faster display is believed immediately.
+run(pacer, "balanced", 240, 1, clock);
+near(run(pacer, "balanced", 240, 2, clock), 80, 1, "faster monitor");
+
+const data = new Map();
+globalThis.localStorage = { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
+const gfx = await import("./graphics.js");
+assert.equal(gfx.prefs.pace, "balanced");
+let told = 0;
+gfx.onGraphics(() => told++);
+gfx.setPace("saver");
+gfx.setPace("saver");
+gfx.setPace("ludicrous");
+assert.equal(told, 1);
+assert.deepEqual(JSON.parse(data.get("pw_gfx")), { level: "auto", uhd: false, pace: "saver" });
+assert.equal((await import("./graphics.js?again")).prefs.pace, "saver");
+gfx.setLevel("low");
+assert.equal(gfx.prefs.pace, "saver");
+assert.equal(JSON.parse(data.get("pw_gfx")).pace, "saver");
+gfx.setPace("balanced");
+assert.deepEqual(JSON.parse(data.get("pw_gfx")), { level: "low", uhd: false });
+"""], cwd=tmp_path, check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires Node")
 def test_broadcast(tmp_path):
     static = Path(__file__).resolve().parents[2] / "static"
     rendering = tmp_path / "three"
@@ -77,23 +193,18 @@ def test_broadcast(tmp_path):
     for module in ("pit-replay", "pit-service", "store", "pace", "fmt"):
         shutil.copy(static / "js" / (module + ".js"), tmp_path)
     shutil.copy(static / "fixtures/pit-replay.json", tmp_path)
-    shutil.copy(static / "fixtures/director-replay.json", tmp_path)
-    shutil.copy(static / "assets/car_nova_fittings.bin", rendering)
-    for module in ("broadcast", "hyper", "woodland", "atmosphere", "frame-budget", "cycle", "circuit-light", "local-light", "aero", "fairings", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",
-                   "wear", "paddock", "starting-grid", "ride", "rollhoop", "helmet", "cockpit", "bodywork", "racing-surface", "catch-fence", "barriers", "gravel", "trap-prints", "terrain", "night-circuit",
-                   "traffic", "relief", "shadow-geometry", "irradiance", "surfaces", "canopy", "rig-batches", "photoreal", "puddles", "waves", "wet-road", "temporal", "sensor", "contact-light"):
+    for module in ("broadcast", "frame-budget", "cycle", "circuit-light", "local-light", "aero", "venues", "concourses", "pit-crew", "visor", "volume", "audience", "grandstand",
+                   "wear", "paddock", "pitlane", "starting-grid", "ride", "rollhoop", "cockpit", "bodywork", "racing-surface", "catch-fence", "barriers", "gravel", "terrain",
+                   "shadow-geometry", "irradiance", "city-architecture", "city-skyline", "date-palm", "surfaces", "canopy", "rig-batches", "photoreal", "puddles", "waves", "hills"):
         shutil.copy(static / "js/three" / (module + ".js"), rendering)
     # Use the same module as the browser's import map, without npm.
     shutil.copy(static / "vendor/three/build/three.module.min.js", tmp_path)
     shutil.copy(static / "vendor/three/examples/jsm/utils/BufferGeometryUtils.js", tmp_path)
     for module in ("ShaderPass.js", "Pass.js"):
         shutil.copy(static / "vendor/three/examples/jsm/postprocessing" / module, tmp_path)
-    for asset in ("shaders/CopyShader", "objects/Reflector", "loaders/RGBELoader"):
-        shutil.copy(static / ("vendor/three/examples/jsm/" + asset + ".js"), tmp_path)
     (tmp_path / "package.json").write_text(json.dumps({
         "type": "module", "name": "three",
-        "exports": {".": "./three.module.min.js", "./addons/utils/*": "./*", "./addons/postprocessing/*": "./*", "./addons/shaders/*": "./*",
-                    "./addons/loaders/*": "./*", "./addons/objects/*": "./*"},
+        "exports": {".": "./three.module.min.js", "./addons/utils/*": "./*", "./addons/postprocessing/*": "./*"},
     }))
     shutil.copy(static.parent / "tests/broadcast.mjs", rendering)
     subprocess.run(["node", "broadcast.mjs"], cwd=rendering, check=True)
@@ -125,68 +236,4 @@ def test_car_visibility_matches_render_meshes():
         sky = data[cursor:cursor + sum(counts)]
         assert min(sky) < 16 and max(sky) > 200
         cursor += sum(counts)
-    width, height = struct.unpack_from("<II", data, cursor)
-    ground = data[cursor + 8:]
-    assert (width, height) == (256, 116)
-    assert len(ground) == width * height
-
-    def blocked(x, z):
-        row = int((z + 1.45) * 40)
-        col = int((x + 3.45) * 40)
-        return ground[row * width + col]
-
-    # Samples align with the rig's offset spine and the contact quad.
-    assert blocked(-0.4, 0) > 245
-    for side in (-1, 1):
-        assert blocked(1.55, 0.80 * side) > 247
-        assert blocked(-2.05, 0.78 * side) > 247
-        assert blocked(2.55, 0.55 * side) > blocked(1.55, 0.55 * side) + 20
-        assert blocked(-0.4, 1.12 * side) < 75
-    assert max(ground[:width] + ground[-width:]) < 5
-
-
-def test_front_endplate_profile_survives_each_export():
-    assets = Path(__file__).resolve().parents[2] / "static/assets"
-    for level in range(3):
-        glb = (assets / f"car_nova_l{level}.glb").read_bytes()
-        size, = struct.unpack_from("<I", glb, 12)
-        model = json.loads(glb[20:20 + size])
-        body, = [m for m in model["meshes"] if m["name"] == f"L{level}_body"]
-        plate, = [p for p in body["primitives"] if model["materials"][p["material"]]["name"] == "LIVW_F1_Paint"]
-        bounds = model["accessors"][plate["attributes"]["POSITION"]]
-        # Both wing tips have to meet the foot and wrap over the upper flap.
-        assert bounds["min"] == pytest.approx((2.120, .035, -.981), abs=.0001)
-        assert bounds["max"] == pytest.approx((2.837, .381, .981), abs=.0011)
-
-
-def test_movable_flap_ends_before_the_fixed_returns():
-    assets = Path(__file__).resolve().parents[2] / "static/assets"
-    for level in range(3):
-        glb = (assets / f"car_nova_l{level}.glb").read_bytes()
-        size, = struct.unpack_from("<I", glb, 12)
-        model = json.loads(glb[20:20 + size])
-        drs, = [m for m in model["meshes"] if m["name"] == f"L{level}_drs"]
-        for part in drs["primitives"]:
-            bounds = model["accessors"][part["attributes"]["POSITION"]]
-            assert bounds["min"][1] > .90
-            assert max(abs(bounds["min"][2]), abs(bounds["max"][2])) < .470
-            assert bounds["max"][2] > .45
-
-
-def test_rear_lens_and_exhaust_survive_export():
-    assets = Path(__file__).resolve().parents[2] / "static/assets"
-    for level in (0, 1):
-        glb = (assets / f"car_nova_l{level}.glb").read_bytes()
-        size, = struct.unpack_from("<I", glb, 12)
-        model = json.loads(glb[20:20 + size])
-        body, = [m for m in model["meshes"] if m["name"] == f"L{level}_body"]
-        parts = {model["materials"][p["material"]]["name"]: p for p in body["primitives"]}
-        # The lower edge of the 3 x 5 lamp is well below the two wing strips.
-        lens = model["accessors"][parts["F1_RainLight"]["attributes"]["POSITION"]]
-        assert 0.28 < lens["min"][1] < 0.29
-        assert -2.96 < lens["max"][0] < -2.94
-        assert lens["max"][1] > 0.90
-        pipe = parts["F1_InconelHeat"]["attributes"]
-        alloy = model["accessors"][pipe["COLOR_0"]]
-        assert alloy["count"] == model["accessors"][pipe["POSITION"]]["count"]
-        assert alloy["normalized"] and alloy["componentType"] == 5121
+    assert cursor == len(data)

@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 NODE = shutil.which("node")
 
 JS = r"""
-import { gearbox, doppler, pickVoices, musicLevel, lightsLit, GEAR_TOP, RPM_MAX, RPM_IDLE } from "./model.mjs";
+import { gearbox, serverGearbox, carGearbox, SERVER_GEAR_TOP, doppler, pickVoices, musicLevel, lightsLit, GEAR_TOP, RPM_MAX, RPM_IDLE } from "./model.mjs";
 const out = {};
 // accelerate 0 -> 95 m/s, then brake back down, carrying the held gear like the engine voice does
 let g = 0, up = [], down = [], rpms = [];
@@ -47,6 +47,34 @@ out.levels = {
   v1: musicLevel({ phase: "race", cars: [] }, now),
 };
 out.lights = [6, 5.01, 5, 4.5, 3.2, 1.01, 0.5, 0, -1].map(lightsLit);
+// server gearbox: sweep up and down, no hunting, same table as server.py
+{
+  let sg = 0; const sup = [], sdown = [], srpm = [];
+  for (let v = 0; v <= 101; v += 0.25) { const r = serverGearbox(v, sg); if (r.gear !== sg) sup.push([v, sg, r.gear]); sg = r.gear; srpm.push(r.rpm); }
+  for (let v = 101; v >= 0; v -= 0.25) { const r = serverGearbox(v, sg); if (r.gear !== sg) sdown.push([v, sg, r.gear]); sg = r.gear; srpm.push(r.rpm); }
+  out.sup = sup; out.sdown = sdown; out.sMin = Math.min(...srpm); out.sMax = Math.max(...srpm);
+  sg = 3; let sflips = 0;   // wobble around the 4th->5th shift point
+  const vs = 65 * 11800 / 12000;
+  for (let i = 0; i < 40; i++) { const r = serverGearbox(vs + (i % 2 ? 0.3 : -0.3), sg); if (r.gear !== sg) sflips++; sg = r.gear; }
+  out.sflips = sflips;
+  // carGearbox: cars without `gear` are bit-for-bit the old box
+  const m0 = { g: 2 }, o = carGearbox(m0, { v: 40 }, 40), q = gearbox(40, 2);
+  out.legacySame = o.gear === q.gear && o.rpm === q.rpm;
+  // a car with `gear`: follows the server's ratios between 1 Hz reports
+  const m1 = { g: 0 }, c1 = { gear: 3, rpm: 9000 };
+  const a = carGearbox(m1, c1, 55.5 * 0.75);          // gear 3 at 9000 rpm: stays
+  const b = carGearbox(m1, c1, 55.5 * 0.99);          // live speed climbs past 11800 rpm: shifts up by itself
+  const c = carGearbox(m1, c1, 55.5 * 0.99);          // same report again: no snap back to gear 3
+  const d = carGearbox(m1, { gear: 3, rpm: 11700 }, 55.5 * 0.99);   // new report that disagrees: restarts from 3, shift rule lands on 4 again
+  const e = carGearbox(m1, { gear: 6, rpm: 8000 }, 55.5 * 0.99);    // server says 6th: the rule drops to the lowest gear that is not under 10300
+  out.car = { a: a.gear, b: b.gear, c: c.gear, d: d.gear, e: e.gear, ar: a.rpm, br: b.rpm };
+  out.neutral = carGearbox({ g: 5 }, { gear: 0, rpm: 4500 }, 0).gear;
+  // continuity across a slow frame that agrees: rpm does not jump
+  const m2 = { g: 0 }; carGearbox(m2, { gear: 5, rpm: 9500 }, 70);
+  const x = carGearbox(m2, { gear: 5, rpm: 9500 }, 70.2), y = carGearbox(m2, { gear: 5, rpm: 9600 }, 70.4);
+  out.cont = [x.gear, y.gear, Math.abs(y.rpm - x.rpm)];
+}
+out.SERVER_GEAR_TOP = SERVER_GEAR_TOP;
 out.GEAR_TOP = GEAR_TOP; out.RPM_MAX = RPM_MAX; out.RPM_IDLE = RPM_IDLE;
 console.log(JSON.stringify(out));
 """
@@ -103,3 +131,29 @@ def test_the_music_follows_the_session(res):
 
 def test_start_light_beeps_match_the_lights_panel(res):
     assert res["lights"] == [0, 0, 1, 1, 2, 4, 5, 0, 0]
+
+
+def test_server_gearbox_uses_the_server_table_and_shift_rule(res):
+    assert res["SERVER_GEAR_TOP"] == [36, 46, 55.5, 65, 73.6, 82, 90.5, 101]
+    assert [g for _, _, g in res["sup"]] == list(range(1, 8))
+    assert [g for _, _, g in res["sdown"]] == list(range(6, -1, -1))
+    for v, g0, g1 in res["sup"]:       # an upshift happens just past 11800 rpm
+        assert 11800 <= 12000 * v / res["SERVER_GEAR_TOP"][g0] <= 11800 + 12000 * 0.25 / res["SERVER_GEAR_TOP"][g0] + 1
+    for v, g0, g1 in res["sdown"]:     # a downshift when the lower gear is back under 10300 rpm
+        assert 12000 * v / res["SERVER_GEAR_TOP"][g1] < 10300
+    assert res["sMin"] == 4500 and res["sMax"] <= 12000
+    assert res["sflips"] <= 1
+
+
+def test_cars_without_a_reported_gear_keep_the_old_gearbox(res):
+    assert res["legacySame"] is True
+
+
+def test_cars_with_a_reported_gear_follow_the_server_between_slow_frames(res):
+    c = res["car"]
+    assert (c["a"], c["b"], c["c"]) == (2, 3, 3)          # 0-based: held 3rd, shifted to 4th on live speed, no snap back
+    assert c["d"] == 3                                    # a disagreeing report restarts the rule, which lands on 4th again
+    assert c["e"] == 3                                    # a report of 6th at 55 m/s: the rule drops to 4th
+    assert 8000 < c["ar"] < 11800 and c["br"] < 11800
+    assert res["neutral"] == 0
+    assert res["cont"][0] == res["cont"][1] and res["cont"][2] < 400   # a slow frame that agrees does not click

@@ -10,6 +10,7 @@ import json
 import sys
 import time
 import traceback
+from time import process_time      # by name: a script may replace what the time module holds
 
 from botapi.controls import decision_fields
 from botview import TrackView, build_state
@@ -51,8 +52,8 @@ class BotSpaces:
             if "drive" not in g:
                 raise LoadError("your script must define a function drive(state) -> dict")
             api = g.get("API", 1)
-            if api not in (1, 2, 3) or isinstance(api, bool):
-                raise LoadError("API must be 1, 2 or 3 (got %r)" % (api,))
+            if api not in (1, 2, 3, 4) or isinstance(api, bool):
+                raise LoadError("API must be 1, 2, 3 or 4 (got %r)" % (api,))
             self.api = api
             if callable(g.get("init")):
                 g["init"](copy.deepcopy(track), copy.deepcopy(params))
@@ -97,11 +98,14 @@ class BotSpaces:
         else:
             st = build_state(self.view, world, cid)   # world snapshot -> this car's view of it
         if st is not None:
-            if self.api == 3:
-                from botapi.v3 import sensors
-                sensors(st, world, self.view.length)
             pit = self.track["pit"]
             st["track"] = dict(self.track, pit=dict(pit, boxes=[dict(b) for b in pit["boxes"]]))
+            if self.api >= 3:
+                from botapi.v3 import sensors
+                sensors(st, world, self.view.length)
+            if self.api == 4:
+                from botapi.v4 import sensors as sensors4
+                sensors4(st, world, self.view.length)
             st["params"] = dict(self.params, surface=self.params["surface"].copy())
             st["tyres"] = copy.deepcopy(self.tyres)
         return st
@@ -123,7 +127,7 @@ class BotSpaces:
                 continue
             buf = io.StringIO()
             sys.stdout = buf
-            t0 = time.perf_counter()
+            t0, cpu = time.perf_counter(), process_time()
             try:
                 res = g["drive"](state)
                 if res is None:
@@ -140,9 +144,9 @@ class BotSpaces:
                         decision.update(decision_fields({k: res.get(k) for k in ("line", "target_speed")}))
                     from botapi import autodrive
                     res = autodrive.apply(state, res)
-                ms = (time.perf_counter() - t0) * 1000
+                ms, cpu = (time.perf_counter() - t0) * 1000, (process_time() - cpu) * 1000
                 sys.stdout = real_out
-                res_all[str(cid)] = {"controls": res, "log": buf.getvalue()[-2000:], "ms": ms}
+                res_all[str(cid)] = {"controls": res, "log": buf.getvalue()[-2000:], "ms": ms, "cpu": cpu}
                 if decision:
                     res_all[str(cid)]["decision"] = decision
             except BaseException:   # SystemExit / KeyboardInterrupt from a bot must not kill its teammates' process

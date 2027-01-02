@@ -1,5 +1,5 @@
 // Capture the canvas before the HUD is composited. Use only against a local
-// server. Freeze the solar phase for matched lighting across runs.
+// server. No time, selection or weather switches are shipped with the app.
 const {chromium}=require("playwright");
 const fs=require("node:fs");
 const path=require("node:path");
@@ -13,6 +13,8 @@ const baseline=arg("match","");
 if(baseline)assert.notEqual(path.resolve(baseline),directory,"Keep the baseline in a separate directory");
 const replay=path.resolve(arg("replay",path.join(__dirname,"../static/fixtures/pit-replay.json")));
 const data=JSON.parse(fs.readFileSync(replay,"utf8"));
+const setting=arg("setting",data.track.setting ?? "forest");
+assert.ok(["city","forest"].includes(setting));
 const grid=data.frames[0].c.every(row=>row[data.fields.indexOf("v")]===0);
 const wet=data.frames[0].wx[1]>0;
 const defaults=grid?["grid","profile","diffuser","pole"]:wet?["night","storm","box","wide"]:
@@ -20,6 +22,8 @@ const defaults=grid?["grid","profile","diffuser","pole"]:wet?["night","storm","b
 // Camera, car, shared clock in seconds, replay offset, optional fixed
 // calibration station [forward, height, right, vertical FOV] in grid metres.
 const angles={
+  boulevard:["tv",1,4,4,[-8,4,3,58,65,10]],
+  skyline:["tv",1,875,4,[5,77,-14,56,172,48]],
   grid:["tv",2,600,1.5,[15,1.23,15,11.6]], profile:["tv",2,600,1.5,[2,1.35,15,14]],
   diffuser:["tv",2,600,1.5,[-12,1.25,15,12]], pole:["tv",39,600,1.5],
   suspension:["tv",2,600,1.5,[9,0.78,7,8.6,1.56,0.35]],
@@ -44,6 +48,7 @@ fs.mkdirSync(directory,{recursive:true});
 // race, timing, resolution or driver selection masquerade as a visual win.
 function validateMatch(name,current) {
   const previous=JSON.parse(fs.readFileSync(path.join(baseline,name+".json"),"utf8"));
+  assert.equal(current.setting,previous.setting ?? "forest",name+" changed setting");
   for(const key of ["race","chunk","track","level","fps","options"])
     assert.deepEqual(current[key],previous[key],name+" changed "+key);
   assert.equal(current.frames.length,previous.frames.length,name+" changed frame count");
@@ -93,14 +98,17 @@ async function capture(browser) {
     await r.fulfill({contentType:"application/javascript",body:original.replace(cue,
       cue+"\n  window.archive=frames; ingest(structuredClone(frames[0])); return;")});
   });
-  await page.goto("http://127.0.0.1:"+port+"/?broadcast=pit");
-  await page.waitForFunction(()=>window.archive && window.v3?.temporal?.frame>50 && v3.cars.size===22 &&
-    Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length||m.lodMeshes?.[1].length));
-  // Captures contain only the canvas. Remove HUD safe areas from the
-  // camera operator too, including when inspecting a fixed station.
-  await page.addStyleTag({content:"#tower,#card,#battle{visibility:hidden!important}"});
+  await page.goto("http://127.0.0.1:"+port+"/?broadcast=pit&setting="+setting);
+  await page.waitForFunction(()=>{
+    // Keep the preset's render scale during warmup too. Compilation time
+    // otherwise determines the resolution of the entire comparison.
+    if (window.v3?.gov) v3.gov.at=performance.now();
+    return window.archive && window.v3?.temporal?.frame>50 && v3.cars.size===22 &&
+      Array.from(v3.cars.values()).every(m=>m.lodMeshes?.[0].length||m.lodMeshes?.[1].length);
+  });
   await page.evaluate(()=>{window.pauseScene=true;});
   await page.waitForFunction(()=>!!window.captureStep);
+  assert.equal(await page.evaluate(()=>!!v3.city?.city?.towers),setting==="city","Unexpected scenery");
   await page.evaluate(async ({fps,depth})=>{
     const {S,select,ingest}=await import("/js/store.js");
     const sunlight=v3.rig.update, liveTV=v3.trackside;
@@ -115,7 +123,7 @@ async function capture(browser) {
       v3.mbLast=null;
       v3.trackside=station ? (car,cars,pos)=>{
         const [x,h,z,fov,aimX=0,aimY=0.57]=station;
-        return {station:pos.clone().set(pos.x+x,pos.y+h,pos.z+z),target:pos.clone().set(pos.x+aimX,pos.y+aimY,pos.z),fov};
+        return {station:pos.clone().set(pos.x+x,h,pos.z+z),target:pos.clone().set(pos.x+aimX,aimY,pos.z),fov};
       } : liveTV;
       index=0;
       while(index<archive.length && archive[index].t<archive[0].t+offset-2)index++;
@@ -168,7 +176,7 @@ async function capture(browser) {
       const {camera,renderer,composer}=v3.gfx;
       const c=v3.frameCar,canvas=renderer.domElement;
       return {time:t,id:c.id,shot:v3.audioShot,speed:c.v,fov:camera.fov,eye:camera.position.toArray(),
-        target:[c.x,0,-c.y],elevation:c.altitude??0,internal:[v3.racePass.target.width,v3.racePass.target.height],
+        target:[c.x,0,-c.y],internal:[composer.readBuffer.width,composer.readBuffer.height],
         output:[canvas.width,canvas.height],cars:v3.cars.size,
         pixels:canvas.toDataURL("image/jpeg",0.977).split(",")[1],
         range:depth ? readDepth(renderer,camera) : null};
@@ -194,7 +202,7 @@ async function capture(browser) {
       frames.push(meta);
     }
     console.log(name,frames[0].shot,frames[0].id,frames[0].speed,frames[0].internal,frames[0].output);
-    const result={race:data.race,chunk:data.chunk,track:data.track.name,level,fps,options,frames};
+    const result={race:data.race,chunk:data.chunk,track:data.track.name,setting,level,fps,options,frames};
     if(baseline)validateMatch(name,result);
     fs.writeFileSync(path.join(directory,name+".json"),JSON.stringify(result,null,2)+"\n");
   }

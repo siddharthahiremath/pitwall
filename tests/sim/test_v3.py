@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 
@@ -71,18 +72,26 @@ def test_starter_holds_the_road_at_valdoro():
 
 
 def test_wake_and_surface(field):
+    from race import aero
     a, b = field
-    for c in field:
-        c.x = c.y = c.h = c.lat = c.vy = 0.
-        c.vx = 65
+    for c, s in ((a, 600.), (b, 614.)):          # the wake follows the track: b is 14 m ahead of a
+        x, y, hd = S.track.point_at(s, 0.)
+        c.x, c.y, c.h, c.vy, c.vx = x, y, hd, 0., 65 * math.cos(hd)
+        c.vy = 65 * math.sin(hd)
         c.status, c.ghost, c.surface = "track", False, "asphalt"
-    b.x = 14
+        c.idx, c.s, c.lat = S.track.global_project(x, y)
     S.SIM.update_conditions(field)
     assert a.wake > 0 and b.wake == 0
-    g = a.grip()
-    b.y = 6
+
+    def grip(car):
+        aero.update(car, 65., 0., S.P["k_down"] * car.k_down_m, S.P["k_drag"] * car.k_drag_m)
+        return car.grip()
+    g = grip(a)
+    x, y, hd = S.track.point_at(614., 6.)
+    b.x, b.y = x, y
+    b.idx, b.s, b.lat = S.track.global_project(x, y)
     S.SIM.update_conditions(field)
-    assert a.wake == 0 and a.grip() > g
+    assert a.wake < .01 and grip(a) > g
     env = S.SIM.conditions
     i = env.index(a.s)
     assert env.sample(i, 1)[2] > 0 and env.sample(i, 0)[3] > 0

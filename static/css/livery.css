@@ -155,3 +155,12 @@ body.lv { --acc: var(--brand); --acc-ink: #fff; }
   .lv__tabs > button { padding-inline: 2px; min-width: 0; }
   .lv__f .input { font-size: 16px; }
 }
+
+#g-palettes .lv__opt { flex: 1; }
+#g-palettes span { display: block; height: 16px; border-radius: var(--r-2); margin: 2px 0 4px; }
+.lv__garage-save { position: sticky; bottom: 0; padding-block: 8px; background: var(--ink-0); }
+.lv__garage-save .lv__status { width: 100%; }
+@media (max-width: 640px) and (orientation: portrait) {
+  .lv__layers:has(#tab-garage:not([hidden])) ~ .lv__views { display: none; }
+  .lv__layers:has(#tab-garage:not([hidden])) { top: 56px; bottom: var(--lv-bottom); }
+}

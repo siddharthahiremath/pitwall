@@ -86,7 +86,7 @@ export function mountProfile(el, name, { editRequested = false, focus } = {}) {
       ${draft && (profile || error) ? '<span class="muted">Unpublished draft on this device</span>' : ""}
       ${profile || error ? `<button class="btn btn--team" data-edit>${draft ? "Review draft" : profile ? "Edit team page" : "Draft team page"}</button>` : ""}
       <button class="btn" data-script>Upload or edit Python script</button>
-      <a class="btn btn--ghost" href="/livery.html" data-external>Design livery</a>
+      <a class="btn btn--ghost" href="/customizer.html" data-external>Customizer</a>
     </div>`);
     el.querySelector("[data-script]").onclick = openScript;
     if (error) el.querySelector("[data-retry]").onclick = load;

@@ -133,9 +133,14 @@ module.exports = async function account(test) {
       }
     });
   }
+  await test("Help", "Public", async ui => {
+    await more(ui, "API", 'a[href="/docs/api/v3"]');
+    await ui.click("API v4", ".doc__nav [href='/docs/api/v4']");
+    await ui.check("Read API v4", "h1:has-text('API v4')");
+  });
   for (const [label, path] of [["Cookies & storage", "/cookies"], ["Accessibility", "/accessibility"], ["Credits", "/credits"]]) {
     await test("Help", "Public", async ui => {
-      await ui.click("Discord", ".discord-link");
+      await ui.nav("Schedule", "/schedule");
       await ui.click("Footer " + label, 'footer [href="' + path + '"]:not([data-privacy-choices])');
       await ui.check("Read " + label, ".doc h1", "Footer shortcut. More or Menu then Privacy also exposes the legal navigation");
     });
@@ -167,7 +172,12 @@ module.exports = async function account(test) {
     await ui.check("Submit simulation speed", async () => assert.equal(req.postDataJSON().action, "speed"));
   });
   await test("Admin", "Admin", async ui => {
-    await ui.account("livery", "Livery");
+    await ui.click("Account", "#acct [data-a=menu]");
+    await ui.click("Next tracks city", "[data-a=setting][data-value=city]");
+    await ui.check("Set next tracks to city", ".toast:has-text('city')", "Same path for forest or automatic");
+  });
+  await test("Admin", "Admin", async ui => {
+    await ui.account("livery", "Customizer");
     await ui.click("Username", "#admin-user");
     await ui.page.keyboard.type("sid");
     const [req] = await Promise.all([ui.page.waitForRequest("**/api/control"), ui.click("Remove", "#admin-go")]);

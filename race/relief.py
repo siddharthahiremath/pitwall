@@ -259,7 +259,10 @@ class Relief:
         car.pit_req = car.release = car.manual_pit = False
         car.service = {}
         car.box_idle = 0.0
-        car.fuel_plan = None
+        if host.api is not None and host.api < 4:   # the team-mate's driver may have declared its API already
+            S.VEH.reset_driver_controls(car)
+        else:
+            car.fuel_plan = None
         st = self.state()
         st["cars"][car.name] = {"n": w["n"], "path": w["path"]}
         self.save()
