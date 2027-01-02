@@ -86,7 +86,7 @@ def test_short_race_day_end_to_end():
     assert rows[0]["laps"] == 3 and rows[0]["time"] is not None
     # when it really ran (back to back, a race can run days ahead of its id's slot time)
     assert q["at"] <= res["at"] <= S.SIM.clock() + 1 and res["at"] > SC.day(dt.date(2026, 12, 1))[0]["quali_at"]
-    season = d.store.season("2026-12")
+    season = d.store.season("v2")
     assert season["constructors"][0]["history"][-1]["at"] == res["at"]
     assert sum(t["points"] for t in season["constructors"]) == sum(r["points"] for r in rows)
 

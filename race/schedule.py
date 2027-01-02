@@ -75,8 +75,21 @@ def is_overnight(now):
     return now < first["reveal_at"] or now >= end
 
 
+# One leaderboard for each version, newest first. Race ids only ever go up, so a race's id says which one it counts for.
+BOARDS = ("v4", "v3", "v2")
+V3_LAST = "2027-01-11-0930"      # v3 ended with this race and 24 Hours of Pitwalls, which came after it (2027-01-01-0000)
+V4_SHOWN_AT = _local(dt.date(2027, 1, 4), (4, 20)).timestamp()       # the site opens on v3's final table until then
+
+
 def season_id(rid):
-    return rid[:7]           # monthly seasons: "2026-12"
+    """The leaderboard of a race. Also of a month ("2026-12"): links from when there was one for each month."""
+    return "v2" if rid < "2027-01" else "v3" if rid <= V3_LAST else "v4"
+
+
+def season_shown(rid, now):
+    """The leaderboard the site opens on while race `rid` is the newest one."""
+    season = season_id(rid)
+    return "v3" if season == "v4" and now < V4_SHOWN_AT else season
 
 
 class DemoSchedule:

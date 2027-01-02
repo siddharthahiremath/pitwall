@@ -6,7 +6,7 @@ Its race ID and deadlines are independent of the accelerated calendar used by th
 F1, F2 and F3 each run their own, in a copy of this server at low priority (race/support.py, like the normal F2 and F3 races),
 with its own bot processes and bot memory. The regular queue waits for the event to finish.
   grid        each division qualifies on this circuit with its #1 cars. Late entries go to the back
-  points      x 20 in the January standings; a car is classified from 70% of the winner’s laps
+  points      x 20 on the v3 leaderboard; a car is classified from 70% of the winner’s laps
   fuel        a tank doesn't last: the crew refuels at every stop, which takes time
   scripts     a new script is a new driver: it takes over a car at that car's next pit stop (race/relief.py)
   restarts    the race carries on from where it was after any outage, as after a red flag. If the server was down for more

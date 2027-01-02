@@ -51,7 +51,7 @@ Sending `car` (the car id) lets overtake and deploy banners take that team's col
 | Endpoint | Fixture | Shape |
 |---|---|---|
 | `GET /api/schedule` | `schedule.json` | `{now, races:[{race_id, quali_at, reveal_at, type}], phase, revealed}` (fixture times are shifted to "now" on the 90-min grid) |
-| `GET /api/standings?season=YYYY-MM` | `standings.json` | `{season, races:[ids], drivers:[row], constructors:[row]}`; row = `{name, pos, points, wins, podiums, starts, finishes:[pos or null], history:[{race_id, points, total}]}` |
+| `GET /api/standings?season=v4` (or `v3`, `v2`) | `standings.json` | `{season, seasons:["v4", "v3", "v2"], races:[ids], drivers:[row], constructors:[row]}`; row = `{name, pos, points, wins, podiums, starts, finishes:[pos or null], history:[{race_id, points, total}]}` |
 | `GET /api/standings?season=all` | `standings-alltime.json` | `{races:n, drivers, constructors}` |
 | `GET /api/races` | `races.json` | `{races:[ids]}` |
 | `GET /api/results?race=ID` or `?division=f1&number=99` | `results/<ID>.json` | `{results:{race_id, type, laps, rows:[{car, owner, laps, time, penalty, progress, best, stops, api, pos, classified, points, fastest_lap}], fastest:{car, time}}, quali:{race_id, times, grid:[{pos, car, owner}]}}` |

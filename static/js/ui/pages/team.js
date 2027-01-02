@@ -20,7 +20,7 @@ export async function mount(el, { name }, q = new URLSearchParams()) {
   const view = q.get("view");
   const requested = view === "f3" ? 3 : view === "race-b" ? 2 :
     ["teams", "cars", "alltime", "legacy"].includes(view) ? 1 : null;
-  const season = view === "alltime" ? "all" : /^\d{4}-(0[1-9]|1[0-2])$/.test(q.get("season")) ? q.get("season") : "";
+  const season = view === "alltime" ? "all" : /^(v\d+|\d{4}-(0[1-9]|1[0-2]))$/.test(q.get("season")) ? q.get("season") : "";
   const query = requested || season ? "?season=" + season + (view === "legacy" ? "" : "&era=v3") : "";
   const roster = S.sample ? {} : await api("/api/divisions").catch(() => ({}));
   const tier = Number(roster.teams?.[name]) || 1;

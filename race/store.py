@@ -1,7 +1,7 @@
 """Race data on disk. results.json is the source of truth; season/all-time tables are caches rebuilt from it.
 
 DATA_DIR/races/<race_id>/{meta.json, quali.json, results.json}
-DATA_DIR/seasons/<YYYY-MM>.json      drivers + constructors standings for the month
+DATA_DIR/seasons/<v2|v3|v4>.json     drivers + constructors standings for the version (race/schedule.py: season_id)
 DATA_DIR/history/alltime.json        all seasons together
 """
 from functools import lru_cache
@@ -10,6 +10,7 @@ import json
 import os
 import threading
 
+from race import schedule as SCHED
 from race import standings as ST
 
 
@@ -58,6 +59,7 @@ class Store:
         obj = _read(os.path.join(self.race_dir(rid), name + ".json"))
         if name == "results" and isinstance(obj, dict):
             obj["number"] = self.number(rid)
+            obj["season"] = SCHED.season_id(rid)
         return obj
 
     # Race numbers: 1, 2, 3... in the order this division's races ended, for the site's links (/results/f1/99). The list only
@@ -116,7 +118,7 @@ class Store:
             r = _read(p)
             if isinstance(r, dict):
                 r["number"] = numbers.get(r.get("race_id"))
-            if r and r.get("rows") and not r.get("void") and (season is None or r["race_id"].startswith(season)):
+            if r and r.get("rows") and not r.get("void") and (season is None or SCHED.season_id(r["race_id"]) == season):
                 out.append(r)
         return out
 
@@ -125,7 +127,7 @@ class Store:
         ids = self.race_ids(limit=None)
         _write(os.path.join(self.dir, "history", "standings-reset.json"),
                ids)
-        seasons = {rid[:7] for rid in ids}
+        seasons = set(SCHED.BOARDS)
         seasons.update(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(self.dir, "seasons", "*.json")))
         for season in seasons:
             _write(os.path.join(self.dir, "v3", season + ".json"),
@@ -134,6 +136,12 @@ class Store:
                    {"season": season, "races": [], "drivers": [], "constructors": []})
         _write(os.path.join(self.dir, "history", "alltime.json"),
                {"races": 0, "drivers": [], "constructors": []})
+
+    def start_boards(self):
+        """Work out the leaderboards this folder doesn't have yet, from its results: after the switch from monthly ones."""
+        for season in SCHED.BOARDS:
+            if not os.path.exists(os.path.join(self.dir, "v3", season + ".json")):      # the last file of a season's two
+                self.rebuild(season)
 
     def rebuild(self, season):
         """Recompute a season's tables and the all-time table from results files."""
@@ -144,8 +152,9 @@ class Store:
         excluded = set(_read(os.path.join(self.dir, "history", "standings-reset.json"), []))
         # A non-scoring event keeps its podium in the archive. Even a zero-point
         # win in a championship table would affect tie-breaks and race counts.
-        allr = [r for r in self.results() if r["race_id"] not in excluded and r.get("points_x") != 0]
-        res = [r for r in allr if r["race_id"].startswith(season)]
+        # In the order they ended: 24 Hours of Pitwalls has an earlier id than races it came after.
+        allr = ST.by_finish([r for r in self.results() if r["race_id"] not in excluded and r.get("points_x") != 0])
+        res = [r for r in allr if SCHED.season_id(r["race_id"]) == season]
         tab = {"season": season, "races": [r["race_id"] for r in res],
                "drivers": ST.drivers(res), "constructors": ST.constructors(res)}
         _write(os.path.join(self.dir, "seasons", season + ".json"), tab)

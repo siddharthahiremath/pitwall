@@ -42,7 +42,6 @@ export function divisionHold(next, now) {
 
 const hm = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 const dayFmt = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" });
-const monthFmt = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
 
 const localHM = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const ZONE = (() => { try { return new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName").value; } catch { return ""; } })();
@@ -62,11 +61,8 @@ export function until(sec) {
 /** Epoch seconds -> "15:30" in Pacific time (race ids are Pacific; use at() for anything a viewer reads). */
 export function hhmm(epoch) { return epoch == null ? "—" : hm.format(new Date(epoch * 1000)); }
 export function day(epoch) { return dayFmt.format(new Date(epoch * 1000)); }
-/** "2026-12" -> "December 2026" */
-export function seasonName(id) {
-  const m = /^(\d{4})-(\d{2})$/.exec(id || "");
-  return m ? monthFmt.format(new Date(Date.UTC(+m[1], +m[2] - 1, 1))) : "All-time";
-}
+/** "v3" -> "v3 leaderboard" */
+export function seasonName(id) { return !id || id === "all" ? "All-time" : id + " leaderboard"; }
 /** "2026-12-01-1530" -> "15:30" */
 export function raceTime(rid) { const m = /-(\d{2})(\d{2})$/.exec(rid || ""); return m ? m[1] + ":" + m[2] : rid; }
 /** "2026-12-01-1530" -> epoch seconds of 2026-12-01 15:30 Pacific (DST-aware). */

@@ -199,7 +199,7 @@ export async function mount(el, { id, division: asked, number }, query) {
     const link = document.createElement("a");
     const division = row.closest("[data-report]").dataset.report.split("-")[0];
     const view = { f1: "teams", f2: "race-b", f3: "f3" }[division];
-    row.dataset.href += "?" + new URLSearchParams({ view, season: results.find(r => r?.season)?.season || id.slice(0, 7) });
+    row.dataset.href += "?" + new URLSearchParams({ view, season: results.find(r => r?.season)?.season || "" });
     link.href = row.dataset.href;
     name.replaceWith(link);
     link.append(name);

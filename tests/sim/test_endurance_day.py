@@ -296,7 +296,7 @@ def test_points_count_once_in_january_in_the_division_they_were_raced_in(org, tm
     # A regular race and a change of division during the event still count normally.
     S.save_json(str(tmp_path / "divisions.json"), {"teams": dict(ann=1, bob=2, cat=1, dan=2, eve=3, fay=3)})
     d.store.save_race("2027-01-01-0800", "results", {"race_id": "2027-01-01-0800", "rows": [row("ann", 25)]})
-    d.store.rebuild("2027-01")
+    d.store.rebuild("v3")
     finish(org, 1, [row("bob", 500)])
     finish(org, 2, [row("cat", 500)])
     f2 = Store(str(tmp_path / "support"))
@@ -304,8 +304,8 @@ def test_points_count_once_in_january_in_the_division_they_were_raced_in(org, tm
         go(org, END.FLAG_AT + 60)
         END.collect(f2, org.children[2].dir)
     pts = lambda tab: [(x["name"], x["points"]) for x in tab["constructors"]]
-    assert pts(d.store.season("2027-01")) == pts(d.store.alltime()) == [("bob", 500), ("ann", 25)] and rid in d.store.season("2027-01")["races"]
-    assert pts(f2.season("2027-01")) == pts(f2.v3_season("2027-01")) == [("cat", 500)] and f2.alltime()["races"] == 1
+    assert pts(d.store.season("v3")) == pts(d.store.alltime()) == [("bob", 500), ("ann", 25)] and rid in d.store.season("v3")["races"]
+    assert pts(f2.season("v3")) == pts(f2.v3_season("v3")) == [("cat", 500)] and f2.alltime()["races"] == 1
     assert d.store.load_race(rid, "results")["rows"][0]["owner"] == "bob"
     assert f2.load_race(rid, "results")["rows"][0]["owner"] == "cat"
     assert f2.race_ids() == [rid] and not os.path.exists(os.path.join(org.children[2].dir, "races", rid))
@@ -322,7 +322,7 @@ def test_a_crash_while_collecting_loses_and_doubles_nothing(tmp_path, monkeypatc
     assert END.collect(store, src.dir) == [res["race_id"]] and END.collect(store, src.dir) == []
     src.save_race(res["race_id"], "results", dict(res, rows=[row("bob", 250)]))      # that server classified it again
     END.collect(store, src.dir)
-    assert [(x["name"], x["points"]) for x in store.season("2026-12")["constructors"]] == [("ann", 250)]
+    assert [(x["name"], x["points"]) for x in store.season("v2")["constructors"]] == [("ann", 250)]
 
 
 # ---------------- restarts ----------------
@@ -388,7 +388,7 @@ def test_too_long_down_and_it_does_not_count(child):
     d = child.restore(child.start + 7200 + 13 * 3600)
     assert d.phase == "race" and not d.counts(), "it is still driven to the end"
     d.results()
-    assert d.last_results["void"] and d.last_results["rows"] == [] and d.store.season("2026-12")["races"] == []
+    assert d.last_results["void"] and d.last_results["rows"] == [] and d.store.season("v2")["races"] == []
 
 
 @pytest.mark.parametrize("restarted_after_flag", [False, True])
