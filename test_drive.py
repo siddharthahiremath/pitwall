@@ -1,4 +1,4 @@
-"""Private accelerated Classic laps. Runs YOUR OWN trusted scripts locally, without a sandbox."""
+"""Private accelerated Classic laps on the car the live servers race. Runs YOUR OWN trusted scripts locally, without a sandbox."""
 import argparse
 import html
 import json
@@ -10,11 +10,16 @@ from race import setup
 from tests.support.inproc import InProcWorker
 
 
+def car_name(sim):
+    """Which car a saved time was set with. Times from different cars can't be compared."""
+    return "v4" if sim.vdyn else "v3" if sim.adaptive else "legacy"
+
+
 def run(path, laps):
     import server as S
     sim = S.SIM
     sim.__init__()
-    sim.adaptive = True
+    S.live_physics(sim)      # before the car is made: the crew fuels it as it goes into its box
     car = S.Car(1, "local", 1, str(path), 0, "#fff")
     car.worker = InProcWorker(str(path), S, car_id=1, name=car.name)
     if car.api >= 2:
@@ -40,6 +45,7 @@ def run(path, laps):
     if not best:
         raise RuntimeError("No complete flying lap on the road. Check bot errors and try more laps.")
     best["name"] = path.name
+    best["car"] = car_name(sim)
     return best
 
 
@@ -101,6 +107,9 @@ def main():
     pb = args.out / "classic-best.json"
     runs = [run(args.bot, args.laps)]
     old = json.loads(pb.read_text()) if pb.exists() else None
+    if old and old.get("car") != runs[0]["car"]:
+        print(f'Ignoring the saved best ({old["time"]:.3f} s): it was set with a different car.')
+        old = None
     if args.reference:
         runs.append(run(args.reference, args.laps))
     elif old:

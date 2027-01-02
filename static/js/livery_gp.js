@@ -1,4 +1,4 @@
-// PITWALL: the Grand Prix livery designer (livery.html), a clone of the rally designer (rally/livery.js): a 3-D preview of the car,
+// PITWALL: the Grand Prix Customizer (customizer.html; it was the livery designer), a clone of the rally designer (rally/livery.js): a 3-D preview of the car,
 // pictures / shapes / text as decals you place by clicking and dragging on the car, resize, rotate, flip, mirror and layer, with
 // on-car handles. Where the rally projects decals live in the car's paint shader, the Grand Prix paints one 1024 x 1024 sheet
 // (js/three/livery.js), so Save BAKES the decals and the paint into that sheet (three/livery_design.js: a GPU pass through the
@@ -496,6 +496,125 @@ function swatchRow(host, onPick) {
 }
 function syncSwatches(host, c) { host.querySelector("input").value = /^#[0-9a-f]{6}$/i.test(c) ? c : "#ffffff"; host.querySelectorAll("[data-c]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.c === c))); }
 swatchRow($("#x-sw"), (c, k) => { const im = imgOf(S.layers[S.sel] || {}); if (!im || !editable(im)) return; pushUndo(k === "col" ? "col" : ""); im.e.c = c; lastColor = c; refreshEntry(im); rebuildAtlas(); renderList(); syncProps(); });
+// ---------------------------------------------------------------- garage tab: how your pit garage looks in the 3-D pit lane
+// (saved apart from the livery: POST /api/my/garage; the race renderer draws it for everyone). null = the default.
+const GARAGE_MAIN = "#3b3f46", GARAGE_FLOOR = "#b7bbc1", HEXRE = /^#[0-9a-f]{6}$/i;
+const VARIANTS = ["Classic", "Tyre wall", "Workshop", "Engine bay", "Showroom", "Screens wall", "Parts store", "Pit crew"];
+const gOpt = (attr, id, label) => `<button type="button" class="lv__opt" ${attr}="${id}" aria-pressed="false">${esc(String(label))}</button>`;
+const defaultGarage = () => ({ main: null, accent: null, floor: null, variant: null, banner: "", saved: "{}", has: false, busy: false, failed: false });
+const G = defaultGarage();
+const gClean = () => { const o = {}; for (const k of ["main", "accent", "floor"]) if (HEXRE.test(G[k] || "")) o[k] = G[k].toLowerCase(); if (G.variant != null) o.variant = G.variant; const b = G.banner.replace(/[<>&"'`\\\x00-\x1f\x7f]/g, "").trim().replace(/\s+/g, " "); if (b) o.banner = b.slice(0, 18); return o; };
+const palettes = [
+  { name: "Midnight", main: "#1d4ed8", accent: "#ffd60a", floor: "#111111" },
+  { name: "Ember", main: "#111111", accent: "#ff8a00", floor: "#45454c" },
+  { name: "Frost", main: "#ffffff", accent: "#00bfff", floor: "#17233b" },
+];
+$("#tab-garage").innerHTML = `<canvas id="g-prev" width="480" height="260" style="width:100%;border-radius:8px" aria-label="Garage preview"></canvas>
+  <div class="lv__grp"><b>Colour sets</b><div class="lv__opts" id="g-palettes">
+    ${palettes.map(({ name, main, accent, floor }) => `<button type="button" class="lv__opt" data-palette="${name}" aria-pressed="false"><span style="background:linear-gradient(110deg,${main} 42%,${accent} 42% 70%,${floor} 70%)"></span>${name}</button>`).join("")}
+  </div></div>
+  <div class="lv__grp"><b>Garage colour</b><div class="lv__swatches" id="g-main"></div></div>
+  <div class="lv__grp"><b>Accent</b><div class="lv__swatches" id="g-acc"></div><div class="lv__row2"><button class="btn btn--sm" type="button" id="g-acc-team">Use my car colour</button></div></div>
+  <div class="lv__grp"><b>Floor</b><div class="lv__swatches" id="g-floor"></div></div>
+  <div class="lv__grp"><b>Inside</b><div class="lv__opts" id="g-var">${gOpt("data-gv", "auto", "Automatic")}${VARIANTS.map((n, i) => gOpt("data-gv", i, n)).join("")}</div></div>
+  <label class="lv__f lv__f--txt">Banner text<input class="input" id="g-banner" maxlength="18" spellcheck="false" autocomplete="off" placeholder="TEAM NAME"></label>
+  <div class="lv__row2 lv__garage-save"><span class="lv__status" role="status" id="g-status"></span><button class="btn btn--sm" type="button" id="g-reset">Defaults</button><button class="btn btn--primary btn--sm" type="button" id="g-save">Save garage</button></div>
+  <p class="lv__tip">Everyone sees your garage in the pit lane: the colours, the layout inside and the banner on the back wall.</p>`;
+function drawGarage() {
+  const c = $("#g-prev"), x = c.getContext("2d"), W = c.width, H = c.height, o = gClean(), car = $("#paint").value;
+  const main = o.main || GARAGE_MAIN, acc = o.accent || car, floor = o.floor || GARAGE_FLOOR, v = o.variant, txt = o.banner || "TEAM";
+  x.fillStyle = "#3c4452"; x.fillRect(0, 0, W, H);                                      // pit lane
+  x.fillStyle = main; x.fillRect(40, 20, W - 80, 170);                                  // building
+  x.fillStyle = "rgba(0,0,0,.35)"; x.fillRect(48, 28, W - 96, 26);                      // windows
+  x.fillStyle = acc; x.fillRect(32, 62, W - 64, 12);                                    // fascia
+  x.fillStyle = "#1a1d22"; x.fillRect(70, 80, W - 140, 110);                            // door opening
+  x.fillStyle = floor; x.beginPath(); x.moveTo(70, 190); x.lineTo(W - 70, 190); x.lineTo(W - 100, 150); x.lineTo(100, 150); x.fill();
+  x.fillStyle = acc; x.fillRect(W / 2 - 70, 98, 140, 26);                               // banner on the back wall
+  const lum = (h) => { const n = parseInt(h.slice(1), 16); return ((n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) / 255; };
+  x.fillStyle = lum(acc) > 0.6 ? "#101216" : "#fff"; x.font = "bold 17px Arial, sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(txt, W / 2, 112, 130);
+  for (const s of [-1, 1]) { x.fillStyle = acc; x.fillRect(s < 0 ? 58 : W - 70, 80, 12, 110); }   // door posts
+  x.fillStyle = "#e8e8e8"; x.font = "14px Arial, sans-serif"; x.fillText("Inside: " + (v == null ? "automatic" : VARIANTS[v]), W / 2, 220);
+  x.fillStyle = main; x.fillRect(40, 232, 12, 12); x.fillStyle = acc; x.fillRect(58, 232, 12, 12); x.fillStyle = floor; x.fillRect(76, 232, 12, 12);
+}
+function syncGarage() {
+  $("#g-palettes").querySelectorAll("[data-palette]").forEach((b, i) => {
+    const active = ["main", "accent", "floor"].every((k) => G[k] === palettes[i][k]);
+    b.setAttribute("aria-pressed", String(active));
+  });
+  $("#g-var").querySelectorAll("[data-gv]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.gv === (G.variant == null ? "auto" : String(G.variant)))));
+  syncSwatches($("#g-main"), G.main || GARAGE_MAIN); syncSwatches($("#g-acc"), G.accent || ""); syncSwatches($("#g-floor"), G.floor || GARAGE_FLOOR);
+  $("#g-banner").value = G.banner;
+  const dirty = JSON.stringify(gClean()) !== G.saved, st = $("#g-status");
+  st.textContent = !race.auth.user ? "Log in to keep your garage" : dirty ? "Unsaved changes" : G.has ? "Saved: on your garage" : "Default garage";
+  st.className = "lv__status " + (!race.auth.user || dirty ? "warn" : G.has ? "ok" : "");
+  $("#tab-garage").inert = G.busy;
+  if (G.failed) st.textContent = "Garage could not load.";
+  $("#g-save").textContent = G.failed ? "Retry" : "Save garage";
+  $("#g-save").disabled = G.busy || (!G.failed && !!race.auth.user && !dirty);
+  $("#g-reset").disabled = G.busy || G.failed || !Object.keys(gClean()).length;
+  drawGarage();
+}
+for (const [id, key] of [["g-main", "main"], ["g-acc", "accent"], ["g-floor", "floor"]]) swatchRow($("#" + id), (c) => { G[key] = c; syncGarage(); });
+$("#g-palettes").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-palette]");
+  if (!b) return;
+  const { main, accent, floor } = palettes.find((p) => p.name === b.dataset.palette);
+  Object.assign(G, { main, accent, floor });
+  syncGarage();
+});
+$("#g-acc-team").addEventListener("click", () => { G.accent = null; syncGarage(); });
+$("#g-var").addEventListener("click", (e) => { const b = e.target.closest("[data-gv]"); if (!b) return; G.variant = b.dataset.gv === "auto" ? null : +b.dataset.gv; syncGarage(); });
+$("#g-banner").addEventListener("input", (e) => { G.banner = e.target.value; syncGarage(); });
+$("#paint").addEventListener("input", () => { if (!$("#tab-garage").hidden) drawGarage(); });
+function applyGarage(garage) {
+  Object.assign(G, defaultGarage(), garage);
+  G.saved = JSON.stringify(gClean());
+  G.has = G.saved !== "{}";
+}
+async function loadGarage() {
+  const session = race.auth;
+  G.busy = true; syncGarage();
+  try {
+    const result = await api("/api/my/garage");
+    if (session !== race.auth) return;
+    const draft = gClean();
+    applyGarage(result.garage);
+    // Keep a guest's work when signing into a new account with no saved garage.
+    if (!G.has) Object.assign(G, draft);
+  } catch (error) {
+    if (session !== race.auth) return;
+    G.failed = true; C.toastErr(error);
+  } finally {
+    if (session === race.auth) { G.busy = false; syncGarage(); }
+  }
+}
+async function saveGarage() {
+  if (G.busy) return;
+  if (G.failed) return loadGarage();
+  const clear = !Object.keys(gClean()).length;
+  if (!race.auth.user) return openLogin(false);
+  const session = race.auth;
+  G.busy = true; syncGarage();
+  try {
+    const result = await api("/api/my/garage", clear ? { clear: true } : { garage: gClean() });
+    if (session !== race.auth) return;
+    if (!result.ok) throw new Error("The server did not confirm the garage.");
+    applyGarage(result.garage || {});
+    C.toast(clear ? "Garage back to the default." : "Garage saved.");
+  } catch (error) {
+    if (session !== race.auth) return;
+    C.toastErr(error);
+    if (error.status === 401) signedOut();
+  } finally {
+    if (session === race.auth) { G.busy = false; syncGarage(); }
+  }
+}
+$("#g-save").addEventListener("click", saveGarage);
+$("#g-reset").addEventListener("click", () => {
+  // Preview the reset just like any other edit. Only Save garage writes it.
+  Object.assign(G, { main: null, accent: null, floor: null, variant: null, banner: "" });
+  syncGarage();
+});
 $("#font").innerHTML = D.FONTS.map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
 $("#font").addEventListener("change", (e) => { const im = imgOf(S.layers[S.sel] || {}); if (!im || im.e.k !== "text") return; pushUndo(); im.e.fo = e.target.value; refreshEntry(im); rebuildAtlas(); renderList(); syncProps(); });
 $("#text").addEventListener("input", (e) => { const im = imgOf(S.layers[S.sel] || {}); if (!im || im.e.k !== "text") return; pushUndo("text"); im.e.s = e.target.value || " "; refreshEntry(im); rebuildAtlas(); renderList(); syncProps(); });
@@ -510,7 +629,8 @@ addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); 
 // ---------------------------------------------------------------- tabs: decals / paint
 function setTab(t) {
   for (const b of $("#tabs").children) b.setAttribute("aria-selected", String(b.dataset.t === t));
-  for (const id of ["decals", "paint"]) $("#tab-" + id).hidden = id !== t;
+  for (const id of ["decals", "paint", "garage"]) $("#tab-" + id).hidden = id !== t;
+  $("#bar").hidden = $("#sheet").hidden = t === "garage";
   if (t !== "decals") $("#props").hidden = true; else syncProps();
   $("#count").hidden = t !== "decals";
 }
@@ -655,11 +775,11 @@ $("#admin-go").addEventListener("click", async () => {
   if (!who) return;
   try { await api("/api/control", { action: "livery_reset", user: who }); C.toast(`Removed ${who}'s livery.`); } catch (e) { C.toastErr(e); }
 });
-addEventListener("beforeunload", (e) => { if (isDirty() && !blank()) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", (e) => { if ((isDirty() && !blank()) || JSON.stringify(gClean()) !== G.saved) { e.preventDefault(); e.returnValue = ""; } });
 
 // ---------------------------------------------------------------- top bar: site nav + account (as on the rally page)
-const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/livery.html", "Livery"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v3", "API"]];
-$("#nav").innerHTML = NAV.map(([h, n]) => `<a href="${h}" data-external${h === "/livery.html" ? ' aria-current="page"' : ""}>${n}</a>`).join("");
+const NAV = [["/", "F1"], ["/race-b", "F2"], ["/f3", "F3"], ["/practice", "Practice"], ["/customizer.html", "Customizer"], ["/schedule", "Schedule"], ["/standings", "Standings"], ["/markets", "Markets"], ["/rules", "Rules"], ["/docs/api/v3", "API"]];
+$("#nav").innerHTML = NAV.map(([h, n]) => `<a href="${h}" data-external${h === "/customizer.html" ? ' aria-current="page"' : ""}>${n}</a>`).join("");
 const acct = $("#acct");
 acct.insertAdjacentHTML("beforebegin", C.discordLink);
 function note() {
@@ -695,6 +815,7 @@ function signedOut() {
   lastColor = "#ffffff"; $("#text").value = ""; $("#admin-user").value = "";
   $("#paint").value = "#ff2d55"; retint($("#paint").value);
   resetDesign(); S.saved = snap(); setStatus("");
+  applyGarage({}); syncGarage();
   paintAcct();
 }
 async function openLogin(signup, afterLogin) {
@@ -703,7 +824,7 @@ async function openLogin(signup, afterLogin) {
     showAccount(signup, async (session) => {
       paintAcct();
       C.toast(`Logged in as ${session.user}.`);
-      if (blank()) await loadMine(true);
+      await Promise.all([blank() && loadMine(true), loadGarage()]);
       if (race.auth.token === session.token) afterLogin?.();
     });
   } catch (error) { C.toastErr(error); }
@@ -718,15 +839,15 @@ async function main() {
     const me = await api("/api/me");
     if (race.auth.token && me.user) { race.auth.user = me.user; race.auth.admin = !!me.admin; } else if (race.auth.token) signedOut();
   } catch {}
-  syncPaintUI(); paintAcct(); renderList(); syncProps(); setTab("decals");
+  syncPaintUI(); paintAcct(); renderList(); syncProps(); setTab(Q.get("tab") === "garage" ? "garage" : "decals");
   if (race.auth.user) {
     // preview in your own car's colour when you are racing, then load your saved livery
     try { const sn = await api("/api/snapshot"); const mine = sn.cars.find((c) => c.owner === race.auth.user); if (mine?.color) { $("#paint").value = mine.color; retint(mine.color); paintAcct(); } } catch {}
-    await loadMine(true);
-  }
+    await Promise.all([loadMine(true), loadGarage()]);
+  } else syncGarage();
   $("#boot").classList.add("gone");
   invalidate(); loop();
-  document.title = "PITWALL · livery designer";
+  document.title = "PITWALL · Customizer";
   window.__lv = {
     S, THREE, D, camera, controls, renderer, scene, setView, setTab, importFiles, select, remove, duplicate, undo, redo, save, loadMine, invalidate,
     get bk() { return bk; }, get car() { return carGroup; }, get frames() { return frames; },

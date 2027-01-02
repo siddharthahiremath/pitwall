@@ -160,12 +160,31 @@ module.exports = async function markets(test) {
     await check("Reset a low balance", "[data-wallet] [data-worth]:has-text('100')", "Starts below 100 coins");
   });
 
+  await test("Markets", "Racer", async ({ page, nav, click, check }) => {
+    await marketMocks(page);
+    await nav("Markets", "/markets");
+    await click("Buy Will 2", `[data-buy="${car}"]`);
+    await click("Buy for 100 coins", "[data-go]");
+    await click("Sell", `[data-sell="${car}"]`);
+    await click("Sell all shares", "[data-go]");
+    await check("Buy and sell a new position", "[data-mine] .empty", "Price held constant between trades");
+  }, { cohort: "Chain" });
+
   await test("Discord", "Public", async ({ click, check }) => {
     await click("Discord", ".discord-link");
-    await check("Read badge requirements", ".driver-pass li:has-text('Deploy a race bot')");
+    await check("Find Discord from F1 while signed out", ".driver-pass li:has-text('Deploy a race bot')");
     await click("Create account", "[data-do=signup]");
     await check("Start signup from Discord", ".auth-form [name=agree]");
   });
+
+  await test("Discord", "Public", async ({ page, click, check }) => {
+    await discordMock(page, "unlinked");
+    await click("Log in", "#acct [data-a=login]");
+    await click("Continue with Google", "[data-g] button");
+    await click("Discord", ".discord-link");
+    await check("Log in and read badge requirements", ".driver-pass li:has-text('Deploy a race bot')",
+      "Existing account with mocked Google login");
+  }, { cohort: "Chain" });
 
   await test("Discord", "Racer", async ({ page, click, check }) => {
     await discordMock(page, "unlinked");
@@ -173,6 +192,7 @@ module.exports = async function markets(test) {
       contentType: "text/html", body: "<p id=handoff>Authorization handoff</p>",
     }));
     await click("Discord", ".discord-link");
+    await check("Read badge requirements", ".driver-pass li:has-text('Deploy a race bot')");
     await click("Connect Discord", "[data-do=connect]");
     await check("Start linking Discord", "#handoff", "Stops at the mocked authorization page");
   });

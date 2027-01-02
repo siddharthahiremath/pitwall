@@ -198,7 +198,7 @@ export async function logout() {
   emit("auth", S.auth);
 }
 
-const deployRace = (src) => api("/api/my/bot", { code: src }).then((r) => (r && r.queued ? "queued" : r && r.swapped ? "swapped" : "deployed"));
+const deployRace = (src) => api("/api/my/bot", { code: src }).then((r) => (r && r.queued ? "queued" : r && r.swapped ? "swapped" : "deployed") + (r && r.relief ? "+garage" : ""));
 
 export async function openScript({ editor = false } = {}) {
   if (!S.auth.user) return openLogin(false);
@@ -217,11 +217,11 @@ export async function openScript({ editor = false } = {}) {
   if (token !== S.auth.token) return;
   scriptEditor({
     title: `bots/${S.auth.user}.py`, code, label: "Script editor", deployLabel: "Deploy ⌘S", setup: true,
-    note: relief ? "Your new script takes over each car in the 24 Hours of Pitwalls at its next pit stop." : waiting ? "Script saved. All pit boxes are in use. Your team will enter automatically as places rotate. You can still practice."
-      : queued ? "Script queued for the next available qualifying session." : "Deploy updates your running cars on the next tick. If loading fails, your current script keeps driving.",
+    note: waiting ? "Script saved. All pit boxes are in use. Your team will enter automatically as places rotate. You can still practice."
+      : (queued ? "Script queued for the next available qualifying session." + (relief ? " " : "") : "") + (relief ? "In the endurance race this script waits in the garage: it takes over each of your cars at its next pit stop. Only you can see that." : "") || "Deploy updates your running cars on the next tick. If loading fails, your current script keeps driving. In endurance, each car switches at its next pit stop.",
     deploy: deployRace,
     log: () => {
-      const st = S.myStatus && S.myStatus.cars ? Object.values(S.myStatus.cars) : [];
+      const st = S.myStatus && S.myStatus.cars ? [...Object.values(S.myStatus.cars), ...Object.values(S.myStatus.endurance || {})] : [];
       const e1 = st.find((x) => x.err);
       return { err: !!e1, text: e1 ? e1.err : st.flatMap((x) => x.log || []).slice(-8).join("\n") };
     },
@@ -300,17 +300,18 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
     <div class="modal__h"><h2>${esc(title)}</h2><button class="btn btn--sm" data-close>Close</button></div>
     ${note ? `<p class="muted ed__note">${esc(note)}</p>` : ""}
     <div class="ed__tools">
-      <button class="btn btn--sm" data-load="starter">API v3 starter</button>
+      <button class="btn btn--sm" data-load="starter">API v4 starter</button>
+      <button class="btn btn--sm" data-load="starter3">API v3 starter</button>
       <button class="btn btn--sm" data-load="original">Revert</button>
       <select class="input" data-versions aria-label="Load saved script">
-        <option value="">Load a script…</option><option value="starter">API v3 starter</option>
+        <option value="">Load a script…</option><option value="starter">API v4 starter</option><option value="starter3">API v3 starter (older car)</option>
         <option value="original">Revert to opening version</option>
       </select>
     </div>
     <div class="ed__history" role="group" aria-label="Saved race versions" hidden></div>
     <div class="ed__body"><pre class="ed__gutter" aria-hidden="true"></pre><textarea class="ed__code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Bot script"></textarea></div>
     <pre class="ed__log" aria-label="Your bot's output"></pre>
-    <div class="ed__feedback"><span class="ed__status" role="status"></span><span class="err" role="alert" hidden></span></div>
+    <div class="ed__feedback"><span class="ed__status" role="status"></span><a class="btn btn--sm" href="/benchmarks" hidden>Benchmarks</a><span class="err" role="alert" hidden></span></div>
     <div class="modal__actions"><label class="btn btn--ghost" title="Open a Python file for review">Open .py<input type="file" accept=".py" class="sr-only"></label>${setup ? `<button class="btn btn--ghost" data-setup>Car setup</button>` : ""}${extra}<button class="btn btn--team" data-deploy>${esc(deployLabel)}</button></div>
     <small class="muted">Review your file before ${setup ? "deploying" : "running"}. Keep scripts and trained models private.</small>
   </div>`, { wide: true, label });
@@ -369,7 +370,7 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
     }
   }).catch(() => { versions.options[0].textContent = "History unavailable"; });
   const load = id => perform(async () => {
-    const src = id === "original" ? code : (await api(id === "starter" ? "/api/template" : "/api/my/versions?id=" + encodeURIComponent(id))).code;
+    const src = id === "original" ? code : (await api(id === "starter" ? "/api/template" : id === "starter3" ? "/api/template?api=3" : "/api/my/versions?id=" + encodeURIComponent(id))).code;
     if (current()) review(src);
   });
   versions.onchange = () => {
@@ -383,7 +384,7 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
   const save = ({ promote = false, follow = false } = {}) => perform(async () => {
     const src = ed.value;
     status.textContent = "saving…";
-    const what = await (promote ? deployRace(src) : deploy(src));
+    const [what, garage] = (await (promote ? deployRace(src) : deploy(src))).split("+");
     if (!current()) return;
     if (follow) {
       m.close();
@@ -392,6 +393,8 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
     }
     if (!promote) saved = src;
     status.textContent = (promote ? "Race script " : "") + what + " " + new Date().toLocaleTimeString();
+    if (garage) status.textContent += " · endurance at the next pit stop";
+    if (setup || promote) get('a[href="/benchmarks"]').hidden = false;
     toast(what === "queued" ? "Queued your script for the next available qualifying session"
       : what === "swapped" ? "Swapped your script into your cars, live"
       : `${what === "deployed" ? "Deployed" : "Running"} your script`);
@@ -411,6 +414,9 @@ function scriptEditor({ title, code, label, deployLabel, deploy, log, note = "",
       const src = await file.text();
       if (current()) review(src, file.name);
     });
+  };
+  get('a[href="/benchmarks"]').onclick = e => {
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) m.close();
   };
 
   const showLog = () => {

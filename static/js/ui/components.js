@@ -120,7 +120,7 @@ export function resultsPath(race, division = "f1", show = "") {
   return `/race/${encodeURIComponent(race.race_id)}${show && "?show=" + show}`;
 }
 /** The division a live feed shows. */
-export const feedDivision = (feed) => feed === "/f3" ? "f3" : feed === "/race-b" ? "f2" : "f1";
+export const feedDivision = (feed) => feed.endsWith("f3") ? "f3" : feed.endsWith("f2") || feed === "/race-b" ? "f2" : "f1";
 /** The last n races of a standings row, newest first: its best finish in each, null = DNF. */
 export function recent(t, n) {
   const h = t.history || [], all = t.finishes || [];

@@ -3,6 +3,7 @@
 // Local X follows traffic. Positive Z goes into the garage.
 import * as THREE from "three";
 import { weathering } from "./surfaces.js";
+import { PIT_VARIANTS, variantGeo } from "./pitlane.js";
 
 export function bayWidth(boxes,i) {
   const here=boxes[i];
@@ -96,7 +97,24 @@ function raceScreens(course) {
   return {material,update,seen:()=>{visible=true;}};
 }
 
-function garageSigns(scene,boxes,frames,bays,screens) {
+// Only the version travels with the car. The next signs update consumes
+// completed requests, so a late response can never repaint a reassigned bay.
+function garageSettings(bay,car,api,now) {
+  const url=car?.owner && car.gar
+    ? `${api}/api/garage/${encodeURIComponent(car.owner)}.json?v=${encodeURIComponent(car.gar)}` : null;
+  if(bay.request?.url!==url) bay.request={url,retry:0,settings:null};
+  const request=bay.request;
+  if(url && !request.settings && now>=request.retry) {
+    request.retry=Infinity;
+    fetch(url).then(r=>{
+      if(!r.ok) throw new Error(r.statusText);
+      return r.json();
+    }).then(g=>{ request.settings=g; }).catch(()=>{ request.retry=now+15; });
+  }
+  return request.settings;
+}
+
+function garageSigns(scene,boxes,frames,bays,screens,api) {
   const canvas=document.createElement("canvas");
   const rows=boxes.length;
   const row=Math.min(80,Math.floor(4096/rows));
@@ -137,16 +155,21 @@ function garageSigns(scene,boxes,frames,bays,screens) {
     for(const c of cars) if(c.slot!=null && !teams.has(c.slot)) teams.set(c.slot,c);
     boxes.forEach((box,i)=>{
       const car=teams.get(box.slot ?? i);
-      const name=String(car?.owner || car?.name || "PITWALL").split("#")[0].toUpperCase().slice(0,24);
-      const color=car?.color || "#626a74";
-      const code=name+"|"+color;
+      const bay=bays[i], garage=garageSettings(bay,car,api,now);
+      const name=garage?.banner || String(car?.owner || car?.name || "PITWALL").split("#")[0].toUpperCase().slice(0,24);
+      const color=garage?.accent || car?.color || "#626a74";
+      const code=JSON.stringify([name,color,garage]);
       if(seen[i]===code) return;
       seen[i]=code;
       // Cabinet paint and workwear follow the same slot as the timing feed.
       // Repaint only on a change of roster, not for every camera or frame.
-      const bay=bays[i];
-      if(car?.color) bay.tint.set(color);
+      if(garage?.accent || car?.color) bay.tint.set(color);
       else bay.tint.setHex(bay.fallback);
+      for(const [mesh,id,key,fallback] of bay.surfaces) {
+        mesh.setColorAt(id,new THREE.Color(garage?.[key] || fallback));
+        mesh.instanceColor.needsUpdate=true;
+      }
+      bay.layout(garage?.variant);
       const enamel=bay.tint.clone().multiplyScalar(0.71);
       for(const [mesh,id] of bay.fittings) {
         mesh.setColorAt(id,enamel);
@@ -259,7 +282,7 @@ function garageFloor(noise) {
   return mat;
 }
 
-export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile}) {
+export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile,api=""}) {
   const boxes=pit.boxes;
   const frames=boxes.map(b=>new THREE.Matrix4().makeRotationY(b.heading).setPosition(b.x,0,-b.y));
   const lane=(pit.box_offset ?? -42)-(pit.lane_offset ?? -36);
@@ -279,9 +302,10 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
   const paint=[0xb01a26,0x174d7f,0x184a45,0x484c52,0xac5315,0x253e60];
   const bays=boxes.map((_,i)=>{
     const fallback=paint[i%paint.length];
-    return {fallback,tint:new THREE.Color(fallback),fittings:[],staff:[]};
+    return {fallback,tint:new THREE.Color(fallback),fittings:[],staff:[],surfaces:[],stock:[]};
   });
   const finishes=new Map(bays.map(bay=>[bay.tint,bay]));
+  const mainPaint=new Set([0x313842,0xa7acaf,0x2b2e34,0x555d62,0xadb1b1]);
   const contact=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,color:0x05070a});
   contact.onBeforeCompile=sh=>{
     sh.vertexShader="varying vec2 spot;\n"+sh.vertexShader
@@ -291,14 +315,14 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
   };
   const groups=new Map();
   const tint=new THREE.Color(), size=new THREE.Vector3();
-  let frame, section, people, interior=false;
+  let frame, section, people, bay, interior=false;
   const sections=[];
   function add(geo,mat,color,x,y,z,w,h,d,angle=0) {
     const key=section+"-"+mat.id+"-"+geo.id;
     let batch=groups.get(key);
     if(!batch) groups.set(key,batch={geo,mat,parts:[],section});
     const m=new THREE.Matrix4().makeRotationZ(angle).scale(size.set(w,h,d)).setPosition(x,y,z).premultiply(frame);
-    batch.parts.push([m,color,interior]);
+    batch.parts.push([m,color,interior,bay]);
   }
   const block=(...a)=>add(box,walls,...a);
   const metal=(...a)=>add(box,steel,...a);
@@ -556,9 +580,9 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
   }
   const identity=new THREE.Matrix4();
   frames.forEach((m,i)=>{
-    frame=m;
+    frame=m; bay=bays[i];
     section=Math.floor(i/7);
-    const wing=sections[section]??={frames:[],batches:[],visible:true,reflected:true};
+    const wing=sections[section]??={frames:[],batches:[],layouts:[],visible:true,reflected:true};
     wing.frames.push(frame);
     if(i%7===0) people=audience.batch(identity,true);
     const width=bayWidth(boxes,i);
@@ -589,10 +613,13 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
     if(mat===screens?.material)mesh.onBeforeRender=screens.seen;
     if(mat===contact) mesh.userData.noAO=true;
     if(mat===walls || mat===apron || mat===epoxy) mesh.userData.cover=true;
-    parts.forEach(([m,c],j)=>{
+    parts.forEach(([m,c,stock,bay],j)=>{
       mesh.setMatrixAt(j,m);
       mesh.setColorAt(j,tint.set(c));
       finishes.get(c)?.fittings.push([mesh,j]);
+      if(mat===epoxy) bay.surfaces.push([mesh,j,"floor",c]);
+      if(mat===walls && mainPaint.has(c)) bay.surfaces.push([mesh,j,"main",c]);
+      if(stock) bay.stock.push([mesh,j,m]);
     });
     const shell=parts.findIndex(p=>p[2]);
     if(shell>=0) {
@@ -601,10 +628,51 @@ export function paddock({scene,pit,course,addPt,audience,noise,wet,random,mobile
     }
     scene.add(mesh);
   }
-  const signs=garageSigns(scene,boxes,frames,bays,screens);
+  // Custom interiors use the existing eight authored prop sets. Each is
+  // built only when requested, and shared by all bays using that layout.
+  const layouts=[], hidden=new THREE.Matrix4().makeScale(0,0,0);
+  const fixed=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.55,metalness:0.25});
+  bays.forEach((bay,i)=>{
+    const root=new THREE.Group(), variants=[];
+    // pitlane props face +Z and span 9.8 x 13 m. Our door faces -Z,
+    // with the working floor from z=3.4 to z=10.7 in the box frame.
+    root.position.set(0,0.057,6.8);
+    root.rotation.y=Math.PI;
+    root.scale.set(0.81,1,0.55);
+    root.applyMatrix4(frames[i]);
+    scene.add(root);
+    sections[Math.floor(i/7)].layouts.push(root);
+    let current=null;
+    bay.layout=(variant)=>{
+      const custom=Number.isInteger(variant) && variant>=0 && variant<PIT_VARIANTS.length;
+      if(custom && !variants[variant]) {
+        const props=layouts[variant] ??= variantGeo(variant,mobile);
+        const group=variants[variant]=new THREE.Group();
+        if(props.fixed) group.add(new THREE.Mesh(props.fixed,fixed));
+        if(props.tint) {
+          const material=fixed.clone();
+          material.color=bay.tint;
+          group.add(new THREE.Mesh(props.tint,material));
+        }
+        root.add(group);
+      }
+      const next=custom ? variants[variant] : null;
+      if(next===current) return;
+      if(current) current.visible=false;
+      if(next) next.visible=true;
+      // Swap out just this bay's stock fittings in the shared instance batches.
+      for(const [mesh,id,matrix] of bay.stock) {
+        mesh.setMatrixAt(id,next ? hidden : matrix);
+        mesh.instanceMatrix.needsUpdate=true;
+      }
+      current=next;
+    };
+  });
+  const signs=garageSigns(scene,boxes,frames,bays,screens,api);
   function secondary(active) {
     for(const wing of sections) {
       const detailed=active ? wing.reflected : wing.visible;
+      for(const root of wing.layouts) root.visible=detailed;
       for(const {mesh,shell,full} of wing.batches) {
         mesh.count=detailed ? full : shell;
         mesh.visible=mesh.count>0;

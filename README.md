@@ -1,16 +1,18 @@
-# Pitwall · API v3
+# Pitwall · API v4
 
-Write one Python bot for your two cars. Start with the [v3 starter](examples/v3_template.py) and change one decision at a time. Keep your racing scripts and trained models private, including in direct messages. Discuss techniques and help others debug.
+Write one Python bot for your two cars. Start with the [v4 starter](examples/v4_template.py) and change one decision at a time. Keep your racing scripts and trained models private, including in direct messages. Discuss techniques and help others debug.
 
 ```python
-API = 3
+API = 4
 
 def drive(state):
     # Try moving one metre left. The built-in driver handles speed and steering.
     return {"line": 1.0}
 ```
 
-Use `steer`, `throttle` and `brake` instead to drive yourself. The server takes care of ERS, DRS, tyre selection and stops until you override them. Set `manual_pit=True` in the returned controls to drive the pit lane. See **API → API v3** on the site for the new sensors and controls. V1 and v2 scripts still run. Everyone races with the same evolving surface, wind, wakes, tyre and battery temperatures.
+Use `steer`, `throttle` and `brake` instead to drive yourself. The server takes care of ERS, DRS, tyre selection and stops until you override them. Set `manual_pit=True` in the returned controls to drive the pit lane. See **API → API v4** on the site for every sensor and control.
+
+Every car is now a rigid body on four tyres, with gears, fuel and parts that break. This applies whatever API a script uses, so v1, v2 and v3 scripts still run and the driver aids stay on for them. API 4 lets a script see the damage, fuel, gears and debris, choose an engine mode and switch the aids off. Planned race refueling is exclusive to the 24 Hours of Pitwalls. Power goes through the rear tyres only, so a script tuned on the old car needs retuning out of corners. Everyone races with the same evolving surface, wind, wakes, tyre and battery temperatures.
 
 You can sign up even when all 42 pit boxes are in use. At qualifying, F1 and F2 teams keep their places after promotions and relegations. The remaining teams take turns in queue order. Your saved race script enters automatically when a place opens. Practice runs separately.
 
@@ -26,20 +28,84 @@ Each car starts with 110 kg of fuel. The v3 driver calls for stops automatically
 
 ## Private testing
 
-Run your own trusted files locally with Python and NumPy. This tool executes Python directly without the game sandbox. It runs accelerated solo laps on the Classic circuit with the same starting conditions for each file.
+Run your own trusted files locally with Python and NumPy. This tool executes Python directly without the game sandbox. It runs accelerated solo laps on the Classic circuit, with the car the live servers race and the same starting conditions and fuel for each file.
 
 ```sh
-python3 test_drive.py examples/v3_template.py --laps 2
+python3 test_drive.py examples/v4_template.py --laps 2
 python3 test_drive.py my_bot.py previous.py
 ```
 
-Open `data/private-test/comparison.html` to compare speed, grip, hottest tyre, battery temperature and corner times. Omit the second file to compare against the saved personal best. Use another `--out` directory for a separate record. The site’s Practice track is shared. **My script → Load a script** lets you review a saved race script before deploying it again.
+Open `data/private-test/comparison.html` to compare speed, grip, hottest tyre, battery temperature and corner times. Omit the second file to compare against the saved personal best. A best set with the old car is ignored and replaced. Use another `--out` directory for a separate record. The site’s Practice track is shared. **My script → Load a script** lets you review a saved race script before deploying it again.
 
 ## Hosting divisions
 
-The main server manages both support processes. F2 keeps the existing Race B files and URL. F3 uses `data/f3`, `/f3` and localhost port 18768 (override with `PITWALL_F3_PORT`). Keep the data volume across deployments. `divisions.json` records the current grid and pending results. Set `PITWALL_ADAPTIVE=0` to disable the new physics for the entire field on restart.
+The main server manages both support processes. F2 keeps the existing Race B files and URL. F3 uses `data/f3`, `/f3` and localhost port 18768 (override with `PITWALL_F3_PORT`). Keep the data volume across deployments. `divisions.json` records the current grid and pending results. These switches change the physics for the entire field on restart (and for `test_drive.py`):
+
+| Set to `0` | Effect |
+|---|---|
+| `PITWALL_VDYN` | The old point-mass car: no gears or fuel |
+| `PITWALL_DAMAGE` | One damage figure instead of separate parts |
+| `PITWALL_BARRIERS` | Tyre walls are only drawn |
+| `PITWALL_ADAPTIVE` | The original flat physics, which also turns off the v4 car |
+
+### 24 Hours of Pitwalls
+
+This one-off New Year’s event runs alongside the normal F1, F2 and F3 races. The clock follows Pacific time, independent of the regular race queue.
+
+| Pacific time | What happens |
+|---|---|
+| Dec 31, 2026 at 11:15 PM | The server starts preparing the circuit. |
+| Dec 31 at 11:45 PM | The schedule reveals the track. |
+| Dec 31 at 11:55 PM | The grid locks. Each eligible team’s latest deployed or queued race script enters automatically, subject to pit capacity. Each division uses the latest regular qualifying times. |
+| Jan 1, 2027 at 12:00 AM | Lights out across the participating divisions. |
+| Jan 2, 2027 at 12:00 AM | The race ends immediately. Completed laps decide the result. The last crossing time plus unserved penalties breaks ties. |
+
+There is no repeat. Each division has its own results. The event pays 20× points in the January standings. Classification requires 70% of the winner’s laps. It does not change divisions or open betting markets. See `/schedule` for local times and live feeds. The archived grid and results are at `/race/2027-01-01-0000`.
+
+#### Fuel and drivers
+
+The crew refuels at each stop at 8 kg/s, up to the estimated fuel needed to finish or a full 110 kg tank. In API v4, `fuel_load` selects the target tank level in kg. A stop from 10 to 50 kg costs five seconds of fueling. The target persists until changed or reset with `"auto"`. The built-in v3/v4 driver can call a low-fuel stop when you leave `pit` unset and use automatic pit control. The [v4 starter](examples/v4_template.py) shows how to make your own call. An uploaded script takes over each car at its next stop, which then lasts at least 12 seconds. Normal race uploads still take effect immediately.
+
+#### Host checklist
+
+- Put this build on the race server before track preparation. Keep the persistent data volume, including `data/endurance`, across restarts. Leave `PITWALL_ADAPTIVE` and `PITWALL_VDYN` enabled for fuel. Keep `PITWALL_DEMO_ENDURANCE` unset. No additional scheduler is needed.
+- Allow CPU and memory for a second field and its bot processes. Each participating division runs at lower priority in a separate server. Confirm `GET /api/schedule` lists a single `endurance` entry with the interval `2027-01-01T08:00:00Z` through `2027-01-02T08:00:00Z`. Verify division links and lineups at grid lock.
+- A fresh grid cannot start after lights out. An existing race resumes from saved progress with the same deadline. If the server is offline at the flag, the last checkpoint decides the result. More than half the race lost to downtime voids the result. Check `GET /api/results?race=2027-01-01-0000` for each participating division.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `PITWALL_ENDURANCE` | `1` | `0` disables the special |
+| `PITWALL_ENDURANCE_DIVISIONS` | `1,2,3` | Eligible divisions |
+| `PITWALL_ENDURANCE_NICE` | `10` | Higher values give the regular races more CPU priority |
+| `PITWALL_ENDURANCE_REPLAY_HZ` | `1` | F1 replay frames per second, or `0` to disable |
+| `PITWALL_ENDURANCE_REPLAY_DAYS` | `2` | F1 replay retention in days |
+| `PITWALL_ENDURANCE_PORT` | `18770` | First of three localhost ports |
+
+For a single local rehearsal, use a fresh `PITWALL_DATA` folder with test accounts and bots. Set `PITWALL_DEMO_ENDURANCE=1` and `PITWALL_ENDURANCE_HOURS=0.05` for a three-minute race. Rehearsals write results to that folder. The live special ignores duration and lap overrides.
 
 ![cars, lidar, pit lane, standings](https://img.shields.io/badge/physics-grip%20%C2%B7%20slides%20%C2%B7%20DRS%20%C2%B7%20tyres%20%C2%B7%20collisions-ff2d3f)
+
+## Benchmarks
+
+About every hour the race server spends up to ten minutes testing every team's current script and shows the scores on `/benchmarks` (`GET /api/benchmarks`). It starts `server.py` once more as a child process at the lowest CPU priority, which runs sessions of the same game with the clock tied to the bots' answers instead of real time (`race/benchmark_run.py`). `race/benchmark.py` decides when and what to run, `race/benchmark_score.py` explains and computes the scores. Results are in `data/benchmark/results.json`.
+
+A round waits until the live race has settled and the machine is quiet, and stops if the live simulation falls behind.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `PITWALL_BENCHMARK` | `1` | `0` turns it off |
+| `PITWALL_BENCHMARK_HOURS` | `1` | time between rounds |
+| `PITWALL_BENCHMARK_MINUTES` | `10` | most time a round may take |
+| `PITWALL_BENCHMARK_CPUS` | `2` | bots that may think at the same time |
+| `PITWALL_BENCHMARK_MAX_LOAD` | `1.5` | load average per processor above which a round waits |
+
+## City or forest
+
+Street circuits run through a city, every other track through forest. It is scenery only: the road, walls and physics are the same. An admin can choose **Next tracks: city**, **forest** or **automatic setting** in the account menu. It applies from the next track, not the one being raced. `PITWALL_SETTING=city` (or `forest`) sets it for the server. Add `?setting=city` to the page address to preview it on any track.
+
+## Hills
+
+Generated tracks climb and drop, up to about 7%, with a level pit straight. The Classic is flat. `race/hills.py` makes the land and `Car.on_hill` in `server.py` applies it: gravity along and across the car, less tyre load over crests, more in dips. The 3D view draws the same formula in `static/js/three/hills.js`, so change both together. Tracks generated before this stay flat.
 
 ## Try the guest flow on localhost
 
@@ -85,7 +151,9 @@ Grades, banking and wheel travel are visual effects. The viewer estimates tyre s
 
 **Graphics** defaults to **Auto**. It uses the browser's logical processor count, available device memory estimate and pointer type to choose **Low**, **Medium** or **High**. You can also select a level yourself. Older Low and Potato preferences carry over as Low. Changing levels reloads the scene. Resolution adapts to measured frame times unless you enable **Fixed 4K** on High. Performance depends on the GPU, browser and scene.
 
-Tap or press a key to start sound. **S** mutes the broadcast. The engine mix follows the active camera, throttle, gear, surface and wetness. Music starts at 32% for new viewers and recedes onboard and in rain. Saved levels, including mute, take precedence. The sound panel controls the soundtrack and the leader’s anthem. Run `node tools_web/engine_render.mjs demo /tmp/pitwall.wav` to hear an offline engine test or `node tools_web/engine_render.mjs bench` to time the 22-car mix.
+**Frame rate** defaults to **Balanced**. The processor prepares every frame the graphics card draws, so its load follows the frame rate. On a display faster than about 100 Hz, Balanced draws every second, third or fourth refresh, for example 80 frames a second at 240 Hz. **Smooth** draws every refresh. **Saver** stays near 60.
+
+Tap or press a key to start sound. **S** mutes the broadcast. The engine mix follows the active camera and the game's throttle, gear, surface and wetness. Music starts at 32% for new viewers and recedes onboard and in rain. Saved levels, including mute, take precedence. The sound panel controls the soundtrack and the leader’s anthem. Run `node tools_web/engine_render.mjs demo /tmp/pitwall.wav` to hear an offline engine test or `node tools_web/engine_render.mjs bench` to time the 22-car mix.
 
 The animated spectators use two original, AI-generated texture sheets of fictional adult faces and neutral fabrics in `static/assets/crowd-*.webp`. Both are optional. The renderer uses procedural details while they load or if the files are unavailable.
 

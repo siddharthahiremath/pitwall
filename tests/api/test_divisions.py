@@ -125,8 +125,8 @@ def test_three_qualifyings(tmp_path):
 
 def test_v3_history_private(server):
     base, _ = server
-    src = get(base, "/api/template")["code"]
-    assert "API = 3" in src
+    src = get(base, "/api/template?api=3")["code"]
+    assert "API = 3" in src and "API = 4" in get(base, "/api/template")["code"]
     def signup(name):
         return post(base, "/api/signup", {"agree": True, "user": name, "password": "correct horse 42"})[1]["token"]
     token = signup("historyowner")

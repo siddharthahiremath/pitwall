@@ -5,10 +5,16 @@
              -> about 3 min of full rain to reach w 0.5; about 15 laps to dry from 0.8 to 0.2 under a fair sky.
   rain kind: heavy rain (r >= 0.6) soaks the track faster than light rain, since wetting scales with r.
   sky: seeded per race: cloudy dries the track slower (x0.6), sunny faster (x1.5), fair as before.
+  snow: one weekend in twenty is cold (SNOW_CHANCE): what falls then is snow. It covers the track (cover 0..1:
+             dc/dt = 0.0045 r (1 - c) - 0.0012 (1 - r) c (0.4 + 0.6 traffic)), melts into some water under the wheels
+             (wetness, at 0.6 of rain's rate) and costs grip on top of it (snow_grip), least on wets.
   grip multiplier by compound vs w (piecewise linear), crossovers: slicks -> inters at w~0.22, inters -> wets
   at w~0.78. Inters/wets overheat and wear fast on a dry track.
+  qualifying keeps the weather it starts with: the same rain and the same wetness for everybody, all session (hold).
+  The script moves on when the race's grid forms, and until then the forecast counts down to that.
   forecast: one entry a minute for 20 minutes, noisier further ahead, the same for every bot.
 """
+import os
 import random
 
 DEFAULT_RAIN_CHANCE = 0.60
@@ -49,6 +55,17 @@ def wet_wear(compound, w):
     return 1.0
 
 
+SNOW_CHANCE = float(os.environ.get("PITWALL_SNOW_CHANCE", "0.05"))
+SNOW_LOSS = 0.20                 # grip a full cover takes from every tyre: part of the road's grip (race/dynamics.py sample)
+SNOW_TYRE = {"inter": 1.0, "wet": 1.05}     # and what the tread makes of it; slicks find little to bite on
+SNOW_SLICK = 0.78
+
+
+def snow_grip(compound, cover):
+    """A compound's own grip factor on snow, on top of the road's (1 - SNOW_LOSS x cover)."""
+    return 1.0 + (SNOW_TYRE.get(compound, SNOW_SLICK) - 1.0) * min(1.0, max(0.0, cover))
+
+
 def surface_wet(surface, base, w):
     if surface == "kerb":
         return base - 0.12 * w
@@ -58,10 +75,16 @@ def surface_wet(surface, base, w):
 
 
 class Weather:
-    def __init__(self, seed, length_s=95 * 60.0, chance=DEFAULT_RAIN_CHANCE, cells=None, sky=None):
+    def __init__(self, seed, length_s=95 * 60.0, chance=DEFAULT_RAIN_CHANCE, cells=None, sky=None, snow=None):
         """cells: explicit [(start_s, duration_s, peak)] (tests); otherwise seeded: rain with `chance`.
-        sky: one of SKY (tests); otherwise seeded from `seed` alone, so a restored session keeps it."""
+        sky: one of SKY (tests); otherwise seeded from `seed` alone, so a restored session keeps it.
+        snow: is this a cold weekend? Seeded from `seed` too, but explicit cells are rain unless told otherwise."""
         rng = random.Random(seed)
+        cold = random.Random("snow-%s" % (seed,)).random() < SNOW_CHANCE
+        self.snow = bool(snow) if snow is not None else cells is None and cold
+        if self.snow and cells is None and snow is None:
+            chance = 1.0                       # a cold weekend always brings snow
+        self.cover = 0.0                       # snow lying on the track, 0..1
         if cells is None:
             cells = []
             if rng.random() < chance:
@@ -75,15 +98,23 @@ class Weather:
         self.sky = sky or random.Random("sky-%s" % (seed,)).choices(list(SKY), (0.3, 0.4, 0.3))[0]
         self.t = 0.0
         self.w = 0.0
+        self.hold = False   # standing still: qualifying (Sim.race_rules)
+        self.lead = 0.0     # s until it moves on
 
-    def dump(self):
-        return {"seed": self.seed, "cells": self.cells, "t": self.t, "w": self.w}
+    EARLY = 0.25            # chance that a weekend's first rain is already falling when qualifying starts
 
-    @classmethod
-    def load(cls, wx):
-        weather = cls(wx["seed"], cells=[tuple(c) for c in wx["cells"]])
-        weather.t, weather.w = wx["t"], wx["w"]
-        return weather
+    def open(self, early=EARLY):
+        """The weather as qualifying starts: dry, or (with the chance `early`, when this weekend has rain) its first rain
+        at full strength, on a track as wet as the rain so far has made it."""
+        rng = random.Random("open-%s" % (self.seed,))
+        if self.cells and rng.random() < early:
+            _, dur, peak = self.cells[0]
+            self.cells = [(-rng.uniform(RAMP, dur - RAMP), dur, peak)] + self.cells[1:]
+        if self.cells and self.cells[0][0] < 0:
+            self.t = self.cells[0][0]
+            while self.t < 0:
+                self.step(min(1.0, -self.t), 0.0)
+            self.t = 0.0
 
     def rain(self, t):
         r = 0.0
@@ -96,15 +127,18 @@ class Weather:
 
     def step(self, dt, traffic):
         r = self.rain(self.t)
-        self.w += (0.004 * r * (1 - self.w) - 0.0016 * (1 - r) * self.w * (0.4 + 0.6 * traffic) * SKY[self.sky]) * dt
+        if self.snow:
+            self.cover += (0.0045 * r * (1 - self.cover) - 0.0012 * (1 - r) * self.cover * (0.4 + 0.6 * traffic)) * dt
+            self.cover = 0.0 if self.cover < 1e-6 else min(1.0, self.cover)
+        self.w += ((0.0024 if self.snow else 0.004) * r * (1 - self.w) - 0.0016 * (1 - r) * self.w * (0.4 + 0.6 * traffic) * SKY[self.sky]) * dt
         self.w = 0.0 if self.w < 1e-6 else 1.0 if self.w > 1 else self.w
         self.t += dt
 
     def forecast(self):
         out = []
         for m in range(1, 21):
-            t = self.t + 60.0 * m
-            truth = self.rain(t)
+            t = self.t + 60.0 * m - self.lead
+            truth = self.rain(max(self.t, t))
             rng = random.Random(hash((self.seed, int(t // 60))) & 0xFFFFFFFF)
             sigma = 0.05 + 0.25 * (m / 20.0)
             est = min(1.0, max(0.0, truth + rng.gauss(0, sigma)))
@@ -112,15 +146,38 @@ class Weather:
             out.append({"in_s": 60 * m, "rain_p": round(p, 2), "intensity": round(est, 2)})
         return out
 
+    def dump(self):
+        """What another process (F2, F3) or the server after a restart needs to carry this weather on."""
+        return {"seed": self.seed, "cells": self.cells, "t": self.t, "w": self.w, **({"snow": True, "cover": self.cover} if self.snow else {})}
+
+    @classmethod
+    def load(cls, d):
+        wx = cls(d["seed"], cells=[tuple(c) for c in d["cells"]], snow=d.get("snow", False))
+        wx.t, wx.w, wx.cover = d["t"], d["w"], d.get("cover", 0.0)
+        return wx
+
     def public(self):
+        """In a cold weekend "rain" is how hard it snows, and "snow" (cover) and "snowing" say so; otherwise those are absent."""
         r = self.rain(self.t)
-        return {"rain": r, "wetness": self.w, "kind": rain_kind(r), "sky": self.sky,
-                "grip": {k: grip_at(k, self.w) for k in GRIP}}
+        out = {"rain": r, "wetness": self.w, "kind": rain_kind(r), "sky": self.sky,
+               "grip": {k: grip_at(k, self.w) for k in GRIP}}
+        if self.snow:
+            out.update(snow=self.cover, snowing=r > 0.05,
+                       grip={k: g * (1 - SNOW_LOSS * self.cover) * snow_grip(k, self.cover) for k, g in out["grip"].items()})
+        return out
+
+    def tyre_wet(self):
+        """Wetness for choosing a tyre: snow on the road counts towards it too."""
+        return self.w + 0.28 * self.cover
+
+    def slippery(self):
+        """Too wet, or too much snow lying, for DRS: a medium has lost about 28% of its grip."""
+        return self.w + 0.5 * self.cover >= 0.35
 
     def legacy_tyre(self, wanted):
         """v1 bots can't choose wet tyres: the legacy crew fits what the track needs."""
-        if self.w > 0.75:
+        if self.tyre_wet() > 0.75:
             return "wet"
-        if self.w > 0.3:
+        if self.tyre_wet() > 0.3:
             return "inter"
         return wanted

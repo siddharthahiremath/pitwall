@@ -1,0 +1,58 @@
+/* Keep current and previous scores aligned with the live laps shortcut. */
+.bench__grid {
+  --bench-score: 62px;
+  --bench-laps: 60px;
+  --bench-gap: 10px;
+  --bench-pad: 12px;
+}
+.bench li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--bench-laps);
+  align-items: center;
+  border-top: 1px solid var(--ink-3);
+}
+.bench .bench__row {
+  grid-template-columns: 24px minmax(90px, 150px) minmax(0, 1fr) repeat(2, var(--bench-score));
+  min-width: 0;
+  gap: var(--bench-gap);
+  padding: 8px var(--bench-pad);
+}
+.bench__columns {
+  display: grid;
+  grid-template-columns: 1fr repeat(2, var(--bench-score));
+  gap: var(--bench-gap);
+  padding: 0 calc(var(--bench-laps) + var(--bench-pad)) 0 calc(var(--bench-pad) + 24px + var(--bench-gap));
+  font-size: var(--fs-12);
+  text-align: right;
+}
+.bench__columns span:first-child { text-align: left; }
+.bench__prev, .bench__columns { color: var(--text-2); }
+.bench__prev { text-align: right; font-variant-numeric: tabular-nums; }
+.bench__prev b { font-weight: var(--fw-regular); }
+.bench__laps {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  font-weight: var(--fw-semi);
+  font-size: var(--fs-14);
+  color: var(--text);
+}
+.bench__laps { justify-content: center; text-decoration: underline; text-underline-offset: 3px; }
+.bench__laps:hover { background: var(--wash); }
+.bench__vers .btn { min-height: 44px; min-width: 44px; }
+.bench__guide { margin-bottom: var(--s-3); }
+.bench__guide summary { line-height: 44px; font-weight: var(--fw-semi); font-size: var(--fs-14); cursor: pointer; }
+.bench__grid .bench__card { scroll-margin-top: 8px; }
+.bench__grid .card__foot { color: var(--text-2); }
+.bench__guide dl { margin: 0 0 var(--s-4); display: grid; gap: var(--s-2); }
+.bench__guide dl div { display: grid; grid-template-columns: minmax(95px, 12%) 1fr; gap: var(--s-2); }
+.bench__guide dt { font-weight: var(--fw-semi); }
+.bench__guide dd { margin: 0; color: var(--text-2); }
+@media (max-width: 760px) {
+  .bench__grid { --bench-score: 50px; --bench-laps: 46px; --bench-gap: 5px; --bench-pad: 6px; }
+  .bench .bench__row { grid-template-columns: 24px minmax(0, 1.6fr) minmax(0, 1fr) repeat(2, var(--bench-score)); }
+}
+@media (max-width: 380px) {
+  .bench .bench__row { grid-template-columns: 24px minmax(0, 1fr) repeat(2, var(--bench-score)); }
+  .bench__bar { display: none; }
+}

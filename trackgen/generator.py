@@ -6,6 +6,7 @@ import re
 
 import numpy as np
 
+from race import hills as HILLS
 from track import Track, PIT_OFFSET, _resample
 
 TYPES = {
@@ -27,6 +28,16 @@ VENUES = ("Valdoro", "Kessling", "Port Lazen", "Haruno", "Ashcombe", "Montessa",
           "Riva Alta", "Pine Hollow", "Marenstein", "Zelvara", "Fairholm", "Le Mesnard", "Belovar", "Harrowfield",
           "Esperanza", "Montaval", "Silverpine", "Costa Arena", "Kaltenbach", "Stonebridge", "Vilanova", "Halvik",
           "Ridgeway", "Puerto Lindo", "Lucanne", "Tarvella", "Greywater", "Aldermoor", "Lochvale", "Saltmarsh")
+SETTINGS = ("forest", "city")        # what surrounds the circuit: scenery only, the driving is the same
+
+
+def setting_for(ttype, choice="auto"):
+    """The surroundings of a track of this type. `choice` is a setting, or "auto": street circuits run through a city."""
+    if choice in SETTINGS:
+        return choice
+    return "city" if ttype == "street" else "forest"
+
+
 _RID = re.compile(r"^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})$")
 
 
@@ -180,7 +191,7 @@ def candidate(seed, ttype):
     dense, start = _shape(rng, ttype, target)
     meta = {"id": "gen-%d" % (seed % 10 ** 12), "type": ttype, "seed": seed % 10 ** 12,
             "name": track_name(seed=seed),
-            "scenery_seed": (seed // 7) % 10 ** 9}
+            "scenery_seed": (seed // 7) % 10 ** 9, "setting": setting_for(ttype)}
     return Track(dense, start, meta, dense=True)
 
 
@@ -200,7 +211,10 @@ def generate(slot_or_seed, ttype=None, tries=300, drive_check=None):
         except Exception:
             continue
         ok, why, stats = check(t, ttype)
-        if ok and (drive_check is None or drive_check(t)):
+        if not ok:
+            continue
+        t.set_hills(HILLS.generate(t, ttype, s))
+        if drive_check is None or drive_check(t):
             t.meta["stats"] = stats
             if isinstance(slot_or_seed, dict):
                 t.meta["name"] = track_name(slot_or_seed["race_id"])

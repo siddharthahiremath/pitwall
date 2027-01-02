@@ -20,7 +20,7 @@ def ann(monkeypatch):
     S.SIM.__init__()
     car = S.Car(1, "ann", 1, os.path.join(S.ROOT, "examples", "template.py"), 0, "#fff")
     car.status = "track"
-    day = types.SimpleNamespace(phase="race")
+    day = types.SimpleNamespace(phase="race", endurance=False)
     day.uploads_open = lambda: day.phase in ("overnight", "break")
     monkeypatch.setattr(S.SIM, "cars", {car.name: car})
     monkeypatch.setattr(S.SIM, "director", day)

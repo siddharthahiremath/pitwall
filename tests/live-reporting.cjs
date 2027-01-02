@@ -94,6 +94,19 @@ async function check(browser) {
   await page.locator("#twl .trow").nth(1).waitFor();
   await page.locator("[data-mode=leader]").click();
   await page.locator("#twl").getByText("+2 LAPS", { exact: true }).waitFor();
+  const radio = await page.evaluate(async () => {
+    const { ingest, S } = await import("/js/store.js");
+    const prev = S.latest;
+    ingest({ ...prev, radio: [{ id: 42, car: S.selected, x: "Final lap" }] });
+    const before = S.radio.length;
+    ingest({ ...prev, radio: [], race: { ...prev.race, race_id: "2026-12-31-1400" } });
+    return [before, S.radio.length];
+  });
+  assert.deepEqual(radio, [1, 0]);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.reload();
+  assert.equal(await page.locator("a.watch-team").getAttribute("href"), "/race-b?watch=mine");
+
   result = { endurance: true, quali: grid, race_b_quali: grid };
   await page.goto(origin + "/race/" + race_id);
   assert.equal(await page.getByText("Watch F1").getAttribute("href"), "/endurance");

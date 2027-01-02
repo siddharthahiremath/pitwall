@@ -25,7 +25,7 @@ def test_first_drive_presets():
         setup, timing, code = json.loads(row)
         bot = {}
         exec(code, bot)
-        assert bot["API"] == 3
+        assert bot["API"] == 4
         levels, error = validate(bot["setup"]({}))
         assert error is None
         assert levels["downforce"] == {"grip": 7, "balanced": 5, "speed": 3}[setup]

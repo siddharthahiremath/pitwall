@@ -35,7 +35,7 @@ const { chromium } = require("playwright");
       return r.fulfill({ json: { ok: true, livery } });
     });
     await page.addInitScript(() => localStorage.setItem("pw_token", "saved-token"));
-    await page.goto("http://127.0.0.1:8189/livery.html", { waitUntil: "domcontentloaded" });
+    await page.goto("http://127.0.0.1:8189/customizer.html", { waitUntil: "domcontentloaded" });
     await page.locator("#acct .acct__name").waitFor();
     await page.locator('[data-t="paint"]').click();
     await page.locator("#upng").click();

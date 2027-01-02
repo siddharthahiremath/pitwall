@@ -54,7 +54,11 @@ module.exports = async function open(page, role, phone, opts) {
       const tier = path.startsWith("/race-b") ? 2 : path.startsWith("/f3") ? 3 : 1;
       const cars = live.cars.filter(c => c.owner !== user.user ||
         (practice ? running && c === owned[0] : tier === division));
-      return json({ ...live, cars, now: Date.now() / 1000, phase, race: { ...live.race, phase } });
+      const endurance = opts.endurance ? { tiers: [1, 2, 3] } : undefined;
+      const radio = opts.radio ? cars.map(c => ({
+        id: c.id, t: 10, car: c.id, n: c.name, d: "d", lap: 2, x: "Radio check",
+      })) : [];
+      return json({ ...live, cars, endurance, radio, now: Date.now() / 1000, phase, race: { ...live.race, phase, hours: endurance ? 24 : undefined } });
     }
     if (path === "/api/auth/config") return json({ google_client_id: password ? null : "test", google_signup_only: !password });
     if (path === "/api/me") return json(req.headers().authorization ? { ...user, livery } : {});

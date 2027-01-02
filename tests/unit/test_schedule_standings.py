@@ -8,7 +8,7 @@ from race import standings as ST
 
 def test_nine_races_pacific_time_including_dst_days():
     for d in (dt.date(2027, 3, 14), dt.date(2027, 11, 7), dt.date(2028, 2, 29), dt.date(2026, 12, 1)):
-        slots = SC.day(d)
+        slots = [s for s in SC.day(d) if not s.get("endurance")]       # the endurance race: tests/sim/test_endurance.py
         assert len(slots) == 9
         assert [s["race_id"][-4:] for s in slots] == ["0800", "0930", "1100", "1230", "1400", "1530", "1700", "1830", "2000"]
         for a, b in zip(slots, slots[1:]):
@@ -77,6 +77,15 @@ def test_recent_results_are_one_per_race_with_dnfs():
     assert pos(ST.drivers([slow]), "a#1") == [2]
 
 
+def test_a_day_long_race_counts_as_recent_when_it_ends():
+    a = ("a#1", 50, True)
+    races = [_race("2026-12-01-2200", 900, ("b#1", 50, True), a), _race("2026-12-02-0800", 200, a), _race("2026-12-02-0930", None, a),
+             _race("2026-12-02-1100", 400, a)]
+    t = ST.drivers(races)[0]
+    assert [h["race_id"][5:] for h in t["history"]] == ["12-02-0800", "12-02-0930", "12-02-1100", "12-01-2200"]
+    assert [h["total"] for h in t["history"]] == sorted(h["total"] for h in t["history"]) and t["history"][-1]["total"] == t["points"]
+
+
 def test_the_page_shows_the_last_races_not_the_last_cars():
     import json
     import subprocess
@@ -101,7 +110,7 @@ def test_race_numbers_grow_in_finishing_order_and_never_change(tmp_path):
     save("2026-12-01-0800", 100)
     assert s.number("2026-12-01-0800") == 1 and s.load_race("2026-12-01-0800", "results")["number"] == 1
     save("2026-12-01-0930", 200)
-    save("2026-11-30-2200", 300)                       # an earlier start time, ended after them
+    save("2026-11-30-2200", 300)                       # started before both, ended after them
     save("2026-12-01-0800", 100)                       # results repaired: the same race
     assert [s.race_by_number(n) for n in ("1", "2", "3", "latest")] == ["2026-12-01-0800", "2026-12-01-0930", "2026-11-30-2200", "2026-11-30-2200"]
     assert [s.race_by_number(n) for n in ("0", "4", "-1", "x", "")] == [None] * 5 and s.number("2026-12-01-1100") is None
@@ -132,11 +141,11 @@ def test_links_to_results():
     js = """const C = await import(process.argv[1]);
 const r = { race_id: "2026-12-01-0800", number: 99 }, soon = { race_id: "2026-12-01-0800", number: null };
 console.log(JSON.stringify([C.resultsPath(r), C.resultsPath(r, "f3"), C.resultsPath(soon), C.resultsPath(soon, "f2"), C.resultsPath(r, "f2", "f2-grid"), C.resultsPath(soon, "f1", "control"),
-  ["", "/race-b", "/f3"].map(C.feedDivision).join()]));"""
+  ["", "/race-b", "/f3", "/endurance", "/endurance-f2", "/endurance-f3"].map(C.feedDivision).join()]));"""
     p = subprocess.run(["node", "--input-type=module", "-e", js, (root / "static/js/ui/components.js").as_uri()], capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-600:]
     assert json.loads(p.stdout) == ["/results/f1/99", "/results/f3/99", "/race/2026-12-01-0800", "/race/2026-12-01-0800?show=f2-results",
                                     "/results/f2/99?show=f2-grid", "/race/2026-12-01-0800?show=control",
-                                    "f1,f2,f3"]
+                                    "f1,f2,f3,f1,f2,f3"]
     links = [f for f in (root / "static/js").rglob("*.js") if "vendor" not in f.parts and ('"/race/' in f.read_text() or "`/race/" in f.read_text())]
     assert {f.name for f in links} <= {"components.js", "main.js", "recap.js"}, "every link goes through resultsPath (the recap only knows start times, which move on)"

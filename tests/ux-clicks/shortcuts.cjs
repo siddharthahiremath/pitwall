@@ -36,7 +36,7 @@ module.exports = async function shortcuts(test) {
     ["Discard unsaved livery changes", "#revert", "#list:not(:has([data-i]))"],
   ]) {
     await test("Livery", "Racer", async ui => {
-      await ui.account("livery", "Livery");
+      await ui.account("livery", "Customizer");
       await ui.page.locator('body[data-ready="1"] #tabs').waitFor();
       await ui.click("Star", "[data-shape=star]");
       await ui.page.locator('#list [aria-selected=true] b:text-is("Star")').waitFor();

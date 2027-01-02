@@ -114,6 +114,39 @@ class DemoSchedule:
         return self.slots
 
 
+class AsapSchedule:
+    """Fast local testing: no waiting between races. While the director is in a break, the next race is right there
+    (track revealed now, qualifying `lead` seconds later); during a session there is no next slot to announce."""
+    def __init__(self, director=lambda: None, lead=12.0):
+        self.director, self.lead = director, lead
+        self.cur = None
+        self.n = 0
+        self.used = True            # the current slot's session has run (a break after it needs a new one)
+
+    def next_slot(self, now):
+        d = self.director()
+        if d is not None and d.phase not in ("break", "overnight"):
+            self.used = True        # its session is on: nothing to announce until the next break
+            return None
+        if self.cur and not self.used:
+            return self.cur         # stays the same race until the director actually starts it
+        if d is not None:
+            self.used = False
+            types = ("classic",) + TYPES
+            local = dt.datetime.fromtimestamp(now, TZ)
+            self.cur = {"race_id": local.strftime("%Y-%m-%d-%H%M%S"), "index": self.n, "quali_at": now + self.lead,
+                        "reveal_at": now, "type": types[self.n % len(types)], "classic": self.n % len(types) == 0}
+            self.n += 1
+            return self.cur
+        return None
+
+    def is_overnight(self, now):
+        return False
+
+    def day(self, date=None):
+        return [self.cur] if self.cur else []
+
+
 class LaunchSchedule:
     """The v2 launch: a race at `launch_at` (Classic track), then - until `nonstop_until` - a race every 90 minutes
     around the clock (no overnight stop); after that the normal day. Normal slots overlapping these are dropped."""
@@ -334,14 +367,9 @@ class BackToBack:
                 if nom is None and s["quali_at"] + self._cycle() < now and not out:
                     continue                        # fresh start: skip slots long gone
                 km = self.km_for(s["race_id"])
-                pause = getattr(d, "pause_window", None)
-                if pause and pause[0] <= t < pause[1]:
-                    t = pause[1] + self.gap_s
                 lights = t + d.quali_s + self.QUALI_RUNOFF_EST + d.grid_s + 5.0
                 race_end = lights + self.race_est(km)
                 prev_lights = out[-1]["start_at"] if out else t - self._cycle() + d.quali_s + d.grid_s
-                if pause and t >= pause[1]:
-                    prev_lights = max(prev_lights, pause[1])
                 out.append(dict(s, nominal=s["quali_at"], quali_at=t, reveal_at=min(prev_lights, t - 60.0),
                                 start_at=lights, end_at=race_end + d.results_s, est=True))
                 t = race_end + d.results_s + self.gap_s

@@ -42,7 +42,8 @@ def classify(entries, fastest=None, finish_order=(), points_x=1, classified=CLAS
 
 
 def by_finish(results):
-    """Races in the order they ended. A result without a time keeps its place after the one before it."""
+    """Races in the order they ended. Ids are start slots: a race that lasts a day ends after races with later ids.
+    A result without a time keeps its place after the one before it."""
     last, keyed = 0, []
     for r in results:
         last = r.get("at") or last
@@ -52,7 +53,7 @@ def by_finish(results):
 
 def _table(results, key):
     tab = {}
-    for res in results:
+    for res in by_finish(results):
         per = {}
         for r in res["rows"]:
             k = r[key]

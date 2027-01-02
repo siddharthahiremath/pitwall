@@ -94,6 +94,37 @@ assert.deepEqual(ids, [42, 43, 43, 1]);
 """], cwd=tmp_path, check=True)
 
 
+def test_an_error_from_a_feed_is_not_a_state(tmp_path):
+    """The endurance feed answers 404 once its race is over: the page keeps what it has and says so itself."""
+    js = Path(__file__).resolve().parents[2] / "static/js"
+    for module in ("store", "pace", "fmt", "net", "quality", "playout"):
+        shutil.copy(js / (module + ".js"), tmp_path)
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    subprocess.run(["node", "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+const wait = setImmediate;
+globalThis.window = globalThis;
+globalThis.location = { origin: "http://localhost", search: "" };
+globalThis.document = { addEventListener() {} };
+globalThis.addEventListener = globalThis.setTimeout = globalThis.setInterval = () => {};
+let polls = 0;
+globalThis.fetch = async (url) => String(url).includes("/api/snapshot")
+  ? (polls++, { ok: false, status: 404, text: async () => '{"error":"there is no endurance race on"}' })
+  : { ok: true, json: async () => ({ id: "classic" }) };
+globalThis.WebSocket = class { constructor() { throw new Error("refused"); } };
+const { S, on } = await import("./store.js");
+const { start } = await import("./net.js");
+S.latest = { cars: [], track_id: "classic", t: 5, race: { phase: "break" } };
+let sessions = 0;
+on("session", () => sessions++);
+start();
+for (let i = 0; i < 20; i++) await new Promise((r) => wait(r));
+assert.ok(polls > 0);
+assert.equal(sessions, 0);
+assert.equal(S.latest.t, 5);
+"""], cwd=tmp_path, check=True)
+
+
 def test_cloudflare_serves_live_and_shared_links():
     """Full-page feed switches and shared links must reach the client router."""
     static = Path(__file__).resolve().parents[2] / "static"

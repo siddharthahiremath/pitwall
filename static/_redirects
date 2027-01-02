@@ -22,6 +22,10 @@
 /schedule/              /  200
 /standings              /  200
 /standings/             /  200
+/benchmarks             /  200
+/benchmarks/            /  200
+/customizer             /  200
+/customizer/            /  200
 /markets                /  200
 /markets/               /  200
 /team/:name/telemetry   /  200

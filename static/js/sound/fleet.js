@@ -1,7 +1,7 @@
 // Send one compact telemetry packet per frame. Camera velocities and
 // propagation use the same metre scale as the 3D scene.
 import { plankContact } from "../road-contact.js";
-import { drsFlap, gearbox, pickVoices, RPM_IDLE, SOUND_SPEED } from "./model.js";
+import { carGearbox, drsFlap, pickVoices, RPM_IDLE, SOUND_SPEED } from "./model.js";
 import { F, FIELDS, MAX_SLOTS, STRIDE, RaceMix } from "./engine.js";
 export { FIELDS, STRIDE, MAX_SLOTS };
 const SURF = { kerb: 1, grass: 2, gravel: 3, sand: 3 };
@@ -59,19 +59,17 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
 
     const boxed = c.st === "boxed", pit = boxed || c.inPit || c.st === "pit_in" || c.st === "pit_out";
     const v = Math.max(0, c.v || 0), still = !boxed && v < 2;
-    const rig=L.rigs?.get(c.id);
-    const drive=rig?.g?.visible && Math.abs(rig.transmission?.clock-L.clock)<0.25 ? rig.transmission : null;
-    const gb = drive ?? gearbox(v, m.g);
+    const gb = carGearbox(m, c, v);
     if (!m.fresh && gb.gear !== m.g && !still) ev.push([m.slot, gb.gear > m.g ? (m.thr > 0.4 ? 1 : 0) : -1]);
     m.g = gb.gear;
     const flap = drsFlap(m, c, now, m.fresh || L.cut || gap > 0.5 || boxed || v < 10);
     if (flap) ev.push([m.slot, flap * 2]);
     const wob = Math.sin(t * 4.3 + (m.seed % 97));
-    const rpm = drive ? drive.rpm : boxed ? RPM_IDLE * (1 + 0.02 * Math.sin(t * 2.7 + m.seed)) : still ? RPM_IDLE + m.thr * 4300 + 250 * wob : gb.rpm;
+    const rpm = boxed ? RPM_IDLE * (1 + 0.02 * Math.sin(t * 2.7 + m.seed)) : still ? RPM_IDLE + m.thr * 4300 + 250 * wob : gb.rpm;
 
     // Locate the emitter when the sound left it. Solve |r - velocity*t| = c*t.
     // A microphone bolted to the selected car cannot Doppler against itself.
-    const px=c.x-L.x, py=(rig?.g?.position?.y||0)+0.55-L.y, pz=-c.y-L.z;
+    const px=c.x-L.x, py=0.55-L.y, pz=-c.y-L.z;
     const direct=Math.hypot(px,py,pz);
     const own=c.id===selected && (L.mount || (L.mount==null && direct<3));
     const mount=own ? L.mount || 1 : 0;
@@ -94,10 +92,8 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
     // The archive has lateral offset but no named surface. Start rumble
     // when the outer tyre reaches the kerb, never from pit lane offset.
     const edge=Math.abs(c.lat || 0)+0.91-(L.halfWidth ?? Infinity);
-    const surface=c.surf || c.surface;
-    const reported=surface ? SURF[surface] || 0 : edge<=0 ? 0 : edge<=(L.kerb || 0) ? 1 : 2;
-    const kerb=drive ? rig.onKerb : undefined;
-    a[o + F.surf] = pit ? 0 : reported>1 || kerb==null ? reported : kerb ? 1 : 0;
+    a[o + F.surf] = pit ? 0 : c.surf || c.surface ? SURF[c.surf || c.surface] || 0 :
+      edge<=0 ? 0 : edge<=(L.kerb || 0) ? 1 : 2;
     a[o + F.plank] = pit ? 0 : plankContact(c, a[o + F.surf] === 1);
     a[o + F.puddle] = clamp01(L.puddles?.get(c.id) || 0);
     a[o + F.lim] = pit && !boxed && Math.abs(v-(L.pitSpeed || 22.2))<1.2 ? 1 : 0; a[o + F.brk] = clamp01(c.brk || 0);
@@ -112,7 +108,7 @@ export function packField(st, cars, L, dt, t, selected, now = t) {
     a[o + F.rear] = mount ? (mount===4 ? 1 : 0.28) : 0.5+0.5*(hx*ux+hz*uz);
     a[o + F.wet] = clamp01(L.wet || 0);
     a[o + F.boxed] = boxed ? 1 : 0;
-    a[o + F.load] = drive && Number.isFinite(rig.turn) ? Math.abs(rig.turn) : clamp01(Math.abs(c.str || 0)*v/16);
+    a[o + F.load] = clamp01(Math.abs(c.str || 0)*v/16);
     a[o + F.drs] = !m.drs ? 0 : typeof c.drsOpen === "boolean" ? 1 : clamp01((c.drs || 0) / 100);
     a[o + F.seed] = m.seed; a[o + F.slot] = m.slot; a[o + F.still] = still ? 1 : 0;
     m.fresh = false;
@@ -131,7 +127,7 @@ export async function createFleet(A, opts) {
   let node, post;
   if (ctx.audioWorklet && typeof AudioWorkletNode!=="undefined") {
     try {
-      await ctx.audioWorklet.addModule("/js/sound/engine-worklet.js");
+      await ctx.audioWorklet.addModule(new URL("./engine-worklet.js",import.meta.url));
       node=new AudioWorkletNode(ctx,"field-engines",{numberOfInputs:0,numberOfOutputs:2,outputChannelCount:[2,2]});
       node.connect(A.verb,1);
       post=msg=>node.port.postMessage(msg,msg.a ? [msg.a.buffer] : []);

@@ -85,7 +85,16 @@ def test_broadcast_telemetry_and_race_control(tmp_path):
     shutil.copy(source, tmp_path / "race-data.mjs")
     subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
-import { recordSpeeds, penaltyHeadline, provisionalGrid } from "./race-data.mjs";
+import { behindPole, divisionOf, noEndurance, recordSpeeds, penaltyHeadline, provisionalGrid } from "./race-data.mjs";
+
+// The 24-hour race: a grid of times from different tracks, line-ups that stay, a feed that ends.
+assert.equal(behindPole(95.9, 95.1).toFixed(1), "0.8");
+assert.equal(behindPole(71.2, 95.1), null);
+const moved = { teams: { red: 1 } }, long = { endurance: [{ state: "live", teams: { red: 2 } }, { state: "next" }] };
+assert.equal(divisionOf("red", false, moved), 1);
+assert.equal(divisionOf("red", true, long), 2);
+assert.equal(divisionOf("red", true, { endurance: [{ state: "next" }] }), undefined);
+assert.ok(noEndurance(true, null, "") && noEndurance(true, {}, "break") && !noEndurance(true, {}, "results") && !noEndurance(false, {}, "break"));
 
 const cars = ["red", "noLap", "tie", "anotherNoLap", "blue"].flatMap((owner,slot) =>
   [2,1].map(num => ({ owner, num, slot, name:owner+"#"+num })));

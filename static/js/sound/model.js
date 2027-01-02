@@ -15,6 +15,33 @@ export function gearbox(v, held = 0) {
   return { gear: g, rpm: Math.max(RPM_IDLE, Math.min(RPM_MAX, (RPM_MAX * v) / GEAR_TOP[g])) };
 }
 
+// The server's own gearbox (API v4 physics): rpm = 12000 * v / SERVER_GEAR_TOP[gear], idle 4500, automatic upshift at
+// 11800 rpm, downshift when the gear below would still sit under 10300 rpm. Gears here are 0-based like gearbox();
+// the server's `gear` is 1-based (0 neutral, -1 reverse).
+export const SERVER_GEAR_TOP = [36, 46, 55.5, 65, 73.6, 82, 90.5, 101];
+export const SERVER_RPM_IDLE = 4500, SERVER_UP = 11800, SERVER_DOWN = 10300;
+
+/** Gear (0-based) and rpm at speed v (m/s) with the server's ratios and shift rule, starting from the gear held (0-based). */
+export function serverGearbox(v, held = 0) {
+  v = Math.max(0, v || 0);
+  const n = SERVER_GEAR_TOP.length, rpmIn = (g) => (RPM_MAX * v) / SERVER_GEAR_TOP[g];
+  let g = Math.max(0, Math.min(n - 1, held | 0));
+  while (g < n - 1 && rpmIn(g) > SERVER_UP) g++;
+  while (g > 0 && rpmIn(g - 1) < SERVER_DOWN) g--;
+  return { gear: g, rpm: Math.max(SERVER_RPM_IDLE, Math.min(RPM_MAX, rpmIn(g))) };
+}
+
+/** The gearbox one car's engine voice should use. m is that voice's memory ({ g } the held gear, 0-based, plus our own
+ *  bookkeeping). A car that carries the server's `gear` (1 Hz) follows the server's ratios and shift rule on its live
+ *  speed (up to 40 Hz); whenever a new report lands we restart the shift rule from the reported gear, so a stale or
+ *  disagreeing report never fights the live speed: it only moves the starting point. Cars without `gear` use gearbox(). */
+export function carGearbox(m, c, v) {
+  if (typeof c.gear !== "number") { m.rk = null; return gearbox(v, m.g); }
+  const key = c.gear + "|" + c.rpm;
+  if (key !== m.rk) { m.rk = key; m.g = Math.max(0, Math.min(SERVER_GEAR_TOP.length - 1, c.gear - 1)); }
+  return serverGearbox(v, m.g);
+}
+
 /** The DRS flap as it is heard; m keeps it between frames (drs heard, drsRaw reported, drsAt when that last moved).
  *  A change after 0.6 s of rest is heard at once. While the report chatters the flap stays put, and where it comes to
  *  rest is taken over without a late click. The live flag wins over the 0..100 value, which can be a second old.
@@ -90,21 +117,4 @@ export function anthemCue(s, length) {
   // A one-lap grid starts just behind the line, also near 100% of the circuit.
   if (!leader.laps && leader.lt == null) return null;
   return { owner: leader.owner, play: leader.s >= length * 0.88 };
-}
-
-// Viewer-only drivetrain. Choose ratios by road speed (wheelspin must not
-// hunt gears), but couple engine revs to the driven axle. Reset after seeks.
-export function transmission(car, driven, previous, clock) {
-  const v=Math.max(0,car.v||0);
-  const dt=previous ? clock-previous.clock : Infinity;
-  const held=dt>=0 && dt<0.3 && car.st===previous?.state;
-  if(held && dt===0) return previous;
-  const {gear}=gearbox(v,held ? previous.gear : 0);
-  const axle=Number.isFinite(driven) ? Math.max(v*0.78,Math.min(v+18,driven)) : v;
-  const clutch=Math.max(0,1-v/12);
-  const launch=RPM_IDLE+clutch*(car.thr||0)*4300;
-  const target=car.st==="boxed" ? RPM_IDLE : Math.max(launch,Math.min(RPM_MAX,axle*RPM_MAX/GEAR_TOP[gear]));
-  const shift=held && gear!==previous.gear;
-  const rpm=held ? target+(previous.rpm-target)*Math.exp(-dt/(shift?0.027:0.043)) : target;
-  return {gear,rpm,clock,state:car.st};
 }

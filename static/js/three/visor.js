@@ -30,11 +30,6 @@ export function visorFilm() {
   let last, credit = 0, spray = 0;
 
   function stamp(x,y,r,weight) {
-    // Project the pupil onto the protective window. Preserve the area
-    // intercepted by each bead as its footprint spreads out of focus.
-    const area=r*r;
-    r=Math.sqrt(area+12*12);
-    weight*=area/(r*r);
     const x0=Math.max(0,Math.ceil(x-r)), x1=Math.min(width-1,Math.floor(x+r));
     const y0=Math.max(0,Math.ceil(y-r)), y1=Math.min(height-1,Math.floor(y+r));
     const inv=1/(r*r);

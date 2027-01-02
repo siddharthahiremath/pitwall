@@ -21,6 +21,8 @@ const { chromium } = require("playwright");
       const req = r.request(), path = new URL(req.url()).pathname;
       const user = req.headers().authorization?.slice(7);
       const reply = json => r.fulfill({ json });
+      if (path === "/api/auth/config") return reply({ google_signup_only: true, google_client_id: "test" });
+      if (path === "/api/signup/google") return reply({ user: "gina", token: "gina", verified: true });
       if (path === "/api/login") return reply({ user: "bob", token: "bob" });
       if (path === "/api/me") return reply({ user, livery: stored ? "v1" : null });
       if (path === "/api/snapshot") return reply({ cars: [] });
@@ -39,14 +41,33 @@ const { chromium } = require("playwright");
         if (++requests === 1) return r.fulfill({ status: 503 });
         return r.fulfill({ contentType: "image/png", body: png });
       }
+      if (path === "/api/my/garage") return reply({ garage: { banner: user.toUpperCase() } });
+      if (path === "/api/garage/bob.json") {
+        const variant = Number(new URL(req.url()).searchParams.get("v"));
+        return reply({ main: "#ff8800", floor: "#098702", variant, banner: "GALAXY" });
+      }
       return reply({});
     });
     await page.addInitScript(() => {
+      // Exercise the site's Google-only signup flow without loading an external SDK.
+      let choose;
+      window.google = { accounts: { id: {
+        initialize(options) { choose = options.callback; },
+        renderButton(host) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Test Google";
+          button.onclick = () => choose({ credential: "local-fixture" });
+          host.append(button);
+        },
+      } } };
       localStorage.setItem("pw_token", "alice");
       localStorage.setItem("pw_consent", JSON.stringify({ v: 1, analytics: false, media: false }));
     });
-    await page.goto("http://127.0.0.1:8189/livery.html");
+    await page.goto("http://127.0.0.1:8189/customizer.html");
     await page.waitForSelector("body[data-ready]");
+    assert.equal(await page.inputValue("#g-banner"), "ALICE");
+    assert.equal(await page.isDisabled("#g-save"), true);
     const finish = () => page.waitForFunction(() => !window.__lv.S.busy);
     const click = selector => page.locator(selector).click();
     const unsaved = async () => {
@@ -105,6 +126,47 @@ const { chromium } = require("playwright");
     await page.getByText("Bob's star").first().waitFor();
     assert.equal(await page.isDisabled("#undo"), true);
     assert.equal(await page.isDisabled("#redo"), true);
+    await page.waitForFunction(() => document.querySelector("#g-banner").value === "BOB");
+    assert.equal(await page.isDisabled("#g-save"), true);
+
+    // Drive the live paddock with one pit slot and the version from the race feed.
+    const look = await page.evaluate(async () => {
+      const { paddock } = await import("/js/three/paddock.js");
+      const T = window.__lv.THREE, scene = new T.Scene(), camera = new T.PerspectiveCamera();
+      const update = paddock({ scene, pit: { boxes: [{ heading: 0, x: 0, y: 0, slot: 0 }] },
+        addPt() {}, audience: { batch: () => ({ add() {}, build() {}, uniform() {} }) },
+        noise: "", wet: { value: 0 }, random: () => 0.5, mobile: true });
+      const car = { owner: "bob", color: "#000088", slot: 0 };
+      const read = () => {
+        const instances = scene.children.filter(m => m.isInstancedMesh);
+        const image = scene.getObjectByName("Team identifiers").material.map.image;
+        return [image.toDataURL(), JSON.stringify(instances.map(m => m.instanceColor?.array)),
+          JSON.stringify(instances.map(m => m.instanceMatrix.array))];
+      };
+      update([car], 0, camera, 640);
+      const before = read();
+      car.gar = "1";
+      update([car], 2, camera, 640);
+      let after = read();
+      for (let i = 0; i < 50 && after[0] === before[0]; i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        update([car], 4 + 2 * i, camera, 640);
+        after = read();
+      }
+      car.gar = null;
+      update([car], 120, camera, 640);
+      return { changed: after.map((x, i) => x !== before[i]), restored: read().every((x, i) => x === before[i]) };
+    });
+    assert.deepEqual(look, { changed: [true, true, true], restored: true });
+    await click('#acct [data-a="menu"]');
+    await click('#acct [data-a="logout"]');
+    await click('#acct [data-a="signup"]');
+    await page.getByText("Test Google").waitFor();
+    assert.equal(await page.isVisible("form [name=pass]"), false);
+    await page.fill("form [name=user]", "gina");
+    await page.check("form [name=agree]");
+    await page.getByText("Test Google").click();
+    await page.locator("#acct").getByText("gina").waitFor();
     assert.deepEqual(errors, []);
     console.log("Livery edits, delayed saves, image limits, retry and account switch passed");
   } finally { await browser.close(); }

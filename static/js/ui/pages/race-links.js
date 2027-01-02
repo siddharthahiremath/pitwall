@@ -33,7 +33,7 @@ export function archive(host, sample) {
     const races = new Map(recent.map(r => [r.race_id, r]));
     const matches = [];
     for (const id of new Set([...races.keys(), ...history])) {
-      if (typeof id !== "string" || !/^\d{4}-\d{2}-\d{2}-\d{4}$/.test(id)) continue;
+      if (typeof id !== "string" || !/^\d{4}-\d{2}-\d{2}-\d{4}(?:\d{2})?$/.test(id)) continue;
       const race = races.get(id);
       const name = race?.name || details[id]?.name || race?.type || "";
       const stamp = race?.at ?? details[id]?.at ?? race?.quali_at;

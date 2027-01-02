@@ -1,4 +1,5 @@
-"""Regression cases for timing, session boundaries and car physics on Classic."""
+"""Regression cases for timing, session boundaries and car physics on Classic, on the point-mass car and on the
+rigid-body car of API v4 (race/vehicle.py)."""
 import math
 
 import pytest
@@ -13,10 +14,12 @@ from tests.sim.race_tools import bot
 DT = 1 / S.PHYS_HZ
 
 
-@pytest.fixture
-def sim(monkeypatch, tmp_path):
+@pytest.fixture(params=["point mass", "rigid body"])
+def sim(request, monkeypatch, tmp_path):
     S.set_world()
     sim = S.Sim()
+    if request.param == "rigid body":     # as a live server starts it
+        sim.adaptive = sim.parts_damage = sim.vdyn = sim.tyre_barriers = True
     monkeypatch.setattr(S, "SIM", sim)
     monkeypatch.setattr(S, "STATS", {})
     monkeypatch.setattr(S, "LIVE", {})
@@ -37,6 +40,9 @@ def car(sim, slot=0, api=3):
         c.apply_setup(S.SETUP.NEUTRAL)
     sim.cars[c.name] = c
     sim.director.seen_laps[c.id] = c.laps
+    if sim.vdyn:
+        sim.update_conditions([c])
+        c.put_in_box(first=True)
     return c
 
 
@@ -95,6 +101,10 @@ def test_recovery_serves_debt_and_invalidates_the_interrupted_lap(sim, slot, wre
     c.damage, c.stuck = (1., 0) if wreck else (0., 10.)
     sim.timing.update([c], 0)
     sim.step(DT)
+    if wreck and sim.parts_damage:       # the wreck lies there until the recovery truck comes
+        assert c.status == "track" and c.wreck_at is not None
+        sim.t += 2 * S.WRECK_TOW_S
+        sim.step(DT)
     assert c.pen_left == c.penalty == (35 if wreck else 5)
     assert c.status == "boxed" and c.ers_now == c.wake == 0
     assert not any(c.cp) and not c.flying and c.lap_start is None
@@ -106,6 +116,36 @@ def test_recovery_serves_debt_and_invalidates_the_interrupted_lap(sim, slot, wre
             break
     assert c.status == "track" and c.laps == 0 and c.penalty == 0
     assert sim.timing.absk[c.id] == sim.timing._k(c)
+
+
+@pytest.mark.parametrize("slot", [0, 32])
+def test_box_reset_does_not_complete_the_lap(sim, slot):
+    """POST /api/my/box from three quarters round: the rest of the lap was never driven."""
+    c = car(sim, slot)
+    place(c, .765 * S.L)
+    c.laps = sim.director.seen_laps[c.id] = 4
+    c.cp, c.flying, c.lap_start, c.release = [True] * 3, True, 0., "auto"
+    sim.timing.update([c], 0)
+    before = sim.timing.progress(c)
+    sim.reset_to_box(c)
+    assert c.status == "boxed" and sim.timing.progress(c) < before
+    for _ in range(90 * S.PHYS_HZ):
+        sim.step(DT)
+        if c.status == "track":
+            break
+    assert c.status == "track" and c.laps == 4 and c.last_lap is None and c.best_lap is None
+
+
+def test_box_reset_during_a_stop_keeps_the_lap(sim):
+    c = car(sim)
+    c.laps = sim.director.seen_laps[c.id] = 4
+    c.cp, c.lap_start, c.release = [True] * 3, 0., "auto"      # drove the whole lap, stopped in its box
+    sim.reset_to_box(c)
+    for _ in range(90 * S.PHYS_HZ):
+        sim.step(DT)
+        if c.status == "track":
+            break
+    assert c.status == "track" and c.laps == 5
 
 
 def test_restart_preserves_one_charge_per_incident(sim):
@@ -286,6 +326,38 @@ def test_collision_conserves_momentum_for_unequal_masses(sim):
     S.resolve_pair(a, b, .1, (1, 0), (0, 0))
     assert a.mass * a.vx + b.mass * b.vx == pytest.approx(7880)
     assert 10 - a.vx > b.vx
+
+
+def test_the_lighter_car_is_hurt_more(sim):
+    """A car late in its fuel load against one on a full tank."""
+    a, b = car(sim), car(sim, 1)
+    a.mass, b.mass = 800, 880
+    a.x, b.x, a.y, b.y, a.h, b.h, a.vx = -2.7, 2.7, 0, 0, 0, math.pi, 40
+    S.resolve_pair(a, b, .1, (1, 0), (0, 0))
+    assert a.damage > b.damage > 0
+
+
+def test_running_dry_after_the_flag_costs_nothing(sim):
+    if not sim.vdyn:
+        pytest.skip("the point-mass car carries no fuel")
+    for done, owed in ((False, S.WRECK_PENALTY_S), (True, 0)):
+        c = car(sim, len(sim.cars))
+        place(c, .5 * S.L)
+        c.fuel, c.dry = 0., True
+        if done:
+            sim.director.finish[c.name] = 1.
+        sim.tow(c)
+        assert c.penalty == c.pen_left == owed and c.fuel > 0 and not c.dry
+
+
+def test_a_restart_keeps_the_service_in_progress(sim):
+    c = car(sim, api=2)
+    c.status, c.service_left, c._plan, c.serviced = "boxed", 3., (4, "hard", True), False
+    S.save_live()
+    S.LIVE.update(S.load_json(S.LIVE_FILE, {})["cars"])
+    sim.cars.clear()
+    c = car(sim, api=2)      # (a new Car picks up what was saved)
+    assert c.service_left == 3. and list(c._plan) == [4, "hard", True] and not c.serviced
 
 
 def test_safety_car_rebases_pit_rejoin(sim, monkeypatch):
