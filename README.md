@@ -18,7 +18,7 @@ The first qualifying session seeds F1 and F2 with up to 11 teams each. Remaining
 
 ## 24 Hours of Pitwalls
 
-The one-off New Year’s race runs from midnight on January 1 to midnight on January 2, 2027 Pacific. Each division has its own winner. The event pays 20× points in the January standings. Deploy your bot by **11:55 PM Pacific on December 31** to enter. See the [schedule](https://pitwalls.live/schedule) for local times and the F1, F2 and F3 broadcasts.
+The one-off New Year’s race runs from midnight on January 1 to midnight on January 2, 2027 Pacific. Each division has its own winner. The event pays 20× points on the v3 leaderboard. Deploy your bot by **11:55 PM Pacific on December 31** to enter. See the [schedule](https://pitwalls.live/schedule) for local times and the F1, F2 and F3 broadcasts.
 
 At 11 PM Pacific on December 31, the regular queue pauses and any race in progress finishes. The circuit is revealed at 11:30 PM. F1, F2 and F3 qualify separately from 11:35 to 11:50 PM. Each team’s #1 car sets its grid position. Flying laps already underway can finish until the 11:55 PM grid lock. Untimed teams follow the timed cars, then late entries. The regular queue resumes after the 24-hour flag.
 

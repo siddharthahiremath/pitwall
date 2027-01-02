@@ -3678,14 +3678,28 @@ def build_frame():
 
 
 def current_season():
-    """The season being raced now. Back to back, races run ahead of their ids' slot times, so the live or last
-    race id can already be next month's (season = race id month); never earlier than the calendar month."""
+    """The leaderboard the site opens on: the newest race's, but v3's final table for two days after v4's began."""
     from race import schedule as SCHED
     d = SIM.director
-    ids = [SCHED.race_id(SCHED.local_date(SIM.clock()), 0)]
+    now = SIM.clock()
+    ids = [SCHED.race_id(SCHED.local_date(now), 0)]
     if d is not None:
         ids += [s["race_id"] for s in [getattr(d, "slot", None)] + (getattr(d, "recent", None) or [])[-1:] if s]
-    return SCHED.season_id(max(ids))
+    return SCHED.season_shown(max(ids), now)
+
+
+def standings_table(store, q):
+    """The answer to GET /api/standings for one division: (status, table)."""
+    from race import schedule as SCHED
+    season = (q.get("season") or [current_season()])[0]
+    if season == "all":
+        return 200, team_colours(store.alltime())
+    if re.match(r"^\d{4}-\d{2}$", season):      # a link from when seasons were months
+        season = SCHED.season_id(season)
+    if season not in SCHED.BOARDS:
+        return 400, {"error": "season is %s or 'all'" % ", ".join(SCHED.BOARDS)}
+    table = store.v3_season(season) if q.get("era") == ["v3"] else store.season(season)
+    return 200, dict(team_colours(table), seasons=SCHED.BOARDS)
 
 
 def team_colours(tab):
@@ -4634,12 +4648,7 @@ class Handler(BaseHTTPRequestHandler):
             path = path.replace("/api/f3/", "/api/race-b/", 1)
             q = parse_qs(urlparse(self.path).query)
             if path == "/api/race-b/standings":
-                season = (q.get("season") or [current_season()])[0]
-                if season == "all":
-                    return self._send(200, team_colours(st.alltime()))
-                if not re.match(r"^\d{4}-\d{2}$", season):
-                    return self._send(400, {"error": "season is YYYY-MM or 'all'"})
-                return self._send(200, team_colours(st.v3_season(season) if q.get("era") == ["v3"] else st.season(season)))
+                return self._send(*standings_table(st, q))
             if path == "/api/race-b/races":
                 return self._send(200, {"races": st.race_ids()})
             if path == "/api/race-b/results":
@@ -4729,12 +4738,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "pace_s_km": round(sch.pace(), 2) if live else None,
                                     "endurance": ORGANISER.public(now) if ORGANISER is not None else []})
         if path == "/api/standings" and d is not None:
-            season = (q.get("season") or [current_season()])[0]
-            if season == "all":
-                return self._send(200, team_colours(d.store.alltime()))
-            if not re.match(r"^\d{4}-\d{2}$", season):
-                return self._send(400, {"error": "season is YYYY-MM or 'all'"})
-            return self._send(200, team_colours(d.store.v3_season(season) if q.get("era") == ["v3"] else d.store.season(season)))
+            return self._send(*standings_table(d.store, q))
         m = re.match(r"^/api/replay/(\d{4}-\d{2}-\d{2}-\d{4})(?:/(\w+))?$", path)
         if m and d is not None:   # public race replays: index, track, events, then 60 s gzip chunks
             rdir = os.path.join(d.store.race_dir(m.group(1)), "replay")
@@ -6129,6 +6133,9 @@ def main():
             SIM.director.on_divisions_racing = divisions_racing
             SIM.director.on_call_divisions = call_divisions
             SIM.director.on_division_times = division_times
+        if not PRACTICE and not SUPPORT:         # before the divisions' own servers start
+            for store in (SIM.director.store, support_store(F2), support_store(F3)):
+                store.start_boards()
         from trackgen import track_name
         renamed = SIM.director.store.rename_tracks(track_name)   # venue names changed 2026-12-03: past races too
         if renamed:

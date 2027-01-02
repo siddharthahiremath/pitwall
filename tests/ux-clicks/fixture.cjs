@@ -72,7 +72,7 @@ module.exports = async function open(page, role, phone, opts) {
     if (path === "/api/divisions") return json({ teams: { will: division } });
     if (path.endsWith("/standings") && path.includes("/api/")) {
       const season = url.searchParams.get("season");
-      return json(season === "all" ? data("standings-alltime") : { ...data("standings"), season: season || "2026-12" });
+      return json(season === "all" ? data("standings-alltime") : { ...data("standings"), season: season || "v3", seasons: ["v4", "v3", "v2"] });
     }
     if (path === "/api/results") return json(results(url.searchParams.get("race")));
     if (path.endsWith("/events")) return json(data("events"));

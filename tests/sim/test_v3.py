@@ -158,6 +158,6 @@ def test_division_points_keep_old_results(tmp_path):
         if i == 2:
             res["division"] = "F1"
         store.save_race(rid, "results", res)
-    assert store.rebuild("2026-12")["drivers"][0]["points"] == 50
-    assert store.v3_season("2026-12")["drivers"][0]["points"] == 25
+    assert store.rebuild("v2")["drivers"][0]["points"] == 50
+    assert store.v3_season("v2")["drivers"][0]["points"] == 25
     assert store.alltime()["races"] == 2

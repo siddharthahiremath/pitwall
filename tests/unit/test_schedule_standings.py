@@ -105,8 +105,8 @@ def test_race_numbers_grow_in_finishing_order_and_never_change(tmp_path):
     save("2026-12-01-0800", 100)                       # results repaired: the same race
     assert [s.race_by_number(n) for n in ("1", "2", "3", "latest")] == ["2026-12-01-0800", "2026-12-01-0930", "2026-11-30-2200", "2026-11-30-2200"]
     assert [s.race_by_number(n) for n in ("0", "4", "-1", "x", "")] == [None] * 5 and s.number("2026-12-01-1100") is None
-    s.rebuild("2026-12")
-    assert [h["number"] for h in s.season("2026-12")["drivers"][0]["history"]] == [1, 2]
+    s.rebuild("v2")
+    assert [h["number"] for h in s.season("v2")["drivers"][0]["history"]] == [1, 2, 3]
     s.reset_standings()
     assert s.number("2026-12-01-0930") == 2
 

@@ -1,4 +1,4 @@
-// /standings : constructors (teams) and drivers (cars) for a monthly season, or all-time.
+// /standings : constructors (teams) and drivers (cars) for one version's leaderboard (v2, v3, v4), or all-time.
 import { S } from "../../store.js";
 import { api, getData } from "../../net.js";
 import * as C from "../components.js";
@@ -6,7 +6,7 @@ import { esc, seasonName, carParts } from "../../fmt.js";
 import { page, sampleNote, teamColor, teamApi, loading, errorBox } from "./common.js";
 
 export async function mount(el, _p, q) {
-  let tab = q.get("view") || "teams", season = q.get("season") || "";   // none: the server picks the season being raced (it can run ahead of the calendar)
+  let tab = q.get("view") || "teams", season = q.get("season") || "";   // none: the server picks the one to open on
   const main = page(el, loading());
   async function load() {
     main.innerHTML = loading();
@@ -40,7 +40,7 @@ export async function mount(el, _p, q) {
       </tbody></table></div></section>`;
     main.innerHTML = `<div class="title"><h1>${tab === "alltime" ? "All-time" : RB ? (tab === "f3" ? "F3 · " : "F2 · ") + esc(seasonName(season)) : (tab === "legacy" ? "Full season · " : "F1 · ") + esc(seasonName(season))}</h1>
         <span class="muted">${RB ? "A classified podium by either car promotes the team one division. " : ""}${nRaces || 0} races</span>${sampleNote(sample)}
-        <span class="sp"></span><a href="/recap" class="btn btn--sm">My race recap</a>${tab !== "alltime" ? `<label class="season-pick"><span class="sr-only">Season</span><input class="input" type="month" value="${esc(season)}"></label>` : ""}</div>
+        <span class="sp"></span><a href="/recap" class="btn btn--sm">My race recap</a>${tab !== "alltime" ? `<label class="season-pick"><span class="sr-only">Leaderboard</span><select class="input" name="season">${(data.seasons || [season]).map((v) => `<option value="${esc(v)}"${v === season ? " selected" : ""}>${esc(seasonName(v))}</option>`).join("")}</select></label>` : ""}</div>
       <nav class="tabs" aria-label="Standings views">${[["teams", "F1 teams"], ["cars", "F1 cars"], ["race-b", "F2"], ["f3", "F3"], ["legacy", "Full season"], ["alltime", "All-time"]].map(([k, n]) => `<a href="/standings?view=${k}${k !== "alltime" ? "&season=" + season : ""}" data-tab="${k}" class="${tab === k ? "on" : ""}">${n}</a>`).join("")}</nav>
       ${roster.teams && !["alltime", "legacy"].includes(tab) ? `<section class="card gridstrip"><b class="label">Current grid</b><div>${Object.entries(roster.teams).filter(([,tier]) => tier === (tab === "f3" ? 3 : RB ? 2 : 1)).map(([name]) => `<a href="${esc(teamUrl(name))}">${esc(name)}${roster.changes?.[name] ? " (moved)" : ""}</a>`).join("") || "No teams yet"}</div></section>` : ""}
       ${tab === "cars" ? carsTable(drv) : `<div class="grid2">${teamsTable(cons)}${carsTable(drv, 12)}</div>`}`;
@@ -51,6 +51,6 @@ export async function mount(el, _p, q) {
     const tr = e.target.closest("tr[data-href]");
     if (tr && !e.target.closest("a")) { history.pushState(null, "", tr.dataset.href); dispatchEvent(new PopStateEvent("popstate")); }
   });
-  main.addEventListener("change", (e) => { if (e.target.type === "month" && e.target.value) { season = e.target.value; history.replaceState(null, "", `/standings?view=${tab}&season=${season}`); load(); } });
+  main.addEventListener("change", (e) => { if (e.target.name === "season") { season = e.target.value; history.replaceState(null, "", `/standings?view=${tab}&season=${season}`); load(); } });
   await load();
 }
